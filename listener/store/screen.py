@@ -18,7 +18,7 @@ from typing import TypedDict, cast
 from ..log import get_logger
 from ..model import StoreRole
 from . import space
-from .core import MAX_ATTACHED, Core
+from .core import MAX_ATTACHED, WAL_AUTOCHECKPOINT_32K, Core
 from .screen_file import SCREEN_MIGRATIONS, SCREEN_NEW_FILE, SCREEN_SCHEMA_VERSION, screen_file_for, screen_files, screen_schema_for
 
 log = get_logger("store.screen")
@@ -162,10 +162,12 @@ class ScreenRepo:
         s = self._schema(meeting_id)
         if s is None:
             raise sqlite3.OperationalError(f"reunião {meeting_id} não tem arquivo da tela")
-        return self.core.insert(
+        row_id = self.core.insert(
             f"INSERT INTO {s}.screen_chunks(meeting_id, idx, t_start_ms, t_end_ms, frames, width, height, codec, mp4) "  # noqa: S608
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (meeting_id, int(idx), int(t_start_ms), int(t_end_ms), int(frames), int(width), int(height), codec, sqlite3.Binary(data)))
+        self.core.maybe_checkpoint_32k(s, len(data))
+        return row_id
 
     def list_chunks(self, meeting_id: int) -> list[ScreenChunkMeta]:
         """Os pedaços da reunião em ordem, sem o MP4 (com o tamanho dele em `bytes`)."""
@@ -202,6 +204,7 @@ class ScreenRepo:
             return ScreenDeleted()
         space.add_pending(self.core, path.name)
         with closing(space.open_audio(path)) as c:
+            c.execute(f"PRAGMA wal_autocheckpoint = {WAL_AUTOCHECKPOINT_32K}")
             c.execute("BEGIN IMMEDIATE")
             try:
                 n, size = c.execute("SELECT COUNT(*), COALESCE(SUM(length(mp4)), 0) FROM screen_chunks WHERE meeting_id = ?",

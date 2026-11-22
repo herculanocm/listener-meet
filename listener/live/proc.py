@@ -79,6 +79,7 @@ from .pacing import PromptTokens, token_budget
 from .protocol import (BYE, CAPTION, CPU, ERROR, READY, STATE, STATS, AudioFrame, ControlFrame, FrameReader, Hello, ProtocolError,
                        encode_line)
 from .vad import FRAME, SAMPLE_RATE, Segmenter, SegmenterConfig, SileroStream, Vad, WindowSpan, silero_session
+from .writer import CAPTION_DRAIN_S, CaptionWriter
 
 log = get_logger("live")
 
@@ -632,6 +633,7 @@ class LiveSession:
         self.names_sync = names_sync              # testes: carrega o embedder antes da primeira legenda
         self._names_thread: threading.Thread | None = None
         self._embed_pool: ThreadPoolExecutor | None = None       # PF-10: a thread `live-embed`, viva só durante o `_loop`
+        self._writer = CaptionWriter(store, self._insert_caption, self.out.emit, meeting_id)   # F5.28: fila de escrita fora do Whisper
 
     # ---- ciclo
     def run(self) -> int:
@@ -828,32 +830,40 @@ class LiveSession:
 
     # ---- transcrição (thread principal)
     def _loop(self) -> None:
-        while True:
-            if self.eof_at is not None and self.monotonic() - self.eof_at > self.hello.eof_grace_s:
-                self._skip_rest("prazo do fim esgotado")
-                break
-            job = self.queue.take(QUEUE_POLL_S)
-            if job is None:
-                if self.queue.closed and not len(self.queue):
+        try:
+            while True:
+                if self.eof_at is not None and self.monotonic() - self.eof_at > self.hello.eof_grace_s:
+                    self._skip_rest("prazo do fim esgotado")
                     break
-                continue
-            if self.eof_at is not None and self.monotonic() - self.eof_at + self._tx_estimate() > self.hello.eof_grace_s:
-                self.stats.skipped += 1                          # não termina antes do prazo: o app mataria no meio, sem `bye`
-                self._skip_rest("a próxima janela não cabe no prazo do fim")
-                break
-            if self.degrade.skipping(self._age(job)):            # modo pular: só a mais nova de cada canal
-                survives, dropped = self.queue.prune(job)
-                self.stats.skipped += dropped
-                if not survives:
+                job = self.queue.take(QUEUE_POLL_S)
+                if job is None:
+                    if self.queue.closed and not len(self.queue):
+                        break
                     continue
-            started = self.clock()
-            self._transcribe(job)
-            took = max(0.0, self.clock() - started)
-            self._tx_s = took if self._tx_s is None else (1 - TX_EMA) * self._tx_s + TX_EMA * took
-            latency = self._age(job)                             # o atraso que a legenda teve (ou teria)
-            stage = self.degrade.update(latency)
-            if stage is not None:
-                self._on_stage(stage, latency)
+                if self.eof_at is not None and self.monotonic() - self.eof_at + self._tx_estimate() > self.hello.eof_grace_s:
+                    self.stats.skipped += 1                          # não termina antes do prazo: o app mataria no meio, sem `bye`
+                    self._skip_rest("a próxima janela não cabe no prazo do fim")
+                    break
+                if self.degrade.skipping(self._age(job)):            # modo pular: só a mais nova de cada canal
+                    survives, dropped = self.queue.prune(job)
+                    self.stats.skipped += dropped
+                    if not survives:
+                        continue
+                started = self.clock()
+                self._transcribe(job)
+                took = max(0.0, self.clock() - started)
+                self._tx_s = took if self._tx_s is None else (1 - TX_EMA) * self._tx_s + TX_EMA * took
+                latency = self._age(job)                             # o atraso que a legenda teve (ou teria)
+                stage = self.degrade.update(latency)
+                if stage is not None:
+                    self._on_stage(stage, latency)
+        finally:
+            self._drain_captions()
+
+    def _drain_captions(self) -> None:
+        """F5.28 (D-094): esvazia a fila de gravação de legendas com prazo antes de gravar `live_stopped` e emitir `bye`."""
+        timeout = max(1.0, min(CAPTION_DRAIN_S, float(self.hello.eof_grace_s))) if self.eof_at is not None else CAPTION_DRAIN_S
+        self._writer.drain(timeout)
 
     def _skip_rest(self, why: str) -> None:
         left = self.queue.drain()
@@ -908,12 +918,11 @@ class LiveSession:
         latency_ms = round((self.clock() - (self.hello.t0_perf + job.end / SAMPLE_RATE)) * 1000)
         row = CaptionInsert(self.meeting_id, job.channel, job.start_ms, job.end_ms, text, person_id, label, confidence,
                             transcriber.name, latency_ms)
-        caption_id = self._insert_caption(row, job)
         self.stats.captions += 1
         self.previous[job.channel] = text
-        self.out.emit({"type": CAPTION, "id": caption_id, "channel": job.channel, "t_start_ms": job.start_ms,
-                       "t_end_ms": job.end_ms, "text": text, "person_id": person_id, "label": label, "confidence": confidence,
-                       "latency_ms": latency_ms, "model": transcriber.name})
+        self._writer.put(row, job, {"type": CAPTION, "channel": job.channel, "t_start_ms": job.start_ms,
+                                    "t_end_ms": job.end_ms, "text": text, "person_id": person_id, "label": label,
+                                    "confidence": confidence, "latency_ms": latency_ms, "model": transcriber.name})
 
     def _insert_caption(self, row: CaptionInsert, job: LiveWindow) -> int | None:
         """Grava a legenda; a falha conta em `db_errors` (ela sai na tela); acima de `SLOW_INSERT_MS`, uma linha sem o texto (PF-28)."""
@@ -1133,6 +1142,7 @@ def main(argv: list[str] | None = None) -> int:
             _emit(out, {"type": ERROR, "message": f"banco indisponível: {e}", "retry": True})
         return 3
     with store:
+        store.core.release_audio()                               # F5.28: `--live` não lê áudio; 0 anexos `audio_*`
         with suppress(Exception):
             attach_file(live_log_path(store), store.get_setting("log.level"))
         versions = {}

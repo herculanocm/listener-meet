@@ -10,10 +10,12 @@ referências e o limiar das amostras ativas, na carga (A-03), para o worker, o a
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
+from weakref import WeakKeyDictionary
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -21,18 +23,32 @@ from scipy.optimize import linear_sum_assignment
 from ..config.defaults import SPECS
 from ..log import get_logger
 from ..model import ClusterStatus
-from ..store.profiles import (THRESHOLD_VARIANT, THRESHOLD_VARIANTS, calibrate, centroid_of, group_samples, normalize, references,
-                              threshold_for, unit_rows)
+from ..store.profiles import (CENTROID_SOURCES, THRESHOLD_VARIANT, THRESHOLD_VARIANTS, calibrate, centroid_of, group_samples, normalize,
+                              references, threshold_for, unit_rows)
 from .types import ClusterData, MatchResult, Overlaps, Turn
 
 if TYPE_CHECKING:
     from ..store import Store
+    from ..store.core import Core
 
 log = get_logger("pipeline.profiles")
 
 CLEAN_TURN_MS = 1500
 MAX_TURNS_PER_CLUSTER = 20
 MIN_AUTO_SPEECH_MS = 10_000
+_SIG_SQL = (
+    "SELECT p.id AS profile_id, p.person_id, p.dim, COUNT(e.id) AS n, MAX(e.id) AS max_id, SUM(e.id) AS sum_id, "
+    "COALESCE(MAX(e.created_at), '') AS max_at, COALESCE(p.updated_at, '') AS updated_at "
+    "FROM voice_profiles p JOIN voice_embeddings e ON e.profile_id = p.id "
+    "WHERE p.model = ? AND p.person_id IS NOT NULL AND e.source IN (?, ?) "
+    "AND (? IS NULL OR p.person_id IN (SELECT value FROM json_each(?))) "
+    "GROUP BY p.id, p.person_id, p.dim ORDER BY p.id"
+)
+type _ProfileSig = tuple[int, int, int, int, int, str, str]
+type _CacheKey = tuple[str, float, int | None, int]
+type _CacheEntry = tuple[_ProfileSig, "ProfileRef | None", int]
+_CACHE_LOCK = threading.Lock()
+_PROFILE_CACHE: WeakKeyDictionary[Core, dict[_CacheKey, _CacheEntry]] = WeakKeyDictionary()
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,25 +82,83 @@ def person_scores(v: np.ndarray, profiles: Sequence[ProfileRef]) -> tuple[np.nda
     return np.take_along_axis(s, win + starts, axis=1), win
 
 
+def invalidate_profile_cache(store: Store, person_ids: Collection[int] | None = None) -> None:
+    """F5.28: invalida o cache em memória de `ProfileRef` para o banco (todas as pessoas, ou só as indicadas)."""
+    wanted = None if person_ids is None else {int(x) for x in person_ids}
+    with _CACHE_LOCK:
+        bucket = _PROFILE_CACHE.get(store.core)
+        if not bucket:
+            return
+        if wanted is None:
+            bucket.clear()
+            return
+        for key in [k for k, (sig, _, _) in bucket.items() if sig[0] in wanted]:
+            bucket.pop(key, None)
+
+
+def _profile_signatures(store: Store, model: str, person_ids: Collection[int] | None) -> list[tuple[int, _ProfileSig]]:
+    """Assinatura barata (sem BLOBs nem `sqlite3.Row`) das amostras ativas por perfil."""
+    wanted = None if person_ids is None else json.dumps(sorted({int(x) for x in person_ids}))
+    cur = store.core.conn().cursor()
+    cur.row_factory = None
+    rows = cur.execute(_SIG_SQL, (model, *CENTROID_SOURCES, wanted, wanted)).fetchall()
+    return [(int(r[0]), (int(r[1]), int(r[2]), int(r[3]), int(r[4]), int(r[5]), str(r[6]), str(r[7]))) for r in rows]
+
+
+def _compute_missing(store: Store, model: str, missing_people: list[int], ref_cos: float,
+                     max_refs: int | None) -> dict[int, tuple[ProfileRef | None, int]]:
+    """Agrupa e calibra só os perfis cujas amostras mudaram, sempre a partir das amostras (F5.15 A-03)."""
+    computed: dict[int, tuple[ProfileRef | None, int]] = {}
+    for ps in store.profiles.active_samples(model, missing_people):
+        if len(ps.vectors):
+            labels = group_samples(ps.vectors, ref_cos, max_refs)
+            refs, sizes = references(ps.vectors, labels)
+            ref: ProfileRef | None = ProfileRef(ps.profile_id, ps.person_id, refs, calibrate(ps.vectors, labels).threshold, "", sizes)
+        else:
+            ref = None
+        computed[ps.profile_id] = (ref, ps.skipped)
+    return computed
+
+
 def load_profile_refs(store: Store, model: str, *, ref_cos: float, max_refs: int | None,
-                      person_ids: Collection[int] | None = None) -> list[ProfileRef]:
-    """F5.15 (item 3, Comportamento 1): os perfis do modelo com as referências e o limiar calculados das amostras ativas de
-    agora, numa consulta (`active_samples`): cada pessoa tem as amostras agrupadas (`group_samples`), uma referência por
-    grupo (`references`) e o limiar de `calibrate`, nunca o da coluna (A-03). O perfil sem amostra utilizável fica fora. O
-    nome vai só para o desempate pelos esperados; o log leva contagens e ms, nunca o nome (D-053)."""
+                      person_ids: Collection[int] | None = None, include_names: bool = True) -> list[ProfileRef]:
+    """F5.15 (item 3, A-03) + F5.28: referências e limiar calculados das amostras ativas (nunca da coluna `centroid`),
+    com cache em memória por `(model, ref_cos, max_refs, profile_id)` validado pela assinatura sem BLOBs das amostras."""
     t0 = time.perf_counter()
-    names = {int(p["id"]): str(p.get("name") or "") for p in store.people.list_people()}
-    found = store.profiles.active_samples(model, person_ids)
+    if person_ids is not None and not person_ids:
+        return []
+    names = {int(p["id"]): str(p.get("name") or "") for p in store.people.list_people()} if include_names else {}
+    sigs = _profile_signatures(store, model, person_ids)
+    rc = float(ref_cos)
+    with _CACHE_LOCK:
+        bucket = _PROFILE_CACHE.setdefault(store.core, {})
+        hits: dict[int, tuple[ProfileRef | None, int]] = {}
+        missing_people: list[int] = []
+        for pid, sig in sigs:
+            entry = bucket.get((model, rc, max_refs, pid))
+            if entry is not None and entry[0] == sig:
+                hits[pid] = (entry[1], entry[2])
+            else:
+                missing_people.append(sig[0])
+    if missing_people:
+        fresh = _compute_missing(store, model, missing_people, rc, max_refs)
+        sig_by_id = dict(sigs)
+        with _CACHE_LOCK:
+            bucket = _PROFILE_CACHE.setdefault(store.core, {})
+            for pid, (ref, skipped) in fresh.items():
+                if pid in sig_by_id:
+                    bucket[(model, rc, max_refs, pid)] = (sig_by_id[pid], ref, skipped)
+                hits[pid] = (ref, skipped)
     out: list[ProfileRef] = []
-    for ps in found:
-        if not len(ps.vectors):
-            continue
-        labels = group_samples(ps.vectors, ref_cos, max_refs)
-        refs, sizes = references(ps.vectors, labels)
-        out.append(ProfileRef(ps.profile_id, ps.person_id, refs, calibrate(ps.vectors, labels).threshold,
-                              names.get(ps.person_id, ""), sizes))
+    skipped_total = 0
+    for pid, sig in sigs:
+        ref, skipped = hits.get(pid, (None, 0))
+        skipped_total += skipped
+        if ref is not None:
+            name = names.get(sig[0], "") if include_names else ""
+            out.append(ref if ref.name == name else replace(ref, name=name))
     log.debug("perfis de voz (%s): %d pessoa(s), %d referência(s), %d amostra(s) ignorada(s), %.1f ms", model, len(out),
-              sum(p.refs.shape[0] for p in out), sum(ps.skipped for ps in found), 1000 * (time.perf_counter() - t0))
+              sum(p.refs.shape[0] for p in out), skipped_total, 1000 * (time.perf_counter() - t0))
     return out
 
 
@@ -98,8 +172,8 @@ def person_similarity(store: Store, model: str, vector: np.ndarray, person_id: i
     """A nota de uma voz para uma pessoa: o maior cosseno com as referências dela (item 4); None sem perfil utilizável na
     dimensão da voz."""
     v = normalize(vector)
-    found = [p for p in load_profile_refs(store, model, ref_cos=ref_cos, max_refs=max_refs, person_ids=[person_id])
-             if p.refs.shape[1] == v.size]
+    found = [p for p in load_profile_refs(store, model, ref_cos=ref_cos, max_refs=max_refs, person_ids=[person_id],
+                                          include_names=False) if p.refs.shape[1] == v.size]
     if not found or not np.any(v):
         return None
     return float(person_scores(v.reshape(1, -1), found[:1])[0][0, 0])

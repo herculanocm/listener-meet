@@ -22,7 +22,7 @@ from ..log import get_logger
 from ..model import BY_CONTEXT, BY_VOICE, ClusterStatus, DecisionSource, EventType, MeetingStatus
 from ..store import Store
 from ..store.segments import ClusterRow, resolve_person, role_of
-from .profiles import voice_settings
+from .profiles import invalidate_profile_cache, voice_settings
 from .review_suggest import refresh_suggestions, similarity_to
 from .runner import STITCH_ARTIFACT, USER_CLUSTER
 from .types import unpack_artifact
@@ -151,27 +151,34 @@ def review_items(store: Store, meeting_id: int) -> list[ReviewItem]:
         out.append(ReviewItem(int(c["id"]), str(c["cluster"]), str(c["channel"]), ClusterStatus(str(c["status"])), int(c["speech_ms"]),
                               int(pid) if pid is not None else None, name, c.get("similarity"), c.get("margin"), c.get("merged_into"),
                               bool(c["centroid"].size and c.get("model")), int(llm_pid) if llm_pid is not None else None,
-                              llm_name or None, c.get("llm_confidence"), _evidence(store, c.get("llm_evidence_json")),
+                              llm_name or None, c.get("llm_confidence"), _evidence(store, c.get("llm_evidence_json"), meeting_id),
                               c.get("decision_source"), int(c["id"]) in learned))
     return out
 
 
-def _evidence(store: Store, raw: str | None) -> tuple[tuple[int, str, int], ...]:
-    """Evidências da LLM com o minuto vindo de `segments.t_start_ms` (nunca do texto da LLM)."""
+def _evidence(store: Store, raw: str | None, meeting_id: int | None = None) -> tuple[tuple[int, str, int], ...]:
+    """Evidências da LLM com o minuto vindo de `segments.t_start_ms` em lote (`IN`, F5.28; nunca do texto da LLM)."""
     try:
         items = json.loads(raw) if raw else []
     except ValueError:
         return ()
-    out: list[tuple[int, str, int]] = []
+    parsed: list[tuple[int, str, int]] = []
     for e in items if isinstance(items, list) else []:
         try:
             sid = int(e["segment_id"])
         except (KeyError, TypeError, ValueError):
             continue
-        row = store._q("SELECT t_start_ms FROM segments WHERE id = ?", (sid,))
-        t_ms = int(row[0][0]) if row else int(e.get("t_start_ms") or 0)
-        out.append((sid, str(e.get("quote") or ""), t_ms))
-    return tuple(out)
+        parsed.append((sid, str(e.get("quote") or ""), int(e.get("t_start_ms") or 0)))
+    if not parsed:
+        return ()
+    sids = sorted({sid for sid, _, _ in parsed})
+    marks = ",".join("?" * len(sids))
+    if meeting_id is not None:
+        rows = store._q(f"SELECT id, t_start_ms FROM segments WHERE meeting_id = ? AND id IN ({marks})", (meeting_id, *sids))  # noqa: S608
+    else:
+        rows = store._q(f"SELECT id, t_start_ms FROM segments WHERE id IN ({marks})", tuple(sids))  # noqa: S608
+    times = {int(r[0]): int(r[1]) for r in rows}
+    return tuple((sid, quote, times.get(sid, fallback)) for sid, quote, fallback in parsed)
 
 
 def pending(items: list[ReviewItem]) -> list[ReviewItem]:
@@ -276,7 +283,7 @@ def decision_source_for(c: ClusterRow, pid: int) -> DecisionSource:
 
 
 def confirm(store: Store, cluster_id: int, person_id: int | None = None, author: str = "usuario",
-            source: DecisionSource | None = None) -> int:
+            source: DecisionSource | None = None, *, _refresh: bool = True) -> int:
     """A pessoa da voz (a sugestão pela voz, ou `person_id`: "Outra pessoa…"); sem candidato pela voz, aceita a sugestão pelo
     contexto (F3A-43; na tela, U-098: "É Rodrigo, pelo contexto"). `source`: o que foi aceito (`decision_source`)."""
     c = store.segments.get_cluster(cluster_id)
@@ -294,25 +301,28 @@ def confirm(store: Store, cluster_id: int, person_id: int | None = None, author:
     person = store.people.get_person(pid)
     if person is None:
         raise ValueError(f"pessoa {pid} não existe")
-    meeting = store.get_meeting(int(c["meeting_id"])) or {}
+    mid, jid = int(c["meeting_id"]), int(c["job_id"])
+    meeting = store.get_meeting(mid) or {}
     sim = c.get("similarity") if pid == c.get("person_id") else similarity_to(store, c, pid)
-    segs = [s for s in store.segments.list_segments(int(c["meeting_id"]), int(c["job_id"])) if s.get("cluster_id") == cluster_id]
+    first_seg = store.segments.first_segment_id(mid, jid, cluster_id)
     previous = int(c["person_id"]) if str(c["status"]) == ClusterStatus.CONFIRMED and c.get("person_id") is not None else None  # type: ignore[arg-type]
     ref_cos, max_refs = voice_settings(store)                                      # F5.15 item 8: lidas a cada ação
     with store.transaction():
         changed = _unlearn(store, c, str(pid), author) if previous is not None and previous != pid else set()   # correção (R2-09)
         store.segments.update_cluster(cluster_id, status=ClusterStatus.CONFIRMED, person_id=pid, decision_source=str(source))
-        store.segments.set_segments_person(int(c["meeting_id"]), cluster_id, pid, str(person.get("role") or "") or None)
+        store.segments.set_segments_person(mid, cluster_id, pid, str(person.get("role") or "") or None)
         if c["centroid"].size and c.get("model") and previous != pid:              # a nota só vai ao evento e ao log (item 5)
-            store.profiles.confirm(pid, str(c["model"]), c["centroid"], int(c["meeting_id"]),
-                                   segment_id=int(segs[0]["id"]) if segs else None, platform=meeting.get("platform"),
-                                   cluster_id=cluster_id, ref_cos=ref_cos, max_refs=max_refs)
+            store.profiles.confirm(pid, str(c["model"]), c["centroid"], mid, segment_id=first_seg,
+                                   platform=meeting.get("platform"), cluster_id=cluster_id, ref_cos=ref_cos, max_refs=max_refs)
             changed.add(pid)
-        refresh_suggestions(store, int(c["meeting_id"]), int(c["job_id"]), changed)   # F5.15 item 9: as pendentes, pelo perfil novo
         store.add_revision("cluster", cluster_id, "person_id", c.get("person_id"), pid, author)
-        store.add_event(int(c["meeting_id"]), None, EventType.PROFILE_CONFIRM,
+        store.add_event(mid, None, EventType.PROFILE_CONFIRM,
                         {"cluster_id": cluster_id, "person_id": pid, "similarity": sim, "label": c["cluster"]})
-    log.info("voz %s da reunião %s confirmada como pessoa %s (sim %s)", c["cluster"], c["meeting_id"], pid, sim)   # o id, nunca o nome
+    if changed:
+        invalidate_profile_cache(store, changed)
+    if _refresh:
+        refresh_suggestions(store, mid, jid, changed)                              # F5.28: fora de BEGIN IMMEDIATE
+    log.info("voz %s da reunião %s confirmada como pessoa %s (sim %s)", c["cluster"], mid, pid, sim)   # o id, nunca o nome
     return pid
 
 
@@ -359,12 +369,16 @@ def ignore(store: Store, cluster_id: int, author: str = "usuario") -> None:
     c = store.segments.get_cluster(cluster_id)
     if c is None:
         return
+    mid, jid = int(c["meeting_id"]), int(c["job_id"])
     with store.transaction():
-        refresh_suggestions(store, int(c["meeting_id"]), int(c["job_id"]), _unlearn(store, c, str(ClusterStatus.IGNORED), author))   # P-03
+        changed = _unlearn(store, c, str(ClusterStatus.IGNORED), author)           # P-03
         store.segments.update_cluster(cluster_id, status=ClusterStatus.IGNORED)
-        store.segments.set_segments_person(int(c["meeting_id"]), cluster_id, None, None)
+        store.segments.set_segments_person(mid, cluster_id, None, None)
         store.add_revision("cluster", cluster_id, "status", c["status"], ClusterStatus.IGNORED, author)
-    log.info("voz %s da reunião %s ignorada (estava %s)", c["cluster"], c["meeting_id"], c["status"])
+    if changed:
+        invalidate_profile_cache(store, changed)
+    refresh_suggestions(store, mid, jid, changed)                                  # F5.28: fora de BEGIN IMMEDIATE
+    log.info("voz %s da reunião %s ignorada (estava %s)", c["cluster"], mid, c["status"])
 
 
 def merge(store: Store, cluster_id: int, into_cluster_id: int, author: str = "usuario") -> None:
@@ -377,19 +391,29 @@ def merge(store: Store, cluster_id: int, into_cluster_id: int, author: str = "us
         raise ValueError("vozes de reuniões diferentes")
     if target.get("merged_into") == cluster_id:
         raise ValueError("essas vozes já estão mescladas")
-    by_id = {int(x["id"]): x for x in store.segments.list_clusters(int(c["meeting_id"]), int(c["job_id"]))}
+    mid, jid = int(c["meeting_id"]), int(c["job_id"])
+    by_id = {int(x["id"]): x for x in store.segments.list_clusters(mid, jid)}
     pid = resolve_person(target, by_id)
+    changed: set[int] = set()
     with store.transaction():
         store.segments.update_cluster(cluster_id, merged_into=into_cluster_id)
         store.add_revision("cluster", cluster_id, "merged_into", c.get("merged_into"), into_cluster_id, author)
         if pid is not None:
-            confirm(store, cluster_id, pid, author)
-        else:                                                                  # P-03: numa voz sem pessoa, sai do perfil
-            refresh_suggestions(store, int(c["meeting_id"]), int(c["job_id"]), _unlearn(store, c, f"cluster {into_cluster_id}", author))
-            store.segments.set_segments_person(int(c["meeting_id"]), cluster_id, None, None)
+            previous = int(c["person_id"]) if str(c["status"]) == ClusterStatus.CONFIRMED and c.get("person_id") is not None else None  # type: ignore[arg-type]
+            confirm(store, cluster_id, pid, author, _refresh=False)
+            if previous is not None and previous != pid:
+                changed.add(previous)
+            if c["centroid"].size and c.get("model") and previous != pid:
+                changed.add(pid)
+        else:                                                                      # P-03: numa voz sem pessoa, sai do perfil
+            changed = _unlearn(store, c, f"cluster {into_cluster_id}", author)
+            store.segments.set_segments_person(mid, cluster_id, None, None)
             if str(c["status"]) == ClusterStatus.CONFIRMED:                        # a confirmada perde a pessoa, como no "Ignorar"
                 store.segments.update_cluster(cluster_id, status=ClusterStatus.UNNAMED, person_id=None)   # (a sugestão fica)
-    log.info("voz %s mesclada na voz %s da reunião %s (%s)", c["cluster"], target["cluster"], c["meeting_id"],
+    if changed:
+        invalidate_profile_cache(store, changed)
+    refresh_suggestions(store, mid, jid, changed)                                  # F5.28: fora de BEGIN IMMEDIATE
+    log.info("voz %s mesclada na voz %s da reunião %s (%s)", c["cluster"], target["cluster"], mid,
              f"confirmada como pessoa {pid}" if pid is not None else "o alvo ainda não tem pessoa")
 
 
