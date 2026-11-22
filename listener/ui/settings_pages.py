@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QFormLayout, QFrame, QHBoxLayout, QLabel, QProgre
 from ..model import SettingScope
 from .components import Badge, Card, Collapsible, InfoBar
 from .keys import note as wrap_note
-from .settings_editors import BoolEditor, SettingEditor, TextEditor
+from .settings_editors import BoolEditor, GlossaryEditor, SettingEditor, TextEditor
 from .theme import METRICS, Tone, note, role
 
 SCOPE_TEXT = {SettingScope.NOW: "aplica agora", SettingScope.NEXT_RECORDING: "na próxima gravação"}
@@ -117,7 +117,7 @@ class SettingsPage(QScrollArea):
         extra = self.scope_note(editor.spec.scope)
         field: QWidget = editor.widget
         shown: Badge | None = None
-        stretch = isinstance(editor, TextEditor) and not compact
+        stretch = isinstance(editor, TextEditor | GlossaryEditor) and not compact
         if extra or badge is not None or not stretch:
             field = QWidget()
             box = QHBoxLayout(field)

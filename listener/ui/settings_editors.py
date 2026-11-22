@@ -21,7 +21,7 @@ from typing import Any, override
 
 from PySide6.QtCore import QLocale, Qt
 from PySide6.QtGui import QWheelEvent
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QLineEdit, QSpinBox, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QLineEdit, QPlainTextEdit, QSpinBox, QWidget
 
 from ..config.defaults import LOG_LEVELS, SPECS, SettingSpec
 from .common import QT_LOCALE
@@ -148,6 +148,49 @@ class TextEditor(SettingEditor):
     @override
     def shown_text(self) -> str:
         return self.edit.text()
+
+
+def split_glossary_terms(raw: str) -> list[str]:
+    """Extrai termos de texto separado por vírgula, ponto e vírgula ou quebra de linha, sem vazios."""
+    terms: list[str] = []
+    for line in raw.replace(";", "\n").splitlines():
+        for part in line.split(","):
+            term = part.strip()
+            if term:
+                terms.append(term)
+    return terms
+
+
+class GlossaryEditor(SettingEditor):
+    """Editor multilinha para `pipeline.glossary` (F6, CP8): exibe um termo por linha e grava separado por vírgulas."""
+    typed = False
+
+    def __init__(self, key: str, raw: str) -> None:
+        super().__init__(key, raw)
+        self.edit = QPlainTextEdit()
+        self.edit.setFixedHeight(84)
+        self.edit.setTabChangesFocus(True)
+        self.edit.setPlaceholderText("Um termo por linha ou separados por vírgula (ex.: FIDC, Bacen, EBITDA)")
+        self.edit.setToolTip("Termos, siglas e nomes próprios usados sempre na transcrição (um por linha ou separados por vírgula).")
+        self.widget = self.edit
+        self.set_raw(raw)
+
+    @override
+    def value(self) -> str:
+        return ", ".join(split_glossary_terms(self.edit.toPlainText()))
+
+    @override
+    def format(self, value: Any) -> str:
+        return str(value).strip()
+
+    @override
+    def show(self, raw: str) -> None:
+        terms = split_glossary_terms(raw)
+        self.edit.setPlainText("\n".join(terms))
+
+    @override
+    def shown_text(self) -> str:
+        return self.value()
 
 
 class BoolEditor(SettingEditor):
@@ -295,5 +338,5 @@ def make_editor(key: str, raw: str) -> SettingEditor:
     return TextEditor(key, raw)
 
 
-__all__ = ["BoolEditor", "ChoiceEditor", "FloatEditor", "IntEditor", "SettingEditor", "TextEditor", "choice_items", "decimals_for",
-           "make_editor"]
+__all__ = ["BoolEditor", "ChoiceEditor", "FloatEditor", "GlossaryEditor", "IntEditor", "SettingEditor", "TextEditor",
+           "choice_items", "decimals_for", "make_editor", "split_glossary_terms"]
