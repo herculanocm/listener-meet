@@ -4,8 +4,8 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-11-22)
-- Versão 0.17.0, esquema do banco v12. F1 a F5.21 e F5.25 a F5.28 implementadas (`CHANGELOG.md`); F6 é rascunho; F6.1 e
-  F6.2 estão no roadmap (D-117); F7 é futuro.
+- Versão 0.18.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28 e F6 implementadas (`CHANGELOG.md`); F6.1 e F6.2
+  estão no roadmap (D-117); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
@@ -21,12 +21,17 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. Detalhar, aprovar e implementar `F6` -> `F6.1` -> `F6.2` (`specs/roadmap.md`, D-117).
+1. Detalhar, aprovar e implementar `F6.1` -> `F6.2` (`specs/roadmap.md`, D-117).
 2. Em paralelo, no uso real: o dono confere o que está em "Verificar no Windows".
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6** (uso diário sem terminal, G6): `MainWindow` com navegação Fluent (`Gravar`, `Histórico`, `Perfis`,
+  `Configurações`) e indicador vivo da fila; `WarmupPane` a 150 % DPI com `"Gravar"` sempre visível; tema claro/escuro
+  manual em tempo real (`U-014`); backup online e mover banco com progresso (`U-010`); `ProfilesPage` (cartão Você,
+  amostras tocáveis, `EMBED_RANGE`, mesclar, separar, apagar mantendo/removendo nomes e "Vozes desconhecidas" `U-007`);
+  reunião aberta com aba `Vozes`, scrubber clicável, velocidade `1x`–`2x` (qualidade do áudio WSOLA) e `Ctrl+F`.
 - **F5.28** (três reuniões reais): 1ª sugestão no Claude sem os 4,0 s de import frio após 5 s de gravação; `U-185`,
   `U-186` e `U-187` ("Legendas | Parcial" e "Direcionar" na bandeja fora da captura); `MarkerPopup` fora da captura e
   dentro do monitor; MP4 offline em máquina livre (>= 1,8x mais rápido que a base da F5.19/F5.27).
@@ -93,8 +98,7 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 **Processamento e perfis de voz**
 - O worker pesado carrega o CTranslate2 antes do torch; se aparecer "OMP: Error #15", importar o torch antes, como o
   ao vivo faz.
-- Durante um reprocessamento, a revisão mostra o job concluído anterior. Trecho livre (`embed_range`) e separar
-  perfis ficam para a F6.
+- Durante um reprocessamento, a revisão mostra o job concluído anterior.
 - Dois workers leves podem nascer no mesmo segundo (D-056): o segundo não acha job e sai. Inofensivo.
 - No preset de sala, `R/SPK_0` e `L/SPK_0` chegam à identidade com o mesmo rótulo, e só um recebe a sugestão.
   Proposta: o canal no rótulo e a busca por (canal, rótulo).
@@ -123,7 +127,6 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 
 **Interface**
 - O aviso "banco não responde há N s" exagera o tempo (`pending_since`).
-- O `db-location.json` não tem gravação atômica.
 - Num Windows sem a exclusão da captura de tela, o aviso de reunião sem gravação só muda a dica e o menu da bandeja.
   Proposta: um selo no ícone enquanto houver chamada pendente.
 - Se a interface atrasar durante uma exportação de mídia, o plano B é exportar num processo filho. Uma pasta de

@@ -13,14 +13,14 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-004 | Saúde dos canais verde, âmbar, vermelho; R mudo por 20 s dispara aviso com "trocar fonte" | Widget | F1 |
 | U-005 | Fila de processamento visível: progresso por etapa, pausar, retomar; aviso ao gravar com fila cheia | Janela principal | F2 |
 | U-006 | Revisão por teclado: card por falante com 5 s de áudio; Enter aceita; setas navegam; "é a mesma pessoa que" mescla | Revisão | F2 |
-| U-007 | Caixa de "vozes desconhecidas": clusters sem nome de todas as reuniões, agrupados por similaridade | Perfis | pendente (F6) |
+| U-007 | Caixa de "vozes desconhecidas": clusters sem nome de todas as reuniões, agrupados por similaridade | Perfis | F6 |
 | U-008 | Linha do tempo da reunião com faixas por falante e marcadores; clique toca | Histórico | F5.1 |
 | U-009 | Custo e latência por provedor: testar conexão mostra latência; tokens e custo por reunião e por mês | Configurações | F3 |
-| U-010 | Indicador de tamanho do banco com projeção; backup com progresso | Configurações | pendente (F6) |
+| U-010 | Indicador de tamanho do banco com projeção; backup com progresso | Configurações | F6 |
 | U-011 | Exportar ata e transcrição (.md, .docx, área de transferência) sob demanda (D-012) | Histórico | F5, F5.1 |
 | U-012 | Notificação de reunião detectada com "Gravar agora" (último preset) e "ignorar por 1 h" (D-010) | Bandeja | substituída pela U-094 |
-| U-013 | Assistente de primeiro uso: token HF, chave do provedor, teste do mic, app de reunião | Primeiro uso | parcial (F1, D-054, F5.11); o resto na F6 |
-| U-014 | Tema claro e escuro seguindo o sistema; DPI alto | Geral | F5.4; escolher o tema à mão na F6 |
+| U-013 | Assistente de primeiro uso: token HF, chave do provedor, teste do mic, app de reunião | Primeiro uso | F1, D-054, F5.11, F6 |
+| U-014 | Tema claro e escuro seguindo o sistema ou escolhido à mão; DPI alto | Geral | F5.4, F6 |
 | U-015 | Preset "sala de reunião": diariza também o L e desliga "L é sempre eu" | Warm-up | F1, F2 |
 | U-016 | Detector de eco e alinhamento por correlação cruzada L×R: aviso no warm-up; deslocamento L/R no `--check` | Warm-up, `--check` | F1.1 |
 | U-017 | Instrução para fixar o ícone da bandeja no Windows 11 (ícones novos vão para o menu oculto) | Primeiro uso | F1.1 |
@@ -191,7 +191,7 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-185 | Fechar a reunião aberta (ou recarregar versão nova) com edição não salva na ata/resumo pergunta "Há alterações não salvas." ("Salvar" padrão, "Descartar", "Cancelar") | Reunião | F5.28 |
 | U-186 | Disparar "Me situar" direto desde o 1º pedido pelo menu rápido do botão "Sugerir" (bandeja e widget) e pelo item "Me situar…" no menu da bandeja do sistema | Bandeja, widget, menu | F5.28 |
 | U-187 | "Como sugerir agora" e "Objetivo…" recolhidos em "Direcionar" no cartão (resumo ativo quando fechado) e alternância "Legendas \| Parcial" na bandeja de legendas, fora da captura | Bandeja | F5.28 |
-| U-188 | Revisão de falantes (`VoicesPane`) integrada como aba "Vozes" na reunião aberta, sem duplicar abas de LLM | Reunião | aprovada (F6) |
-| U-189 | Barra do player com scrubber clicável (salto direto no tempo) e seletor de velocidade (`1x`, `1,25x`, `1,5x`, `2x`) | Player | aprovada (F6) |
-| U-190 | Busca local `Ctrl+F` (`FindBar`) na reunião aberta (transcrição, ata, resumo, ações e marcadores) e leitura de ata com respiro | Reunião | aprovada (F6) |
-| U-191 | `MainWindow` unificada com navegação lateral (`Gravar`, `Histórico`, `Perfis`, `Configurações`), indicador vivo da fila no rodapé e `WarmupPane` rolável com rodapé `"Gravar"` fixo a 150 % DPI | Janela principal, Warm-up | aprovada (F6) |
+| U-188 | Revisão de falantes (`VoicesPane`) integrada como aba "Vozes" na reunião aberta, sem duplicar abas de LLM | Reunião | F6 |
+| U-189 | Barra do player com scrubber clicável (salto direto no tempo) e seletor de velocidade (`1x`, `1,25x`, `1,5x`, `2x`) | Player | F6 |
+| U-190 | Busca local `Ctrl+F` (`FindBar`) na reunião aberta (transcrição, ata, resumo, ações e marcadores) e leitura de ata com respiro | Reunião | F6 |
+| U-191 | `MainWindow` unificada com navegação lateral (`Gravar`, `Histórico`, `Perfis`, `Configurações`), indicador vivo da fila no rodapé e `WarmupPane` rolável com rodapé `"Gravar"` fixo a 150 % DPI | Janela principal, Warm-up | F6 |

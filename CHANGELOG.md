@@ -3,6 +3,18 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.18.0 (2026-11-22)
+- F6: telas completas e UX de fábrica. Janela principal unificada (`MainWindow`) com navegação lateral Fluent (`Gravar`,
+  `Histórico`, `Perfis`, `Configurações`) e indicador vivo da fila (`U-191`); `WarmupPane` rolável com rodapé `"Gravar"`
+  fixo a 150 % DPI, grade 2×2 no ao vivo e fluxos sem bloqueio modal (`WarmupDialog` fora da captura e `SummaryDialog`).
+  Gerenciamento completo de perfis de voz (`ProfilesPage`): cartão `"Você"`, amostras tocáveis, cadastro por trecho
+  livre (`EMBED_RANGE`), mesclar, separar, apagar escolhendo manter ou remover nomes nas reuniões antigas e caixa
+  `"Vozes desconhecidas"` agrupadas por similaridade (`U-007`). Reunião aberta unificada com aba `"Vozes"` (`U-188`),
+  player com scrubber clicável e velocidade `1x`–`2x` em CPU (`U-189`) e busca local `Ctrl+F` (`U-190`). Configurações
+  totais (`CP8`) com `SettingsPane`, captura de atalhos, presets editáveis, glossário multilinha, restaurar padrões,
+  tema claro/escuro/sistema em tempo real (`U-014`), projeção/backup online/mover banco (`U-010`), `db-location.json`
+  atômico e app de reunião preferido no assistente (`U-013`).
+
 ## 0.17.0 (2026-11-22)
 - F5.28: correções cirúrgicas, fluidez e performance. Ata, resumo, título e chat passam a ler o texto revisado pela IA
   (`text_llm`); cache OpenAI corrigido na mensagem de contexto; mapas hierárquicos em paralelo com filtro de marcadores
