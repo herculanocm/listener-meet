@@ -97,13 +97,14 @@ class VectorInsert:
 
 @dataclass(frozen=True, slots=True)
 class SearchFilters:
-    """Filtros da busca (F5 item 4: pessoa, período, reunião), aplicados nas duas listas antes do top-k: pessoas (qualquer
-    uma delas no trecho, por `json_each` em `person_ids`), período pela data da reunião (`AAAA-MM-DD`, inclusivo nas duas
-    pontas) e reuniões. Vazio = sem filtro."""
+    """Filtros da busca (F5 item 4: pessoa, período, reunião; F6.1: exclusão de reuniões), aplicados nas duas listas antes do
+    top-k: pessoas (qualquer uma delas no trecho, por `json_each` em `person_ids`), período pela data da reunião (`AAAA-MM-DD`,
+    inclusivo nas duas pontas), reuniões incluídas e reuniões excluídas. Vazio = sem filtro."""
     person_ids: tuple[int, ...] = ()
     date_from: str | None = None
     date_to: str | None = None
     meeting_ids: tuple[int, ...] = ()
+    exclude_meeting_ids: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         for d in (self.date_from, self.date_to):
@@ -112,7 +113,7 @@ class SearchFilters:
 
     @property
     def active(self) -> bool:
-        return bool(self.person_ids or self.date_from or self.date_to or self.meeting_ids)
+        return bool(self.person_ids or self.date_from or self.date_to or self.meeting_ids or self.exclude_meeting_ids)
 
     def sql(self) -> tuple[str, tuple[Any, ...], bool]:
         """(" AND ..." sobre `c` = `rag_chunks` e `m` = `meetings`, parâmetros, precisa do JOIN com `meetings`)."""
@@ -121,6 +122,9 @@ class SearchFilters:
         if self.meeting_ids:
             parts.append(f"c.meeting_id IN ({','.join('?' * len(self.meeting_ids))})")
             params += [int(i) for i in self.meeting_ids]
+        if self.exclude_meeting_ids:
+            parts.append(f"c.meeting_id NOT IN ({','.join('?' * len(self.exclude_meeting_ids))})")
+            params += [int(i) for i in self.exclude_meeting_ids]
         if self.person_ids:
             marks = ",".join("?" * len(self.person_ids))
             parts.append(f"EXISTS (SELECT 1 FROM json_each(c.person_ids) p WHERE p.value IN ({marks}))")  # noqa: S608

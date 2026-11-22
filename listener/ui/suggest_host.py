@@ -73,6 +73,8 @@ class SuggestHost(SteerMixin, QObject):
         self.budget_stopped: str | None = None
         self.dossier: str | None = None
         self.dossier_task: Task | None = None
+        self._dossier_people: set[int] = set()
+        self._dossier_pending = self._dossier_enabled = False
         self.prewarm_task: Task | None = None
         self.hint = self.name_hint = False
         me = store.get_me()
@@ -107,8 +109,7 @@ class SuggestHost(SteerMixin, QObject):
         widget.suggest_clicked.connect(self.request_from_outside)
         widget.suggest_mode_requested.connect(self._request_mode)
         self.reload()
-        if self.active and self.enabled and bool(store.get(SPECS["suggest.dossier"])):         # U-161: uma leitura, sem LLM
-            self.dossier_task = run_task(functools.partial(dossier_text, store, meeting_id), store, self._dossier_done)
+        self._start_dossier()                                                         # U-161 / F6.1: leitura local, sem LLM
         partial_on = self.tray.partial_enabled if partial_active is None else bool(partial_active)
         if (self.active and self.enabled) or partial_on:
             self._start_prewarm()
@@ -135,6 +136,7 @@ class SuggestHost(SteerMixin, QObject):
         try:
             self.enabled = bool(self.store.get(SPECS["suggest.enabled"]))
             self.name_hint = bool(self.store.get(SPECS["suggest.name_hint"]))
+            self._dossier_enabled = bool(self.store.get(SPECS["suggest.dossier"]))
             self.keyed = has_key(self.store)
             self.screen.reload()
             self.cost_tip = self._cost_tip()
@@ -306,18 +308,37 @@ class SuggestHost(SteerMixin, QObject):
             self.hint = True
             self.hint_timer.start()
             self.refresh()
+        pid = msg.get("person_id")
+        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and pid not in self._dossier_people and not self.closed:
+            self._dossier_people.add(pid)
+            self._start_dossier()
 
     def _hint_off(self) -> None:
         self.hint = False
         self.refresh()
 
+    def _start_dossier(self) -> None:
+        if self.closed or self.finished or not self.active or not self.enabled or not self._dossier_enabled:
+            return
+        if self.dossier_task is not None:
+            self._dossier_pending = True
+            return
+        self._dossier_pending = False
+        extra = tuple(sorted(self._dossier_people))
+        self.dossier_task = run_task(functools.partial(dossier_text, self.store, self.meeting_id, extra_person_ids=extra),
+                                     self.store, self._dossier_done)
+
     def _dossier_done(self, result: object) -> None:
         self.dossier_task = None
+        if self.closed:
+            return
         if isinstance(result, str):
             self.dossier = result or None
             log.info("reunião %s: dossiê das sugestões com %d caracteres", self.meeting_id, len(result))
         else:
             log.warning("reunião %s: dossiê das sugestões não montado: %s", self.meeting_id, type(result).__name__)
+        if self._dossier_pending:
+            self._start_dossier()
 
     def set_budget_stopped(self, text: str) -> None:
         """A-13: o teto partilhado com o resumo parcial (a sugestão ou o parcial bateu nele): as sugestões param nesta reunião."""

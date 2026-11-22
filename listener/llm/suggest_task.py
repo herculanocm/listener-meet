@@ -52,11 +52,13 @@ from .prompts.suggest import (KINDS_ORIENT, KINDS_SPEAK, MAX_SCREEN_LINES, OPTIO
 from .registry import build_provider
 from .schema import SchemaError, parse_json_text, schema_hash, validate
 from .suggest_compact import compact, trim
-from .suggest_ctx import (ANCHOR_WINDOW_MS, CANCELLED, MAX_ANCHOR_CHARS, MAX_INPUT_CHARS, MIN_WINDOW_MS, NO_OPTIONS, NO_PROVIDER, POLL_S,
-                          REANCHOR_EVERY_MS, TIMED_OUT, TIMEOUT_S, OnOption, Outcome, ScreenSent, ScreenShot, SuggestOption,
-                          SuggestResult, Window, bounded, budget_text, estimate_usd, me_label, rated, suggest_ctx, window)
+from .suggest_ctx import (ANCHOR_WINDOW_MS, CANCELLED, MAX_ANCHOR_CHARS, MAX_INPUT_CHARS, MIN_WINDOW_MS, NO_OPTIONS, NO_PROVIDER,
+                          ORIENT_MAX_CHARS, POLL_S, REANCHOR_EVERY_MS, TIMED_OUT, TIMEOUT_S, OnOption, Outcome, ScreenSent, ScreenShot,
+                          SuggestOption, SuggestResult, Window, bounded, budget_text, estimate_usd, me_label, orient_sample, rated,
+                          suggest_ctx, window)
 from .suggest_dossier import DOSSIER_MAX_ACTIONS, DOSSIER_MAX_CHARS, DOSSIER_MAX_MEETINGS, dossier_text
 from .suggest_memo_task import MEMO_MAX_RATED, MEMO_MIN_RATINGS, MEMO_OUTPUT_TOKENS, MemoResult, memo_due, run_memo
+from .suggest_memory import retrieve_memory
 from .suggest_parse import OptionsReader
 from .types import TASK_REASONING, Completion, LlmTask, Request, Usage
 
@@ -90,15 +92,17 @@ def run_suggest(store: Store, meeting_id: int, *, mode: SuggestMode, t_ms: int, 
         on_screen(ScreenSent(int(t_ms), screen))
     cfg = LlmJobConfig.from_store(store)
     redact.GLOBAL.add(store.providers.key(cfg.provider_id))   # CP10: a chave some do erro gravado e do log
-    w = window(store, meeting_id, t_ms, int(store.get(SPECS["suggest.window_min"])))
+    w = window(store, meeting_id, t_ms, int(store.get(SPECS["suggest.window_min"])), mode=mode)
     rows: list[Mapping[str, Any]] = [dict(r) for r in store.captions.list_from(meeting_id, w.t_from_ms)]
     me = store.get_me()
     screens = tuple(ScreenLine(st, summary) for st, summary in
                     reversed(store.suggestions.screen_summaries(meeting_id, w.t_from_ms, int(t_ms), MAX_SCREEN_LINES)))
     budget = max(w.max_chars // 2, w.max_chars - sum(len(s.render()) + 1 for s in screens))   # A-35: as telas fora do teto
-    c = trim(compact(rows, me_label(me), bool(meeting.get("is_in_room"))), budget)
+    compacted = compact(rows, me_label(me), bool(meeting.get("is_in_room")))
+    c = orient_sample(compacted, budget) if mode == SuggestMode.ORIENT and w.anchored else trim(compacted, budget)
+    memory = retrieve_memory(store, meeting_id, rows, nudge=nudge, goal=str(meeting.get("goal") or ""))
     image = screen.image if screen is not None and screen.status == ScreenStatus.SENT else None
-    ctx = replace(suggest_ctx(store, meeting, me, mode, options_n, dossier, nudge, c, rows),
+    ctx = replace(suggest_ctx(store, meeting, me, mode, options_n, dossier, nudge, c, rows, memory=memory),
                   screen=ScreenRef(screen.app, int(t_ms)) if screen is not None and image is not None else None, screens=screens)
     with_screen = has_screen(ctx)
     messages = cfg.build(LlmTask.SUGGEST, ctx)
@@ -244,7 +248,7 @@ def run_suggest(store: Store, meeting_id: int, *, mode: SuggestMode, t_ms: int, 
 
 __all__ = ["ANCHOR_WINDOW_MS", "CANCELLED", "DOSSIER_MAX_ACTIONS", "DOSSIER_MAX_CHARS", "DOSSIER_MAX_MEETINGS", "MAX_ANCHOR_CHARS",
            "MAX_INPUT_CHARS", "MAX_OUTPUT_TOKENS", "MAX_OUTPUT_TOKENS_SCREEN", "MEMO_MAX_RATED", "MEMO_MIN_RATINGS",
-           "MEMO_OUTPUT_TOKENS", "MIN_WINDOW_MS", "NO_OPTIONS", "NO_PROVIDER", "POLL_S", "REANCHOR_EVERY_MS", "SUMMARY_LIMIT",
-           "TEXT_LIMIT", "TIMED_OUT", "TIMEOUT_S", "MemoResult", "OnOption", "OptionsReader", "Outcome", "ScreenSent", "ScreenShot",
-           "SuggestOption", "SuggestResult", "Window", "bounded", "budget_text", "dossier_text", "estimate_usd", "me_label",
-           "memo_due", "rated", "run_memo", "run_suggest", "suggest_ctx", "window"]
+           "MEMO_OUTPUT_TOKENS", "MIN_WINDOW_MS", "NO_OPTIONS", "NO_PROVIDER", "ORIENT_MAX_CHARS", "POLL_S", "REANCHOR_EVERY_MS",
+           "SUMMARY_LIMIT", "TEXT_LIMIT", "TIMED_OUT", "TIMEOUT_S", "MemoResult", "OnOption", "OptionsReader", "Outcome", "ScreenSent",
+           "ScreenShot", "SuggestOption", "SuggestResult", "Window", "bounded", "budget_text", "dossier_text", "estimate_usd", "me_label",
+           "memo_due", "orient_sample", "rated", "run_memo", "run_suggest", "suggest_ctx", "window"]

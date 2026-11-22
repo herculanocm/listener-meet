@@ -146,6 +146,7 @@ class SuggestCtx:
     nudge: str | None                  # "Como sugerir agora" (U-157)
     screen: ScreenRef | None = None    # F5.21: a imagem anexa (de onde e quando); os bytes a tarefa põe na mensagem
     screens: Sequence[ScreenLine] = ()     # F5.21 (7b): os resumos das telas anteriores, na ordem do tempo
+    memory: str | None = None          # F6.1: trechos de reuniões anteriores (micro-RAG local)
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +198,8 @@ def build(ctx: SuggestCtx, instructions: str | None = None) -> tuple[Message, ..
     blocks = [header(ctx.meeting), f"Quem pede a sugestão: {ctx.asker.render()}"]
     if ctx.dossier:
         blocks.append(f"Dossiê dos participantes:\n{ctx.dossier}")
+    if ctx.memory:
+        blocks.append(f"Memória de reuniões anteriores (use só se ajudar):\n{ctx.memory}")
     if ctx.memo:
         blocks.append(f"O que esta pessoa prefere nas sugestões (memorando):\n{ctx.memo}")
     if ctx.goal:

@@ -37,6 +37,8 @@ def vector_mask(filters: SearchFilters, idx: VectorIndex) -> np.ndarray | None:
     mask = np.ones(len(idx.meeting_ids), dtype=bool)
     if filters.meeting_ids:
         mask &= np.isin(idx.meeting_ids, np.asarray(filters.meeting_ids, np.int64))
+    if filters.exclude_meeting_ids:
+        mask &= ~np.isin(idx.meeting_ids, np.asarray(filters.exclude_meeting_ids, np.int64))
     if filters.date_from or filters.date_to:
         allowed = meetings_between(idx.meeting_index, idx.meeting_dates, filters.date_from, filters.date_to)
         mask &= np.isin(idx.meeting_ids, allowed)
