@@ -135,6 +135,7 @@ class TrayIcon(QSystemTrayIcon):
         self.act_orient = QAction("Me situar…", self.menu)         # F5.28 (U-186): modo "Me situar" direto pelo menu
         self.act_suggest_screen = QAction("Sugerir com a tela…", self.menu)   # F5.21 (U-164): um pedido com a tela
         self.act_history = QAction("Histórico…", self.menu)
+        self.act_profiles = QAction("Perfis de voz…", self.menu)
         self.act_queue = QAction("Fila de processamento…", self.menu)
         self.act_settings = QAction("Configurações…", self.menu)
         self.act_about = QAction(ABOUT_ITEM, self.menu)              # F5.12 (U-122)
@@ -147,6 +148,7 @@ class TrayIcon(QSystemTrayIcon):
         self.menu.addSeparator()
         self.menu.addAction(self.act_history)
         self.menu.addAction(self.act_queue)
+        self.menu.addAction(self.act_profiles)
         self.menu.addAction(self.act_settings)
         self.menu.addSeparator()
         self.menu.addAction(self.act_about)
@@ -169,6 +171,7 @@ class TrayIcon(QSystemTrayIcon):
         self.act_orient.triggered.connect(controller.request_orient)
         self.act_suggest_screen.triggered.connect(functools.partial(controller.request_suggestion, screen=True))
         self.act_history.triggered.connect(self._open_history)
+        self.act_profiles.triggered.connect(self._open_profiles)
         self.act_queue.triggered.connect(controller.open_queue)
         self.act_settings.triggered.connect(controller.open_settings)
         self.act_about.triggered.connect(self._open_about)
@@ -180,6 +183,9 @@ class TrayIcon(QSystemTrayIcon):
 
     def _open_history(self) -> None:
         self.controller.open_history()
+
+    def _open_profiles(self) -> None:
+        self.controller.open_profiles()
 
     def _open_warmup(self) -> None:
         self.controller.open_warmup()

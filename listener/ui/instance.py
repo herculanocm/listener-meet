@@ -220,7 +220,8 @@ def open_target(controller: Controller, target: OpenTarget) -> None:
         else:
             controller.open_warmup()
         return
-    screens = {OpenTarget.HISTORY: Target.HISTORY, OpenTarget.QUEUE: Target.QUEUE, OpenTarget.SETTINGS: Target.SETTINGS}
+    screens = {OpenTarget.HISTORY: Target.HISTORY, OpenTarget.QUEUE: Target.QUEUE, OpenTarget.SETTINGS: Target.SETTINGS,
+               OpenTarget.PROFILES: Target.PROFILES}
     controller.open_target(NoticeAction(screens[target]))
 
 

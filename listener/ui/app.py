@@ -188,6 +188,10 @@ def _run_app(app: QApplication, platform: Platform, channel: InstanceServer, ope
         store = wiz.store
     if store is None:                         # impossível aqui; mantém o verificador de tipos honesto
         return 1
+    from ..config.defaults import SPECS
+    from . import theme
+
+    theme.set_preference(str(store.get(SPECS["ui.theme"])), app)    # F6 (U-014): aplica tema salvo antes das janelas
     log_error = attach_log(store)
     from .controller import Controller
 

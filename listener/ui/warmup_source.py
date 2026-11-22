@@ -316,7 +316,22 @@ class MicTestMixin:
         self.test_btn.setText("gravando…")
         self.test_btn.setEnabled(False)
         self._set_echo("")
-        QTimer.singleShot(3000, self._finish_test)
+        timer = getattr(self, "_test_timer", None)
+        if timer is not None:
+            timer.start()
+        else:
+            QTimer.singleShot(3000, self._finish_test)
+
+    def _cancel_mic_test(self) -> None:
+        timer = getattr(self, "_test_timer", None)
+        if timer is not None:
+            timer.stop()
+        if self._testing:
+            self._testing = False
+            self._test_buffer.clear()
+            self._r_buffer.clear()
+            self.test_btn.setText("Testar 3 s")
+            self.test_btn.setEnabled(not getattr(self, "_recording_active", False))
 
     def _finish_test(self) -> None:
         self._testing = False

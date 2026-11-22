@@ -47,6 +47,7 @@ class Target(StrEnum):
     QUEUE = "fila"
     SETTINGS = "configurações"
     HISTORY = "histórico"
+    PROFILES = "perfis"
 
 
 @dataclass(frozen=True, slots=True)

@@ -65,7 +65,7 @@ def save_preset(store: Store, data: dict[str, Any], existing: PresetRow | None =
     sample_rate = int(existing.get("sample_rate") or 16000) if existing is not None else 16000
     old_id = int(existing["id"]) if existing is not None and "id" in existing else None
     old_name = str(existing.get("name") or "") if existing is not None else ""
-    if old_id is not None and name != old_name:
+    if old_id is None or name != old_name:
         conflict = next((p for p in store.list_presets() if p["name"] == name and int(p["id"]) != old_id), None)
         if conflict is not None:
             raise ValueError(f"Já existe um preset chamado {name!r}.")

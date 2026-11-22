@@ -161,7 +161,8 @@ class TabFinder:
 
     def clear(self) -> None:
         for w in self._highlighted:
-            w.setExtraSelections([])
+            if shiboken6.isValid(w):
+                w.setExtraSelections([])
         self._highlighted.clear()
         self._hits.clear()
         self._index = -1

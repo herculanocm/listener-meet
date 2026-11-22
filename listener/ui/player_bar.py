@@ -194,7 +194,7 @@ class PlayerBar(QWidget):
         """U-189: salto absoluto pelo scrubber; com outra reunião (ou nada) carregada, toca esta a partir do ponto."""
         target = max(0, int(t_ms))
         st = self.player.state()
-        if self.mine(st) and (st.active or st.meeting_id is not None):
+        if self.mine(st) and st.active:
             self.player.seek_to(target)
         elif self.meeting_id is not None:
             self.player.play_from(self.meeting_id, target, title=self.title_fn() if self.title_fn is not None else "")

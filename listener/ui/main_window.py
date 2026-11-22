@@ -104,6 +104,8 @@ class MainWindow(QWidget):
         self.queue_indicator.clicked.connect(self._on_queue_clicked)
         self.support_link: LinkLabel | None = (LinkLabel("Apoiar", on_support, font_role="caption", parent=self.sidebar)
                                                if on_support is not None else None)
+        if self.support_link is not None:
+            self.support_link.setAccessibleName("Apoiar o listener-meet")
         side_lay = QVBoxLayout(self.sidebar)
         side_lay.setContentsMargins(8, 12, 8, 12)
         side_lay.setSpacing(METRICS.form_row)
@@ -128,7 +130,12 @@ class MainWindow(QWidget):
     def current_section(self) -> str:
         return self._current_section
 
-    def page(self, key: str) -> QWidget | None:
+    @property
+    def page(self) -> Any:
+        """A página do Histórico (compatibilidade com `HistoryWindow.page`)."""
+        return self._ensure_page("history")
+
+    def section_page(self, key: str) -> QWidget | None:
         """Retorna a página já instanciada da seção `key`, ou None se ainda não foi aberta."""
         return self._pages.get(key)
 
@@ -215,13 +222,18 @@ class MainWindow(QWidget):
         self.queue_indicator.refresh(self.store)
 
     def set_recording_active(self, active: bool) -> None:
-        """Durante gravação real: solta o microfone da aba Gravar e mostra aviso limpo se a aba estiver aberta."""
+        """Durante gravação real: solta o microfone da aba Gravar e avisa páginas sensíveis (Gravar, Configurações)."""
         self._recording_active = active
         rec_page = self._pages.get("record")
         if rec_page is not None:
             self._apply_recording_to_page(rec_page, active)
             if not active and self._current_section == "record" and self.isVisible() and not self.isMinimized():
                 self._activate_record()
+        settings_page = self._pages.get("settings")
+        if settings_page is not None:
+            setter = getattr(settings_page, "set_recording_active", None)
+            if callable(setter):
+                setter(active)
 
     # ---------------------------------------------------------------- tema e eventos da janela
     def retheme(self) -> None:

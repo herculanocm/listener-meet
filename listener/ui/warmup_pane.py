@@ -34,11 +34,8 @@ if TYPE_CHECKING:
     from ..store import Store
 
 type WarmupConfig = tuple[RecordConfig, dict[str, Any]]
-GLOSSARY_DEBOUNCE_MS = 1500
-MIC_NAME_CHARS = 24
-DIALOG_MARGIN = 16
-SOURCES_MIN_W, SOURCES_MIN_H = 420, 132
-AUDIO_STRETCH, MEETING_STRETCH = 5, 4
+GLOSSARY_DEBOUNCE_MS, MIC_NAME_CHARS, DIALOG_MARGIN = 1500, 24, 16
+SOURCES_MIN_W, SOURCES_MIN_H, AUDIO_STRETCH, MEETING_STRETCH = 420, 132, 5, 4
 RECORDING_NOTICE = "Gravação em andamento. Use o widget flutuante para pausar, marcar ou parar."
 
 
@@ -90,18 +87,19 @@ class WarmupPane(GlossaryMixin, MicTestMixin, SourceChoiceMixin, QWidget):
         self._bars, self._slots = self.bars.bars, self.bars.slots
 
     def _init_timers(self) -> None:
-        self._timer = QTimer(self)
+        self._timer, self._devices_timer, self._test_timer = QTimer(self), QTimer(self), QTimer(self)
         self._timer.setInterval(100)
         self._timer.timeout.connect(self._tick)
-        self._devices_timer = QTimer(self)
         self._devices_timer.setInterval(REFRESH_MS)
         self._devices_timer.timeout.connect(self._refresh_devices)
+        self._test_timer.setSingleShot(True)
+        self._test_timer.setInterval(3000)
+        self._test_timer.timeout.connect(self._finish_test)
 
     @override
     def _top_layout(self) -> QBoxLayout:
         return self._hint_layout if self._hint_layout is not None else self._root_layout
 
-    # ---------------------------------------------------------------- faixas
     def bar(self, slot: str) -> InfoBar:
         return self.bars.bar(slot)
 
@@ -110,12 +108,10 @@ class WarmupPane(GlossaryMixin, MicTestMixin, SourceChoiceMixin, QWidget):
         self.bars.show(slot, text, kind)
 
     @property
-    def mic_note(self) -> QLabel:
-        return self.bar("mic").label
+    def mic_note(self) -> QLabel: return self.bar("mic").label
 
     @property
-    def echo_label(self) -> QLabel:
-        return self.bar("echo").label
+    def echo_label(self) -> QLabel: return self.bar("echo").label
 
     @property
     def setup_note(self) -> QLabel:
@@ -310,6 +306,7 @@ class WarmupPane(GlossaryMixin, MicTestMixin, SourceChoiceMixin, QWidget):
         self._active = False
         self._timer.stop()
         self._devices_timer.stop()
+        self._cancel_mic_test()
         self._glossary_timer.stop()
         self._glossary_seq += 1
         self.sources.stop()
@@ -317,20 +314,27 @@ class WarmupPane(GlossaryMixin, MicTestMixin, SourceChoiceMixin, QWidget):
         self._close_mic()
         self._close_r()
 
+    def reset_session(self) -> None:
+        """Limpa estado transitório para reutilizar o `WarmupPane` na próxima gravação."""
+        self._accepted, self.glossary_result = False, None
+        self.glossary_call_ids.clear()
+
     def shutdown(self) -> None:
         self.deactivate()
         self.notice.release()
 
     def set_recording_active(self, active: bool) -> None:
-        """Durante gravação real: solta o microfone e avisa na aba Gravar sem permitir outra gravação simultânea."""
+        """Durante gravação real: solta o microfone e bloqueia nova gravação na aba Gravar."""
         self._recording_active = active
         self.recording_bar.setVisible(active)
         self.record_btn.setEnabled(not active)
         self.test_btn.setEnabled(not active)
         if active:
             self.deactivate()
-        elif self.isVisible():
-            self.activate()
+        else:
+            self.reset_session()
+            if self.isVisible():
+                self.activate()
 
     def submit(self) -> WarmupConfig | None:
         """Valida a tela, salva a última escolha, desativa o monitoramento e devolve `(RecordConfig, fields)`."""

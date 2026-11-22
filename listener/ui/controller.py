@@ -88,11 +88,12 @@ from .call_sensor import abandon
 from .caption_tray_host import CaptionTrayHost, suggest_outside
 from .donate import Support
 from .glossary_link import LateGlossaryLink
-from .history import HistoryWindow
 from .live import LiveWindow, caption_key, caption_note, caption_who, item_key, item_note
 from .live_text import badge_tip
 from .live_prepare import RAG, USER_CANCELED, preparer, shutdown_preparer
 from .llm_tabs import llm_done_text
+from .main_host import apply_saved_settings, build_main_window, queue_summary_from_jobs
+from .main_window import MainWindow
 from .meeting import MeetingWindow
 from .meeting_delete import MeetingDeleter
 from .mute_poller import MutePoller
@@ -113,6 +114,9 @@ from .tray import TrayIcon, menu_shortcuts
 from .warmup import WarmupDialog
 from .widget import MarkerPopup, RecordingWidget
 from .widget_parts import confirm_discard, save_widget_pos, widget_prefs
+
+_REAL_SETTINGS_DIALOG = SettingsDialog
+_REAL_WARMUP_DIALOG = WarmupDialog
 
 if TYPE_CHECKING:
     from ..platform.base import Platform
@@ -253,7 +257,9 @@ class Controller(QObject):
         self.player.before_play = platform.refresh_audio_devices          # U-043: o "Tocar" vai para o fone que chegou
         self._meetings: dict[int, MeetingWindow] = {}
         self._meeting_index: dict[int, int] = {}              # último `index` concluído visto por reunião aberta
-        self._history: HistoryWindow | None = None
+        self._history: MainWindow | None = None
+        self._summary_dialogs: set[QDialog] = set()
+        self._warmup_dialog: QDialog | None = None
         self._notified_meeting: int | None = None
         self._windows_stopped = False
         # F5.1: as Configurações abertas (pai da pergunta "Reindexar agora/Depois" do fim do preparo da busca local, A-12)
@@ -456,6 +462,8 @@ class Controller(QObject):
                 self._bring_to_front(self._queue_dialog)
             case Target.HISTORY:
                 self._bring_to_front(self.open_history())
+            case Target.PROFILES:
+                self._bring_to_front(self.open_profiles())
             case Target.SETTINGS:
                 self.open_settings(focus=True)
 
@@ -634,9 +642,24 @@ class Controller(QObject):
             log.info("warm-up não abriu: %s", "já está aberto" if self._warmup_open else f"o app está em {self.state.name}")
             self.show_widget()
             return
+        if WarmupDialog is _REAL_WARMUP_DIALOG and source_exe is None:
+            self._pause_player(PLAYER_PAUSED_WARMUP)
+            self.open_main("record", focus=True)
+            return
         self._warmup_open = True
         log.info("warm-up aberto%s", f" com a fonte {source_exe} (aviso de reunião)" if source_exe else "")
         self._pause_player(PLAYER_PAUSED_WARMUP)          # o teste e os medidores do warm-up não ouvem o player (R7-01)
+        if WarmupDialog is _REAL_WARMUP_DIALOG and source_exe is not None:
+            link = LateGlossaryLink(self.store)
+            dlg = WarmupDialog(self.platform, self.store, on_settings=self.open_settings, on_late_call=link.add,
+                               source_hint=source_exe, non_modal=True)
+            self._warmup_dialog = dlg
+            dlg.record_ready.connect(functools.partial(self._on_warmup_ready, link))
+            dlg.finished.connect(functools.partial(self._on_warmup_closed, dlg))
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
+            return
         try:
             link = LateGlossaryLink(self.store)
             dlg = WarmupDialog(self.platform, self.store, on_settings=self.open_settings, on_late_call=link.add, source_hint=source_exe)
@@ -650,6 +673,40 @@ class Controller(QObject):
                 link.bind(self.recorder.meeting_id)
         finally:
             self._warmup_open = False
+
+    def _on_warmup_ready(self, link: LateGlossaryLink, result: object) -> None:
+        if self.state != AppState.IDLE:
+            self.show_widget()
+            return
+        if isinstance(result, tuple) and len(result) == 2:
+            cfg, fields = result
+            if cfg is not None and self.start_recording(cfg, fields) and self.recorder is not None:
+                link.bind(self.recorder.meeting_id)
+
+    def _on_warmup_closed(self, dlg: QDialog, result: int) -> None:
+        log.info("warm-up fechado: %s", "Gravar" if result == QDialog.DialogCode.Accepted else "cancelado")
+        if self._warmup_dialog is dlg:
+            self._warmup_dialog = None
+        self._warmup_open = False
+        dlg.deleteLater()
+
+    def _start_from_warmup_pane(self, result: object) -> None:
+        if self.state != AppState.IDLE:
+            self.show_widget()
+            return
+        if isinstance(result, tuple) and len(result) == 2:
+            cfg, fields = result
+            if cfg is not None:
+                started = self.start_recording(cfg, fields)
+                rec_page = self._history.section_page("record") if self._history is not None else None
+                if rec_page is not None:
+                    reset = getattr(rec_page, "reset_session", None)
+                    if callable(reset):
+                        reset()
+                    if not started and rec_page.isVisible():
+                        activate = getattr(rec_page, "activate", None)
+                        if callable(activate):
+                            activate()
 
     def start_recording(self, cfg: RecordConfig, fields: dict[str, Any]) -> bool:
         errors = cfg.validate()
@@ -683,6 +740,14 @@ class Controller(QObject):
             return False
         self.recorder = rec
         self.state = AppState.RECORDING
+        if self._warmup_dialog is not None:
+            dlg = self._warmup_dialog
+            self._warmup_dialog = None
+            self._warmup_open = False
+            with suppress(Exception):
+                dlg.reject()
+        if self._history is not None:
+            self._history.set_recording_active(True)
         self.toasts.refresh_privacy()                    # R-10: o aviso à vista perde o título se a captura não o exclui
         self._marked_captions = set()                    # novos conjuntos: a janela da gravação anterior fica com os dela
         self._marked_items = set()
@@ -846,8 +911,20 @@ class Controller(QObject):
         if not self._quitting:
             self._start_sweep()                          # F5.1 (A-07): os vetores que o local adiou durante a gravação
             self.deleter.start_space()                   # F5.27: o espaço que a gravação segurou (a tela apagada no meio)
-            SummaryDialog(self.store, rec.meeting_id, stats, on_edited=self.on_edited, after_job_id=job,   # F5.6 (U-089)
-                          on_launch=self.launch_worker, on_message=self.notify).exec()
+            dlg = SummaryDialog(self.store, rec.meeting_id, stats, on_edited=self.on_edited, after_job_id=job,   # F5.6 (U-089)
+                                on_launch=self.launch_worker, on_message=self.notify)
+            if isinstance(dlg, QDialog):
+                dlg.setModal(False)
+                self._summary_dialogs.add(dlg)
+                dlg.finished.connect(functools.partial(self._summary_closed, dlg))
+                dlg.show()
+                dlg.raise_()
+            else:
+                dlg.exec()
+
+    def _summary_closed(self, dlg: QDialog, _result: int) -> None:
+        self._summary_dialogs.discard(dlg)
+        dlg.deleteLater()
 
     def cancel_recording(self) -> None:
         if not self.recorder or self.state == AppState.SAVING:
@@ -927,10 +1004,14 @@ class Controller(QObject):
         self._windows_stopped = True
         with suppress(Exception):
             self.player.shutdown()
+        if self._warmup_dialog is not None:
+            with suppress(Exception):
+                shutdown_warmup = getattr(self._warmup_dialog, "_shutdown", None)
+                if callable(shutdown_warmup):
+                    shutdown_warmup()
         if self._history is not None:
             with suppress(Exception):
-                self._history.page.shutdown()
-                self._history.save_geometry()
+                self._history.shutdown()
         for win in list(self._meetings.values()):
             with suppress(Exception):
                 win.shutdown()
@@ -950,7 +1031,8 @@ class Controller(QObject):
         apagadas na saída, ainda no laço do Qt (o `aboutToQuit` despacha os `deleteLater`); vivas até a derrubada do PySide,
         seriam destruídas fora de ordem (0xC0000409 na saída). As referências ficam: só o lado C++ some."""
         self._teardown_widget()
-        for win in (self._queue_dialog, self._history, *self._reviews.values(), *self._meetings.values()):
+        for win in (self._queue_dialog, self._history, self._warmup_dialog, *self._summary_dialogs,
+                    *self._reviews.values(), *self._meetings.values()):
             if win is not None:
                 with suppress(RuntimeError):             # já destruída
                     win.deleteLater()
@@ -964,6 +1046,8 @@ class Controller(QObject):
         if self.recorder is rec:
             self.recorder = None
         self.state = AppState.IDLE
+        if self._history is not None:
+            self._history.set_recording_active(False)
         self.toasts.refresh_privacy()                    # R-10: fora da gravação o título volta
         if self.tray:
             self.tray.set_state(AppState.IDLE)
@@ -1158,6 +1242,10 @@ class Controller(QObject):
         running = next((j for j in shown if j["status"] in HELD and str(j.get("kind")) in HEAVY_JOB_KINDS), None)
         if self.tray is not None:
             self.tray.set_queue_tip(queue_tip(len(done_now), len(shown), running, indexing))
+        if self._history is not None:
+            counts, paused = queue_summary_from_jobs(shown, jobs)
+            manual_paused = bool(self.store.get(SPECS["pipeline.paused_manual"]))
+            self._history.update_queue_summary(counts, paused=paused or manual_paused)
         self._apply_polled_jobs(jobs, done_now, running)
         self._reload_open_reviews()
         self._reload_indexed_meetings()
@@ -1215,6 +1303,13 @@ class Controller(QObject):
             self._meeting_index[mid] = max(self._meeting_index.get(mid, 0), int(job["id"]))
             if mid in self._meetings:
                 self._meetings[mid].reload()
+            return
+        if str(job.get("kind")) == JobKind.EMBED_RANGE:
+            profiles_page = self._history.section_page("profiles") if self._history is not None else None
+            refresh = getattr(profiles_page, "refresh", None) if profiles_page is not None else None
+            if callable(refresh):
+                refresh()
+            self._notify_as(NoticeKind.READY, "Amostra de voz cadastrada no perfil.")
             return
         if str(job.get("kind")) == JobKind.LLM:
             if self._identity_only(job, mid):                    # F5.3: avisa (revê a A-14 da F5.2, que não avisava)
@@ -1374,7 +1469,7 @@ class Controller(QObject):
         log.info("reunião %s %s (aba %s%s%s)", meeting_id, "aberta" if win is None else "trazida à frente", tab or "padrão",
                  f", em {t_ms} ms" if t_ms is not None else "", ", tocando" if play else "")
         if win is None:
-            win = MeetingWindow(self.store, meeting_id, player=self.player, on_review=self.open_review, on_launch=self.launch_worker,
+            win = MeetingWindow(self.store, meeting_id, player=self.player, on_review=None, on_launch=self.launch_worker,
                                 on_edited=self.on_edited, cascade=len(self._meetings),
                                 on_chat_answer=functools.partial(self._chat_answered, meeting_id),
                                 recording=lambda: self.recorder is not None, platform=self.platform,   # F5.19 (A-07); F5.21
@@ -1402,24 +1497,44 @@ class Controller(QObject):
         if win is not None:
             win.deleteLater()
 
-    def open_history(self, focus_search: bool = False) -> HistoryWindow:
-        """O Histórico (uma janela só, fechar só esconde): pela bandeja e pelo atalho U-028, que põe o cursor na busca com o
-        texto selecionado e traz a janela à frente pela plataforma (no Windows, um atalho global não dá o foco sozinho)."""
+    def open_main(self, section: str = "history", *, focus: bool = False) -> MainWindow:
+        """A janela principal unificada (`MainWindow`, F6): abre ou traz à frente na seção escolhida."""
         win = self._history
-        log.info("histórico aberto%s", " pelo atalho da busca" if focus_search else "")
         if win is None:
-            win = HistoryWindow(self.store, on_open=self.deleter.open_from_history, on_edited=self.on_edited,
-                                on_answer=self._history_answered, on_delete=self.deleter.request, memory_rss=self.platform.memory_rss,
-                                on_support=self.support.open_from_history)     # F5.10 (D-075): o teto de memória; F5.12: o apoio
+            win = build_main_window(self, initial_section=section)
             self._history = win
+        else:
+            win.show_section(section)
         win.show()
         win.raise_()
         win.activateWindow()
-        if focus_search:
+        if focus:
             with suppress(Exception):
                 self.platform.bring_to_front(int(win.winId()))
+        return win
+
+    def open_history(self, focus_search: bool = False) -> MainWindow:
+        """O Histórico na janela principal: pela bandeja e pelo atalho U-028, que põe o cursor na busca."""
+        log.info("histórico aberto%s", " pelo atalho da busca" if focus_search else "")
+        win = self.open_main("history", focus=focus_search)
+        if focus_search:
             win.page.focus_search()
         return win
+
+    def open_profiles(self, *, focus: bool = False) -> MainWindow:
+        """A seção Perfis de voz na janela principal (F6)."""
+        log.info("perfis abertos")
+        return self.open_main("profiles", focus=focus)
+
+    def _profiles_edited(self, meeting_ids: list[int]) -> None:
+        for mid in meeting_ids:
+            self.on_edited(mid, "review")
+            if mid in self._meetings:
+                self._meetings[mid].reload()
+        self._history_changed()
+
+    def _open_from_profiles(self, meeting_id: int, t_ms: int | None = None) -> None:
+        self.open_meeting(meeting_id, t_ms=t_ms, play=t_ms is not None, focus=True)
 
     def _pause_player(self, notice: str) -> None:
         """R7-01: o som que o player toca não entra no teste do warm-up: pausa, com o aviso na barra do player e no log (sem
@@ -1887,7 +2002,11 @@ class Controller(QObject):
 
     # ---------------------------------------------------------------- outros
     def open_settings(self, *, focus: bool = False) -> None:
-        """As Configurações (modal); `focus` (o clique no aviso, F5.3) as traz à frente pela plataforma ao aparecer."""
+        """As Configurações (F6: na janela principal quando ocioso, sem bloqueio modal; diálogo leve durante gravação)."""
+        if self.recorder is None and SettingsDialog is _REAL_SETTINGS_DIALOG:
+            log.info("configurações abertas (janela principal)")
+            self.open_main("settings", focus=focus)
+            return
         dlg = SettingsDialog(self.store, self.platform, self.hotkey_errors, self.widget, on_launch=self.launch_worker,
                              recording=self.recorder is not None, support=self.support)
         self._settings_dialog = dlg
@@ -1902,17 +2021,7 @@ class Controller(QObject):
         log.info("configurações fechadas (%s; as mudanças de valor estão no DEBUG de store.settings)",
                  "salvas" if accepted else "canceladas")
         if accepted:
-            self._run_task(self.register_hotkeys, self._on_hotkeys_registered)
-            if self.captions is not None:                # F5.20: `suggest.enabled` e a chave valem em uso (CP8)
-                self.captions.settings_changed()
-            self.screen.settings_changed()               # F5.27: a taxa e o lado máximo da tela, no próximo pedaço
-            from .app import attach_log
-
-            err = attach_log(self.store)
-            if err:
-                self._notify_as(NoticeKind.ERROR, f"Log em arquivo indisponível: {err}")
-            if self.recorder:
-                self.recorder.cfg.apply_live(self.store)
+            apply_saved_settings(self)
 
     def quit(self) -> None:
         if self.recorder and QMessageBox.question(self.widget, "Sair", "Há uma gravação em andamento. Parar e salvar antes de "

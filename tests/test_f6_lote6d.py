@@ -226,7 +226,7 @@ def test_main_window_lazy_navigation_lifecycle_queue_and_geometry(qtbot, store, 
         assert win.sidebar.width() == SIDEBAR_W and win.nav.property("theme_nav") is True
         assert [win.nav.item(i).text() for i in range(win.nav.count())] == ["Gravar", "Histórico", "Perfis", "Configurações"]
         assert created == ["history"] and win.current_section == "history"
-        assert win.page("record") is None and win.page("profiles") is None and win.page("settings") is None
+        assert win.section_page("record") is None and win.section_page("profiles") is None and win.section_page("settings") is None
         assert history_page.events == ["refresh"]
 
         # Entrar em "record" instancia e ativa o WarmupPane (abre mic e fontes)
@@ -267,7 +267,7 @@ def test_main_window_lazy_navigation_lifecycle_queue_and_geometry(qtbot, store, 
 
         # Configurações via clique no item da barra lateral
         win.nav.setCurrentRow(3)
-        assert win.current_section == "settings" and win.page("settings") is settings_page
+        assert win.current_section == "settings" and win.section_page("settings") is settings_page
 
         # Geometria e shutdown
         win.resize(1020, 680)

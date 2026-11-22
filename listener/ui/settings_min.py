@@ -204,11 +204,12 @@ class SettingsPane(GeneralPagesMixin, SearchMixin, PromptsMixin, AboutPageMixin,
             log.info("configurações: o valor salvo de %s não vale; o padrão é gravado ao salvar", key)
         return ed
 
-    def _ask(self, text: str, yes: str, no: str) -> bool:
-        return ask_reindex(self, text, yes, no)
+    def _ask(self, text: str, yes: str, no: str) -> bool: return ask_reindex(self, text, yes, no)
+    def _on_db_moved(self, new_dir: str) -> None: self.db_moved.emit(new_dir)
 
-    def _on_db_moved(self, new_dir: str) -> None:
-        self.db_moved.emit(new_dir)
+    def set_recording_active(self, active: bool) -> None:
+        self.recording = active
+        self._on_prepare_changed(self.preparer.state)
 
     def restore_defaults(self) -> None:
         """Restaura todos os editores de configuração para `SPECS[key].default_text`, sem tocar em chaves de acesso."""

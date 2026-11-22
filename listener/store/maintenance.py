@@ -195,7 +195,11 @@ def backup_db(store: Store, dest_dir: Path, *, on_progress: ProgressCallback | N
         main_tmp = next(p for name, p in staged if name == MAIN_FILE)
         meetings_count = _verify_main_copy(main_tmp)
         for name, tmp_path in staged:
-            tmp_path.replace(dst / name)
+            target = dst / name
+            tmp_path.replace(target)
+            for sidecar in (Path(f"{target}-wal"), Path(f"{target}-shm")):
+                with suppress(OSError):
+                    sidecar.unlink()
         temps.clear()
     except _BackupCancelledError:
         _cleanup_temps(temps)

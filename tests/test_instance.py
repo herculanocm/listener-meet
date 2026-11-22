@@ -223,8 +223,8 @@ def test_the_second_process_delivers_each_of_the_four_requests(qtbot, channel):
 
     for target in OpenTarget:
         assert client(qtbot, "request", channel.server.name, str(target)) == {"reply": "ok", "handovers": 1}   # o foco antes
-    qtbot.waitUntil(lambda: len(channel.stub.opened) == 4, timeout=2000)
-    assert channel.stub.opened == [Target.HISTORY, Target.QUEUE, Target.SETTINGS, "warm-up"]   # sem bandeja: o "Antes de gravar"
+    qtbot.waitUntil(lambda: len(channel.stub.opened) == 5, timeout=2000)
+    assert channel.stub.opened == [Target.HISTORY, Target.QUEUE, Target.SETTINGS, "warm-up", Target.PROFILES]
 
 
 @pytest.mark.parametrize("data", [b'{"open": "' + b"h" * 300 + b'"}\n', b'{"open": "history"' + b" " * 300, b"{\n",
