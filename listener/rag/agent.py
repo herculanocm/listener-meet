@@ -252,7 +252,7 @@ class _Run:
         for target in got.targets.values():
             self.targets.setdefault(target.meeting_id, set()).update(target.lines)
         log.debug("perguntar à base: busca %s com %d trecho(s) em %.1f ms", ref, len(got.hits), got.ms)
-        return ar.search_item(ref, s, got.blocks, cap, self.seen.lines, got.ms, got.hybrid)
+        return ar.search_item(ref, s, got.blocks, cap, self.seen.lines, got.ms, got.hybrid, reason=got.reason)
 
     def report(self, answering: bool) -> None:
         """O progresso para a tela: a rodada e quantas consultas e buscas rodaram até aqui (D6)."""

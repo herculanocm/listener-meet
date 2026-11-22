@@ -236,13 +236,14 @@ def _search_trace(ref: str, s: Search, status: str, found: int = 0, new: int = 0
 
 
 def search_item(ref: str, s: Search, blocks: Sequence[MeetingBlock], cap: int, seen: set[tuple[Any, ...]], ms: float,
-                hybrid: bool) -> Item:
+                hybrid: bool, reason: str = "") -> Item:
     """A busca: os trechos em blocos por reunião (`[R<reuniao_id>] título — dia — participantes` e as linhas); é novidade a
-    linha que ainda não tinha vindo em outra busca."""
+    linha que ainda não tinha vindo em outra busca. F6.1 (U-194): quando `not hybrid`, avisa a LLM para tentar sinônimos."""
     lines = [(b.meeting_id, ln.t_ms, ln.segment_id, ln.text) for b in blocks for ln in b.lines]
     fresh = [k for k in lines if k not in seen]
     seen.update(lines)
-    head = f'#{ref} busca "{s.text}"' + (f" ({s.goal})" if s.goal else "") + f": {len(lines)} trecho(s), {len(fresh)} novo(s)"
+    mode = "" if hybrid else f" [só por palavras{f': {reason}' if reason else ''}; tente sinônimos ou termos exatos]"
+    head = f'#{ref} busca "{s.text}"' + (f" ({s.goal})" if s.goal else "") + f": {len(lines)} trecho(s), {len(fresh)} novo(s){mode}"
     body = "\n\n".join(b.render() for b in blocks) or "nenhum trecho"
     text = f"{head}\n{body}"
     if len(text) > cap:

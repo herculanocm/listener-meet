@@ -210,6 +210,16 @@ class SuggestionsRepo:
                            (meeting_id, int(t_from_ms), int(t_to_ms), int(limit)))
         return [(int(r["t_ms"]), str(r["screen_summary"])) for r in rows]
 
+    def all_screen_summaries(self, meeting_id: int, limit: int = 40) -> list[tuple[int, str]]:
+        """F6.1: os resumos das telas da reunião em ordem cronológica, para entrar no contexto visual da ata."""
+        rows = self.core.q(
+            "SELECT t_ms, screen_summary FROM suggestions WHERE meeting_id = ? "
+            "AND screen_summary IS NOT NULL AND TRIM(screen_summary) != '' "
+            "ORDER BY t_ms ASC, id ASC LIMIT ?",
+            (meeting_id, int(limit)),
+        )
+        return [(int(r["t_ms"]), str(r["screen_summary"]).strip()) for r in rows]
+
     def set_rating(self, option_id: int, rating: int | None, reason: str | None = None) -> bool:
         """"Boa" (1), "Ruim" (0, com o motivo ou sem) ou "desfazer" (None). O motivo só vale com o "Ruim"; `rated_at` fica com a
         hora quando há nota ou a opção foi usada, senão nulo. `ValueError` com nota ou motivo fora da lista."""
