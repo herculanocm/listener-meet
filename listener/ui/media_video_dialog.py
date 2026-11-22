@@ -8,8 +8,8 @@ falantes…" abre a revisão que já existe (CP11: a IA não decide nada novo).
 
 O U-179 vem antes do diálogo de salvar: "Revisado pela IA" ou "Original (como foi transcrito)", com o padrão no que a
 Transcrição mostra. Sem nenhuma fala revisada, a primeira opção fica apagada e "Gerar a revisão" faz o pedido de "Revisar a
-transcrição com IA" e fecha; nada fica encadeado. O custo é o da conta do job sobre a transcrição vigente
-(`llm_steps.estimate_meeting_usd`, a mesma da pergunta do reprocessamento); sem chave, sem modelo ou sem preço, o botão vai
+transcrição com IA" e fecha; nada fica encadeado. O custo sai de uma soma leve em SQL sobre os segmentos do job vigente
+(F5.28, sem ler `words_json` nem montar `Context` na thread da interface); sem chave, sem modelo ou sem preço, o botão vai
 sem valor. D-115: a caixa "Incluir a legenda também como faixa de texto", marcada a cada abertura (sem chave nas
 Configurações), decide se o MP4 leva a faixa `mov_text` além da legenda desenhada."""
 from __future__ import annotations
@@ -101,14 +101,33 @@ def ask_review(parent: QWidget, n: int, can_review: bool) -> bool:
         box.deleteLater()
 
 
+LINE_OVERHEAD_CHARS = 26         # média de "#1234 [00:00] Nome (Cargo): \n" na linha da transcrição
+
+
 def revise_cost(store: Store, meeting_id: int) -> float | None:
-    """O custo estimado de revisar a transcrição vigente inteira; None sem chave da IA (o pedido não sairia), sem modelo ou
-    sem preço."""
-    from ..pipeline.llm_steps import estimate_meeting_usd
+    """O custo estimado de revisar a transcrição vigente inteira, sem ler `words_json` nem montar `Context` (F5.28);
+    None sem chave da IA (o pedido não sairia), sem modelo ou sem preço."""
+    from ..llm.costs import estimate_tokens, price_for
+    from ..llm.jobconfig import LlmJobConfig
+    from ..pipeline.llm_steps import estimate_steps
 
     if store.providers.active_with_key("llm") is None:
         return None
-    return estimate_meeting_usd(store, meeting_id, (JobStep.REVISE,))
+    cfg = LlmJobConfig.from_store(store)
+    parent = store.segments.current_job_id(meeting_id)
+    if not cfg.ready or parent is None:
+        return None
+    row = store.core.q(
+        "SELECT COALESCE(SUM(LENGTH(text)), 0), COUNT(*) FROM segments WHERE meeting_id = ? AND job_id = ?",
+        (int(meeting_id), int(parent)),
+    )[0]
+    chars = int(row[0]) + int(row[1]) * LINE_OVERHEAD_CHARS
+    tokens = estimate_tokens(chars)
+    prices = store.providers.list_prices(cfg.provider_kind or None)
+    est = estimate_steps(tokens, (JobStep.REVISE,), lambda strong: price_for(prices, cfg.provider_kind, cfg.model_for(strong)))[
+        JobStep.REVISE
+    ]
+    return None if est is None else round(est, 4)
 
 
 def generate_label(usd: float | None) -> str:

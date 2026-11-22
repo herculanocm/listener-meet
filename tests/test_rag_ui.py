@@ -621,6 +621,7 @@ def test_exit_cancels_the_search_vector_and_both_chats_stuck_on_the_network(qtbo
     assert wait_before_close(slow, 50, "uma tarefa lenta") is False and time.monotonic() - t0 >= 0.3 and slow.isFinished()
 
 
+@pytest.mark.xdist_group("subprocesso")
 @pytest.mark.parametrize("variant", [(), ("--glossary",)], ids=["busca-e-chats", "com-o-glossario"])
 def test_app_exit_with_the_network_stuck_exits_with_code_0(variant):
     """R7-03: o script de saída (`tests/exit_scenario.py`) num processo à parte, com a busca por sentido e os dois chats

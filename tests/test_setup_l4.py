@@ -88,6 +88,7 @@ def test_a_check_stuck_in_native_code_becomes_no_answer_within_the_deadline(monk
     assert found["status"] == Status.TIMEOUT and found["message"] == hf_check.TIMEOUT_TEXT
 
 
+@pytest.mark.xdist_group("subprocesso")
 @pytest.mark.lento
 def test_the_cli_reads_the_token_from_stdin_and_answers_one_json_line(tmp_path):
     env = {**os.environ, "LISTENER_HF": "fake"}

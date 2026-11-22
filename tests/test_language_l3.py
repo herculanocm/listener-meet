@@ -232,6 +232,7 @@ print(json.dumps([t for t, w in json.loads(sys.argv[2]) if wrap_elided(t, fm, w,
 """
 
 
+@pytest.mark.xdist_group("subprocesso")
 @pytest.mark.skipif(not SEGOE.exists(), reason="a fonte do app é a do Windows (CP15: a medida vale no alvo)")
 def test_every_widget_alert_fits_in_two_lines_with_the_app_font():
     """A-33: medido num processo filho com a Segoe UI Variable carregada (o offscreen da suíte não tem fonte, e carregar uma

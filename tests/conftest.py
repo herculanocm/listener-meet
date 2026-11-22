@@ -212,8 +212,7 @@ def start_live_process(root: Path) -> dict[str, Any]:
 
 UI_FIXTURES = frozenset({"qtbot", "qapp"})
 SUBPROCESS_FILES = frozenset({"test_call_watch.py", "test_hang_guard.py", "test_instance.py", "test_instance_win.py",
-                              "test_language_l3.py", "test_live_child.py", "test_rag_ui.py", "test_setup_l4.py",
-                              "test_win32_devices.py", "test_worker.py"})
+                              "test_live_child.py", "test_win32_devices.py", "test_worker.py"})
 
 
 @pytest.hookimpl(hookwrapper=True)

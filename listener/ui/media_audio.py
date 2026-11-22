@@ -4,8 +4,9 @@ O plano (`AudioPlan`) sai como o do player (`Player._meeting`): a maior taxa gra
 último pedaço e as pausas da gravação, que ficam fora do arquivo (D-011). Os blocos de `BLOCK_MS` saem dos pedaços
 decodificados uma vez por um `Chunks` próprio da tarefa (3 por canal na memória: a reunião nunca fica inteira; nunca o do
 player, cujo cache não tem trava, A-11), em amostras absolutas, com L e R somados e um ganho único: `gain_for` leva o pico
-da soma a `CEILING` (-1 dBFS) só quando ela passaria disso, sem amplificar. Duas passadas: a primeira mede o pico, a
-segunda grava pelo soundfile, num temporário da pasta de destino trocado no fim (`export.atomic_target`).
+da soma a `CEILING` (-1 dBFS) só quando ela passaria disso, sem amplificar. F5.28: `mixed_blocks` decodifica cada pedaço
+FLAC uma única vez gravando a mistura num temporário PCM float32 enquanto mede o pico (`PEAK`), e relê sequencialmente do
+temporário com o ganho aplicado ao gravar (`WRITE`) num temporário da pasta de destino trocado no fim (`export.atomic_target`).
 
 O progresso, o cancelamento e a espera por uma gravação em curso vão por um `Tick` (`media_job.progress_tick`): recebe a
 etapa e a fração feita e devolve True para parar. O libsndfile acusa a gravação que falhou no meio (o disco cheio) por um
@@ -14,7 +15,9 @@ sem o caminho (A-01, A-02)."""
 from __future__ import annotations
 
 import errno
+import tempfile
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -180,20 +183,55 @@ def measure_peak(plan: AudioPlan, chunks: Chunks, tick: Tick) -> float:
     return top
 
 
+@contextmanager
+def mixed_blocks(plan: AudioPlan, chunks: Chunks, tick: Tick, block_ms: int = BLOCK_MS) -> Iterator[Iterator[np.ndarray]]:
+    """Passe único nos pedaços FLAC (F5.28): mede o pico em `PEAK` gravando a mistura num temporário PCM float32 e entrega
+    os blocos já com `gain_for(peak)` aplicado, sem reler o banco. O temporário sai ao fechar, mesmo em erro ou cancelamento."""
+    step(tick, PEAK, 0.0)
+    top = 0.0
+    done = 0
+    sizes: list[int] = []
+    with tempfile.TemporaryFile(mode="w+b", prefix="listener-mix-") as raw:
+        for x in blocks(plan, chunks, 1.0, block_ms):
+            if x.size:
+                top = max(top, float(np.max(np.abs(x))))
+                raw.write(memoryview(np.ascontiguousarray(x, dtype="<f4")).cast("B"))
+            sizes.append(len(x))
+            done += len(x)
+            step(tick, PEAK, done / max(1, plan.frames))
+        raw.seek(0)
+        gain = gain_for(top)
+
+        def replay() -> Iterator[np.ndarray]:
+            scale = np.float32(gain)
+            for n in sizes:
+                if n == 0:
+                    yield np.zeros(0, np.float32)
+                    continue
+                buf = raw.read(n * 4)
+                if len(buf) != n * 4:
+                    raise MediaWriteError
+                arr = np.frombuffer(buf, dtype="<f4").astype(np.float32, copy=True)
+                if gain != 1.0:
+                    arr *= scale
+                yield arr
+
+        yield replay()
+
+
 def write_audio(store: Store, plan: AudioPlan, target: Path, fmt: AudioFormat, tick: Tick) -> Path:
-    """O arquivo de áudio em `target` (mono, na taxa gravada): mede o pico, grava no temporário e troca no fim.
-    `ExportCancelledError` quando o `tick` pede e `OSError` na escrita (`MediaWriteError` do libsndfile); nos dois, o
-    temporário sai e o arquivo anterior fica."""
+    """O arquivo de áudio em `target` (mono, na taxa gravada): decodifica cada pedaço FLAC uma vez (`mixed_blocks`), grava no
+    temporário e troca no fim. `ExportCancelledError` quando o `tick` pede e `OSError` na escrita (`MediaWriteError` do
+    libsndfile); nos dois, os temporários saem e o arquivo anterior fica."""
     import soundfile as sf
 
     chunks = Chunks(store, plan.meeting_id, plan.rate)
-    gain = gain_for(measure_peak(plan, chunks, tick))
-    with atomic_target(target) as tmp:
+    with mixed_blocks(plan, chunks, tick) as audio, atomic_target(target) as tmp:
         done = 0
         try:
             with sf.SoundFile(str(tmp), "w", samplerate=plan.rate, channels=1, format=fmt.sf_format, subtype=fmt.subtype,
                               **dict(fmt.options)) as f:
-                for x in blocks(plan, chunks, gain):
+                for x in audio:
                     f.write(x)
                     done += len(x)
                     step(tick, WRITE, done / max(1, plan.frames))
@@ -204,5 +242,5 @@ def write_audio(store: Store, plan: AudioPlan, target: Path, fmt: AudioFormat, t
 
 
 __all__ = ["BLOCK_MS", "CEILING", "FORMATS", "PEAK", "WRITE", "AudioFormat", "AudioPlan", "ExportCancelledError", "MediaWriteError",
-           "Tick", "available_formats", "blocks", "format_for", "gain_for", "measure_peak", "plan_audio", "sound_spans", "step",
-           "write_audio"]
+           "Tick", "available_formats", "blocks", "format_for", "gain_for", "measure_peak", "mixed_blocks", "plan_audio",
+           "sound_spans", "step", "write_audio"]

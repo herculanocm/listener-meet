@@ -5,11 +5,13 @@ A tela só muda nas trocas das legendas: um quadro em cada troca e um a cada `RE
 a nominal de 1 quadro por segundo), cada tela desenhada e convertida uma vez e repetida. O áudio é o do "Salvar áudio…"
 (`media_audio`: a mistura sem as pausas, com o mesmo ganho), em AAC mono na taxa gravada (reamostrado quando a taxa não
 é do AAC). Áudio e quadros saem intercalados a cada bloco de 10 s (o FFmpeg só segura ~10 s para intercalar, A-06). O
-codificador é o primeiro de `CODECS` que abre: só os de CPU, numa thread (A-03: o "h264" genérico do FFmpeg podia cair num
-de placa de vídeo, contra a CP14). O PyAV abre o temporário pelo caminho, com `format="mp4"`: o `+faststart` reabre o
+codificador é o primeiro de `CODECS` que abre: só os de CPU (A-03: o "h264" genérico do FFmpeg podia cair num
+de placa de vídeo, contra a CP14), com `offline_video_threads()` threads na exportação offline (F5.28, D-118; pausada
+durante gravações). O PyAV abre o temporário pelo caminho, com `format="mp4"`: o `+faststart` reabre o
 arquivo pelo nome no fim (A-06)."""
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import suppress
 from fractions import Fraction
@@ -22,7 +24,7 @@ import numpy as np
 from ..log import get_logger
 from ..rag.export import atomic_target
 from ..screen_rec.codec import CODECS, pick_codec
-from .media_audio import WRITE, AudioPlan, Tick, blocks, gain_for, measure_peak, step
+from .media_audio import WRITE, AudioPlan, Tick, mixed_blocks, step
 from .media_text import TextTrack, text_track_available
 from .player_source import Chunks
 
@@ -47,6 +49,12 @@ def video_available() -> bool:
     return find_spec("av") is not None
 
 
+def offline_video_threads() -> int:
+    """Threads do codificador de vídeo na exportação offline (F5.28, D-118): metade dos núcleos, entre 1 e 4
+    (a exportação já pausa durante gravações em `media_job.progress_tick`)."""
+    return min(4, max(1, (os.cpu_count() or 2) // 2))
+
+
 def frame_times(screens: Sequence[tuple[int, Screen]], duration_ms: int, refresh_ms: int = REFRESH_MS) -> Iterator[tuple[int, int]]:
     """(instante em ms, índice da tela) de cada quadro, em ordem: um em cada troca e um a cada `refresh_ms` até a próxima."""
     for i, (t, _screen) in enumerate(screens):
@@ -57,7 +65,7 @@ def frame_times(screens: Sequence[tuple[int, Screen]], duration_ms: int, refresh
             k += refresh_ms
 
 
-def _video_stream(av: Any, out: Any, size: tuple[int, int], threads: int = 1) -> Any:
+def _video_stream(av: Any, out: Any, size: tuple[int, int], threads: int | None = None) -> Any:
     codec = pick_codec(av, size)
     stream = out.add_stream(codec, rate=Fraction(1000, REFRESH_MS))
     stream.width, stream.height = size
@@ -65,7 +73,7 @@ def _video_stream(av: Any, out: Any, size: tuple[int, int], threads: int = 1) ->
     stream.time_base = Fraction(1, 1000)
     cc = stream.codec_context
     cc.time_base = Fraction(1, 1000)
-    cc.thread_count = threads
+    cc.thread_count = offline_video_threads() if threads is None else threads
     cc.gop_size = KEYINT
     with suppress(AttributeError, ValueError):   # a etiqueta de cor: sem ela o player supõe, e as cores mudam um pouco
         cc.color_primaries, cc.color_trc, cc.colorspace, cc.color_range = BT709, BT709, BT709, MPEG_RANGE
@@ -90,7 +98,7 @@ class _Muxer:
     """Os quadros e o áudio para o contêiner: cada tela convertida uma vez (a última fica guardada)."""
 
     def __init__(self, av: Any, out: Any, size: tuple[int, int], rate: int, render: Callable[[Screen], np.ndarray] | None = None,
-                 threads: int = 1):
+                 threads: int | None = None):
         from av.video.reformatter import Colorspace
 
         self.av, self.out, self.rate, self.render = av, out, rate, render
@@ -171,24 +179,26 @@ class _Slides:
 
 
 def write_video(store: Store, plan: AudioPlan, screens: Sequence[tuple[int, Screen]], render: Callable[[Screen], np.ndarray],
-                target: Path, tick: Tick, size: tuple[int, int], captions: Sequence[TextSample] = ()) -> tuple[Path, int]:
-    """O MP4 em `target`: mede o pico (a primeira passada), grava áudio, quadros e a faixa de texto (`captions`, F5.26) no
-    temporário e troca no fim; devolve o caminho e os quadros gravados. `ExportCancelledError` quando o `tick` pede,
-    `OSError` na escrita; nos dois, o temporário sai (o contêiner fecha antes, no `with`: o Windows não apaga arquivo
-    aberto, A-21)."""
-    return write_pictures(store, plan, _Slides(screens, plan.duration_ms), target, tick, size, captions, render=render)
+                target: Path, tick: Tick, size: tuple[int, int], captions: Sequence[TextSample] = (), *,
+                threads: int | None = None) -> tuple[Path, int]:
+    """O MP4 em `target`: decodifica cada pedaço FLAC uma vez (`mixed_blocks`), grava áudio, quadros e a faixa de texto
+    (`captions`, F5.26) no temporário e troca no fim; devolve o caminho e os quadros gravados. `ExportCancelledError` quando
+    o `tick` pede, `OSError` na escrita; nos dois, os temporários saem (o contêiner fecha antes, no `with`: o Windows não
+    apaga arquivo aberto, A-21)."""
+    return write_pictures(store, plan, _Slides(screens, plan.duration_ms), target, tick, size, captions, render=render,
+                          threads=threads)
 
 
 def write_pictures(store: Store, plan: AudioPlan, pictures: Pictures, target: Path, tick: Tick, size: tuple[int, int],
                    captions: Sequence[TextSample] = (), *, render: Callable[[Screen], np.ndarray] | None = None,
-                   threads: int = 1) -> tuple[Path, int]:
+                   threads: int | None = None) -> tuple[Path, int]:
     """O corpo do `write_video` com os quadros de `pictures` (as telas das legendas ou, F5.27, a tela gravada com a faixa da
-    legenda): áudio, quadros e texto intercalados a cada bloco (A-06); `threads` é o do codificador do vídeo."""
+    legenda): áudio, quadros e texto intercalados a cada bloco (A-06); `threads` (None: `offline_video_threads()`) é o do
+    codificador do vídeo."""
     import av
 
     chunks = Chunks(store, plan.meeting_id, plan.rate)
-    gain = gain_for(measure_peak(plan, chunks, tick))
-    with atomic_target(target) as tmp:
+    with mixed_blocks(plan, chunks, tick) as audio, atomic_target(target) as tmp:
         with av.open(str(tmp), "w", format="mp4", options={"movflags": "+faststart"}) as out:
             mux = _Muxer(av, out, size, plan.rate, render, threads)
             text = _text_track(av, out, captions)
@@ -197,7 +207,7 @@ def write_pictures(store: Store, plan: AudioPlan, pictures: Pictures, target: Pa
             def check() -> None:
                 step(tick, WRITE, pos / max(1, plan.frames))
 
-            for x in blocks(plan, chunks, gain):
+            for x in audio:
                 mux.sound(x, pos)
                 pos += len(x)
                 done_ms = pos * 1000 // plan.rate
@@ -213,4 +223,5 @@ def write_pictures(store: Store, plan: AudioPlan, pictures: Pictures, target: Pa
     return target, mux.frames
 
 
-__all__ = ["CODECS", "REFRESH_MS", "Pictures", "frame_times", "pick_codec", "video_available", "write_pictures", "write_video"]
+__all__ = ["CODECS", "REFRESH_MS", "Pictures", "frame_times", "offline_video_threads", "pick_codec", "video_available",
+           "write_pictures", "write_video"]
