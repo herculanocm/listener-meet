@@ -264,7 +264,8 @@ def test_the_tray_holds_the_card_between_the_chat_and_the_line_and_the_suggest_b
     tray = _tray(qtbot, store, platform)
     card = _card(qtbot)
     tray.set_card(card)
-    assert tray.lay.indexOf(tray.chat) == 1 and tray.lay.indexOf(card) == 2 and tray.lay.indexOf(tray.line) == 3 and card.isHidden()
+    assert (tray.lay.indexOf(tray.chat) == 1 and tray.lay.indexOf(tray.partial) == 2 and tray.lay.indexOf(card) == 3
+            and tray.lay.indexOf(tray.line) == 4 and card.isHidden())
     assert tray.btn_suggest.isHidden()
     tray.set_suggest_state(True, False, "A sugestão lê a legenda ao vivo.", False)
     assert not tray.btn_suggest.isHidden() and not tray.btn_suggest.isEnabled() and "legenda" in tray.btn_suggest.toolTip()

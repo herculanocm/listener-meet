@@ -14,12 +14,14 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QUrl
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextBrowser, QVBoxLayout, QWidget
 
 from ..fmt import plural
 from ..llm import chat_task
 from ..llm.costs import fmt_usd
 from ..log import get_logger
+from .components import HtmlView
 from .tasks import StreamTask, run_stream, wait_before_close
 from .theme import note
 
@@ -28,6 +30,28 @@ if TYPE_CHECKING:
     from .player import Player
 
 log = get_logger("ui.chat")
+
+
+def append_stream_chunk(view: QTextBrowser, piece: str, placeholder: bool) -> bool:
+    """F5.28: insere apenas o delta `piece` no fim do documento via `QTextCursor` (O(1), sem `setHtml` total) e só rola
+    para o fim se a barra já estava no fim (`at_end`), preservando a leitura de quem subiu."""
+    if not piece:
+        return placeholder
+    bar = view.verticalScrollBar()
+    value = bar.value()
+    at_end = value >= bar.maximum() - max(4, bar.singleStep())
+    cursor = QTextCursor(view.document())
+    cursor.movePosition(QTextCursor.MoveOperation.End)
+    if placeholder:
+        cursor.movePosition(QTextCursor.MoveOperation.PreviousCharacter, QTextCursor.MoveMode.KeepAnchor)
+        if cursor.selectedText() != "…":
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+    cursor.insertText(piece)
+    if at_end:
+        bar.setValue(bar.maximum())
+    else:
+        bar.setValue(min(value, bar.maximum()))
+    return False
 
 
 class ChatPanel(QWidget):
@@ -44,7 +68,7 @@ class ChatPanel(QWidget):
         self.answers: list[chat_task.ChatAnswer] = []       # instrumentação dos testes
         self.played: list[tuple[str, int, int]] = []
         self.lines = chat_task.transcript_lines(store, meeting_id)
-        self.view = QTextBrowser()
+        self.view = HtmlView()                             # F5.28: herda CSS dos tokens e `retheme()`
         self.view.setOpenLinks(False)
         self.view.setOpenExternalLinks(False)
         self.view.anchorClicked.connect(self._link_clicked)
@@ -69,6 +93,7 @@ class ChatPanel(QWidget):
         lay.addWidget(self.status)
         self._partial = ""
         self._base_html = ""                                # histórico + pergunta em curso; a parcial vai depois dele
+        self._placeholder = False
         self.reload()
 
     def reload(self) -> None:
@@ -96,9 +121,13 @@ class ChatPanel(QWidget):
         self.question.clear()
         self._partial = ""
         self._stopped = False
+        self._placeholder = True
         self._base_html = (chat_task.history_html(self.store, self.meeting_id, self.lines)
                            + f"<p><b>Você:</b> {html.escape(text)}</p>")
-        self._render_partial()
+        self.view.setHtml(f"{self._base_html}<p><b>Resposta:</b> …</p>")
+        self.view.moveCursor(self.view.textCursor().MoveOperation.End)
+        bar = self.view.verticalScrollBar()
+        bar.setValue(bar.maximum())
         self.btn_ask.setEnabled(False)
         self.btn_stop.setEnabled(True)
         self.status.setText("perguntando…")
@@ -108,14 +137,8 @@ class ChatPanel(QWidget):
 
     def _on_chunk(self, piece: str) -> None:
         self._partial += piece
-        self._render_partial()
+        self._placeholder = append_stream_chunk(self.view, piece, self._placeholder)
         self.status.setText(f"recebendo… {len(self._partial)} caracteres")
-
-    def _render_partial(self) -> None:
-        """Histórico + pergunta + resposta parcial como texto escapado; as citações viram links só no `reload()` final."""
-        partial = html.escape(self._partial).replace("\n", "<br>") or "…"
-        self.view.setHtml(f"{self._base_html}<p><b>Resposta:</b> {partial}</p>")
-        self.view.moveCursor(self.view.textCursor().MoveOperation.End)
 
     def _on_done(self, result: Any) -> None:
         self.task = None

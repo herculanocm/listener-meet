@@ -26,6 +26,7 @@ from ..log import get_logger
 from ..model import ChatRole
 from ..rag import agent, chat_global, citations, export, trace
 from . import ask_data
+from .chat import append_stream_chunk
 from .common import copy_rich
 from .tasks import StreamTask, run_stream
 from .theme import Tone, tone
@@ -99,6 +100,7 @@ class AskMixin:
     _chat_stopped: bool
     _partial: str
     _base_html: str
+    _placeholder: bool
     _closed: bool
     _tasks: set[QThread]
     _expanded: set[int]
@@ -171,9 +173,13 @@ class AskMixin:
         self.question.clear()
         self._partial = ""
         self._chat_stopped = False
+        self._placeholder = True
         self._base_html = ((chat_global.thread_html(self.store, self.thread_id) if self.thread_id is not None else "")
                            + f"<p><b>Você:</b> {html.escape(text)}</p>")
-        self._render_partial()
+        self.chat_view.setHtml(f"{self._base_html}<p><b>Resposta:</b> …</p>")
+        self.chat_view.moveCursor(self.chat_view.textCursor().MoveOperation.End)
+        bar = self.chat_view.verticalScrollBar()
+        bar.setValue(bar.maximum())
         self.btn_ask.setEnabled(False)
         self.btn_stop.setEnabled(True)
         self.btn_new.setEnabled(False)
@@ -203,13 +209,8 @@ class AskMixin:
         if self._closed:
             return
         self._partial += piece
-        self._render_partial()
+        self._placeholder = append_stream_chunk(self.chat_view, piece, getattr(self, "_placeholder", False))
         self._chat_status(f"recebendo… {len(self._partial)} caracteres")
-
-    def _render_partial(self) -> None:
-        partial = html.escape(self._partial).replace("\n", "<br>") or "…"
-        self.chat_view.setHtml(f"{self._base_html}<p><b>Resposta:</b> {partial}</p>")
-        self.chat_view.moveCursor(self.chat_view.textCursor().MoveOperation.End)
 
     def _on_chat_done(self, result: Any) -> None:
         self.chat_task = None
@@ -234,7 +235,9 @@ class AskMixin:
         if ans.thread_id is not None and ans.thread_id != self.thread_id:
             self.thread_id = ans.thread_id
             self._load_threads(select=ans.thread_id)
-        self._render_thread()
+        bar = self.chat_view.verticalScrollBar()
+        at_end = bar.value() >= bar.maximum() - max(4, bar.singleStep())
+        self._render_thread(keep_scroll=not at_end)
         if ans.error:
             self._chat_warning(f"A IA falhou: {ans.error}")
         elif ans.cancelled and ans.message_id is None:

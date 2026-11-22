@@ -294,6 +294,14 @@ class MeetingWindow(MeetingHeaderMixin, QWidget):
         if not self.media.confirm_close():               # F5.19 (U-152): o áudio ou o vídeo em curso pergunta antes
             event.ignore()
             return
+        for tab in self.llm.text_tabs.values():          # F5.28 (U-185): edição não salva na aba pergunta antes de fechar
+            if tab.has_unsaved_edits():
+                choice = tab.confirm_unsaved(self)
+                if choice == "cancel":
+                    event.ignore()
+                    return
+                if choice == "save":
+                    tab.save()
         self._save_title()                               # A-22: fechar com o título mexido grava
         self._save_timer.stop()
         self.save_geometry()

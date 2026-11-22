@@ -21,8 +21,8 @@ from collections.abc import Iterable, Sequence
 from typing import override
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
-                               QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+                               QVBoxLayout, QWidget)
 
 from ..llm.costs import fmt_usd
 from ..llm.prompts.common import stamp
@@ -30,18 +30,17 @@ from ..llm.suggest_task import SuggestOption, SuggestResult
 from ..model import SuggestMode
 from .components import IconButton
 from .icons import set_icon
-from .suggest_option import BUTTON_PX, REASONS, OptionRow, chip_button, facts_html, plain
+from .suggest_option import BUTTON_PX, CHIPS, REASONS, OptionRow, SteerBox, chip_button, facts_html, plain
 from .suggest_screen_row import ScreenRow
 from .theme import Tone, note, role
 from .widget_parts import ElidedLabel, icon_label
 
 CARD_MIN_H = 120
 CARD_SHARE = 0.45
-CHIPS = ("mais curta", "mais firme", "em pergunta", "com números", "em inglês")
 ASKING, CANCELLED, NO_NEWS = "pedindo…", "cancelada", "nada novo desde [{t}]"
 FINISHED = "gravação encerrada: as avaliações seguem valendo"
 # as dicas nunca repetem o texto do rótulo: a dica é uma janela fora da exclusão da captura (A-14, D-095)
-TITLE_TIP, NUDGE_TIP = "A sugestão mais recente", "Vale para as próximas sugestões até Limpar"
+TITLE_TIP = "A sugestão mais recente"
 ADJUSTED_TIP = "As suas avaliações nesta reunião"
 
 
@@ -108,7 +107,7 @@ class SuggestCard(QFrame):
         body.addLayout(self.rows_box)
         body.addLayout(self._state_row())
         body.addLayout(self._actions_row())
-        body.addLayout(self._nudge_rows())
+        body.addWidget(self._steer_block())
         body.addLayout(self._footer_row())
         body.addStretch(1)
         self.body_area = QScrollArea()
@@ -159,50 +158,24 @@ class SuggestCard(QFrame):
         row.addWidget(self.cost)
         return row
 
-    def _nudge_rows(self) -> QVBoxLayout:
-        title = QLabel("Como sugerir agora")
-        note(title, Tone.TEXT)
-        grid = QGridLayout()
-        grid.setSpacing(4)
-        self.chips: dict[str, QToolButton] = {}
-        for i, text in enumerate(CHIPS):
-            chip = chip_button(text)
-            chip.clicked.connect(functools.partial(self._chip_clicked, text))
-            self.chips[text] = chip
-            grid.addWidget(chip, i // 3, i % 3)
-        self.btn_text = QToolButton()
-        self.btn_text.setText("Texto…")
-        self.btn_text.setToolTip("Escrever como a IA deve sugerir (abre um campo fora da captura de tela)")
-        role(self.btn_text, "caption")
-        self.btn_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        plain(self.btn_text).clicked.connect(self.nudge_text_requested)
-        grid.addWidget(self.btn_text, 1, 2)
-        self.nudge = ElidedLabel()
-        note(self.nudge)
-        self.btn_clear = QPushButton("Limpar")
-        self.btn_clear.setFlat(True)
-        plain(self.btn_clear).clicked.connect(self.nudge_cleared)
-        line = QHBoxLayout()
-        line.addWidget(self.nudge, 1)
-        line.addWidget(self.btn_clear)
-        box = QVBoxLayout()
-        box.setSpacing(4)
-        box.addWidget(title)
-        box.addLayout(grid)
-        box.addLayout(line)
-        self.set_nudge("")
+    def _steer_block(self) -> QWidget:
+        """F5.28 (U-187): bloco expansível "Direcionar" (`SteerBox`), com os controles de direcionamento e objetivo."""
+        box = self.steer_box = SteerBox()
+        self.steer, self.steer_summary = box.collapsible, box.summary
+        self.chips, self.btn_text, self.nudge, self.btn_clear = box.chips, box.btn_text, box.nudge, box.btn_clear
+        self.goal_label, self.btn_goal = box.goal_label, box.btn_goal
+        box.chip_toggled.connect(self.nudge_chip_toggled)
+        box.text_requested.connect(self.nudge_text_requested)
+        box.cleared.connect(self.nudge_cleared)
+        box.goal_requested.connect(self.goal_requested)
+        box.toggled.connect(self._steer_toggled)
         return box
 
     def _footer_row(self) -> QHBoxLayout:
         self.adjusted = ElidedLabel()
         note(self.adjusted)
-        self.btn_goal = IconButton("flag", "Objetivo…")
-        self.btn_goal.setFixedSize(BUTTON_PX, BUTTON_PX)
-        self.btn_goal.setToolTip("Meu objetivo nesta reunião (abre um campo fora da captura de tela)")
-        plain(self.btn_goal).clicked.connect(self.goal_requested)
         row = QHBoxLayout()
         row.addWidget(self.adjusted, 1)
-        row.addWidget(self.btn_goal)
         return row
 
     # ---------------------------------------------------------------- estados
@@ -300,9 +273,13 @@ class SuggestCard(QFrame):
         self.title.set_full_text(f"Sugestão · {hhmm}{until}", TITLE_TIP)
 
     def set_nudge(self, text: str) -> None:
-        self.nudge.set_full_text(f"Como sugerir agora: {text}" if text else "Como sugerir agora: como o assistente achar melhor",
-                                 NUDGE_TIP)
-        self.btn_clear.setVisible(bool(text))
+        self.steer_box.set_nudge(text)
+
+    def set_goal(self, text: str) -> None:
+        self.steer_box.set_goal(text)
+
+    def _steer_toggled(self, _on: bool) -> None:
+        self.content_changed.emit()
 
     def set_chips(self, selected: Iterable[str]) -> None:
         wanted = set(selected)
@@ -334,9 +311,6 @@ class SuggestCard(QFrame):
 
     def _plain(self, *_args: object) -> None:
         self.plain_requested.emit(self.mode)
-
-    def _chip_clicked(self, text: str, *_args: object) -> None:
-        self.nudge_chip_toggled.emit(text, self.chips[text].isChecked())
 
     # ---------------------------------------------------------------- recolher e altura
     def toggle_collapsed(self, *_args: object) -> None:

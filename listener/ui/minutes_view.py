@@ -22,19 +22,19 @@
   esconde o "Gerar de novo" e a ação do estado vazio quando a linha de pedido da aba é o pedido (A-23)."""
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, override
 
-from PySide6.QtCore import QRegularExpression, QUrl
-from PySide6.QtGui import QShowEvent, QTextCharFormat, QTextCursor, QTextDocument, QTextFormat
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget
 
 from ..model import JobStep, SummaryKind
 from ..rag.export import fmt_datetime
 from .components import EmptyState, InfoBar
 from .icons import set_icon
-from .theme import PRIMARY, font_for, note, qcolor, set_kind, surface_tokens
+from .minutes_render import PLAY_LINK, PLAY_RE, ask_unsaved_edits, render_markdown
+from .theme import PRIMARY, note, set_kind
 
 if TYPE_CHECKING:
     from ..store import Store
@@ -50,10 +50,6 @@ INDEXED_KINDS = frozenset({SummaryKind.MINUTES, SummaryKind.EXECUTIVE})   # F5: 
 STALE_MARK = "gerados antes do reprocessamento"
 NEWER_NOTICE = ("Chegou uma versão nova enquanto você editava: \"Salvar edição\" grava o seu texto sobre a versão nova (o texto "
                 "da IA fica guardado como original); \"Recarregar\" mostra a nova e descarta o que não foi salvo.")
-HEADING_GAP = 12                 # px lógicos antes de cada título da leitura (o primeiro, colado no topo)
-STAMP = r"\[(\d{2,}):(\d{2})\]"     # A-24: o `[mm:ss]` da ata (`llm.render`), minutos com dois algarismos ou mais
-PLAY_LINK = "listener://play?t="
-PLAY_RE = re.compile(r"listener://play\?t=(\d{1,9})")
 
 
 def origin_text(row: dict[str, Any]) -> str:
@@ -287,41 +283,7 @@ class TextTab(QWidget):
         texto e sem leitura ainda criada, nada a fazer."""
         if self._reader is None and not md:
             return
-        self.reader.setMarkdown(md)
-        doc = self.reader.document()
-        cursor = QTextCursor(doc)
-        heading = QTextCharFormat()
-        heading.setFont(font_for("body_strong"))                 # U-119: um passo abaixo do título da janela (20 px)
-        heading.setProperty(QTextFormat.Property.FontSizeAdjustment, 0)
-        block = doc.begin()
-        while block.isValid():
-            if block.blockFormat().headingLevel():
-                fmt = block.blockFormat()
-                fmt.setTopMargin(HEADING_GAP if block.blockNumber() else 0)
-                fmt.setBottomMargin(HEADING_GAP / 3)
-                cursor.setPosition(block.position())
-                cursor.setBlockFormat(fmt)
-                cursor.setPosition(block.position() + max(0, block.length() - 1), QTextCursor.MoveMode.KeepAnchor)
-                cursor.mergeCharFormat(heading)
-            block = block.next()
-        if self.on_play is not None:
-            self._links(doc)
-        doc.setModified(False)
-
-    def _links(self, doc: QTextDocument) -> None:
-        """U-104 (A-24): cada `[mm:ss]` da leitura vira `listener://play?t=<ms>`, na cor do destaque dos tokens."""
-        link = QTextCharFormat()
-        link.setForeground(qcolor(surface_tokens(self).accent))
-        link.setFontUnderline(True)
-        link.setAnchor(True)
-        expr = QRegularExpression(STAMP)
-        cursor = doc.find(expr)
-        while not cursor.isNull():
-            m = re.fullmatch(STAMP, cursor.selectedText())
-            if m is not None:
-                link.setAnchorHref(f"{PLAY_LINK}{(int(m.group(1)) * 60 + int(m.group(2))) * 1000}")
-                cursor.mergeCharFormat(link)
-            cursor = doc.find(expr, cursor)
+        render_markdown(self.reader, md, self, self.on_play is not None)
 
     def _anchor(self, url: QUrl) -> None:
         """A-24: só `listener://play?t=<ms>` dentro da duração da reunião toca (o Markdown vem da LLM e pode trazer um link
@@ -359,8 +321,25 @@ class TextTab(QWidget):
             self.editor.document().setModified(False)
         self._page()
 
+    def has_unsaved_edits(self) -> bool:
+        """F5.28 (U-185): há texto modificado no editor em edição ainda não salvo."""
+        if not self.edit_mode:
+            return False
+        return self.editor.document().isModified() or (self._loaded is not None and self.editor.toPlainText() != self._loaded[1])
+
+    def confirm_unsaved(self, parent: QWidget | None = None) -> str:
+        """F5.28 (U-185): pergunta "Há alterações não salvas." ("Salvar", "Descartar" ou "Cancelar")."""
+        return ask_unsaved_edits(parent or self)
+
     def load_newer(self) -> None:
-        """"Recarregar": mostra a versão atual e descarta o que não foi salvo."""
+        """"Recarregar": mostra a versão atual; com edição não salva, pergunta antes (U-185)."""
+        if self.has_unsaved_edits():
+            choice = self.confirm_unsaved(self)
+            if choice == "cancel":
+                return
+            if choice == "save":
+                self.save()
+                return
         self.reload(*self._last, force=True)
 
     def save(self) -> bool:

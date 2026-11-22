@@ -37,7 +37,7 @@ from ..model import SuggestMode
 from .llm_ask import NO_KEY_TIP, has_key
 from .suggest_card import SuggestCard
 from .suggest_screen import ScreenFlow
-from .suggest_steer import GOAL_ASK, NUDGE_ASK, SteerMixin
+from .suggest_steer import GOAL_ASK, NUDGE_ASK, SDK_MODULES, SteerMixin, prewarm_sdk
 from .tasks import StreamTask, Task, run_stream, run_task
 from .widget_parts import shortcut_text
 
@@ -60,7 +60,8 @@ HINT_MS = 20_000                                  # U-160: o destaque do "falara
 class SuggestHost(SteerMixin, QObject):
     def __init__(self, store: Store, platform: Platform, widget: RecordingWidget, tray: CaptionTray, meeting_id: int, *, active: bool,
                  live_state: str, elapsed: Callable[[], float], on_notice: Callable[[str], Any],
-                 on_budget: Callable[[str], Any] | None = None, recording: Any = None, parent: QObject | None = None) -> None:
+                 on_budget: Callable[[str], Any] | None = None, recording: Any = None, partial_active: bool | None = None,
+                 parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.store, self.platform, self.widget, self.tray, self.meeting_id = store, platform, widget, tray, meeting_id
         self.active = active                      # U-163: a caixa "Sugestões" desta gravação
@@ -72,6 +73,7 @@ class SuggestHost(SteerMixin, QObject):
         self.budget_stopped: str | None = None
         self.dossier: str | None = None
         self.dossier_task: Task | None = None
+        self.prewarm_task: Task | None = None
         self.hint = self.name_hint = False
         me = store.get_me()
         self.first = first_name(str(me["name"])) if me else ""
@@ -97,12 +99,35 @@ class SuggestHost(SteerMixin, QObject):
                              (self.card.fact_clicked, self.show_fact), (self.card.plain_requested, self.request_plain)):
             signal.connect(slot)
         self.screen = ScreenFlow(self)            # F5.21: a tela (a chave, a escolha, a confirmação, a miniatura)
+        meeting = store.get_meeting(meeting_id) or {}
+        self.card.set_goal(str(meeting.get("goal") or ""))
         tray.set_card(self.card)
         tray.suggest_requested.connect(self.request_from_outside)
+        tray.suggest_mode_requested.connect(self._request_mode)
         widget.suggest_clicked.connect(self.request_from_outside)
+        widget.suggest_mode_requested.connect(self._request_mode)
         self.reload()
         if self.active and self.enabled and bool(store.get(SPECS["suggest.dossier"])):         # U-161: uma leitura, sem LLM
             self.dossier_task = run_task(functools.partial(dossier_text, store, meeting_id), store, self._dossier_done)
+        partial_on = self.tray.partial_enabled if partial_active is None else bool(partial_active)
+        if (self.active and self.enabled) or partial_on:
+            self._start_prewarm()
+
+    def _start_prewarm(self) -> None:
+        from ..llm.registry import NetworkConfig
+
+        try:
+            row = self.store.providers.active_with_key("llm")
+            if row is None:
+                return
+            net = NetworkConfig.from_store(self.store)
+        except Exception as e:
+            log.debug("pré-import da LLM não agendado: %s", type(e).__name__)
+            return
+        self.prewarm_task = run_task(functools.partial(prewarm_sdk, str(row["kind"]), net), None, self._prewarm_done)
+
+    def _prewarm_done(self, _result: object) -> None:
+        self.prewarm_task = None
 
     # ---------------------------------------------------------------- estado do botão
     def reload(self) -> None:
@@ -155,11 +180,11 @@ class SuggestHost(SteerMixin, QObject):
     def nudge(self) -> str:
         return "; ".join([*self.chips, *([self.free] if self.free else [])])
 
-    def request_from_outside(self, *_args: object, screen: bool = False) -> None:
+    def request_from_outside(self, *_args: object, screen: bool = False, mode: SuggestMode | None = None) -> None:
         """O botão "Sugerir" (widget e bandeja), o atalho e o menu da bandeja do sistema: a bandeja fechada volta e a
         recolhida restaura antes do pedido; indisponível, o motivo num aviso. Com `suggest.enabled` desligada, o atalho fica
-        mudo (Escopo 12; R-05 da revisão do L2): o botão e o item do menu já somem, e só o log fica. F5.21: `screen` é o
-        atalho "Sugerir com a tela" (um pedido); sem o recurso da tela, ele fica mudo também (A-29)."""
+        mudo (Escopo 12; R-05 da revisão do L2). F5.21: `screen` manda a tela no próximo pedido. F5.28 (U-186): `mode`
+        permite disparar "Me situar" (`SuggestMode.ORIENT`) direto desde o 1º pedido (None segue `self.card.mode`)."""
         if not self.enabled or (screen and not self.screen.enabled):
             log.info("sugestão pedida com as sugestões ou a tela desligadas: nada a fazer")
             return
@@ -172,7 +197,15 @@ class SuggestHost(SteerMixin, QObject):
             self.widget.set_captions_shown(True)
         if self.tray.collapsed:
             self.tray.restore()
-        self.request(self.card.mode, screen=True if screen else None)
+        chosen = mode if isinstance(mode, SuggestMode) else self.card.mode
+        self.request(chosen, screen=True if screen else None)
+
+    def request_orient(self, *_args: object) -> None:
+        """F5.28 (U-186): dispara direto "Me situar" (ligação do item "Me situar…" da bandeja do sistema)."""
+        self.request_from_outside(mode=SuggestMode.ORIENT)
+
+    def _request_mode(self, mode: object) -> None:
+        self.request_from_outside(mode=mode if isinstance(mode, SuggestMode) else None)
 
     def request_plain(self, mode: object = None) -> str:
         """F5.21 (A-18): "Tentar sem a tela", depois de o pedido com a tela falhar."""
@@ -337,4 +370,4 @@ def _memo_done(result: object) -> None:
         log.warning("memorando das sugestões falhou: %s", type(result).__name__)
 
 
-__all__ = ["ENDED", "GOAL_ASK", "IN_FLIGHT", "LIVE_OK", "NO_LIVE", "NUDGE_ASK", "SuggestHost"]
+__all__ = ["ENDED", "GOAL_ASK", "IN_FLIGHT", "LIVE_OK", "NO_LIVE", "NUDGE_ASK", "SDK_MODULES", "SuggestHost", "prewarm_sdk"]

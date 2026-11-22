@@ -18,11 +18,16 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QGridLayout, QHBox
 from ..llm.prompts.common import stamp
 from ..llm.suggest_task import SuggestOption
 from ..model import Evidence, RatingReason
-from .components import Badge, IconButton
+from .components import Badge, Collapsible, IconButton
 from .theme import Tone, note, role
+from .widget_parts import ElidedLabel
 
 BUTTON_PX = 32
 REASONS = tuple(str(r) for r in RatingReason)
+CHIPS = ("mais curta", "mais firme", "em pergunta", "com números", "em inglês")
+NUDGE_TIP = "Vale para as próximas sugestões até Limpar"
+GOAL_TIP = "Meu objetivo nesta reunião"
+STEER_TIP = "Direcionamento ativo (clique em Direcionar para ajustar)"
 
 
 def plain(button: QAbstractButton) -> QAbstractButton:
@@ -171,4 +176,114 @@ class OptionRow(QWidget):
             self.screen_clicked.emit()
 
 
-__all__ = ["BUTTON_PX", "REASONS", "OptionRow", "chip_button", "facts_html", "plain", "toggle_button"]
+class SteerBox(QWidget):
+    """F5.28 (U-187): bloco expansível "Direcionar" do `SuggestCard`, recolhendo "Como sugerir agora" e "Objetivo…"
+    com 1 linha compacta de resumo quando fechado (sem repetir o conteúdo nas dicas, D-095)."""
+    chip_toggled = Signal(str, bool)
+    text_requested = Signal()
+    cleared = Signal()
+    goal_requested = Signal()
+    toggled = Signal(bool)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._nudge_text = ""
+        self._goal_text = ""
+        self.collapsible = Collapsible("Direcionar")
+        plain(self.collapsible.header)
+        role(self.collapsible.header, "caption")
+        self.collapsible.toggled.connect(self._on_toggled)
+        self.summary = ElidedLabel()
+        note(self.summary)
+        self.summary.hide()
+        c_lay = self.collapsible.layout()
+        if isinstance(c_lay, QVBoxLayout):
+            c_lay.removeWidget(self.collapsible.header)
+            head = QHBoxLayout()
+            head.setContentsMargins(0, 0, 0, 0)
+            head.setSpacing(6)
+            head.addWidget(self.collapsible.header)
+            head.addWidget(self.summary, 1)
+            c_lay.insertLayout(0, head)
+        self.collapsible.content.setSpacing(4)
+        self.collapsible.content.addLayout(self._build_nudge())
+        self.collapsible.content.addLayout(self._build_goal())
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.collapsible)
+        self.set_nudge("")
+        self.set_goal("")
+
+    def _build_nudge(self) -> QVBoxLayout:
+        title = QLabel("Como sugerir agora")
+        note(title, Tone.TEXT)
+        grid = QGridLayout()
+        grid.setSpacing(4)
+        self.chips: dict[str, QToolButton] = {}
+        for i, text in enumerate(CHIPS):
+            chip = chip_button(text)
+            chip.clicked.connect(functools.partial(self._chip_clicked, text))
+            self.chips[text] = chip
+            grid.addWidget(chip, i // 3, i % 3)
+        self.btn_text = QToolButton()
+        self.btn_text.setText("Texto…")
+        self.btn_text.setToolTip("Escrever como a IA deve sugerir (abre um campo fora da captura de tela)")
+        role(self.btn_text, "caption")
+        self.btn_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        plain(self.btn_text).clicked.connect(self.text_requested)
+        grid.addWidget(self.btn_text, 1, 2)
+        self.nudge = ElidedLabel()
+        note(self.nudge)
+        self.btn_clear = QPushButton("Limpar")
+        self.btn_clear.setFlat(True)
+        plain(self.btn_clear).clicked.connect(self.cleared)
+        line = QHBoxLayout()
+        line.addWidget(self.nudge, 1)
+        line.addWidget(self.btn_clear)
+        box = QVBoxLayout()
+        box.setSpacing(4)
+        box.addWidget(title)
+        box.addLayout(grid)
+        box.addLayout(line)
+        return box
+
+    def _build_goal(self) -> QHBoxLayout:
+        self.goal_label = ElidedLabel()
+        note(self.goal_label)
+        self.btn_goal = IconButton("flag", "Objetivo…")
+        self.btn_goal.setFixedSize(BUTTON_PX, BUTTON_PX)
+        self.btn_goal.setToolTip("Meu objetivo nesta reunião (abre um campo fora da captura de tela)")
+        plain(self.btn_goal).clicked.connect(self.goal_requested)
+        row = QHBoxLayout()
+        row.addWidget(self.goal_label, 1)
+        row.addWidget(self.btn_goal)
+        return row
+
+    def set_nudge(self, text: str) -> None:
+        self._nudge_text = text.strip()
+        self.nudge.set_full_text(f"Como sugerir agora: {text}" if text else "Como sugerir agora: como o assistente achar melhor",
+                                 NUDGE_TIP)
+        self.btn_clear.setVisible(bool(text))
+        self._sync_summary()
+
+    def set_goal(self, text: str) -> None:
+        self._goal_text = text.strip()
+        self.goal_label.set_full_text(f"Objetivo: {self._goal_text}" if self._goal_text else "Objetivo nesta reunião", GOAL_TIP)
+        self._sync_summary()
+
+    def _sync_summary(self) -> None:
+        parts = [p for p in (self._nudge_text, f"Objetivo: {self._goal_text}" if self._goal_text else "") if p]
+        summary = " · ".join(parts)
+        self.summary.set_full_text(summary, STEER_TIP)
+        self.summary.setVisible(bool(summary) and not self.collapsible.is_open())
+
+    def _on_toggled(self, on: bool) -> None:
+        self._sync_summary()
+        self.toggled.emit(on)
+
+    def _chip_clicked(self, text: str, *_args: object) -> None:
+        self.chip_toggled.emit(text, self.chips[text].isChecked())
+
+
+__all__ = ["BUTTON_PX", "CHIPS", "GOAL_TIP", "NUDGE_TIP", "REASONS", "STEER_TIP", "OptionRow", "SteerBox", "chip_button",
+           "facts_html", "plain", "toggle_button"]

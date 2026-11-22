@@ -107,24 +107,30 @@ class SuggestionsTab(QWidget):
     def reload(self) -> None:
         suggestions = self.store.suggestions.list_for_meeting(self.meeting_id)
         options = self.store.suggestions.options_for_meeting(self.meeting_id)
-        screens = self.store.suggestions.screens_for_meeting(self.meeting_id)
+        screens = self.store.suggestions.screen_meta_for_meeting(self.meeting_id)
+        missing = [sid for sid, sc in screens.items() if sc.get("has_thumb") and sid not in self.icons]
+        new_thumbs = self.store.suggestions.screen_thumbs(missing) if missing else {}
         opened, closed, current = self._kept()
         self.tree.clear()
         for s in suggestions:
-            opts = options.get(int(s["id"]), [])
+            sid = int(s["id"])
+            opts = options.get(sid, [])
             state = STATUS.get(str(s.get("status")), "")
             cost = (fmt_usd(s["cost_usd"]) + (" estimado" if s.get("cost_estimated") else "") if s.get("cost_usd") is not None
                     else "" if state else fmt_usd(None))
             count = f"{len(opts)} {'opção' if len(opts) == 1 else 'opções'}"
-            screen = screens.get(int(s["id"]))
+            screen = screens.get(sid)
             shot = SCREEN_STATE.get(str(screen.get("status")), "") if screen else ""
             parts = (f"[{stamp(int(s['t_ms']))}]", MODES.get(str(s["mode"]), str(s["mode"])), count, shot, cost, state)
             top = QTreeWidgetItem([" · ".join(p for p in parts if p), ""])
-            top.setData(0, KEY_ROLE, ("s", int(s["id"])))
-            thumb = screen.get("thumb") if screen else None
-            if thumb:
-                top.setIcon(0, self._icon(int(s["id"]), bytes(thumb)))
-                top.setData(0, SHOT_ROLE, int(s["id"]))
+            top.setData(0, KEY_ROLE, ("s", sid))
+            if screen and screen.get("has_thumb"):
+                icon = self.icons.get(sid)
+                if icon is None and sid in new_thumbs:
+                    icon = self._icon(sid, new_thumbs[sid])
+                if icon is not None:
+                    top.setIcon(0, icon)
+                    top.setData(0, SHOT_ROLE, sid)
             for o in opts:
                 tag = " [tela]" if o.get("screen") else ""
                 child = QTreeWidgetItem([f"{o['kind']}: {o['text']}{tag}", verdict(o.get("rating"), o.get("reason"), o.get("used"))])

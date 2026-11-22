@@ -87,6 +87,24 @@ def initial_pos(pos: QPoint | None, width: int, height: int) -> QPoint:
     return QPoint(screen.right() - width - 16, screen.bottom() - height - 16)
 
 
+def place_popup(popup: QWidget, pos: QPoint | None = None) -> QPoint:
+    """F5.28: posiciona um popup junto ao cursor (ou `pos`) dentro da área livre dos monitores (`clamp_to_screens`), para
+    nunca abrir cortado na borda direita ou inferior."""
+    popup.adjustSize()
+    hint = popup.sizeHint()
+    w, h = max(popup.width(), hint.width()), max(popup.height(), hint.height())
+    origin = pos if pos is not None else QCursor.pos()
+    x, y = origin.x() - 20, origin.y() - 20
+    screens = _screen_rects()
+    clamped = clamp_to_screens(x, y, w, h, screens)
+    if clamped is None and screens:
+        sx, sy, sw, sh = screens[0]
+        clamped = (int(min(max(x, sx), sx + sw - w)), int(min(max(y, sy), sy + sh - h)))
+    target = QPoint(*clamped) if clamped is not None else QPoint(x, y)
+    popup.move(target)
+    return target
+
+
 def wrap_elided(text: str, fm: QFontMetrics, width: int, lines: int, middle: bool = False) -> str:
     """U-116 (A-33): o texto em até `lines` linhas na largura; o que não cabe sai do fim, palavra a palavra, com reticências.
     F5.11: `middle` corta no meio (o nome de um aparelho: o começo e o fim à vista, como no `ElidedCombo`)."""
@@ -239,8 +257,7 @@ class MarkerPopup(QDialog):
         lay.addWidget(icon_label("flag", Tone.ACCENT))
         lay.addWidget(self.time)
         lay.addWidget(self.edit)
-        pos = QCursor.pos()
-        self.move(pos.x() - 20, pos.y() - 20)
+        place_popup(self)
 
     @override
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -258,10 +275,11 @@ class MarkerPopup(QDialog):
         super().showEvent(event)
         if self.platform is not None:
             try:
-                ok = self.platform.bring_to_front(int(self.winId()))
-                log.debug("popup do marcador para a frente: %s", ok)
+                excluded = self.platform.exclude_from_capture(int(self.winId()))
+                front = self.platform.bring_to_front(int(self.winId()))
+                log.debug("popup do marcador: fora da captura %s, à frente %s", excluded, front)
             except Exception as e:
-                log.debug("bring_to_front: %s", e)
+                log.debug("popup do marcador: %s", e)
         self.raise_()
         self.activateWindow()
         self.edit.setFocus()
@@ -324,5 +342,5 @@ def widget_prefs(store: Store) -> dict[str, Any]:
 
 __all__ = ["BUTTON_TIPS", "CAPTIONS_TIP", "CHANNEL_ICONS", "CHANNEL_NAMES", "CLICK_SLOP_PX", "HEALTH_ICONS", "ICON_PX", "LIVE_BADGES",
            "CaptionLine", "DragMixin", "ElidedLabel", "MarkerPopup", "apply_suggest_state", "caption_text", "channel_letter", "clock_text",
-           "confirm_discard", "hbox", "health_icon", "icon_label", "initial_pos", "save_widget_pos", "saved_widget_pos",
+           "confirm_discard", "hbox", "health_icon", "icon_label", "initial_pos", "place_popup", "save_widget_pos", "saved_widget_pos",
            "saved_widget_size", "shortcut_text", "widget_prefs", "wrap_elided"]
