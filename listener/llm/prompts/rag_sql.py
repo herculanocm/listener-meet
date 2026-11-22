@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from ..types import Message, Role
 from .common import language_instruction, system_text
 
-PROMPT_VERSION = "1.0"
+PROMPT_VERSION = "1.1"
 HISTORY_TURNS = 8
 INSTRUCTIONS = ("Você ajuda o usuário a responder perguntas sobre as reuniões dele consultando a base em SQL, em rodadas. Planeje "
                 "as consultas, prefira agregar no SQL (count, sum, group by) a trazer muitas linhas e peça a resposta assim que "

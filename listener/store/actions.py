@@ -97,31 +97,48 @@ class ActionsRepo:
 
     def list_open_for_people(self, person_ids: Sequence[int], *, exclude_meeting_id: int, limit: int = 25) -> list[ActionRow]:
         """F6.1 (U-193): ações abertas da ata atual de outras reuniões relevantes aos participantes (dono em `person_ids`
-        ou oriundas de reuniões anteriores com algum deles), ordenadas por prazo e data."""
+        ou oriundas de reuniões anteriores com os outros participantes, excluindo `is_me` da expansão por reunião para
+        não puxar reuniões não relacionadas), ordenadas por prazo e data."""
         ids = sorted({int(pid) for pid in person_ids})
         if not ids or limit <= 0:
             return []
-        marks = ", ".join("?" for _ in ids)
+        owner_marks = ", ".join("?" for _ in ids)
+        me_rows = self.core.q("SELECT id FROM people WHERE is_me = 1")
+        me_ids = {int(r["id"]) for r in me_rows}
+        peer_ids = [pid for pid in ids if pid not in me_ids]
+        if peer_ids:
+            peer_marks = ", ".join("?" for _ in peer_ids)
+            cte = (
+                "WITH relevant_meetings(mid) AS ("  # noqa: S608
+                f"  SELECT meeting_id FROM segments WHERE person_id IN ({peer_marks}) "
+                f"  UNION SELECT meeting_id FROM clusters WHERE person_id IN ({peer_marks}) "
+                f"  UNION SELECT meeting_id FROM captions WHERE person_id IN ({peer_marks}) "
+                f"  UNION SELECT m2.id FROM meetings m2, "
+                "    json_each(CASE WHEN json_valid(m2.expected_people_json) THEN m2.expected_people_json ELSE '[]' END) je "
+                f"    WHERE je.value IN ({peer_marks})"
+                ") "
+            )
+            match_clause = (
+                f"AND (a.owner_person_id IN ({owner_marks}) OR a.meeting_id IN (SELECT mid FROM relevant_meetings)) "  # noqa: S608
+            )
+            cte_params: tuple[Any, ...] = (*peer_ids, *peer_ids, *peer_ids, *peer_ids)
+        else:
+            cte = ""
+            match_clause = f"AND a.owner_person_id IN ({owner_marks}) "
+            cte_params = ()
         sql = (
-            "WITH relevant_meetings(mid) AS ("  # noqa: S608
-            f"  SELECT meeting_id FROM segments WHERE person_id IN ({marks}) "
-            f"  UNION SELECT meeting_id FROM clusters WHERE person_id IN ({marks}) "
-            f"  UNION SELECT meeting_id FROM captions WHERE person_id IN ({marks}) "
-            f"  UNION SELECT m2.id FROM meetings m2, "
-            "    json_each(CASE WHEN json_valid(m2.expected_people_json) THEN m2.expected_people_json ELSE '[]' END) je "
-            f"    WHERE je.value IN ({marks})"
-            ") "
+            f"{cte}"  # noqa: S608
             "SELECT a.id, a.meeting_id, a.text, a.owner_person_id, a.owner_text, a.due, a.t_ms, a.segment_id, a.status, "
             "a.summary_id, a.job_id, a.created_at, "
             "p.name AS owner_name, m.title AS meeting_title, m.title_llm AS meeting_title_llm, m.started_at "
             "FROM action_items a JOIN summaries s ON s.id = a.summary_id JOIN meetings m ON m.id = a.meeting_id "
             "LEFT JOIN people p ON p.id = a.owner_person_id "
             "WHERE a.status = ? AND s.status = ? AND s.kind = ? AND a.meeting_id != ? "
-            f"AND (a.owner_person_id IN ({marks}) OR a.meeting_id IN (SELECT mid FROM relevant_meetings)) "
+            f"{match_clause}"
             "ORDER BY (COALESCE(a.due, '') = ''), a.due, m.started_at DESC, a.id LIMIT ?"
         )
         params: tuple[Any, ...] = (
-            *ids, *ids, *ids, *ids,
+            *cte_params,
             str(ActionStatus.OPEN), str(SummaryStatus.CURRENT), str(SummaryKind.MINUTES), int(exclude_meeting_id),
             *ids, int(limit),
         )

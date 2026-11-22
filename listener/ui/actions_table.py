@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, override
 
@@ -214,7 +215,15 @@ class ActionsTab(QWidget):
         aid = int(btn.property(PROPOSAL_ID))
         raw_status = str(btn.property(PROPOSAL_STATUS) or ActionStatus.DONE)
         target = ActionStatus.DISCARDED if raw_status == ActionStatus.DISCARDED else ActionStatus.DONE
+        action = self.store.actions.get(aid)
         written = self.store.actions.set_status(aid, target)
+        if written and action is not None:
+            origin_mid = int(action["meeting_id"])
+            if origin_mid != self.meeting_id:
+                from ..rag import index as rag_index
+
+                with suppress(Exception):
+                    self.store.jobs.enqueue_index(origin_mid, "edit", delay_s=rag_index.EDIT_DELAY_S)
         self.reload(force=True)
         if written and self.on_edited is not None:
             self.on_edited()

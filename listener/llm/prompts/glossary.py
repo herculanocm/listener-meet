@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from ..types import Message, Role
 from .common import Person, language_instruction, system_text
 
-PROMPT_VERSION = "2.0"                  # D-071: em pt-BR
+PROMPT_VERSION = "2.1"                  # D-071: em pt-BR
 SCHEMA: dict = {
     "type": "object", "additionalProperties": False, "required": ["terms", "people"],
     "properties": {"terms": {"type": "array", "maxItems": 40, "items": {"type": "string", "maxLength": 60}},

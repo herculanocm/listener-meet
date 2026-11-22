@@ -115,10 +115,11 @@ def dossier_text(store: Store, meeting_id: int, *, extra_person_ids: Collection[
         expected = [int(x) for x in json.loads(str(meeting.get("expected_people_json") or "[]"))]
     except (ValueError, TypeError):
         expected = []
-    extra = [int(x) for x in extra_person_ids if isinstance(x, int) and not isinstance(x, bool) and x > 0]
-    participants = set(expected) | set(extra)
     me = store.get_me()
-    owners = participants | ({int(me["id"])} if me else set())
+    me_id = int(me["id"]) if me else None
+    extra = [int(x) for x in extra_person_ids if isinstance(x, int) and not isinstance(x, bool) and x > 0]
+    participants = (set(expected) | set(extra)) - ({me_id} if me_id is not None else set())
+    owners = participants | ({me_id} if me_id is not None else set())
     lines = _open_action_lines(store, owners)
     if participants:
         recent_ids = _recent_meeting_ids(store, participants, meeting_id)

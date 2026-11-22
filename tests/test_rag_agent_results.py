@@ -91,7 +91,7 @@ def test_aliases_with_up_to_six_digits():
 
 def test_the_prompts_of_the_rounds_and_of_the_answer():
     assert check_strict(rag_sql.SCHEMA) == [] and rag_sql.SCHEMA["properties"]["acao"]["enum"][0] == "responder"
-    assert prompts.prompt_version(LlmTask.RAG_SQL) == "rag_sql/1.0" and prompts.prompt_version(LlmTask.RAG_ANSWER) == "rag_answer/1.0"
+    assert prompts.prompt_version(LlmTask.RAG_SQL) == "rag_sql/1.1" and prompts.prompt_version(LlmTask.RAG_ANSWER) == "rag_answer/1.0"
     assert TASK_CLASS[LlmTask.RAG_SQL] == TASK_CLASS[LlmTask.RAG_ANSWER] == ModelClass.FAST
     assert prompts.schema_for(LlmTask.RAG_ANSWER) is None
     ctx = rag_sql.RagSqlCtx("DICIONÁRIO", [("user", "antes"), ("assistant", "resposta")], "2026-10-30 (sexta), 14:05, fuso -03:00",

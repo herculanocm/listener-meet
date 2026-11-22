@@ -75,9 +75,21 @@ def _is_overdue(due: str | None, today_iso: str) -> bool:
 
 
 def _ordered_meetings(store: Store, pids: Sequence[int]) -> tuple[list[int], dict[int, dict[str, Any]]]:
-    mids: set[int] = set()
-    for pid in pids:
-        mids.update(store.people.meetings_of(pid))
+    uniq = sorted({int(pid) for pid in pids})
+    if not uniq:
+        return [], {}
+    marks = ", ".join("?" for _ in uniq)
+    rows = store._q(
+        f"SELECT meeting_id AS m FROM segments WHERE person_id IN ({marks}) "  # noqa: S608
+        f"UNION SELECT meeting_id FROM clusters WHERE person_id IN ({marks}) OR llm_person_id IN ({marks}) "
+        f"UNION SELECT meeting_id FROM captions WHERE person_id IN ({marks}) "
+        f"UNION SELECT meeting_id FROM action_items WHERE owner_person_id IN ({marks}) "
+        "UNION SELECT mt.id FROM meetings mt, "
+        "  json_each(CASE WHEN json_valid(mt.expected_people_json) THEN mt.expected_people_json ELSE '[]' END) je "
+        f"  WHERE je.value IN ({marks})",
+        (*uniq, *uniq, *uniq, *uniq, *uniq, *uniq),
+    )
+    mids = {int(r["m"]) for r in rows}
     if not mids:
         return [], {}
     meta = store.meetings.titles_for(mids)

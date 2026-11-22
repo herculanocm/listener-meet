@@ -62,8 +62,11 @@ def identify(req: Request) -> dict[str, Any]:
 def minutes(req: Request) -> dict[str, Any]:
     text = _user_text(req)
     lines = _lines(req)
+    need_resolved = "resolved_actions" in ((req.json_schema or {}).get("required") or ())
     if "Notas do bloco " in text:                                  # redução: junta as notas dos blocos
         merged: dict[str, Any] = {"context": "", "decisions": [], "actions": [], "highlights": [], "open_points": [], "next_steps": []}
+        if need_resolved:
+            merged["resolved_actions"] = []
         for raw in re.findall(r"Notas do bloco \d+:\n(\{.*?\})(?=\n\nNotas do bloco |\Z)", text, re.DOTALL):
             try:
                 note = json.loads(raw)
@@ -72,6 +75,8 @@ def minutes(req: Request) -> dict[str, Any]:
             merged["context"] = (merged["context"] + " " + str(note.get("context") or "")).strip()[:1000]
             for key in ("decisions", "actions", "highlights", "open_points", "next_steps"):
                 merged[key] += list(note.get(key) or [])
+            if need_resolved:
+                merged["resolved_actions"] += list(note.get("resolved_actions") or [])
         return merged
     title = _after(text, "Título: ").split("\n", 1)[0].strip() or "a reunião"
     first = lines[0] if lines else None
@@ -84,7 +89,7 @@ def minutes(req: Request) -> dict[str, Any]:
         t_ms = (int(mm) * 60 + int(ss)) * 1000
         near = min(lines, key=lambda ln: abs(ln.t_start_ms - t_ms)) if lines else None
         highlights.append({"marker_id": int(mid), "text": "trecho marcado pelo usuário", "segment_ids": [near.segment_id] if near else []})
-    return {
+    out: dict[str, Any] = {
         "context": f"Reunião simulada sobre {title}.",
         "decisions": [{"text": f"Decidido: {first.text}", "segment_ids": [first.segment_id]}] if first else [],
         "actions": [{"text": "Enviar a ata aos participantes", "owner_text": speaker.split(" (")[0] if speaker else None,
@@ -96,6 +101,9 @@ def minutes(req: Request) -> dict[str, Any]:
         "open_points": [],
         "next_steps": [{"text": "Marcar a próxima reunião", "segment_ids": []}],
     }
+    if need_resolved:
+        out["resolved_actions"] = []
+    return out
 
 
 def summary_text(prefix: str, limit: int) -> Callable[[Request], dict[str, Any]]:

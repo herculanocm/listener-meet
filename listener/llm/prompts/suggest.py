@@ -26,7 +26,7 @@ from ...model import SuggestKind, SuggestMode
 from ..types import Message
 from .common import VOICE_LABELS, Line, MeetingCtx, Person, header, render_lines, stamp, system, system_text, user
 
-PROMPT_VERSION = "1.1"
+PROMPT_VERSION = "1.2"
 MAX_TEXT = 240                          # o que o contrato pede por fala
 MAX_SUMMARY = 400                       # o que o contrato pede no fio da reunião
 TEXT_LIMIT = MAX_TEXT + 160             # o teto do esquema (a margem do parcial)

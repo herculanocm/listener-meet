@@ -12,7 +12,7 @@ from typing import Any
 from ..types import Message
 from .common import VOICE_LABELS, Line, MeetingCtx, Person, compose, header, ids_schema, own, stamp, system, system_text, text_block, user
 
-PROMPT_VERSION = "2.0"                  # D-071: em pt-BR; 1.2: o cabeçalho lista os falantes e "Voz 2" sem tradução
+PROMPT_VERSION = "2.1"                  # D-071: em pt-BR; 1.2: o cabeçalho lista os falantes e "Voz 2" sem tradução
 
 
 def _item(extra: dict | None = None) -> dict:

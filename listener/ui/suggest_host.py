@@ -78,6 +78,7 @@ class SuggestHost(SteerMixin, QObject):
         self.prewarm_task: Task | None = None
         self.hint = self.name_hint = False
         me = store.get_me()
+        self._me_id: int | None = int(me["id"]) if me else None
         self.first = first_name(str(me["name"])) if me else ""
         self.hint_timer = QTimer(self)
         self.hint_timer.setSingleShot(True)
@@ -309,7 +310,8 @@ class SuggestHost(SteerMixin, QObject):
             self.hint_timer.start()
             self.refresh()
         pid = msg.get("person_id")
-        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and pid not in self._dossier_people and not self.closed:
+        if (isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
+                and pid != self._me_id and pid not in self._dossier_people and not self.closed):
             self._dossier_people.add(pid)
             self._start_dossier()
 

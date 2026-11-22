@@ -249,16 +249,23 @@ class GlossaryMixin:
 
     def refresh_briefing(self, extra_person_ids: Sequence[int] = ()) -> None:
         """Consulta SQLite local (< 5 ms, sem rede) pelos participantes resolvidos e atualiza `briefing_card`."""
-        names = split_names(self.participants_edit.text().strip())
-        resolved_ids: list[int] = []
-        if names:
-            people: list[dict[str, Any]] = [dict(p) for p in self.store.people.list_people()]
-            resolved, _ = match_people_locally(names, people)
-            resolved_ids.extend(pid for _raw, pid in resolved)
-        for pid in extra_person_ids:
-            if pid not in resolved_ids:
-                resolved_ids.append(pid)
-        self.briefing_card.set_briefing(build_briefing(self.store, resolved_ids) if resolved_ids else None)
+        import sqlite3
+
+        try:
+            names = split_names(self.participants_edit.text().strip())
+            resolved_ids: list[int] = []
+            if names:
+                people: list[dict[str, Any]] = [dict(p) for p in self.store.people.list_people()]
+                resolved, _ = match_people_locally(names, people)
+                resolved_ids.extend(pid for _raw, pid in resolved)
+            for pid in extra_person_ids:
+                if pid not in resolved_ids:
+                    resolved_ids.append(pid)
+            briefing = build_briefing(self.store, resolved_ids) if resolved_ids else None
+        except sqlite3.Error as e:
+            log.debug("briefing pré-reunião indisponível (%s)", type(e).__name__)
+            briefing = None
+        self.briefing_card.set_briefing(briefing)
 
     def _apply_suggested_goal(self, goal: str) -> None:
         text = goal.strip()
