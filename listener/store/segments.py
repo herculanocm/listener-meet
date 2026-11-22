@@ -141,6 +141,11 @@ class SegmentsRepo:
                            "ORDER BY t_start_ms, id", (meeting_id, *params))
         return [cast(SegmentRow, dict(r)) for r in rows]
 
+    def get_segment(self, segment_id: int) -> SegmentRow | None:
+        """F6: uma fala pelo id (reprodução de amostra de voz ligada a `segment_id`)."""
+        rows = self.core.q(f"SELECT {LIGHT_COLUMNS} FROM segments WHERE id = ?", (segment_id,))  # noqa: S608
+        return cast(SegmentRow, dict(rows[0])) if rows else None
+
     def first_segment_id(self, meeting_id: int, job_id: int, cluster_id: int) -> int | None:
         """Id da primeira fala do cluster no job, sem ler `words_json` nem a reunião inteira (F5.28)."""
         rows = self.core.q(
@@ -258,6 +263,17 @@ class SegmentsRepo:
     def get_cluster(self, cluster_id: int) -> ClusterRow | None:
         rows = self.core.q("SELECT * FROM clusters WHERE id = ?", (cluster_id,))
         return self._cluster(rows[0]) if rows else None
+
+    def list_unknown_clusters(self) -> list[ClusterRow]:
+        """F6 (U-007): clusters `sem_nome` e `ambíguo` do último job concluído de cada reunião, com centroide e sem mescla."""
+        rows = self.core.q(
+            "SELECT c.* FROM clusters c JOIN (SELECT meeting_id, MAX(id) AS job_id FROM processing_jobs "
+            "WHERE status = ? AND kind IN (?, ?) GROUP BY meeting_id) j ON j.meeting_id = c.meeting_id AND j.job_id = c.job_id "
+            "WHERE c.status IN (?, ?) AND c.merged_into IS NULL AND c.centroid IS NOT NULL "
+            "AND NOT (c.channel = 'L' AND c.cluster IN ('L', 'ME')) ORDER BY c.meeting_id, c.speech_ms DESC, c.id",
+            (str(JobStatus.DONE), *PIPELINE_JOB_KINDS, str(ClusterStatus.UNNAMED), str(ClusterStatus.AMBIGUOUS)),
+        )
+        return [self._cluster(r) for r in rows]
 
     def update_cluster(self, cluster_id: int, **fields: Any) -> None:
         bad = set(fields) - CLUSTER_FIELDS

@@ -73,6 +73,18 @@ class ProfileRow(TypedDict, total=False):
     updated_at: str | None
 
 
+class SampleRow(TypedDict, total=False):
+    id: int
+    profile_id: int
+    model: str
+    meeting_id: int | None
+    segment_id: int | None
+    cluster_id: int | None
+    source: str
+    platform: str | None
+    created_at: str | None
+
+
 def to_blob(vector: np.ndarray) -> bytes:
     return np.ascontiguousarray(vector, dtype="<f4").tobytes()
 
@@ -199,6 +211,31 @@ class ProfilesRepo:
     def profile_for(self, person_id: int, model: str) -> ProfileRow | None:
         rows = self.core.q("SELECT * FROM voice_profiles WHERE person_id = ? AND model = ?", (person_id, model))
         return self._row(rows[0]) if rows else None
+
+    def list_person_profiles(self, person_id: int) -> list[ProfileRow]:
+        """Todos os perfis de voz (um por modelo) da pessoa."""
+        return [self._row(r) for r in self.core.q("SELECT * FROM voice_profiles WHERE person_id = ? ORDER BY id", (person_id,))]
+
+    def list_samples(self, person_id: int) -> list[SampleRow]:
+        """F6: metadados das amostras ativas (`cadastro` e `confirmacao`) da pessoa, para exibição e reprodução."""
+        rows = self.core.q(
+            "SELECT e.id, e.profile_id, p.model, e.meeting_id, e.segment_id, e.cluster_id, e.source, e.platform, e.created_at "
+            "FROM voice_embeddings e JOIN voice_profiles p ON p.id = e.profile_id "
+            "WHERE p.person_id = ? AND e.source IN (?, ?) ORDER BY e.created_at DESC, e.id DESC",
+            (person_id, *CENTROID_SOURCES),
+        )
+        return [cast(SampleRow, dict(r)) for r in rows]
+
+    def clear_person(self, person_id: int) -> int:
+        """F6 (D-120, CP3): apaga os vetores e perfis de voz da pessoa numa transação, mantendo a ficha e os nomes antigos."""
+        with self.core.transaction():
+            n = self.core.execute(
+                "DELETE FROM voice_embeddings WHERE profile_id IN (SELECT id FROM voice_profiles WHERE person_id = ?)",
+                (person_id,),
+            )
+            self.core.execute("DELETE FROM voice_profiles WHERE person_id = ?", (person_id,))
+        log.info("pessoa %s: perfil de voz limpo (%d amostra(s) removida(s))", person_id, n)
+        return n
 
     def ensure_profile(self, person_id: int, model: str, dim: int) -> int:
         """Perfil da pessoa neste modelo, criado vazio se faltar (único por `(person_id, model)`)."""

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from typing import TypedDict, cast
 
-from ..model import ClusterStatus
+from ..model import ClusterStatus, EmbeddingSource
 from .core import Core, _now
 
 MAX_ID_KEY = "people.max_id"         # A-07: o maior id que já existiu (o próximo nunca o reaproveita)
@@ -38,12 +38,55 @@ class PersonRow(TypedDict, total=False):
     updated_at: str
 
 
+class PersonSummaryRow(PersonRow, total=False):
+    meeting_count: int
+    sample_count: int
+    has_profile: bool
+
+
+_SUMMARY_SQL = (
+    "WITH person_meetings AS ("
+    "  SELECT person_id, meeting_id FROM segments WHERE person_id IS NOT NULL "
+    "  UNION "
+    "  SELECT person_id, meeting_id FROM clusters WHERE person_id IS NOT NULL AND status IN (?, ?) "
+    "  UNION "
+    "  SELECT person_id, meeting_id FROM captions WHERE person_id IS NOT NULL"
+    "), meeting_counts AS ("
+    "  SELECT person_id, COUNT(DISTINCT meeting_id) AS meeting_count FROM person_meetings GROUP BY person_id"
+    "), sample_counts AS ("
+    "  SELECT vp.person_id, COUNT(ve.id) AS sample_count FROM voice_profiles vp "
+    "  JOIN voice_embeddings ve ON ve.profile_id = vp.id "
+    "  WHERE vp.person_id IS NOT NULL AND ve.source IN (?, ?) GROUP BY vp.person_id"
+    ") "
+    "SELECT p.*, COALESCE(mc.meeting_count, 0) AS meeting_count, COALESCE(sc.sample_count, 0) AS sample_count "
+    "FROM people p "
+    "LEFT JOIN meeting_counts mc ON mc.person_id = p.id "
+    "LEFT JOIN sample_counts sc ON sc.person_id = p.id "
+    "ORDER BY p.is_me DESC, p.name COLLATE NOCASE"
+)
+
+
 class PeopleRepo:
     def __init__(self, core: Core):
         self.core = core
 
     def list_people(self) -> list[PersonRow]:
         return [cast(PersonRow, dict(r)) for r in self.core.q("SELECT * FROM people ORDER BY is_me DESC, name COLLATE NOCASE")]
+
+    def list_people_summary(self) -> list[PersonSummaryRow]:
+        """F6: pessoas com contagem de reuniões e amostras ativas em uma única consulta (sem N+1)."""
+        rows = self.core.q(
+            _SUMMARY_SQL,
+            (str(ClusterStatus.AUTO), str(ClusterStatus.CONFIRMED), str(EmbeddingSource.ENROLL), str(EmbeddingSource.CONFIRM)),
+        )
+        out: list[PersonSummaryRow] = []
+        for r in rows:
+            d = dict(r)
+            d["meeting_count"] = int(d.get("meeting_count") or 0)
+            d["sample_count"] = int(d.get("sample_count") or 0)
+            d["has_profile"] = d["sample_count"] > 0
+            out.append(cast(PersonSummaryRow, d))
+        return out
 
     def get_person(self, person_id: int) -> PersonRow | None:
         rows = self.core.q("SELECT * FROM people WHERE id = ?", (person_id,))
@@ -149,8 +192,12 @@ class PeopleRepo:
         value = str(rows[0]["value"]) if rows else ""
         return int(value) if value.isdigit() else 0
 
-    def _remember_max_id(self) -> None:
+    def remember_max_id(self) -> None:
+        """Grava o piso de id em `people.max_id` para que ids removidos ou mesclados nunca voltem (A-07, F6)."""
         top = max(int(self.core.q("SELECT COALESCE(MAX(id), 0) AS m FROM people")[0]["m"]), self._kept_max_id())
         self.core.execute("INSERT INTO settings(key, value, scope, updated_at) VALUES (?, ?, 'now', ?) "
                           "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
                           (MAX_ID_KEY, str(top), _now()))
+
+    def _remember_max_id(self) -> None:
+        self.remember_max_id()

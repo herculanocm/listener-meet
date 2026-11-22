@@ -144,10 +144,12 @@ class JobRunner(BaseJobRunner):
         self.meeting = dict(meeting)
         self.language = self.target_language or whisper_code(meeting_language(self.store, self.meeting))
         self.me = dict(self.store.get_me() or {}) or None
-        if self.kind == JobKind.EMBED_RANGE:
-            return self._fail(PermanentError("perfil de trecho livre entra na F6"), permanent=True)
         self._start_heartbeat()
         try:
+            if self.kind == JobKind.EMBED_RANGE:
+                from .embed_range import run_embed_range
+
+                return run_embed_range(self, self.job)
             return self._execute()
         except JobCancelledError:
             return self._cancelled()
