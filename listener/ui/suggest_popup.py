@@ -8,12 +8,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QCursor, QPainter, QPaintEvent, QPen, QShowEvent
+from PySide6.QtGui import QPainter, QPaintEvent, QPen, QShowEvent
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QWidget
 
 from ..log import get_logger
 from .theme import Tone, note, qcolor, surface_tokens
-from .widget_parts import icon_label
+from .widget_parts import icon_label, place_popup
 
 if TYPE_CHECKING:
     from ..platform.base import Platform
@@ -43,8 +43,7 @@ class SuggestTextPopup(QDialog):
         lay.addWidget(icon_label("edit", Tone.ACCENT))
         lay.addWidget(self.title)
         lay.addWidget(self.edit)
-        pos = QCursor.pos()
-        self.move(pos.x() - 20, pos.y() - 20)
+        place_popup(self)
 
     def value(self) -> str:
         return self.edit.text().strip()

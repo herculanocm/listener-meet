@@ -129,6 +129,7 @@ class ScreenRow(TypedDict, total=False):
     bytes: int
     covered: int
     thumb: bytes | None
+    has_thumb: int
     t_ms: int
 
 
@@ -168,6 +169,28 @@ class SuggestionsRepo:
                            "FROM suggestion_screens t JOIN suggestions s ON s.id = t.suggestion_id WHERE s.meeting_id = ? "
                            "ORDER BY s.id", (meeting_id,))
         return {int(r["suggestion_id"]): cast(ScreenRow, dict(r)) for r in rows}
+
+    def screen_meta_for_meeting(self, meeting_id: int) -> dict[int, ScreenRow]:
+        """F5.28: metadados das telas da reunião sem o BLOB `thumb`, para a aba não reler miniaturas já em cache."""
+        rows = self.core.q(
+            "SELECT t.suggestion_id, t.status, t.source, t.app, t.width, t.height, t.bytes, t.covered, "
+            "(t.thumb IS NOT NULL AND LENGTH(t.thumb) > 0) AS has_thumb, s.t_ms "
+            "FROM suggestion_screens t JOIN suggestions s ON s.id = t.suggestion_id WHERE s.meeting_id = ? ORDER BY s.id",
+            (meeting_id,),
+        )
+        return {int(r["suggestion_id"]): cast(ScreenRow, dict(r)) for r in rows}
+
+    def screen_thumbs(self, suggestion_ids: Sequence[int]) -> dict[int, bytes]:
+        """F5.28: lê o BLOB `thumb` só dos `suggestion_id` ainda ausentes do cache de miniaturas da aba."""
+        ids = [int(sid) for sid in suggestion_ids]
+        if not ids:
+            return {}
+        marks = ", ".join("?" for _ in ids)
+        rows = self.core.q(
+            f"SELECT suggestion_id, thumb FROM suggestion_screens WHERE suggestion_id IN ({marks}) AND thumb IS NOT NULL",  # noqa: S608
+            tuple(ids),
+        )
+        return {int(r["suggestion_id"]): bytes(r["thumb"]) for r in rows if r["thumb"]}
 
     def count_copies(self, meeting_id: int) -> int:
         """F5.21: quantas cópias de 960 px a reunião guarda (o `--check`)."""

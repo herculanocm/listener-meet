@@ -20,19 +20,21 @@ from contextlib import suppress
 from typing import TYPE_CHECKING, Any, override
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QMouseEvent, QPainter, QPaintEvent, QPen, QResizeEvent
+from PySide6.QtGui import QMouseEvent, QPainter, QPaintEvent, QPen, QResizeEvent
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from ..config.defaults import SPECS
 from ..log import get_logger
-from .caption_chat import WAITING, CaptionChat
-from .caption_tray_card import TrayCardMixin
+from .caption_chat import WAITING, CaptionChat, pipe_caption
 from .caption_geometry import (DEFAULT_SIZE, MIN_H, MIN_W, Dock, Edge, Rect, anchored, default_dock, dock_rect, dock_text, docked,
                                edges_at, fit_dock, parse_dock, parse_rect, rect_text, resized)
+from .caption_partial import CaptionPartial, TrayPartialMixin
+from .caption_tray_card import CURSORS, TrayCardMixin, area_of
 from .common import clamp_to_screens
 from .components import IconButton
 from .icons import set_icon
-from .live_text import MarkCaption
+from .live_text import MarkCaption, MarkItem, Refresh
+from .suggest_menu import SuggestMenuMixin
 from .theme import Tone, note, qcolor, role, surface_tokens, tone
 from .widget_parts import ICON_PX, LIVE_BADGES, CaptionLine, _screen_rects, caption_text, icon_label
 
@@ -49,45 +51,41 @@ SPACING = 6
 TITLE_MIN_W = 340                 # abaixo disto o título sai (o selo e os botões ficam); com o "Sugerir", um botão a mais
 END_TEXT = {"stopping": "encerrando", "stopped": "encerrado"}
 LINE_TIP = "Clique para abrir o chat"
-CURSORS = {Edge.LEFT: Qt.CursorShape.SizeHorCursor, Edge.RIGHT: Qt.CursorShape.SizeHorCursor,
-           Edge.TOP: Qt.CursorShape.SizeVerCursor, Edge.BOTTOM: Qt.CursorShape.SizeVerCursor,
-           Edge.LEFT | Edge.TOP: Qt.CursorShape.SizeFDiagCursor, Edge.RIGHT | Edge.BOTTOM: Qt.CursorShape.SizeFDiagCursor,
-           Edge.RIGHT | Edge.TOP: Qt.CursorShape.SizeBDiagCursor, Edge.LEFT | Edge.BOTTOM: Qt.CursorShape.SizeBDiagCursor}
 
 
-def area_of(rect: Rect) -> Rect:
-    """A área livre da tela onde está o centro de `rect` (a principal, fora de todas)."""
-    x, y, w, h = rect
-    screen = QGuiApplication.screenAt(QPoint(x + w // 2, y + h // 2)) or QGuiApplication.primaryScreen()
-    g = screen.availableGeometry()
-    return g.x(), g.y(), g.width(), g.height()
-
-
-class CaptionTray(TrayCardMixin, QWidget):
+class CaptionTray(SuggestMenuMixin, TrayPartialMixin, TrayCardMixin, QWidget):
     closed_by_user = Signal()             # "Fechar": escondida até o botão "Legendas" do widget
     suggest_requested = Signal()          # F5.20 (U-153): o botão "Sugerir" do cabeçalho
+    suggest_mode_requested = Signal(object)  # F5.28 (U-186): clique direito no "Sugerir" ("Falar" ou "Me situar")
     open_live_requested = Signal()        # "Abrir a janela Ao vivo"
+    _suggest_menu_front = True
 
     def __init__(self, store: Store, meeting_id: int, *, parent: QWidget | None = None, platform: Platform | None = None,
                  anchor: Callable[[], Rect | None] | None = None, on_mark: MarkCaption | None = None,
                  on_notice: Callable[[str], Any] | None = None, marked: set[tuple[Any, ...]] | None = None,
-                 speakers: dict[str, int] | None = None) -> None:
+                 speakers: dict[str, int] | None = None, partial_enabled: bool | None = None,
+                 on_mark_item: MarkItem | None = None, on_refresh_partial: Refresh | None = None,
+                 marked_items: set[tuple[str, str]] | None = None) -> None:
         super().__init__(parent, FLAGS)
         for attr in (Qt.WidgetAttribute.WA_TranslucentBackground, Qt.WidgetAttribute.WA_ShowWithoutActivating,
                      Qt.WidgetAttribute.WA_AlwaysShowToolTips):
             self.setAttribute(attr, True)
         self.setObjectName("captiontray")
         self.setMouseTracking(True)                       # o cursor das bordas
-        self.store, self.platform, self.anchor = store, platform, anchor
+        self.store, self.meeting_id, self.platform, self.anchor = store, meeting_id, platform, anchor
         meeting = store.get_meeting(meeting_id) or {}
         self.setWindowTitle(f"Legendas — {meeting.get('title') or f'reunião {meeting_id}'}")
         self.collapsed = self.stale = False
+        self.partial_enabled = bool(store.get(SPECS["live.partial"])) if partial_enabled is None else bool(partial_enabled)
         self.full_height = DEFAULT_SIZE[1]                # a da aberta (a recolhida e a encolhida sem espaço não a mudam)
         self.dock: Dock | None = None
         self.excluded: bool | None = None
-        self._press: tuple[Edge, QPoint, Rect] | None = None     # (bordas, ou nenhuma no arrasto; ponto global; de onde partiu)
+        self._press: tuple[Edge, QPoint, Rect] | None = None
         self.chat = CaptionChat(store, meeting_id, platform=platform, on_mark=on_mark, on_notice=on_notice, marked=marked,
                                 speakers=speakers)
+        self.partial = CaptionPartial(store, meeting_id, partial_auto=self.partial_enabled, on_mark_item=on_mark_item,
+                                      on_refresh=on_refresh_partial, marked_items=marked_items)
+        self.partial.reload()
         self._build()
         self.setMinimumWidth(MIN_W)
         self.resize(*DEFAULT_SIZE)
@@ -101,6 +99,7 @@ class CaptionTray(TrayCardMixin, QWidget):
         note(self.badge, Tone.NEUTRAL)
         self.btn_suggest = self._button("lightbulb", "Sugerir", "Sugerir o que falar agora")
         self.btn_suggest.clicked.connect(self.suggest_requested)
+        self._wire_suggest_menu()
         self.btn_suggest.hide()                           # F5.20: até o host das sugestões dizer
         self.btn_open = self._button("document", "Abrir a janela Ao vivo", "Abrir a janela Ao vivo: o resumo parcial e as marcações")
         self.btn_open.clicked.connect(self.open_live_requested)
@@ -116,6 +115,11 @@ class CaptionTray(TrayCardMixin, QWidget):
         head.addStretch(1)
         for b in (self.btn_suggest, self.btn_open, self.btn_min, self.btn_close):
             head.addWidget(b)
+        top = QVBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(4)
+        top.addLayout(head)
+        top.addWidget(self._build_view_bar())
         self.line = CaptionLine()
         note(self.line, Tone.TEXT)
         self.line.setFixedHeight(max(20, self.line.fontMetrics().height() + 4))
@@ -124,8 +128,9 @@ class CaptionTray(TrayCardMixin, QWidget):
         self.lay = lay = QVBoxLayout(self)
         lay.setContentsMargins(*MARGINS)
         lay.setSpacing(SPACING)
-        lay.addLayout(head)
+        lay.addLayout(top)
         lay.addWidget(self.chat, 1)
+        lay.addWidget(self.partial, 1)
         lay.addWidget(self.line)                          # F5.20: o cartão da sugestão entra antes dela (`CARD_INDEX`)
         self._show_collapsed(False)
 
@@ -139,11 +144,15 @@ class CaptionTray(TrayCardMixin, QWidget):
 
     # ---------------------------------------------------------------- legendas e estado
     def on_caption(self, msg: object = None) -> None:
-        """Uma legenda nova (o filho já gravou antes de emitir): fechada ou recolhida, só a linha e a marca do que falta."""
+        """Uma legenda nova: fechada ou recolhida, só a linha e a marca do que falta; aberta, usa o payload do pipe JSONL
+        sem SELECT redundante no SQLite (F5.28), mantendo `load_new()` como fallback."""
         if isinstance(msg, Mapping) and msg.get("text"):
             self._set_line(msg)
         if self.isHidden() or self.collapsed:
             self.stale = True
+            return
+        if not self.stale and (row := pipe_caption(msg, self.meeting_id)) is not None:
+            self.chat.add_row(row)
             return
         self.load_new()
 
@@ -175,11 +184,12 @@ class CaptionTray(TrayCardMixin, QWidget):
     def set_finished(self) -> None:
         """Parar ou Cancelar: sem "Criar marcador" até a bandeja fechar com o widget."""
         self.chat.finished = True
+        self.partial.set_finished()
 
     # ---------------------------------------------------------------- recolher, fechar, mostrar
     def _show_collapsed(self, collapsed: bool) -> None:
         self.collapsed = collapsed
-        self.chat.setVisible(not collapsed)
+        self._sync_view()
         self.line.setVisible(collapsed)
         self.card_collapsed(collapsed)                    # F5.20: o cartão some e volta com o chat
         name, icon = ("Restaurar", "chevron-up") if collapsed else ("Minimizar", "chevron-down")

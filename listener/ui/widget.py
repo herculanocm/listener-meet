@@ -32,6 +32,7 @@ from .common import HEALTH_TEXT, HEALTH_TONES, STATE_TONES
 from .components import INFO_KINDS, IconButton
 from .icons import set_icon
 from .meters import LevelMeter
+from .suggest_menu import SuggestMenuMixin
 from .theme import Tone, note, qcolor, role, surface_tokens, tone
 from .widget_parts import (BUTTON_TIPS, CAPTIONS_TIP, CHANNEL_ICONS, CHANNEL_NAMES, HEALTH_ICONS, ICON_PX, LIVE_BADGES, CaptionLine,
                            DragMixin, ElidedLabel, MarkerPopup, apply_suggest_state, caption_text, channel_letter, clock_text, hbox,
@@ -50,7 +51,7 @@ BUTTON_SIZE = (36, 32)                        # U-061
 METER_PX = 6
 
 
-class RecordingWidget(DragMixin, ScreenMenuMixin, QWidget):
+class RecordingWidget(SuggestMenuMixin, DragMixin, ScreenMenuMixin, QWidget):
     pause_clicked = Signal()
     mark_clicked = Signal()
     mute_clicked = Signal()
@@ -62,6 +63,7 @@ class RecordingWidget(DragMixin, ScreenMenuMixin, QWidget):
     live_clicked = Signal()               # F4: clique na linha da legenda abre a janela "Ao vivo"
     captions_clicked = Signal()           # F5.17 (U-142): o botão "Legendas" mostra e esconde a bandeja
     suggest_clicked = Signal()            # F5.20 (U-153): o botão "Sugerir"
+    suggest_mode_requested = Signal(object)  # F5.28 (U-186): clique direito no "Sugerir" ("Falar" ou "Me situar")
     moved = Signal(QPoint)
     height_changed = Signal()             # F5.4 L2 (A-16): cresceu ou encolheu, com a borda de baixo no lugar
     screen_start_requested = Signal(str)  # F5.27 (U-182): começar a tela no monitor (a chave), pelo menu da linha
@@ -138,6 +140,7 @@ class RecordingWidget(DragMixin, ScreenMenuMixin, QWidget):
         self.btn_devices = self._btn("headphones", "Dispositivos", BUTTON_TIPS["devices"], "", self.devices_clicked)
         self.btn_captions = self._btn("chat", "Legendas", CAPTIONS_TIP[True], "", self.captions_clicked)
         self.btn_suggest = self._btn("lightbulb", "Sugerir", BUTTON_TIPS["suggest"], "suggest", self.suggest_clicked)
+        self._wire_suggest_menu()
         self.btn_stop = self._btn("stop", "Parar e salvar", BUTTON_TIPS["stop"], "stop", self.stop_clicked, Tone.DANGER)
         self.btn_cancel = self._btn("delete", "Descartar gravação", BUTTON_TIPS["cancel"], "", self.cancel_clicked)
 

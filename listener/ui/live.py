@@ -24,6 +24,7 @@ from ..config.defaults import SPECS
 from ..llm.prompts.common import stamp
 from ..log import get_logger
 from ..model import SummaryKind
+from .caption_chat import pipe_caption
 from .caption_list import CaptionList
 from .common import clamp_to_screens
 from .components import HtmlView
@@ -62,6 +63,8 @@ class LiveWindow(QWidget):
         self.marked_items = marked_items if marked_items is not None else set()
         self.finished = False
         self.last_id = 0
+        self._seen_ids: set[int] = set()
+        self._seen_spans: dict[tuple[str, int, str], QListWidgetItem] = {}
         self.partial: dict[str, Any] = {}
         self.partial_row: dict[str, Any] | None = None
         m = store.get_meeting(meeting_id) or {}
@@ -144,21 +147,55 @@ class LiveWindow(QWidget):
 
     # ---------------------------------------------------------------- legendas
     def on_caption(self, msg: object = None) -> None:
-        """Sinal `live_caption`: lê só as legendas novas desta reunião no banco (o filho já gravou antes de emitir)."""
+        """Sinal `live_caption`: usa o payload completo do pipe JSONL sem SELECT; cai no `load_new()` se vier incompleto."""
+        row = pipe_caption(msg, self.meeting_id)
+        if row is not None:
+            self.add_caption(row)
+            return
         try:
             self.load_new()
         except Exception as e:                           # a reunião sumiu (Cancelar) ou o banco fechou: a janela fica como está
             log.debug("janela ao vivo: legendas não lidas: %s", e)
 
+    def _accept_row(self, row: dict[str, Any]) -> bool:
+        cid = int(row.get("id") or 0)
+        if cid > 0 and cid in self._seen_ids:
+            return False
+        span = (str(row.get("channel") or ""), int(row.get("t_start_ms") or 0), " ".join(str(row.get("text") or "").split()))
+        existing = self._seen_spans.get(span)
+        if existing is not None:
+            if cid > 0:
+                existing.setData(Qt.ItemDataRole.UserRole, row)
+                self._seen_ids.add(cid)
+                self.last_id = max(self.last_id, cid)
+            return False
+        return True
+
+    def add_caption(self, row: dict[str, Any]) -> bool:
+        """F5.28: insere a legenda direto do payload JSONL do pipe, sem SELECT no SQLite."""
+        if not self._accept_row(row):
+            return False
+        follow = self.list.pinned
+        self._add(row)
+        cid = int(row.get("id") or 0)
+        if cid > 0:
+            self.last_id = max(self.last_id, cid)
+        if follow:
+            self.list.scroll_to_end()
+        return True
+
     def load_new(self) -> int:
-        rows = self.store.captions.list_for_meeting(self.meeting_id, after_id=self.last_id)
+        raw_rows: list[dict[str, Any]] = [dict(r) for r in self.store.captions.list_for_meeting(self.meeting_id, after_id=self.last_id)]
+        if not raw_rows:
+            return 0
+        rows = [r for r in raw_rows if self._accept_row(r)]
+        self.last_id = max(self.last_id, *(int(r.get("id") or 0) for r in raw_rows))
         if not rows:
             return 0
         follow = self.list.pinned                         # F5.17 (U-143): presa ao fim, só a rolagem de quem lê a solta
         with self.list.bulk():                            # F5.17: abrir com a reunião andando é uma pintura só
             for r in rows:
-                self._add(dict(r))
-                self.last_id = max(self.last_id, int(r["id"]))
+                self._add(r)
         if follow:
             self.list.scroll_to_end()
         return len(rows)
@@ -166,6 +203,11 @@ class LiveWindow(QWidget):
     def _add(self, row: dict[str, Any]) -> None:
         item = QListWidgetItem()
         item.setData(Qt.ItemDataRole.UserRole, row)
+        cid = int(row.get("id") or 0)
+        if cid > 0:
+            self._seen_ids.add(cid)
+        span = (str(row.get("channel") or ""), int(row.get("t_start_ms") or 0), " ".join(str(row.get("text") or "").split()))
+        self._seen_spans[span] = item
         latency = row.get("latency_ms")
         delay = f" · atraso {int(latency) / 1000:.1f} s".replace(".", ",") if latency is not None else ""   # vírgula (U-032)
         tip = f"canal {row.get('channel') or '?'}{delay}"
@@ -174,7 +216,7 @@ class LiveWindow(QWidget):
         color = self.speakers.setdefault(name, len(self.speakers)) if name else None
         speech_roles(item, int(row.get("t_start_ms") or 0), name, job, " ".join(str(row.get("text") or "").split()), color)
         self._paint(item, row)
-        self.list.place((int(row.get("t_start_ms") or 0), int(row.get("id") or 0)), item)   # L e R chegam fora de ordem
+        self.list.place((int(row.get("t_start_ms") or 0), cid), item)   # L e R chegam fora de ordem
 
     def _item_size(self, item: QListWidgetItem, width: int) -> QSize:
         name, job, text = (str(item.data(r) or "") for r in (SPEAKER_ROLE, ROLE_ROLE, TEXT_ROLE))

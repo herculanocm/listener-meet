@@ -8,11 +8,13 @@ from __future__ import annotations
 from contextlib import suppress
 from typing import TYPE_CHECKING
 
+from ..llm.types import ProviderKind
 from ..log import get_logger
 from .suggest_card import CHIPS
 from .suggest_popup import SuggestTextPopup
 
 if TYPE_CHECKING:
+    from ..llm.registry import NetworkConfig
     from ..platform.base import Platform
     from ..store import Store
     from .caption_tray import CaptionTray
@@ -22,6 +24,38 @@ log = get_logger("ui.suggest")
 
 NUDGE_ASK = ("Como sugerir", "como a IA deve sugerir (Enter salva, Esc cancela)")       # o título e a dica dos popups
 GOAL_ASK = ("Objetivo", "meu objetivo nesta reunião (Enter salva, Esc cancela)")
+SDK_MODULES: dict[ProviderKind, tuple[str, ...]] = {
+    ProviderKind.GEMINI: ("google.genai",),
+    ProviderKind.OPENAI: ("openai",),
+    ProviderKind.ANTHROPIC: ("anthropic",),
+}
+
+
+def prewarm_sdk(kind: str, net: NetworkConfig) -> bool:
+    """F5.28: pré-importa em background só o adaptador/SDK do provedor ativo e aquece `shared_ssl_context()`, cortando o
+    import frio da 1ª sugestão sem pesar no boot; falhas vão apenas para DEBUG."""
+    import importlib
+
+    from ..llm import adapters_common, registry
+
+    try:
+        if registry.fake_requested():
+            return False
+        pk = ProviderKind(kind)
+        if pk == ProviderKind.LOCAL:
+            return False
+        registry.prepare_ssl(net)
+        adapters_common.shared_ssl_context(net)
+        importlib.import_module(registry.ADAPTERS[pk][0])
+        for mod in SDK_MODULES.get(pk, ()):
+            importlib.import_module(mod)
+        if adapters_common.needs_own_http_client(net) and pk in (ProviderKind.OPENAI, ProviderKind.ANTHROPIC):
+            importlib.import_module("httpx2")
+    except Exception as e:
+        log.debug("pré-import da LLM (%s) falhou: %s", kind, type(e).__name__)
+        return False
+    else:
+        return True
 
 
 class SteerMixin:
@@ -101,6 +135,7 @@ class SteerMixin:
         meeting = self.store.get_meeting(self.meeting_id) or {}
         text = self._ask(GOAL_ASK[0], str(meeting.get("goal") or ""), GOAL_ASK[1])
         if text is not None and not self.closed and self.store.meetings.set_goal(self.meeting_id, text or None):
+            self.card.set_goal(text)
             what = "trocado" if text else "apagado"           # o log nunca leva o objetivo (D-053; `tests/log_privacy.py`)
             log.info("reunião %s: objetivo %s", self.meeting_id, what)
 
@@ -115,8 +150,10 @@ class SteerMixin:
     def show_fact(self, caption_id: int) -> None:
         if self.tray.collapsed:
             self.tray.restore()
+        if self.tray.view_mode != "captions":
+            self.tray.set_view("captions")
         self.tray.chat.scroll_to_caption(caption_id)
 
 
 
-__all__ = ["GOAL_ASK", "NUDGE_ASK", "SteerMixin"]
+__all__ = ["GOAL_ASK", "NUDGE_ASK", "SDK_MODULES", "SteerMixin", "prewarm_sdk"]

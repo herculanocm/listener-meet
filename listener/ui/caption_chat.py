@@ -63,6 +63,8 @@ class CaptionChat(QWidget):
         self.in_room = bool(meeting.get("is_in_room"))
         self.finished = False
         self.last_id = self.unread = 0
+        self._seen_ids: set[int] = set()
+        self._seen_spans: dict[tuple[str, int, str], QListWidgetItem] = {}
         self.menu: QMenu | None = None
         self.delegate = ChatDelegate(self)
         self.list = CaptionList(self._item_size)
@@ -135,11 +137,47 @@ class CaptionChat(QWidget):
             self.screen_clicked.emit(int(key))
 
     # ---------------------------------------------------------------- falas
+    def _accept_row(self, row: dict[str, Any]) -> bool:
+        cid = _row_id(row)
+        if cid > 0 and cid in self._seen_ids:
+            return False
+        span = _span_key(row)
+        existing = self._seen_spans.get(span)
+        if existing is not None:
+            if cid > 0:
+                existing.setData(Qt.ItemDataRole.UserRole, row)
+                self._seen_ids.add(cid)
+                self.last_id = max(self.last_id, cid)
+            return False
+        return True
+
+    def add_row(self, row: dict[str, Any]) -> bool:
+        """F5.28: alimenta o chat direto do pipe JSONL sem SELECT síncrono no SQLite."""
+        if not self._accept_row(row):
+            return False
+        follow = self.list.pinned
+        self.pages.setCurrentWidget(self.list)
+        self._add(row)
+        cid = _row_id(row)
+        if cid > 0:
+            self.last_id = max(self.last_id, cid)
+        if follow:
+            self.list.scroll_to_end()
+        else:
+            self.unread += 1
+            self._show_new()
+        return True
+
     def load_new(self) -> dict[str, Any] | None:
-        """As legendas novas do banco (o filho grava antes de emitir); devolve a mais nova, para a linha da recolhida."""
-        rows = [dict(r) for r in self.store.captions.list_for_meeting(self.meeting_id, after_id=self.last_id)]
-        if not rows:
+        """As legendas novas do banco (fallback ao abrir/restaurar); devolve a mais nova, para a linha da recolhida."""
+        raw_rows = [dict(r) for r in self.store.captions.list_for_meeting(self.meeting_id, after_id=self.last_id)]
+        if not raw_rows:
             return None
+        newest = max(raw_rows, key=_row_id)
+        rows = [r for r in raw_rows if self._accept_row(r)]
+        self.last_id = max(self.last_id, _row_id(newest))
+        if not rows:
+            return newest
         follow = self.list.pinned
         self.pages.setCurrentWidget(self.list)           # antes das falas: a lista ganha a largura de verdade
         if len(rows) > BULK:
@@ -150,8 +188,6 @@ class CaptionChat(QWidget):
         else:
             for row in rows:
                 self._add(row)
-        newest = max(rows, key=_row_id)
-        self.last_id = max(self.last_id, _row_id(newest))
         if follow:
             self.list.scroll_to_end()
         else:
@@ -160,7 +196,12 @@ class CaptionChat(QWidget):
         return newest
 
     def _add(self, row: dict[str, Any], restyle: bool = True) -> None:
-        pos = self.list.place((int(row.get("t_start_ms") or 0), _row_id(row)), self._item(row))
+        item = self._item(row)
+        cid = _row_id(row)
+        if cid > 0:
+            self._seen_ids.add(cid)
+        self._seen_spans[_span_key(row)] = item
+        pos = self.list.place((int(row.get("t_start_ms") or 0), cid), item)
         if restyle:
             self._restyle(pos)
             self._restyle(pos + 1)
@@ -315,4 +356,19 @@ def _row_id(row: Mapping[str, Any]) -> int:
     return int(row.get("id") or 0)
 
 
-__all__ = ["GROUP_MS", "PARTICIPANT", "WAITING", "AltProofMenu", "CaptionChat"]
+def _span_key(row: Mapping[str, Any]) -> tuple[str, int, str]:
+    return (str(row.get("channel") or ""), int(row.get("t_start_ms") or 0), " ".join(str(row.get("text") or "").split()))
+
+
+def pipe_caption(msg: object, meeting_id: int) -> dict[str, Any] | None:
+    """F5.28: extrai o dicionário completo vindo do pipe JSONL (com `text`, `t_start_ms` e `channel`), dispensando SELECT."""
+    if not isinstance(msg, Mapping):
+        return None
+    if not msg.get("text") or not msg.get("channel") or not isinstance(msg.get("t_start_ms"), int):
+        return None
+    row = dict(msg)
+    row.setdefault("meeting_id", meeting_id)
+    return row
+
+
+__all__ = ["GROUP_MS", "PARTICIPANT", "WAITING", "AltProofMenu", "CaptionChat", "pipe_caption"]

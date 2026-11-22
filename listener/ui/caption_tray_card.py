@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .caption_geometry import MIN_H, Rect
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QGuiApplication
+
+from .caption_geometry import MIN_H, Edge, Rect
 from .suggest_card import CARD_MIN_H
 from .widget_parts import apply_suggest_state
 
@@ -17,14 +20,28 @@ if TYPE_CHECKING:
 
     from .components import IconButton
     from .suggest_card import SuggestCard
+    from .widget_parts import CaptionLine
 
-CARD_INDEX = 2                    # o cabeçalho, o chat, o cartão e a linha da recolhida
+CARD_INDEX = 3                    # o cabeçalho, o chat, o parcial, o cartão e a linha da recolhida
+CURSORS = {Edge.LEFT: Qt.CursorShape.SizeHorCursor, Edge.RIGHT: Qt.CursorShape.SizeHorCursor,
+           Edge.TOP: Qt.CursorShape.SizeVerCursor, Edge.BOTTOM: Qt.CursorShape.SizeVerCursor,
+           Edge.LEFT | Edge.TOP: Qt.CursorShape.SizeFDiagCursor, Edge.RIGHT | Edge.BOTTOM: Qt.CursorShape.SizeFDiagCursor,
+           Edge.RIGHT | Edge.TOP: Qt.CursorShape.SizeBDiagCursor, Edge.LEFT | Edge.BOTTOM: Qt.CursorShape.SizeBDiagCursor}
+
+
+def area_of(rect: Rect) -> Rect:
+    """A área livre da tela onde está o centro de `rect` (a principal, fora de todas)."""
+    x, y, w, h = rect
+    screen = QGuiApplication.screenAt(QPoint(x + w // 2, y + h // 2)) or QGuiApplication.primaryScreen()
+    g = screen.availableGeometry()
+    return g.x(), g.y(), g.width(), g.height()
 
 
 class TrayCardMixin:
     """O cartão da sugestão e o botão "Sugerir" da `CaptionTray`."""
     if TYPE_CHECKING:
         lay: QVBoxLayout
+        line: CaptionLine
         btn_suggest: IconButton
         collapsed: bool
         full_height: int
@@ -51,7 +68,8 @@ class TrayCardMixin:
             self.card.hide()
         self.card, self.card_wanted = card, False
         if card is not None:
-            self.lay.insertWidget(CARD_INDEX, card)
+            pos = self.lay.indexOf(self.line)
+            self.lay.insertWidget(pos if pos >= 0 else CARD_INDEX, card)
             card.hide()
             card.content_changed.connect(self.fit_card)
         self._card_height(0)
@@ -99,4 +117,4 @@ class TrayCardMixin:
             self._apply_height(start)
 
 
-__all__ = ["CARD_INDEX", "TrayCardMixin"]
+__all__ = ["CARD_INDEX", "CURSORS", "TrayCardMixin", "area_of"]

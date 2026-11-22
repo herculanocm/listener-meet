@@ -191,6 +191,7 @@ class TitleTab(QWidget):
         m = self.store.get_meeting(self.meeting_id) or {}
         if not self.title.hasFocus() and not self.title.isModified():         # título digitado e não salvo fica (R3-01)
             self.title.setText(str(m.get("title") or ""))
+            self.title.setCursorPosition(0)                                  # F5.28: mostra o início de títulos longos
         llm = m.get("title_llm")
         self.suggestion.setText(f"Sugestão da IA: {llm}" if llm else "Sugestão da IA: ainda não gerada")
         self.btn_use.setEnabled(bool(llm))
