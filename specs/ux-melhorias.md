@@ -191,3 +191,7 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-185 | Fechar a reunião aberta (ou recarregar versão nova) com edição não salva na ata/resumo pergunta "Há alterações não salvas." ("Salvar" padrão, "Descartar", "Cancelar") | Reunião | F5.28 |
 | U-186 | Disparar "Me situar" direto desde o 1º pedido pelo menu rápido do botão "Sugerir" (bandeja e widget) e pelo item "Me situar…" no menu da bandeja do sistema | Bandeja, widget, menu | F5.28 |
 | U-187 | "Como sugerir agora" e "Objetivo…" recolhidos em "Direcionar" no cartão (resumo ativo quando fechado) e alternância "Legendas \| Parcial" na bandeja de legendas, fora da captura | Bandeja | F5.28 |
+| U-188 | Revisão de falantes (`VoicesPane`) integrada como aba "Vozes" na reunião aberta, sem duplicar abas de LLM | Reunião | aprovada (F6) |
+| U-189 | Barra do player com scrubber clicável (salto direto no tempo) e seletor de velocidade (`1x`, `1,25x`, `1,5x`, `2x`) | Player | aprovada (F6) |
+| U-190 | Busca local `Ctrl+F` (`FindBar`) na reunião aberta (transcrição, ata, resumo, ações e marcadores) e leitura de ata com respiro | Reunião | aprovada (F6) |
+| U-191 | `MainWindow` unificada com navegação lateral (`Gravar`, `Histórico`, `Perfis`, `Configurações`), indicador vivo da fila no rodapé e `WarmupPane` rolável com rodapé `"Gravar"` fixo a 150 % DPI | Janela principal, Warm-up | aprovada (F6) |
