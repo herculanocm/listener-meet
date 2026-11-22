@@ -11,20 +11,26 @@ sistema recusa, segue normal e o log diz o tipo. O Esc e o Cancelar continuam fe
 from __future__ import annotations
 
 from contextlib import suppress
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
+import numpy as np
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QCheckBox, QComboBox, QInputDialog, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QBoxLayout, QCheckBox, QComboBox, QInputDialog, QLabel, QMessageBox, QPushButton, QWidget
 
+from ..capture.align import estimate_offset
+from ..capture.audio import resample, rms, to_mono
+from ..config.defaults import SPECS
 from ..log import get_logger
 from ..model import SourceKind
 from ..platform.base import log_id, pick_device
 from .call_config import label_for
 from .components import InfoBar
+from .devices import refresh_mics
+from .meters import LevelMeter
 from .sources import SYSTEM_FOLLOW, SourceKey, SourceTable
 
 if TYPE_CHECKING:
-    from ..platform.base import AudioDevice, Platform
+    from ..platform.base import AudioDevice, CaptureHandle, Platform
     from ..store import Store
     from .warmup_live import LiveBoxes
     from .warmup_screen import ScreenSection
@@ -62,6 +68,14 @@ class SourceChoiceMixin:
     def _window(self) -> QWidget:
         return cast("QWidget", self)
 
+    def _top_layout(self) -> QBoxLayout:
+        """Layout de topo explícito para inserir a faixa do aviso sem supor que `self` é `QDialog` (F6)."""
+        return cast("QBoxLayout", self._window().layout())
+
+    def _top_win_id(self) -> int:
+        """Id nativo da janela de topo que hospeda o painel (`WarmupDialog`, `MainWindow` ou o próprio `WarmupPane`)."""
+        return int(self._window().window().winId())
+
     # ---------------------------------------------------------------- F5.7: a fonte pelo aviso de reunião
     def _hint_label(self) -> str:
         return label_for(self.platform.watched_apps(), self.source_hint or "")
@@ -71,8 +85,7 @@ class SourceChoiceMixin:
         if not self.source_hint:
             return
         self.hint_bar = InfoBar("info", SOURCE_HINT.format(label=self._hint_label()))
-        layout: Any = self.layout()                  # type: ignore[attr-defined]
-        layout.insertWidget(0, self.hint_bar)
+        self._top_layout().insertWidget(0, self.hint_bar)
         self._select_source(SourceKind.APP, self.source_hint)
 
     def _hint_missing(self, exe: str) -> None:
@@ -86,7 +99,7 @@ class SourceChoiceMixin:
         if self._capture_checked:
             return
         self._capture_checked = True
-        win_id = int(self.winId())                   # type: ignore[attr-defined]
+        win_id = self._top_win_id()
         try:
             reason = "" if self.platform.exclude_from_capture(win_id) else "o sistema recusou"
         except Exception as e:
@@ -100,7 +113,7 @@ class SourceChoiceMixin:
 
     def _to_front(self) -> None:
         with suppress(Exception):
-            self.platform.bring_to_front(int(self.winId()))     # type: ignore[attr-defined]
+            self.platform.bring_to_front(self._top_win_id())
 
     # ---------------------------------------------------------------- presets e última escolha
     def _restore_last_choice(self) -> None:
@@ -188,3 +201,165 @@ class SourceChoiceMixin:
         self.store.set_setting("warmup.last_source_exe", spec.exe or "")
         self.store.set_setting("warmup.last_output_id", spec.output_id)              # F5.3 (U-051): vazio = acompanha
         self.store.set_setting("warmup.last_in_room", "1" if self.room_check.isChecked() else "0")
+
+
+class MicTestMixin:
+    """Monitoramento do microfone, atualização de dispositivos e teste de 3 s com detecção de eco (U-016, U-043)."""
+    platform: Platform
+    store: Store
+    mic_combo: QComboBox
+    mic_meter: LevelMeter
+    sources: SourceTable
+    mic_status: QLabel
+    test_btn: QPushButton
+    _devices: list[AudioDevice]
+    _mic_handle: CaptureHandle | None
+    _r_handle: CaptureHandle | None
+    _mic_level: float
+    _silent_ticks: int
+    _test_buffer: list[np.ndarray]
+    _r_buffer: list[np.ndarray]
+    _testing: bool
+
+    def _show_bar(self, slot: str, text: str, kind: str = "warning") -> None:
+        raise NotImplementedError
+
+    def _on_mic_changed(self, _index: int) -> None:
+        self._open_mic()
+
+    def _set_mic_note(self, text: str, kind: str = "warning") -> None:
+        self._show_bar("mic", text, kind)
+
+    def _selected_device(self) -> AudioDevice | None:
+        key = self.mic_combo.currentData()
+        return next((d for d in self._devices if d.id == key), None) if key else None
+
+    def _open_mic(self) -> None:
+        self._close_mic()
+        dev = self._selected_device()
+        try:
+            handle = self.platform.open_mic(dev, 16000, self._on_mic)
+            handle.start()
+            self._mic_handle = handle
+            self.mic_status.setText("ouvindo…")
+        except Exception as e:
+            self._mic_handle = None
+            self.mic_status.setText(f"microfone indisponível: {e}")
+            log.warning("warm-up: microfone indisponível: %s", e)
+
+    def _close_mic(self) -> None:
+        if self._mic_handle is not None:
+            try:
+                self._mic_handle.stop()
+            except Exception as e:
+                log.debug("fechar mic do warm-up: %s", e)
+            self._mic_handle = None
+
+    def _refresh_devices(self) -> None:
+        if self._testing:
+            return
+        result = refresh_mics(self.platform, self.mic_combo, self._devices, meter_open=self._mic_handle is not None,
+                              close_meter=self._close_mic, follow=True, meter=self._mic_handle)
+        if result is None:
+            return
+        self._devices = result.devices
+        if result.note:
+            self._set_mic_note(result.note, "warning" if "saiu" in result.note else "info")
+        if result.reopen:
+            self._open_mic()
+
+    def _tick(self) -> None:
+        self.mic_meter.set_rms(self._mic_level)
+        if self._mic_handle is not None:
+            if self._mic_level < 0.002:
+                self._silent_ticks += 1
+                if self._silent_ticks == 51:
+                    self.mic_status.setText("sem sinal no microfone há 5 s")
+            else:
+                if self._silent_ticks > 50 and not self._testing:
+                    self.mic_status.setText("ouvindo…")
+                self._silent_ticks = 0
+
+    def _close_r(self) -> None:
+        if self._r_handle is not None:
+            try:
+                self._r_handle.stop()
+            except Exception as e:
+                log.debug("fechar saída do teste: %s", e)
+            self._r_handle = None
+
+    def _on_mic(self, block: np.ndarray, t_first: float) -> None:
+        self._mic_level = rms(block)
+        if self._testing:
+            self._test_buffer.append(np.asarray(block, dtype=np.float32).reshape(-1))
+
+    def _on_r_test(self, block: np.ndarray, t_first: float) -> None:
+        if self._testing:
+            self._r_buffer.append(np.asarray(block, dtype=np.float32))
+
+    def _test_mic(self) -> None:
+        if self._mic_handle is None or self._testing:
+            return
+        self._testing = True
+        self._test_buffer = []
+        self._r_buffer = []
+        spec = self.sources.selected_spec()
+        try:
+            if spec.kind == SourceKind.APP and spec.pid:
+                self._r_handle = self.platform.open_app_loopback(spec.pid, self._on_r_test)
+            else:
+                self._r_handle = self.platform.open_system_loopback(self._on_r_test, output_id=spec.output_id or None)
+            self._r_handle.start()
+        except Exception as e:
+            log.debug("teste: saída não abriu: %s", e)
+            self._r_handle = None
+        self.test_btn.setText("gravando…")
+        self.test_btn.setEnabled(False)
+        self._set_echo("")
+        QTimer.singleShot(3000, self._finish_test)
+
+    def _finish_test(self) -> None:
+        self._testing = False
+        r_rate = self._r_handle.sample_rate if self._r_handle is not None else None
+        self._close_r()
+        self.test_btn.setText("Testar 3 s")
+        self.test_btn.setEnabled(True)
+        if not self._test_buffer:
+            self.mic_status.setText("nada gravado no teste")
+            return
+        audio = np.concatenate(self._test_buffer)
+        self._check_echo(audio, r_rate)
+        self.mic_status.setText(f"tocando o teste ({len(audio) / 16000:.1f} s)…".replace(".", ","))
+        try:
+            self.platform.play_sound(audio, 16000, self.sources.selected_spec().output_id or None)   # D-067 (R-04)
+        except Exception as e:
+            self.mic_status.setText(f"não consegui tocar: {e}")
+
+    def _check_echo(self, mic: np.ndarray, r_rate: int | None) -> None:
+        """U-016: o microfone está ouvindo a saída? Correlação cruzada entre os 3 s do mic e os 3 s da saída."""
+        spec = self.sources.selected_spec()
+        if not self._r_buffer or not r_rate:
+            log.info("teste de 3 s: microfone %.1f s (nível %.4f); a saída (%s) não entregou áudio", len(mic) / 16000, rms(mic),
+                     spec.log_text())
+            self._set_echo("Eco: a saída não entregou áudio durante o teste (nada tocando?).", "info")
+            return
+        r = resample(to_mono(np.concatenate(self._r_buffer)), r_rate, 16000)
+        log.info("teste de 3 s: microfone %.1f s (nível %.4f); saída %s %.1f s (nível %.4f)", len(mic) / 16000, rms(mic),
+                 spec.log_text(), len(r) / 16000, rms(r))
+        res = estimate_offset(mic, r, 16000)
+        if res is None:
+            log.info("teste de eco: sinal insuficiente para correlacionar")
+            self._set_echo("Eco: sinal insuficiente para testar (fale e deixe a saída tocando).", "info")
+            return
+        corr, limit = res["correlation"], self.store.get(SPECS["capture.echo_corr_min"])
+        log.info("teste de eco: correlação %.3f, atraso %.0f ms, limite %.2f", corr, res["offset_ms"], limit)
+        corr_text = f"{corr:.2f}".replace(".", ",")                  # vírgula decimal (U-032)
+        if corr >= limit:
+            self._set_echo(f"Eco: seu microfone está ouvindo a reunião (correlação {corr_text}, atraso aproximado "
+                           f"{res['offset_ms']:.0f} ms). Use fone ou marque 'Sala de reunião'.", "warning")
+        else:
+            self._set_echo(f"Sem eco: o microfone não ouve a saída (correlação {corr_text}).", "success")
+
+    def _set_echo(self, text: str, kind: str = "info") -> None:
+        """O resultado do teste de eco na faixa (U-057): sucesso, aviso ou informação; escondida sem texto."""
+        self._show_bar("echo", text, kind)
