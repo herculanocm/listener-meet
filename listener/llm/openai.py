@@ -97,6 +97,13 @@ class OpenAIProvider:
             items.append({"role": "assistant" if assistant else "user", "content": content or [{"type": "input_text", "text": ""}]})
         return system, items
 
+    @staticmethod
+    def _cache_key(req: Request) -> str | None:
+        """F5.28: chave de cache sobre a 1ª mensagem não-sistema (`rest[0].text`), caindo em `system` só se vazia."""
+        system, rest = split_system(req)
+        prefix = rest[0].text if rest and rest[0].text else (system or "")
+        return "listener-" + hashlib.sha256(prefix.encode("utf-8")).hexdigest()[:16] if prefix else None
+
     def _kwargs(self, req: Request) -> dict[str, Any]:
         system, items = self._input(req)
         kw: dict[str, Any] = {"model": req.model, "input": items, "max_output_tokens": req.max_output_tokens, "store": False,
@@ -115,8 +122,10 @@ class OpenAIProvider:
         if req.json_schema is not None:
             kw["text"] = {"format": {"type": "json_schema", "name": str(req.task), "schema": provider_schema(req.json_schema),
                                      "strict": True}}
-        if req.cache_prefix and req.messages:
-            kw["prompt_cache_key"] = "listener-" + hashlib.sha256(req.messages[0].text.encode("utf-8")).hexdigest()[:16]
+        if req.cache_prefix:
+            cache_key = self._cache_key(req)
+            if cache_key is not None:
+                kw["prompt_cache_key"] = cache_key
         for key in ("top_p", "service_tier"):
             if key in self.params:
                 kw[key] = self.params[key]

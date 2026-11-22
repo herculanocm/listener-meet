@@ -171,27 +171,30 @@ def test_llm_audio_transcriber_interpolates_words_and_models_skip_whisper(tmp_pa
     assert [w.text for w in tw.words] == ["fala", "simulada", "um", "dois", "três", "quatro", "cinco", "seis"]
     assert tw.words[0].start_ms == 60_000 and tw.words[-1].end_ms <= 64_000
     assert all(a.end_ms <= b.start_ms + 1 for a, b in zip(tw.words, tw.words[1:], strict=False))
-    assert t.calls[0][2] == "audio/flac" and 0 < t.calls[0][1] < 200_000 and fake.closed
+    assert t.calls[0][2] == "audio/flac" and 0 < t.calls[0][1] < 200_000 and not fake.closed
+    t.close()
+    assert fake.closed
     req = fake.requests[0]
     assert req.task == "transcribe" and req.messages[1].audio[0].mime == "audio/flac" and "SRM, FIDC" in req.messages[1].text
     # provedor sem FLAC: WAV em fatias; provedor sem áudio: erro permanente
     openai_fake = FakeProvider(kind=ProviderKind.OPENAI)
-    t2 = llm_audio.LLMAudioTranscriber(lambda: openai_fake, ProviderKind.OPENAI, "gpt-4o-audio", "openai")
-    tw2 = t2.transcribe(AudioWindow(0, "R", 0, 4000, samples), language="pt", initial_prompt="")
-    assert t2.calls[0][2] == "audio/wav" and len(tw2.words) == 8
+    with llm_audio.LLMAudioTranscriber(lambda: openai_fake, ProviderKind.OPENAI, "gpt-4o-audio", "openai") as t2:
+        tw2 = t2.transcribe(AudioWindow(0, "R", 0, 4000, samples), language="pt", initial_prompt="")
+        assert t2.calls[0][2] == "audio/wav" and len(tw2.words) == 8
     # R3-14: FLAC acima do limite em linha (20 MB) cai para WAV em fatias, com os tempos de cada fatia
     monkeypatch.setattr(llm_audio, "MAX_INLINE_BYTES", 1000)
     monkeypatch.setattr(llm_audio, "WAV_WINDOW_S", 1)
     big = FakeProvider()
-    t4 = llm_audio.LLMAudioTranscriber(lambda: big, ProviderKind.GEMINI, "fake-fast", "gemini")
-    tw4 = t4.transcribe(AudioWindow(5, "R", 10_000, 14_000, samples), language="pt", initial_prompt="")
-    assert [c[2] for c in t4.calls] == ["audio/wav"] * 4 and all(c[1] > 1000 for c in t4.calls)
-    assert tw4.words[0].start_ms == 10_000 and tw4.words[-1].end_ms <= 14_000 and len(tw4.words) == 32
-    assert [r.messages[1].audio[0].label for r in big.requests] == [f"janela parte {i}" for i in range(1, 5)]
+    with llm_audio.LLMAudioTranscriber(lambda: big, ProviderKind.GEMINI, "fake-fast", "gemini") as t4:
+        tw4 = t4.transcribe(AudioWindow(5, "R", 10_000, 14_000, samples), language="pt", initial_prompt="")
+        assert [c[2] for c in t4.calls] == ["audio/wav"] * 4 and all(c[1] > 1000 for c in t4.calls)
+        assert tw4.words[0].start_ms == 10_000 and tw4.words[-1].end_ms <= 14_000 and len(tw4.words) == 32
+        assert [r.messages[1].audio[0].label for r in big.requests] == [f"janela parte {i}" for i in range(1, 5)]
     deaf = FakeProvider(kind=ProviderKind.ANTHROPIC, capabilities=frozenset({Capability.TEXT, Capability.JSON}))
     t3 = llm_audio.LLMAudioTranscriber(lambda: deaf, ProviderKind.ANTHROPIC, "claude", "anthropic")
     with pytest.raises(PermanentError, match="não aceita áudio"):
         t3.transcribe(win, language=None, initial_prompt="")
+    assert deaf.closed
     raw = [{"start_s": 1, "end_s": 0.5, "text": "x"}, {"start_s": "a", "end_s": 1, "text": "y"}, {"start_s": 0, "end_s": 1, "text": ""},
            {"start_s": 0, "end_s": 1.0, "text": "a b"}]
     words, speech = llm_audio.interpolate_words(raw, 0, 1000)

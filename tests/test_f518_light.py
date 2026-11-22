@@ -75,7 +75,7 @@ def test_title_and_revise_run_alongside_identify_when_the_job_has_no_minutes(pla
     order = fake.order
     ended = order.index(f"end:{LlmTask.IDENTIFY}")
     assert order.index(f"start:{LlmTask.TITLE}") < ended and order.index(f"start:{LlmTask.REVISE}") < ended   # as três juntas
-    assert fake.token_counts == 1                                                           # automático: a contagem pela rede
+    assert fake.token_counts == 0                                                           # F5.28: longe do alerta, sem rede
     assert store.get_meeting(mid)["title_llm"] and all(s["text_llm"] for s in store.segments.list_segments(mid) if s["text"])
 
 

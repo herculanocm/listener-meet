@@ -21,7 +21,7 @@ import difflib
 import json
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any, override
 
@@ -48,6 +48,7 @@ from ..store.segments import ClusterRow, SegmentRow, role_of
 from ..store.summaries import SummaryInsert
 from . import summary_gate
 from .jobbase import BaseJobRunner, Clock, JobCancelledError, Sleep
+from .llm_hierarchical import run_identify_blocks, run_minutes_hierarchical, split_blocks
 from .llm_outcome import TaskOutcome, llm_timings
 from .reprocess import target_language
 from .runner import USER_CLUSTER
@@ -102,6 +103,7 @@ class Context:
     by_id: dict[int, tuple[str, int]]           # segment_id -> (texto, t_start_ms)
     candidates: tuple[Person, ...]
     marker_notes: dict[int, str]
+    raw_lines: tuple[Line, ...] = ()            # F5.28: texto bruto do Whisper só para `_task_revise`
 
 
 # ---------------------------------------------------------------- enfileirar
@@ -228,24 +230,6 @@ def tasks_of(job: JobRow) -> list[JobStep]:
 
 
 # ---------------------------------------------------------------- utilidades puras (testáveis sem banco)
-def split_blocks(lines: Sequence[Line], max_tokens: int) -> list[tuple[Line, ...]]:
-    """Blocos de até `max_tokens` (caracteres ÷ 3,5) cortados em troca de falante quando possível (F3A-38)."""
-    blocks: list[tuple[Line, ...]] = []
-    cur: list[Line] = []
-    cur_tokens = 0
-    for i, ln in enumerate(lines):
-        t = estimate_tokens(ln.render()) + 1
-        change = bool(cur) and cur[-1].speaker != ln.speaker
-        if cur and cur_tokens + t > max_tokens and (change or cur_tokens + t > max_tokens * 1.15):
-            blocks.append(tuple(cur))
-            cur, cur_tokens = [], 0
-        cur.append(ln)
-        cur_tokens += t
-        if i == len(lines) - 1:
-            blocks.append(tuple(cur))
-    return blocks or [()]
-
-
 def estimate_steps(tokens: int, steps: Iterable[JobStep], price_of: Callable[[bool], Price | None]) -> dict[JobStep, float | None]:
     """Custo estimado de cada tarefa pelos tokens da transcrição (R-5; `price_of(forte)` dá o preço do modelo da classe):
     a conta do job antes de rodar e a da pergunta da troca de idioma (F5.3 A-05). None = sem preço cadastrado."""
@@ -314,11 +298,13 @@ def build_context(store: Store, meeting_id: int, parent_job_id: int) -> Context:
     me = store.get_me()
     names = numbering(clusters, parent_job_id, segments)          # F5.5 (A-15, A-17): os números da tela, das falas já lidas
     lines: list[Line] = []
+    raw_lines: list[Line] = []
     identify: list[Line] = []
     by_id: dict[int, tuple[str, int]] = {}
     speakers: dict[int, Person] = {}                     # U-041 (A-10): quem fala, na ordem da primeira fala
     for s in segments:
-        text = str(s.get("text") or "")
+        raw_text = str(s.get("text") or "")
+        text = str(s.get("text_llm") or s.get("text") or "")     # F5.28: texto revisado quando já existe
         cid = s.get("cluster_id")
         crow = by_cluster.get(int(cid)) if cid is not None else None
         label = str(crow["cluster"]) if crow is not None else None
@@ -331,6 +317,7 @@ def build_context(store: Store, meeting_id: int, parent_job_id: int) -> Context:
             speakers.setdefault(int(who["id"]), Person(int(who["id"]), str(who["name"]), role, str(who.get("company") or "")))
         line = Line(int(s["id"]), int(s["t_start_ms"]), speaker, text, label)
         lines.append(line)
+        raw_lines.append(Line(line.segment_id, line.t_start_ms, speaker, raw_text, label))
         pending = who is None and crow is not None and str(crow["status"]) in PENDING
         identify.append(Line(line.segment_id, line.t_start_ms, str(label), text, label) if pending else line)   # A-14, como antes
         by_id[int(s["id"])] = (text, int(s["t_start_ms"]))
@@ -350,7 +337,7 @@ def build_context(store: Store, meeting_id: int, parent_job_id: int) -> Context:
                      str(meeting.get("glossary") or ""), tuple(speakers.values()))
     candidates = tuple(Person(pid, str(p["name"]), str(p.get("role") or ""), str(p.get("company") or "")) for pid, p in people.items())
     return Context(meeting, ctx, segments, clusters, people, tuple(lines), tuple(identify), by_id, candidates,
-                   {m.id: m.note for m in markers})
+                   {m.id: m.note for m in markers}, tuple(raw_lines))
 
 
 def estimate_meeting_usd(store: Store, meeting_id: int, steps: Sequence[JobStep] = TASKS_AFTER_MEETING) -> float | None:
@@ -535,6 +522,9 @@ class LlmJobRunner(BaseJobRunner):
             with_minutes = JobStep.MINUTES in self.tasks
             await self._run_group([s for s in FIRST_GROUP if s in self.tasks and (s != JobStep.TITLE or not with_minutes)])
             if with_minutes:
+                rev = self.outcomes.get(JobStep.REVISE)
+                if rev is not None and rev.ok and not rev.skipped:
+                    self.ctx = build_context(self.store, self.meeting_id, self.parent_job_id)   # F5.28: ata lê text_llm novo
                 await self._run_step(JobStep.MINUTES)
             await self._run_group([s for s in PARALLEL if s in self.tasks and (s != JobStep.TITLE or with_minutes)])
         finally:
@@ -603,33 +593,40 @@ class LlmJobRunner(BaseJobRunner):
                 return int(m["input_limit"])
         return model_info(self.config.provider_kind, model).input_limit
 
-    async def _transcript_tokens(self) -> int:
-        """Os tokens da transcrição: contados pelo provedor (uma chamada de rede) só no job automático, onde valem para o alerta
-        de custo (F5.18, PF-20); no pedido manual a estimativa por caracteres basta."""
-        if self.ctx is None:
-            return 0
-        text = render_lines(self.ctx.lines)
+    async def _count_tokens_remote(self, text: str) -> int | None:
+        """Conta tokens pela rede só quando a estimativa local aproxima o alerta de custo (F5.28)."""
         provider = self._provider
-        if self.auto and provider is not None and text:
-            req = Request(LlmTask.MINUTES, self.config.fast_model, (Message(prompts.common.Role.USER, text),))
-            try:
-                n = await provider.count_tokens(req)
-            except Exception:  # contar tokens é opcional
-                n = None
-            if n:
-                return int(n)
-        return estimate_tokens(text)
+        if provider is None or not text:
+            return None
+        req = Request(LlmTask.MINUTES, self.config.fast_model, (Message(prompts.common.Role.USER, text),))
+        try:
+            n = await provider.count_tokens(req)
+        except Exception:  # contar tokens é opcional
+            return None
+        return int(n) if n else None
 
     async def _plan_costs(self) -> None:
-        """Estimativa prévia por tarefa (R-5); no job automático, acima do alerta as opcionais ficam de fora (P5)."""
-        tokens = await self._transcript_tokens()
-        self._transcript_token_count = tokens
-        per_task = estimate_steps(tokens, self.tasks, lambda strong: self._price(self.config.model_for(strong)))
+        """Estimativa prévia por tarefa (R-5); no job automático, acima do alerta as opcionais ficam de fora (P5).
+        F5.28: `count_tokens()` pela rede só roda se `spent + total_estimado * 2.0 > cost_alert_usd`."""
+        text = render_lines(self.ctx.lines) if self.ctx is not None else ""
+        tokens = estimate_tokens(text) if text else 0
+
+        def price_of(strong: bool) -> Price | None:
+            return self._price(self.config.model_for(strong))
+
+        per_task = estimate_steps(tokens, self.tasks, price_of)
         total = sum(est or 0.0 for est in per_task.values())
-        self.estimated_usd = round(total, 4)
         # F4 Q6: o alerta é da reunião; o que ela já gastou fora deste job (parcial ao vivo, glossário, chat) entra na conta
         # (as chamadas das tentativas anteriores deste job já estão na estimativa, por isso saem do gasto)
         spent = max(0.0, (self.store.llm_calls.cost_for_meeting(self.meeting_id)[0] or 0.0) - self.cost_usd)
+        if self.auto and text and spent + total * 2.0 > self.config.cost_alert_usd:
+            remote = await self._count_tokens_remote(text)
+            if remote:
+                tokens = remote
+                per_task = estimate_steps(tokens, self.tasks, price_of)
+                total = sum(est or 0.0 for est in per_task.values())
+        self._transcript_token_count = tokens
+        self.estimated_usd = round(total, 4)
         meeting_total = spent + total
         if self.auto and meeting_total > self.config.cost_alert_usd:
             before = f", já gastos {fmt_usd(spent)}" if spent > 0 else ""
@@ -646,6 +643,26 @@ class LlmJobRunner(BaseJobRunner):
         """Uma chamada sob o semáforo; `llm_calls` recebe a linha (ok ou erro redigido) depois de o `Completion` chegar."""
         if self._provider is None or self._sem is None:
             raise LlmError("runner sem provedor")
+        async with self._sem:
+            return await self._call_locked(task, messages, schema, strategy=strategy, cache_prefix=cache_prefix)
+
+    async def _call_if_active(self, task: LlmTask, messages: tuple[Message, ...], schema: dict | None, *, strategy: str = "direct",
+                              cache_prefix: bool = False) -> tuple[Completion, int] | None:
+        """Como `_call`, conferindo `cancel_requested` antes e sob o semáforo (F5.18 R-01 em blocos paralelos)."""
+        if self._provider is None or self._sem is None:
+            raise LlmError("runner sem provedor")
+        if self.store.jobs.cancel_requested(self.job_id):
+            return None
+        async with self._sem:
+            if self.store.jobs.cancel_requested(self.job_id):
+                return None
+            return await self._call_locked(task, messages, schema, strategy=strategy, cache_prefix=cache_prefix)
+
+    async def _call_locked(self, task: LlmTask, messages: tuple[Message, ...], schema: dict | None, *, strategy: str = "direct",
+                           cache_prefix: bool = False) -> tuple[Completion, int]:
+        provider = self._provider
+        if provider is None:
+            raise LlmError("runner sem provedor")
         strong = TASK_CLASS[task] == ModelClass.STRONG
         model = self.config.model_for(strong)
         req = Request(task, model, messages, schema, temperature=0.2, max_output_tokens=MAX_OUTPUT.get(task, 4096),
@@ -654,18 +671,17 @@ class LlmJobRunner(BaseJobRunner):
                        if self.config.store_payloads else None)
         version, digest = self.config.version(task), (schema_hash(schema) if schema else None)
         t0 = time.perf_counter()
-        async with self._sem:
-            try:
-                comp = await self._provider.complete(req)
-            except Exception as e:
-                err = classify_exception(e)
-                latency = int((time.perf_counter() - t0) * 1000)
-                self.calls += 1
-                self.store.llm_calls.insert(LlmCallInsert(self.meeting_id, self.parent_job_id, str(task), self.config.provider_id, model,
-                                                          version, digest, 0, 0, 0, 0, None, latency, LlmCallStatus.ERROR,
-                                                          redact.GLOBAL.redact(str(err)), strategy, payload_req, None),
-                                            store_payloads=self.config.store_payloads)
-                raise err from e
+        try:
+            comp = await provider.complete(req)
+        except Exception as e:
+            err = classify_exception(e)
+            latency = int((time.perf_counter() - t0) * 1000)
+            self.calls += 1
+            self.store.llm_calls.insert(LlmCallInsert(self.meeting_id, self.parent_job_id, str(task), self.config.provider_id, model,
+                                                      version, digest, 0, 0, 0, 0, None, latency, LlmCallStatus.ERROR,
+                                                      redact.GLOBAL.redact(str(err)), strategy, payload_req, None),
+                                        store_payloads=self.config.store_payloads)
+            raise err from e
         cost = cost_usd(comp.usage, self._price(comp.model or model))
         self.cost_usd += cost or 0.0
         self.calls += 1
@@ -719,35 +735,28 @@ class LlmJobRunner(BaseJobRunner):
         blocks = [lines]
         if estimate_tokens(render_lines(lines)) > WINDOW_SHARE * window:
             blocks = split_blocks(lines, int(BLOCK_SHARE * window))
-        best: dict[str, dict[str, Any]] = {}
-        strategy = "direct" if len(blocks) == 1 else f"map_reduce:{len(blocks)}"
-        for block in blocks:
-            present = [lb for lb in labels if any(ln.label == lb or ln.speaker == lb for ln in block)]
-            if not present:
-                continue
-            msgs = self.config.build(LlmTask.IDENTIFY, prompts.identify.IdentifyCtx(ctx.meeting_ctx, block, present, ctx.candidates))
-            try:
-                comp, _ = await self._call(LlmTask.IDENTIFY, msgs, prompts.identify.SCHEMA, strategy=strategy)
-            except RequestTooLargeError:
-                if len(blocks) > 1:
-                    raise
-                half = max(1, int(estimate_tokens(render_lines(block)) / 2))
-                for sub in split_blocks(block, half):
-                    sub_present = [lb for lb in present if any(ln.label == lb or ln.speaker == lb for ln in sub)]
-                    if sub_present:
-                        comp, _ = await self._call(LlmTask.IDENTIFY, self.config.build(LlmTask.IDENTIFY, prompts.identify.IdentifyCtx(
-                            ctx.meeting_ctx, sub, sub_present, ctx.candidates)), prompts.identify.SCHEMA, strategy="map_reduce:2")
-                        self._merge_identify(best, comp)
-                continue
-            self._merge_identify(best, comp)
-        self._apply_identify(best)
+        best = await run_identify_blocks(self, ctx, blocks, labels)
+        if not self.store.jobs.cancel_requested(self.job_id):
+            self._apply_identify(best)
 
     @staticmethod
-    def _merge_identify(best: dict[str, dict[str, Any]], comp: Completion) -> None:
+    def _merge_identify(best: dict[str, dict[str, Any]], comp: Completion,
+                        by_id: Mapping[int, tuple[str, int]] | None = None) -> None:
+        """Escolhe por cluster a maior confiança; com `by_id`, valida `check_identify` antes da escolha (F5.28)."""
         for sp in (comp.data or {}).get("speakers") or []:
             label = str(sp.get("cluster") or "")
-            if label and (label not in best or float(sp.get("confidence") or 0) > float(best[label].get("confidence") or 0)):
-                best[label] = dict(sp)
+            if not label:
+                continue
+            item = dict(sp)
+            if by_id is not None:
+                evidence, conf = check_identify(item.get("evidence") or [], float(item.get("confidence") or 0.0), by_id)
+                item["confidence"] = conf
+                item["_checked_evidence"] = evidence
+            rank = (float(item.get("confidence") or 0.0), bool(item.get("_checked_evidence")))
+            prev = best.get(label)
+            prev_rank = (float(prev.get("confidence") or 0.0), bool(prev.get("_checked_evidence"))) if prev is not None else None
+            if prev_rank is None or rank > prev_rank:
+                best[label] = item
 
     def _apply_identify(self, best: dict[str, dict[str, Any]]) -> None:
         ctx = self._ctx()
@@ -757,7 +766,10 @@ class LlmJobRunner(BaseJobRunner):
             c = by_label.get(label)
             if c is None:
                 continue
-            evidence, conf = check_identify(sp.get("evidence") or [], float(sp.get("confidence") or 0.0), ctx.by_id)
+            if "_checked_evidence" in sp:
+                evidence, conf = sp["_checked_evidence"], float(sp.get("confidence") or 0.0)
+            else:
+                evidence, conf = check_identify(sp.get("evidence") or [], float(sp.get("confidence") or 0.0), ctx.by_id)
             pid = sp.get("person_id")
             pid = int(pid) if isinstance(pid, int) and int(pid) in ctx.people else None
             name = str(sp.get("new_name") or "").strip() or None
@@ -794,26 +806,8 @@ class LlmJobRunner(BaseJobRunner):
         self._store_minutes(dict(comp.data or {}), call_id, strategy)
 
     async def _minutes_hierarchical(self, window: int) -> tuple[Completion, int, str]:
-        """Mapa por bloco (notas no mesmo esquema, artefato por bloco para retomada) e redução para a ata (F3A-38)."""
-        ctx = self._ctx()
-        people = tuple(ctx.candidates)
-        blocks = split_blocks(ctx.lines, max(500, int(BLOCK_SHARE * window) - MAX_OUTPUT[LlmTask.MINUTES]))
-        strategy = f"map_reduce:{len(blocks)}"
-        notes: list[str] = []
-        for i, block in enumerate(blocks):
-            saved = self.store.jobs.get_artifact(self.job_id, JobStep.MINUTES, i + 1)
-            if saved is not None:
-                notes.append(saved.decode("utf-8"))
-                continue
-            await self.acheckpoint()
-            msgs = self.config.build(LlmTask.MINUTES, prompts.minutes.MinutesCtx(ctx.meeting_ctx, block, people, (i, len(blocks))))
-            comp, _ = await self._call(LlmTask.MINUTES, msgs, prompts.minutes.SCHEMA, strategy=strategy)
-            text = json.dumps(comp.data, ensure_ascii=False)
-            self.store.jobs.put_artifact(self.job_id, JobStep.MINUTES, i + 1, text.encode("utf-8"))
-            notes.append(text)
-        msgs = self.config.build(LlmTask.MINUTES, prompts.minutes.ReduceCtx(ctx.meeting_ctx, notes, people), reduce=True)
-        comp, call_id = await self._call(LlmTask.MINUTES, msgs, prompts.minutes.SCHEMA, strategy=strategy)
-        return comp, call_id, strategy
+        """Mapa paralelo por bloco com sobreposição e marcadores filtrados, artefato por bloco e redução (F5.28)."""
+        return await run_minutes_hierarchical(self, self._ctx(), window, BLOCK_SHARE, MAX_OUTPUT[LlmTask.MINUTES])
 
     def _store_minutes(self, data: dict[str, Any], call_id: int, strategy: str) -> None:
         ctx = self._ctx()
@@ -892,7 +886,7 @@ class LlmJobRunner(BaseJobRunner):
 
     async def _task_revise(self) -> None:
         ctx = self._ctx()
-        todo = [ln for ln in ctx.lines if ln.text.strip()]
+        todo = [ln for ln in ctx.raw_lines if ln.text.strip()]                      # F5.28: revisa sempre o texto bruto
         done_ids = {int(s["id"]) for s in ctx.segments if s.get("text_llm")}
         targets = [ln for ln in todo if ln.segment_id not in done_ids]              # P7: só o que ainda não tem revisão
         if not targets:
@@ -910,11 +904,15 @@ class LlmJobRunner(BaseJobRunner):
             after = todo[last + 1:last + 1 + REVISE_CONTEXT]
             try:
                 msgs = self.config.build(LlmTask.REVISE, prompts.revise.ReviseCtx(ctx.meeting_ctx, before, block, after))
-                comp, _ = await self._call(LlmTask.REVISE, msgs, prompts.revise.SCHEMA)
+                called = await self._call_if_active(LlmTask.REVISE, msgs, prompts.revise.SCHEMA)
             except LlmError as e:
                 results[bi] = []
                 errors.append(e)
                 return
+            if called is None:
+                results[bi] = []
+                return
+            comp, _ = called
             allowed = {ln.segment_id: ln.text for ln in block}
             accepted: list[tuple[int, str]] = []
             for r in (comp.data or {}).get("revisions") or []:
