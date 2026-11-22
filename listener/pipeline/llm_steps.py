@@ -47,6 +47,7 @@ from ..store.llm_calls import LlmCallInsert
 from ..store.segments import ClusterRow, SegmentRow, role_of
 from ..store.summaries import SummaryInsert
 from . import summary_gate
+from .action_reconcile import OpenActionRef, load_open_actions, validate_resolved_actions
 from .jobbase import BaseJobRunner, Clock, JobCancelledError, Sleep
 from .llm_hierarchical import run_identify_blocks, run_minutes_hierarchical, split_blocks
 from .llm_outcome import TaskOutcome, llm_timings
@@ -104,6 +105,8 @@ class Context:
     candidates: tuple[Person, ...]
     marker_notes: dict[int, str]
     raw_lines: tuple[Line, ...] = ()            # F5.28: texto bruto do Whisper só para `_task_revise`
+    screens: tuple[tuple[int, str], ...] = ()   # F6.1: resumos das telas vistas na reunião
+    open_actions: tuple[OpenActionRef, ...] = ()  # F6.1 (U-193): ações abertas anteriores dos participantes
 
 
 # ---------------------------------------------------------------- enfileirar
@@ -337,7 +340,8 @@ def build_context(store: Store, meeting_id: int, parent_job_id: int) -> Context:
                      str(meeting.get("glossary") or ""), tuple(speakers.values()))
     candidates = tuple(Person(pid, str(p["name"]), str(p.get("role") or ""), str(p.get("company") or "")) for pid, p in people.items())
     return Context(meeting, ctx, segments, clusters, people, tuple(lines), tuple(identify), by_id, candidates,
-                   {m.id: m.note for m in markers}, tuple(raw_lines))
+                   {m.id: m.note for m in markers}, tuple(raw_lines), tuple(store.suggestions.all_screen_summaries(meeting_id)),
+                   load_open_actions(store, meeting_id, set(speakers) | {p.id for p in expected}))
 
 
 def estimate_meeting_usd(store: Store, meeting_id: int, steps: Sequence[JobStep] = TASKS_AFTER_MEETING) -> float | None:
@@ -797,8 +801,9 @@ class LlmJobRunner(BaseJobRunner):
         strategy = "direct"
         if direct:
             try:
-                msgs = self.config.build(LlmTask.MINUTES, prompts.minutes.MinutesCtx(ctx.meeting_ctx, ctx.lines, people))
-                comp, call_id = await self._call(LlmTask.MINUTES, msgs, prompts.minutes.SCHEMA)
+                mctx = prompts.minutes.MinutesCtx(ctx.meeting_ctx, ctx.lines, people, screens=ctx.screens, open_actions=ctx.open_actions)
+                msgs = self.config.build(LlmTask.MINUTES, mctx)
+                comp, call_id = await self._call(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(mctx))
             except RequestTooLargeError:
                 direct = False
         if not direct:
@@ -814,6 +819,12 @@ class LlmJobRunner(BaseJobRunner):
         for key in ("decisions", "actions", "highlights", "open_points", "next_steps"):
             for item in data.get(key) or []:
                 item["segment_ids"] = valid_segment_ids(item.get("segment_ids") or [], ctx.by_id)
+        if ctx.open_actions or "resolved_actions" in data:
+            resolved = validate_resolved_actions(data.get("resolved_actions"), ctx.open_actions, set(ctx.by_id))
+            if resolved:
+                data["resolved_actions"] = resolved
+            else:
+                data.pop("resolved_actions", None)
         people_names = {pid: str(p["name"]) for pid, p in ctx.people.items()}
         md = render_minutes(data, ctx.by_id, ctx.meeting_ctx.output_language, people_names, ctx.marker_notes)
         row = SummaryInsert(self.meeting_id, SummaryKind.MINUTES, json.dumps(data, ensure_ascii=False), md, self.config.provider_id,

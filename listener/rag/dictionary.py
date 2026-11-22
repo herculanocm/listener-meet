@@ -93,15 +93,18 @@ VIEWS: tuple[View, ...] = (
         _c("reuniao_id", "i", ID),
         _c("tipo", "t", "ata (a ata inteira, em Markdown), executivo, pre_resumo ou parcial (feito durante a gravação)"),
         _c("texto", "t", "o editado pelo usuário quando há"), _c("idioma", "t", "o idioma do texto"))),
-    View("trechos", "a transcrição e a ata em trechos, para procurar palavras com MATCH", (
+    View("trechos",
+         "a transcrição e a ata em trechos, para procurar palavras literais exatas com MATCH (para conceitos ou paráfrases, "
+         "prefira 'buscas')", (
         _c("trecho_id", "i", "o trecho"), _c("reuniao_id", "i", ID),
         _c("tipo", "t", "transcricao, decisao, destaque, pendencia, proximo_passo, ata, acao, executivo ou reuniao"),
         _c("inicio", "t", START), _c("inicio_ms", "i", START_MS), _c("falantes", "t", "quem fala no trecho"),
         _c("texto", "t", "o trecho"),
         _c("busca", "t", "só para WHERE busca MATCH ?: palavras sem acento, OR entre termos, aspas para frase, * para prefixo"),
         _c("relevancia", "d", "só com MATCH: menor = mais relevante (ORDER BY relevancia)")),
-        (("o MATCH vai direto na consulta sobre trechos; com o erro 'unable to use function MATCH', filtre antes numa CTE: "
-         "WITH t AS (SELECT * FROM trechos WHERE busca MATCH ?) SELECT ... FROM t"),)),
+        (("o MATCH é lexical exato (não acha sinônimos): para conceitos, paráfrases ou decisões sem palavra literal use o campo "
+          "'buscas' (busca semântica/híbrida); com o erro 'unable to use function MATCH', filtre antes numa CTE: "
+          "WITH t AS (SELECT * FROM trechos WHERE busca MATCH ?) SELECT ... FROM t"),)),
     View("custos_llm", "cada chamada paga à LLM", (
         _c("chamada_id", "i", "a chamada"), _c("reuniao_id", "i", "nulo = fora de reunião (chat, busca)"),
         _c("dia", "t", "AAAA-MM-DD local"), _c("mes", "t", "AAAA-MM local"),
@@ -147,7 +150,9 @@ DENIED: dict[str, str] = {
 }
 FTS_INTERNAL = frozenset({"rag_fts_data", "rag_fts_idx", "rag_fts_docsize", "rag_fts_config"})
 HEADER = ("Visões da base do usuário, só leitura (as únicas tabelas que existem). Junte as visões com JOIN … ON (USING e "
-          "NATURAL não são aceitos). Datas em AAAA-MM-DD e horas locais; tempos dentro da reunião em mm:ss e ms; nulo = sem o dado.")
+          "NATURAL não são aceitos). Datas em AAAA-MM-DD e horas locais; tempos dentro da reunião em mm:ss e ms; nulo = sem o dado. "
+          "Para conceitos, temas, paráfrases ou decisões sem palavra literal, prefira o campo 'buscas' (busca semântica/híbrida); "
+          "use 'trechos MATCH' no SQL apenas para busca lexical exata.")
 
 
 def view(name: str) -> View:

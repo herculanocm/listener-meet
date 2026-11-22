@@ -18,8 +18,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QHBox
 
 from ..fmt import plural
 from ..model import ActionStatus
+from ..pipeline.action_reconcile import ignore_proposal, pending_proposals
 from ..rag.export import fmt_date
-from .components import BadgeDelegate, EmptyState
+from .components import BadgeDelegate, Card, EmptyState
 from .theme import METRICS, TONE_ROLE, Tone, note
 
 if TYPE_CHECKING:
@@ -33,8 +34,11 @@ STATUS_LABELS = {ActionStatus.OPEN: "aberta", ActionStatus.DONE: "feita", Action
 OVERDUE_TONE = Tone.DANGER       # F5.4 (A-11, U-080): o prazo vencido em selo no tom de perigo do tema
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 ACTION_ID = "action_id"          # a ação do combo de estado (propriedade dinâmica, lida pelo `sender()`)
+PROPOSAL_ID = "proposal_action_id"       # F6.1 (U-193): ação anterior proposta pela ata (lida pelo `sender()`)
+PROPOSAL_STATUS = "proposal_status"
 
 type ActionView = tuple[tuple[int, str, str, str, str, str], ...]     # (id, texto, dono, prazo, estado, quando) por linha
+type ProposalKey = tuple[tuple[int, str, str, str, str], ...]         # (action_id, status, text, reason, meta)
 
 
 def is_overdue(due: str | None, today: date) -> bool:
@@ -78,11 +82,15 @@ class ActionsTab(QWidget):
         self.btn_reload.clicked.connect(self._force_reload)
         self._loading = False
         self._shown: ActionView | None = None
+        self._shown_proposals: ProposalKey | None = None
         self.newer = False
+        self.proposals_box = Card("Ações anteriores possivelmente concluídas", self)
+        self.proposals_box.setVisible(False)
         row = QHBoxLayout()
         row.addWidget(self.note, 1)
         row.addWidget(self.btn_reload)
         lay = QVBoxLayout(self)
+        lay.addWidget(self.proposals_box)
         lay.addWidget(self.stack, 1)
         lay.addLayout(row)
 
@@ -146,6 +154,7 @@ class ActionsTab(QWidget):
         self.reload(force=True)
 
     def reload(self, force: bool = False) -> None:
+        self._reload_proposals(force=force)
         view = self._view()
         if view == self._shown and not force:
             return
@@ -155,6 +164,67 @@ class ActionsTab(QWidget):
             self.btn_reload.setVisible(True)
             return
         self._fill(view)
+
+    def _reload_proposals(self, force: bool = False) -> None:
+        """F6.1 (U-193): faixa compacta acima da tabela com propostas de ações anteriores ainda abertas."""
+        proposals = pending_proposals(self.store, self.meeting_id)
+        key: ProposalKey = tuple(
+            (int(p["action_id"]), str(p.get("status") or ""), str(p.get("text") or ""),
+             str(p.get("reason") or ""), " · ".join(x for x in (p.get("owner"), p.get("meeting_title")) if x))
+            for p in proposals
+        )
+        if key == self._shown_proposals and not force:
+            return
+        self._shown_proposals = key
+        while self.proposals_box.content.count():
+            item = self.proposals_box.content.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        for aid, status, text, reason, meta in key:
+            self.proposals_box.content.addWidget(self._proposal_row(aid, status, text, reason, meta))
+        self.proposals_box.setVisible(bool(key))
+
+    def _proposal_row(self, action_id: int, status: str, text: str, reason: str, meta: str) -> QWidget:
+        row = QWidget(self.proposals_box)
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        head = f"{text} ({meta})" if meta else text
+        lbl = QLabel(f"{head} — {reason}" if reason else head, row)
+        lbl.setWordWrap(True)
+        lbl.setTextFormat(Qt.TextFormat.PlainText)
+        accept_label = "Marcar como descartada" if status == ActionStatus.DISCARDED else "Marcar como feita"
+        btn_ok = QPushButton(accept_label, row)
+        btn_ok.setProperty(PROPOSAL_ID, action_id)
+        btn_ok.setProperty(PROPOSAL_STATUS, status)
+        btn_ok.clicked.connect(self._accept_proposal)
+        btn_ignore = QPushButton("Ignorar", row)
+        btn_ignore.setProperty(PROPOSAL_ID, action_id)
+        btn_ignore.clicked.connect(self._ignore_proposal)
+        lay.addWidget(lbl, 1)
+        lay.addWidget(btn_ok)
+        lay.addWidget(btn_ignore)
+        return row
+
+    def _accept_proposal(self) -> None:
+        btn = self.sender()
+        if not isinstance(btn, QPushButton) or btn.property(PROPOSAL_ID) is None:
+            return
+        aid = int(btn.property(PROPOSAL_ID))
+        raw_status = str(btn.property(PROPOSAL_STATUS) or ActionStatus.DONE)
+        target = ActionStatus.DISCARDED if raw_status == ActionStatus.DISCARDED else ActionStatus.DONE
+        written = self.store.actions.set_status(aid, target)
+        self.reload(force=True)
+        if written and self.on_edited is not None:
+            self.on_edited()
+
+    def _ignore_proposal(self) -> None:
+        btn = self.sender()
+        if not isinstance(btn, QPushButton) or btn.property(PROPOSAL_ID) is None:
+            return
+        ignore_proposal(self.store, self.meeting_id, int(btn.property(PROPOSAL_ID)))
+        self._reload_proposals(force=True)
 
     def _fill(self, view: ActionView) -> None:
         self._loading = True

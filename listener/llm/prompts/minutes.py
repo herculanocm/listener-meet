@@ -7,9 +7,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from ..types import Message
-from .common import VOICE_LABELS, Line, MeetingCtx, Person, compose, header, ids_schema, own, system, system_text, text_block, user
+from .common import VOICE_LABELS, Line, MeetingCtx, Person, compose, header, ids_schema, own, stamp, system, system_text, text_block, user
 
 PROMPT_VERSION = "2.0"                  # D-071: em pt-BR; 1.2: o cabeçalho lista os falantes e "Voz 2" sem tradução
 
@@ -33,6 +34,16 @@ SCHEMA: dict = {
         "next_steps": {"type": "array", "items": _item()},
     },
 }
+RESOLVED_ACTION_SCHEMA: dict[str, Any] = {
+    "type": "object", "additionalProperties": False,
+    "required": ["action_id", "status", "reason", "segment_ids"],
+    "properties": {
+        "action_id": {"type": "integer"},
+        "status": {"type": "string", "enum": ["feita", "descartada"]},
+        "reason": {"type": "string", "maxLength": 400},
+        "segment_ids": ids_schema(),
+    },
+}
 INSTRUCTIONS = "Escreva a ata de uma reunião a partir da transcrição. Relate só o que foi dito de fato."
 CONTRACT = ("Toda decisão, ação, destaque, pendência e próximo passo precisa citar os segment_ids que a sustentam (os "
             "números depois de '#'); use uma lista vazia só quando não há mesmo segmento de apoio. Ações: owner_text é o "
@@ -52,6 +63,44 @@ class MinutesCtx:
     lines: Sequence[Line]
     people: Sequence[Person]          # pessoas conhecidas (para `owner_person_id`)
     block: tuple[int, int] | None = None     # (índice, total) no modo hierárquico
+    screens: Sequence[tuple[int, str]] = ()
+    open_actions: Sequence[Any] = ()
+
+
+def _screens_block(screens: Sequence[tuple[int, str]]) -> str:
+    if not screens:
+        return ""
+    return "Telas vistas durante a reunião (contexto visual):\n" + "\n".join(f"- [{stamp(t_ms)}] {summary}" for t_ms, summary in screens)
+
+
+def _format_open_action(item: Any) -> str:
+    aid = item.action_id if hasattr(item, "action_id") else item["action_id"]
+    text = item.text if hasattr(item, "text") else item["text"]
+    owner = (item.owner if hasattr(item, "owner") else item.get("owner")) or "sem dono"
+    due = (item.due if hasattr(item, "due") else item.get("due")) or "sem prazo"
+    title = (item.meeting_title if hasattr(item, "meeting_title") else item.get("meeting_title")) or ""
+    mdate = (item.meeting_date if hasattr(item, "meeting_date") else item.get("meeting_date")) or ""
+    meeting = f"{title} ({mdate})" if title and mdate else (title or mdate or "reunião anterior")
+    return f"- (#{aid}) {text} [{owner}, {due}, {meeting}]"
+
+
+def _open_actions_block(open_actions: Sequence[Any]) -> str:
+    if not open_actions:
+        return ""
+    lead = ("Ações abertas de reuniões anteriores (evite duplicar; se esta reunião concluiu ou cancelou alguma, "
+            "liste em resolved_actions com evidência):")
+    return lead + "\n" + "\n".join(_format_open_action(a) for a in open_actions)
+
+
+def schema_for(ctx: MinutesCtx | ReduceCtx) -> dict[str, Any]:
+    """F6.1 (U-193): exige `resolved_actions` quando há ações abertas anteriores; sem elas, mantém `SCHEMA` intacto."""
+    if not ctx.open_actions:
+        return SCHEMA
+    return {
+        "type": "object", "additionalProperties": False,
+        "required": [*SCHEMA["required"], "resolved_actions"],
+        "properties": {**SCHEMA["properties"], "resolved_actions": {"type": "array", "items": RESOLVED_ACTION_SCHEMA}},
+    }
 
 
 def build(ctx: MinutesCtx, instructions: str | None = None) -> tuple[Message, ...]:
@@ -61,7 +110,7 @@ def build(ctx: MinutesCtx, instructions: str | None = None) -> tuple[Message, ..
     text = system_text(INSTRUCTIONS, CONTRACT, instructions, ctx.meeting.output_language)
     return (system(text, ctx.meeting),
             user(header(ctx.meeting), f"Pessoas conhecidas (person_id) nome — cargo, empresa: {people}", block,
-                 text_block("Transcrição", ctx.lines)))
+                 _screens_block(ctx.screens), _open_actions_block(ctx.open_actions), text_block("Transcrição", ctx.lines)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +118,7 @@ class ReduceCtx:
     meeting: MeetingCtx
     notes_json: Sequence[str]         # JSON das notas por bloco, na ordem
     people: Sequence[Person]
+    open_actions: Sequence[Any] = ()
 
 
 def build_reduce(ctx: ReduceCtx, instructions: str | None = None) -> tuple[Message, ...]:
@@ -77,4 +127,5 @@ def build_reduce(ctx: ReduceCtx, instructions: str | None = None) -> tuple[Messa
     notes = "\n\n".join(f"Notas do bloco {i + 1}:\n{n}" for i, n in enumerate(ctx.notes_json))
     mine = own(INSTRUCTIONS, instructions, ctx.meeting.output_language)
     text = REDUCE_SYSTEM if mine == INSTRUCTIONS else compose(mine, REDUCE_SYSTEM)
-    return (system(text, ctx.meeting), user(header(ctx.meeting), f"Pessoas conhecidas: {people}", notes))
+    return (system(text, ctx.meeting),
+            user(header(ctx.meeting), f"Pessoas conhecidas: {people}", _open_actions_block(ctx.open_actions), notes))

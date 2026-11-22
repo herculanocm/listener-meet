@@ -58,6 +58,16 @@ def block_meeting_ctx(meeting_ctx: MeetingCtx, block: Sequence[Line], margin_ms:
     return dataclasses.replace(meeting_ctx, markers=kept)
 
 
+def block_screens(screens: Sequence[tuple[int, str]], block: Sequence[Line], margin_ms: int = MARKER_MARGIN_MS,
+                  end_by_id: Mapping[int, int] | None = None) -> tuple[tuple[int, str], ...]:
+    """Filtra resumos de tela para `[t0_ms - margin_ms, t1_ms + margin_ms]` do bloco (F6.1)."""
+    if not screens or not block:
+        return ()
+    t0 = min(ln.t_start_ms for ln in block) - margin_ms
+    t1 = max((end_by_id.get(ln.segment_id, ln.t_start_ms) if end_by_id is not None else ln.t_start_ms) for ln in block) + margin_ms
+    return tuple((t_ms, summary) for t_ms, summary in screens if t0 <= t_ms <= t1)
+
+
 def _present_labels(block: Sequence[Line], labels: Sequence[str]) -> list[str]:
     return [lb for lb in labels if any(ln.label == lb or ln.speaker == lb for ln in block)]
 
@@ -127,9 +137,11 @@ async def _minutes_map(runner: LlmJobRunner, ctx: Context, blocks: Sequence[tupl
         if runner.store.jobs.cancel_requested(runner.job_id):
             return
         mctx = block_meeting_ctx(ctx.meeting_ctx, blocks[i], end_by_id=end_by_id)
-        msgs = runner.config.build(LlmTask.MINUTES, prompts.minutes.MinutesCtx(mctx, blocks[i], people, (i, len(blocks))))
+        screens = block_screens(ctx.screens, blocks[i], end_by_id=end_by_id)
+        pctx = prompts.minutes.MinutesCtx(mctx, blocks[i], people, (i, len(blocks)), screens=screens, open_actions=ctx.open_actions)
+        msgs = runner.config.build(LlmTask.MINUTES, pctx)
         try:
-            called = await runner._call_if_active(LlmTask.MINUTES, msgs, prompts.minutes.SCHEMA, strategy=strategy)
+            called = await runner._call_if_active(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(pctx), strategy=strategy)
         except Exception as e:
             errors.append(e)
             return
@@ -168,6 +180,7 @@ async def run_minutes_hierarchical(runner: LlmJobRunner, ctx: Context, window: i
             raise errors[0]
     else:
         await runner.acheckpoint()
-    msgs = runner.config.build(LlmTask.MINUTES, prompts.minutes.ReduceCtx(ctx.meeting_ctx, [n or "{}" for n in notes], people), reduce=True)
-    comp, call_id = await runner._call(LlmTask.MINUTES, msgs, prompts.minutes.SCHEMA, strategy=strategy)
+    rctx = prompts.minutes.ReduceCtx(ctx.meeting_ctx, [n or "{}" for n in notes], people, open_actions=ctx.open_actions)
+    msgs = runner.config.build(LlmTask.MINUTES, rctx, reduce=True)
+    comp, call_id = await runner._call(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(rctx), strategy=strategy)
     return comp, call_id, strategy
