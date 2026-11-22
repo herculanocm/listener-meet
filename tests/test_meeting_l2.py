@@ -79,6 +79,7 @@ def test_the_title_saves_on_enter_on_leaving_and_on_close_and_esc_goes_back(qtbo
     m = _window(qtbot, store, players, on_edited=lambda *a: edited.append(a))
     title, stored = m.win.llm.title_tab.title, lambda: store.get_meeting(m.mid)["title"]
     revisions = lambda: store._q("SELECT COUNT(*) FROM revisions WHERE entity = 'meeting' AND field = 'title'")[0][0]  # noqa: E731
+    title.end(False)
     qtbot.keyClicks(title, " revisto")
     qtbot.keyClick(title, Qt.Key.Key_Return)                                         # o Enter grava (sai o "Salvar")
     assert stored() == "Orçamento 2027 revisto" and revisions() == 1 and edited == [(m.mid, "edit")]
@@ -86,6 +87,7 @@ def test_the_title_saves_on_enter_on_leaving_and_on_close_and_esc_goes_back(qtbo
     qtbot.keyClick(title, Qt.Key.Key_Escape)                                         # o Esc volta ao gravado, sem gravar
     assert title.text() == "Orçamento 2027 revisto" and not title.isModified() and revisions() == 1
     title.editingFinished.emit()                                                     # sair do campo sem mudança: nada
+    title.end(False)
     qtbot.keyClicks(title, " final")
     title.editingFinished.emit()                                                     # sair do campo mexido grava
     assert stored() == "Orçamento 2027 revisto final" and revisions() == 2

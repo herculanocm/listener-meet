@@ -222,6 +222,8 @@ class _Deps:
 
         key = ("fake",) if self.fake else key_of(config, token, llm_transcriber_key(store, config))
         if self.deps is None or key != self.key:
+            if self.deps is not None:
+                self.deps.release()
             self.deps, self.key = build_deps(config, token, self.fake, store), key
         return self.deps
 

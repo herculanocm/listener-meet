@@ -239,6 +239,7 @@ def test_registry_loads_fake_or_refuses_without_key(monkeypatch):
     assert net.verify() == "/x.pem" and NetworkConfig().verify() is True
     from listener.llm import registry
 
+    monkeypatch.setitem(registry._ssl_state, "injected", False)
     assert registry.prepare_ssl(NetworkConfig(system_certs=False)) is False
 
 

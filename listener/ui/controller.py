@@ -1162,8 +1162,10 @@ class Controller(QObject):
         self._reload_open_reviews()
         self._reload_indexed_meetings()
         self._launch_polled_workers(active_jobs)
-        cooldowns = [t + WORKER_SPAWN_COOLDOWN_S for t in self._worker_spawned_at.values() if t is not None]
-        self._poll_gate.record(stamp, recording=recording, active_jobs=active_jobs, now=now, mono=time.monotonic(),
+        mono_now = time.monotonic()
+        cooldowns = [t + WORKER_SPAWN_COOLDOWN_S for t in self._worker_spawned_at.values()
+                     if t is not None and t + WORKER_SPAWN_COOLDOWN_S > mono_now]
+        self._poll_gate.record(stamp, recording=recording, active_jobs=active_jobs, now=now, mono=mono_now,
                                cooldown_until=min(cooldowns) if cooldowns else None)
         self._queue_timer.setInterval(QUEUE_POLL_ACTIVE_MS if active_jobs else QUEUE_POLL_IDLE_MS)
 

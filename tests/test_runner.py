@@ -272,15 +272,17 @@ def test_prompt_and_rtf_helpers():
 
 
 def test_app_modules_do_not_import_models():
-    """Regra dura da F2: nada que o app importa puxa torch, whisper.py, pyannote.py ou models.py."""
-    import listener.pipeline.runner as runner_mod
-    import listener.ui.controller as controller_mod
+    """Regra dura da F2: nada que o app importa puxa torch, whisper.py, pyannote.py ou models.py (num subprocesso limpo)."""
+    import subprocess
 
-    assert runner_mod.__name__ == "listener.pipeline.runner" and controller_mod.__name__ == "listener.ui.controller"
-    heavy = {"torch", "faster_whisper", "pyannote", "pyannote.audio", "ctranslate2", "listener.pipeline.whisper",
-             "listener.pipeline.pyannote", "listener.pipeline.models",
-             "onnxruntime", "tokenizers"}           # F5.1 (A-13); `docx` não: os testes de exportação o importam de propósito
-    assert not (heavy & set(sys.modules)), sorted(heavy & set(sys.modules))
+    code = (
+        "import json, sys, listener.pipeline.runner, listener.ui.controller;"
+        "heavy={'torch','faster_whisper','pyannote','pyannote.audio','ctranslate2','listener.pipeline.whisper',"
+        "'listener.pipeline.pyannote','listener.pipeline.models','onnxruntime','tokenizers'};"
+        "print(json.dumps(sorted(heavy & set(sys.modules))))"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)  # noqa: S603
+    assert json.loads(proc.stdout.strip()) == []
 
 
 def test_crash_between_segment_batches_leaves_nothing_and_retry_rewrites_all(platform, store, monkeypatch):

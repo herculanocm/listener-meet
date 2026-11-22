@@ -142,7 +142,7 @@ class TrayIcon(QSystemTrayIcon):
         self.act_quit = QAction("Sair", self.menu)
         self._call_actions()
         for a in (self.act_record, self.act_pause, self.act_mark, self.act_mute, self.act_stop, self.act_live, self.act_suggest,
-                  self.act_orient, self.act_suggest_screen):
+                  self.act_suggest_screen, self.act_orient):
             self.menu.addAction(a)
         self.menu.addSeparator()
         self.menu.addAction(self.act_history)

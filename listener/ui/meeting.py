@@ -77,6 +77,7 @@ class MeetingWindow(MeetingHeaderMixin, QWidget):
         self.recording = recording                       # F5.19 (A-25): o controlador diz se há gravação em curso
         self.on_free_space = on_free_space               # F5.27 (U-184): depois de apagar a tela, o espaço volta
         self.on_edited = on_edited
+        self._shutting_down = False
         self.setMinimumSize(*MIN_SIZE)
         self.llm = LlmTabsGroup(store, meeting_id, on_launch=on_launch, on_edited=self._edited, on_message=self.show_message,
                                 compact_title=True, parent=self)
@@ -283,6 +284,7 @@ class MeetingWindow(MeetingHeaderMixin, QWidget):
     def shutdown(self) -> None:
         """Saída do app: o título mexido grava (A-22); o chat em voo é cancelado e esperado antes de o banco fechar (F5A-32);
         a exportação de áudio ou vídeo é cancelada e esperada antes do .docx, que termina (F5.19, A-20)."""
+        self._shutting_down = True
         self._save_title()
         self.chat.shutdown()
         self.media.shutdown()
@@ -294,14 +296,15 @@ class MeetingWindow(MeetingHeaderMixin, QWidget):
         if not self.media.confirm_close():               # F5.19 (U-152): o áudio ou o vídeo em curso pergunta antes
             event.ignore()
             return
-        for tab in self.llm.text_tabs.values():          # F5.28 (U-185): edição não salva na aba pergunta antes de fechar
-            if tab.has_unsaved_edits():
-                choice = tab.confirm_unsaved(self)
-                if choice == "cancel":
-                    event.ignore()
-                    return
-                if choice == "save":
-                    tab.save()
+        if not self._shutting_down:
+            for tab in self.llm.text_tabs.values():      # F5.28 (U-185): edição não salva na aba pergunta antes de fechar
+                if tab.has_unsaved_edits():
+                    choice = tab.confirm_unsaved(self)
+                    if choice == "cancel":
+                        event.ignore()
+                        return
+                    if choice == "save":
+                        tab.save()
         self._save_title()                               # A-22: fechar com o título mexido grava
         self._save_timer.stop()
         self.save_geometry()

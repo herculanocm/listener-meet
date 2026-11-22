@@ -104,3 +104,66 @@ def test_pipeline_deps_release_closes_transcriber_deterministically():
     assert closed == []
     deps.release()
     assert closed == [True]
+
+
+def test_meeting_window_shutdown_then_close_never_prompts_unsaved_edits(qtbot, tmp_path, monkeypatch):
+    from listener.model import SummaryKind
+    from listener.store.summaries import SummaryInsert
+    from listener.ui import minutes_view
+    from listener.ui.meeting import MeetingWindow
+
+    store = Store(tmp_path / "db")
+    mid = store.create_meeting("Reunião", "app", None, None)
+    jid = store.jobs.enqueue(mid)
+    store.summaries.insert(SummaryInsert(mid, SummaryKind.MINUTES, "{}", "Texto original", "gemini", "m", "1", jid, None, "pt"))
+    win = MeetingWindow(store, mid)
+    qtbot.addWidget(win)
+    asked: list[str] = []
+
+    def fake_ask(_parent) -> str:
+        asked.append("modal")
+        return "cancel"
+
+    monkeypatch.setattr(minutes_view, "ask_unsaved_edits", fake_ask)
+    try:
+        tab = win.llm.text_tabs[SummaryKind.MINUTES]
+        tab.start_edit()
+        tab.editor.setPlainText("Alteração não salva")
+        tab.editor.document().setModified(True)
+        assert tab.has_unsaved_edits()
+        win.shutdown()
+        assert win.close() is True
+        assert asked == []
+    finally:
+        store.close()
+
+
+def test_poll_queue_keeps_future_cooldown_when_other_worker_cooldown_expired(qtbot, qapp, tmp_path, monkeypatch):
+    import time
+
+    from listener.ui import controller as ctl
+
+    store = Store(tmp_path / "db")
+    platform = FakePlatform(tmp_path)
+    ctrl = Controller(qapp, platform, store)
+    mid = store.create_meeting("fila", "app", None, None)
+    store.jobs.enqueue(mid)
+    now_mono = time.monotonic()
+    ctrl._worker_spawned_at[False] = now_mono - 120.0               # expirado há tempos
+    ctrl._worker_spawned_at[True] = now_mono - 1.0                  # ainda em cooldown futuro
+    monkeypatch.setattr(ctrl, "launch_worker", lambda *_a, **_k: False)
+    try:
+        ctrl._poll_queue()
+        assert ctrl._poll_gate.recheck_mono is not None
+        assert ctrl._poll_gate.recheck_mono > now_mono
+        assert ctrl._poll_gate.recheck_mono <= now_mono + ctl.WORKER_SPAWN_COOLDOWN_S
+    finally:
+        ctrl.emergency_stop()
+        store.close()
+
+
+def test_maybe_checkpoint_32k_swallows_sqlite_error_without_raising(tmp_path):
+    from listener.store.core import WAL_32K_BYTES
+
+    with Store(tmp_path / "db") as store:
+        assert store.core.maybe_checkpoint_32k("schema_inexistente", WAL_32K_BYTES + 1) is False

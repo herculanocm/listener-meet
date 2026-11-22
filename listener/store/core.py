@@ -464,12 +464,17 @@ class Core:
         só nesse schema ao atingir `WAL_32K_BYTES`."""
         if self.readonly or written_bytes <= 0:
             return False
+        c = self.conn()
         total = self._local.wal_bytes.get(schema, 0) + int(written_bytes)
-        if total < WAL_32K_BYTES or self._local.in_tx:
+        if total < WAL_32K_BYTES or self._local.in_tx or c.in_transaction:
             self._local.wal_bytes[schema] = total
             return False
         self._local.wal_bytes[schema] = 0
-        self.conn().execute(f"PRAGMA {schema}.wal_checkpoint(PASSIVE)")
+        try:
+            c.execute(f"PRAGMA {schema}.wal_checkpoint(PASSIVE)")
+        except sqlite3.Error as e:
+            log.debug("checkpoint 32k em %s adiado: %s", schema, e)
+            return False
         return True
 
     # ---------------------------------------------------------------- migrações

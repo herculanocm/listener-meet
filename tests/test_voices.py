@@ -188,7 +188,7 @@ def test_the_llm_reads_voz_n_while_the_identity_keeps_the_internal_label(platfor
     assert status == JobStatus.DONE
     texts = [*title, *(m.text for task in (LlmTask.MINUTES, LlmTask.REVISE) for c in fake.calls(task) for m in c.messages)]
     minutes = fake.calls(LlmTask.MINUTES)[0].messages
-    assert "] Voz 1: bom dia Ana" in minutes[1].text and "Voz 2: " in minutes[1].text and VOICE_LABELS in minutes[0].text
+    assert "] Voz 1: Bom dia Ana" in minutes[1].text and "Voz 2: " in minutes[1].text and VOICE_LABELS in minutes[0].text
     assert all("SPK_" not in t for t in texts) and any("Voz 2: " in t for c in fake.calls(LlmTask.REVISE) for t in [c.messages[-1].text])
     ident = fake.calls(LlmTask.IDENTIFY)[0].messages[1].text
     assert "Falantes por resolver: SPK_0, SPK_1" in ident and "] SPK_0: bom dia Ana" in ident and "Voz 1" not in ident
