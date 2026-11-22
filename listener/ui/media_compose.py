@@ -19,7 +19,7 @@ import numpy as np
 from ..log import get_logger
 from .media_frames import BAND_LOOK, FrameRenderer, Look, scaled
 from .media_screen import FileClock, ScreenState, moments, shots
-from .media_video import write_pictures
+from .media_video import offline_video_threads, write_pictures
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,7 +37,6 @@ BAND_H = 270                     # a faixa da legenda; a tela fica em 1920 x 810
 AREA_H = SIZE[1] - BAND_H
 FULL_SCALE = 1.5                 # a tela escura da F5.19 (1280 x 720) em 1920 x 1080
 BT709, MPEG_RANGE = 1, 1
-VIDEO_THREADS = 1                # o codificador numa thread, como a F5.19
 SCREEN_FACTOR = 2                # a tela na estimativa do espaço: o MP4 saiu 0,85 a 1,2 vez os pedaços (reuniões sintéticas)
 
 
@@ -172,7 +171,8 @@ class ScreenJob:
         """O que a tela soma à estimativa do vídeo da F5.19, com folga (o espaço livre antes de gerar)."""
         return self.screen_bytes * SCREEN_FACTOR
 
-    def write(self, target: Path, tick: Tick, captions: Sequence[tuple[int, Screen]], text: Sequence[TextSample] = ()) -> tuple[Path, int]:
+    def write(self, target: Path, tick: Tick, captions: Sequence[tuple[int, Screen]], text: Sequence[TextSample] = (), *,
+              threads: int | None = None) -> tuple[Path, int]:
         """Na tarefa: o MP4 de 1920 x 1080 (os pedaços listados de novo aqui, na conexão da tarefa e fora de transação, antes
         de o áudio ser lido; um pedaço apagado no meio vira buraco); devolve o caminho e os quadros gravados."""
         from ..screen_rec.segment import decode_segment
@@ -181,7 +181,8 @@ class ScreenJob:
         chunks = store.screen.list_chunks(mid)
         pictures = ScreenPictures(captions, chunks, self.plan.spans, lambda idx: store.screen.get_chunk(mid, idx), decode_segment,
                                   self.band, self.full)
-        out, frames = write_pictures(store, self.plan, pictures, target, tick, SIZE, text, threads=VIDEO_THREADS)
+        n_threads = offline_video_threads() if threads is None else threads
+        out, frames = write_pictures(store, self.plan, pictures, target, tick, SIZE, text, threads=n_threads)
         log.info("reunião %s: vídeo com a tela: %d pedaço(s), %d quadro(s) da tela compostos", mid, len(chunks), pictures.screen_frames)
         return out, frames
 
