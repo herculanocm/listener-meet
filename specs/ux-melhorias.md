@@ -195,6 +195,6 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-189 | Barra do player com scrubber clicável (salto direto no tempo) e seletor de velocidade (`1x`, `1,25x`, `1,5x`, `2x`) | Player | F6 |
 | U-190 | Busca local `Ctrl+F` (`FindBar`) na reunião aberta (transcrição, ata, resumo, ações e marcadores) e leitura de ata com respiro | Reunião | F6 |
 | U-191 | `MainWindow` unificada com navegação lateral (`Gravar`, `Histórico`, `Perfis`, `Configurações`), indicador vivo da fila no rodapé e `WarmupPane` rolável com rodapé `"Gravar"` fixo a 150 % DPI | Janela principal, Warm-up | F6 |
-| U-192 | Cartão compacto de briefing pré-reunião no `WarmupPane` (ações abertas/atrasadas, pontos em aberto e decisões recentes dos participantes resolvidos) com botão 1 clique `"Sugerir objetivo"` | Warm-up | aprovada (F6.1) |
-| U-193 | Faixa de reconciliação na aba Ações da reunião aberta exibindo ações antigas que a ata propôs fechar, com confirmação explícita em 1 clique ("Marcar como feita" / "Ignorar", `CP3`) | Reunião | aprovada (F6.1) |
-| U-194 | Aviso de queda lexical (`hybrid=False`) repassado ao agente "Perguntar à base" para tentar sinônimos e orientação explícita de buscas semânticas vs SQL | Histórico | aprovada (F6.1) |
+| U-192 | Cartão compacto de briefing pré-reunião no `WarmupPane` (ações abertas/atrasadas, pontos em aberto e decisões recentes dos participantes resolvidos) com botão 1 clique `"Sugerir objetivo"` | Warm-up | F6.1 |
+| U-193 | Faixa de reconciliação na aba Ações da reunião aberta exibindo ações antigas que a ata propôs fechar, com confirmação explícita em 1 clique ("Marcar como feita" / "Ignorar", `CP3`) | Reunião | F6.1 |
+| U-194 | Aviso de queda lexical (`hybrid=False`) repassado ao agente "Perguntar à base" para tentar sinônimos e orientação explícita de buscas semânticas vs SQL | Histórico | F6.1 |

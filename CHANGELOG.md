@@ -3,6 +3,16 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.19.0 (2026-11-22)
+- F6.1: copiloto com memória contínua. Micro-RAG local em FTS5 nas sugestões ao vivo (sem rede/custo, até 3 trechos
+  `[R<id> dd/mm/aaaa]` de reuniões anteriores); dossiê vivo atualizado ao reconhecer falantes durante a chamada,
+  enriquecido com decisões e pendências recentes (sem `email`/`notes`, `D-057`); `"Me situar"` com amostragem
+  distribuída desde o início sem buraco quando não há resumo parcial. Briefing pré-reunião local no `WarmupPane`
+  (`U-192`) com ações atrasadas/abertas e `"Sugerir objetivo"` em 1 clique + glossário histórico dos participantes.
+  Resumos de tela (`screen_summary`) injetados na ata (com filtro por bloco no modo hierárquico); reconciliação de
+  ações abertas entre reuniões (`U-193`) com confirmação explícita em 1 clique (`CP3`); aviso de queda lexical
+  (`hybrid=False`) e orientação semântica no agente "Perguntar à base" (`U-194`).
+
 ## 0.18.0 (2026-11-22)
 - F6: telas completas e UX de fábrica. Janela principal unificada (`MainWindow`) com navegação lateral Fluent (`Gravar`,
   `Histórico`, `Perfis`, `Configurações`) e indicador vivo da fila (`U-191`); `WarmupPane` rolável com rodapé `"Gravar"`

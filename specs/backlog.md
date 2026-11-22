@@ -4,8 +4,8 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-11-22)
-- Versão 0.18.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28 e F6 implementadas (`CHANGELOG.md`); F6.1 e F6.2
-  estão no roadmap (D-117); F7 é futuro.
+- Versão 0.19.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 e F6.1 implementadas (`CHANGELOG.md`); F6.2 está
+  no roadmap (D-117); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
@@ -21,12 +21,16 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. Detalhar, aprovar e implementar `F6.1` -> `F6.2` (`specs/roadmap.md`, D-117).
+1. Detalhar, aprovar e implementar `F6.2` (`specs/roadmap.md`, D-117).
 2. Em paralelo, no uso real: o dono confere o que está em "Verificar no Windows".
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.1** (três reuniões reais com histórico no banco): Micro-RAG local ao vivo trazendo trechos `[R<id> dd/mm/aaaa]`
+  relevantes sem atrasar a 1ª opção; dossiê vivo atualizando ao reconhecer novos falantes; `"Me situar"` cobrindo o
+  início sem parcial; cartão de briefing pré-reunião (`U-192`) com `"Sugerir objetivo"`; resumos de tela e propostas de
+  reconciliação de ações (`U-193`) na ata/aba Ações; agente "Perguntar à base" com aviso lexical (`U-194`).
 - **F6** (uso diário sem terminal, G6): `MainWindow` com navegação Fluent (`Gravar`, `Histórico`, `Perfis`,
   `Configurações`) e indicador vivo da fila; `WarmupPane` a 150 % DPI com `"Gravar"` sempre visível; tema claro/escuro
   manual em tempo real (`U-014`); backup online e mover banco com progresso (`U-010`); `ProfilesPage` (cartão Você,
