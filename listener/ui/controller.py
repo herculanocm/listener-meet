@@ -611,6 +611,13 @@ class Controller(QObject):
         else:
             suggest_outside(self.store, self.notify, screen)
 
+    def request_orient(self, *_args: object) -> None:
+        """F5.28 (U-186): "Me situar…" da bandeja do sistema, direto no modo `SuggestMode.ORIENT`."""
+        if self.captions is not None:
+            self.captions.request_orient()
+        else:
+            suggest_outside(self.store, self.notify, False)
+
     # ---------------------------------------------------------------- gravação
     @property
     def busy(self) -> bool:
@@ -717,7 +724,9 @@ class Controller(QObject):
                                             on_notice=functools.partial(self._notify_as, NoticeKind.ERROR),
                                             marked=self._marked_captions, speakers=self._speakers,
                                             suggest=bool(fields.get("suggest", True)), recording=rec, on_info=self.notify,
-                                            on_budget=self._suggest_budget_stopped, parent=self)
+                                            on_budget=self._suggest_budget_stopped, partial_enabled=self._partial_auto,
+                                            on_mark_item=self.mark_partial_item, on_refresh_partial=self.request_partial_now,
+                                            marked_items=self._marked_items, parent=self)
         if self.tray:
             self.tray.set_state(AppState.RECORDING)
         self._timer.start()
@@ -1753,6 +1762,8 @@ class Controller(QObject):
         st = {"meeting_id": meeting_id if meeting_id is not None else self._partial_meeting, **state}
         self.partial_status = st
         self.partial_state.emit(st)
+        if self.captions is not None:
+            self.captions.on_partial_state(st)
 
     def _partial_tick(self) -> None:
         """A cada 15 s: o intervalo relido agora (CP8; 0 desliga o automático); vencido, roda se houver legenda nova. F5.6

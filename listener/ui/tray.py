@@ -132,6 +132,7 @@ class TrayIcon(QSystemTrayIcon):
         self.act_stop = QAction("Parar", self.menu)
         self.act_live = QAction("Ao vivo…", self.menu)
         self.act_suggest = QAction("Sugerir…", self.menu)          # F5.20 (U-153, A-20): pelo cartão da bandeja de legendas
+        self.act_orient = QAction("Me situar…", self.menu)         # F5.28 (U-186): modo "Me situar" direto pelo menu
         self.act_suggest_screen = QAction("Sugerir com a tela…", self.menu)   # F5.21 (U-164): um pedido com a tela
         self.act_history = QAction("Histórico…", self.menu)
         self.act_queue = QAction("Fila de processamento…", self.menu)
@@ -141,7 +142,7 @@ class TrayIcon(QSystemTrayIcon):
         self.act_quit = QAction("Sair", self.menu)
         self._call_actions()
         for a in (self.act_record, self.act_pause, self.act_mark, self.act_mute, self.act_stop, self.act_live, self.act_suggest,
-                  self.act_suggest_screen):
+                  self.act_orient, self.act_suggest_screen):
             self.menu.addAction(a)
         self.menu.addSeparator()
         self.menu.addAction(self.act_history)
@@ -165,6 +166,7 @@ class TrayIcon(QSystemTrayIcon):
         self.act_stop.triggered.connect(controller.stop_recording)
         self.act_live.triggered.connect(controller.open_live_window)
         self.act_suggest.triggered.connect(controller.request_suggestion)
+        self.act_orient.triggered.connect(controller.request_orient)
         self.act_suggest_screen.triggered.connect(functools.partial(controller.request_suggestion, screen=True))
         self.act_history.triggered.connect(self._open_history)
         self.act_queue.triggered.connect(controller.open_queue)
@@ -247,7 +249,8 @@ class TrayIcon(QSystemTrayIcon):
         self._apply_tip()
         recording = state in (AppState.RECORDING, AppState.PAUSED)
         self.act_record.setEnabled(state == AppState.IDLE)
-        for a in (self.act_pause, self.act_mark, self.act_mute, self.act_stop, self.act_live, self.act_suggest, self.act_suggest_screen):
+        for a in (self.act_pause, self.act_mark, self.act_mute, self.act_stop, self.act_live, self.act_suggest, self.act_orient,
+                  self.act_suggest_screen):
             a.setEnabled(recording)
 
     def _suggest_item(self) -> None:
@@ -259,6 +262,7 @@ class TrayIcon(QSystemTrayIcon):
             return
         host = getattr(getattr(self.controller, "captions", None), "suggest", None)
         self.act_suggest.setVisible(on and (host is None or bool(host.active)))
+        self.act_orient.setVisible(self.act_suggest.isVisible())
         screen = getattr(host, "screen", None)                # F5.21 (A-29): sem o recurso da tela, o item some
         self.act_suggest_screen.setVisible(self.act_suggest.isVisible() and (bool(screen.enabled) if screen is not None
                                                                             else bool(self.controller.store.get(SPECS["suggest.screen"]))))

@@ -24,10 +24,11 @@ from ..config.defaults import SPECS
 from ..log import get_logger
 from .caption_geometry import Rect
 from .caption_tray import CaptionTray
-from .live_text import MarkCaption
+from .live_text import MarkCaption, MarkItem, Refresh
 from .suggest_host import SuggestHost
 
 if TYPE_CHECKING:
+    from ..model import SuggestMode
     from ..platform.base import Platform
     from ..store import Store
     from .widget import RecordingWidget
@@ -61,11 +62,15 @@ class CaptionTrayHost(QObject):
                  on_open_live: Callable[[], Any], on_notice: Callable[[str], Any], marked: set[tuple[Any, ...]],
                  speakers: dict[str, int], live_state: str, suggest: bool = False, elapsed: Callable[[], float] | None = None,
                  on_info: Callable[[str], Any] | None = None, on_budget: Callable[[str], Any] | None = None,
-                 recording: Any = None, parent: QObject | None = None) -> None:
+                 recording: Any = None, partial_enabled: bool | None = None, on_mark_item: MarkItem | None = None,
+                 on_refresh_partial: Refresh | None = None, marked_items: set[tuple[str, str]] | None = None,
+                 parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.widget = widget
         self.tray = CaptionTray(store, meeting_id, parent=widget, platform=platform, anchor=functools.partial(widget_rect, widget),
-                                on_mark=on_mark, on_notice=on_notice, marked=marked, speakers=speakers)
+                                on_mark=on_mark, on_notice=on_notice, marked=marked, speakers=speakers,
+                                partial_enabled=partial_enabled, on_mark_item=on_mark_item,
+                                on_refresh_partial=on_refresh_partial, marked_items=marked_items)
         self.tray.closed_by_user.connect(self._closed)
         self.tray.open_live_requested.connect(on_open_live)
         widget.captions_clicked.connect(self.toggle)
@@ -115,10 +120,19 @@ class CaptionTrayHost(QObject):
         if self.suggest is not None:
             self.suggest.on_stopped(discarded)
 
-    def request_suggestion(self, screen: bool = False) -> None:
-        """F5.20: o atalho e o "Sugerir…" da bandeja do sistema; F5.21: `screen`, o "Sugerir com a tela"."""
+    def on_partial_state(self, state: object) -> None:
+        """F5.28 (U-187): repassa o estado do resumo parcial para a vista "Parcial" da bandeja."""
+        self.tray.on_partial_state(state)
+
+    def request_suggestion(self, screen: bool = False, mode: SuggestMode | None = None) -> None:
+        """F5.20: o atalho e o "Sugerir…" da bandeja do sistema; F5.21: `screen`; F5.28 (U-186): `mode`."""
         if self.suggest is not None:
-            self.suggest.request_from_outside(screen=screen)
+            self.suggest.request_from_outside(screen=screen, mode=mode)
+
+    def request_orient(self) -> None:
+        """F5.28 (U-186): "Me situar…" da bandeja do sistema direto no modo `SuggestMode.ORIENT`."""
+        if self.suggest is not None:
+            self.suggest.request_orient()
 
     def stop_suggestions(self, text: str) -> None:
         """F5.20 (A-13): o resumo parcial bateu no teto partilhado: as sugestões param junto."""

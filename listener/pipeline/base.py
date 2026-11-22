@@ -82,4 +82,7 @@ class PipelineDeps:
 
     def release(self) -> None:
         """Solta os modelos (1 a 2 GB) quando o worker fica ocioso; a próxima etapa recarrega."""
+        close = getattr(self._transcriber, "close", None)
+        if callable(close):
+            close()
         self._transcriber = self._diarizer = self._embedder = None

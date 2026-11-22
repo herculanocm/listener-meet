@@ -282,7 +282,12 @@ def test_cancel_kills_the_screen_child_before_the_meeting_is_deleted(qtbot, qapp
 
     monkeypatch.setattr(store, "delete_meeting", delete)
     spaces: list[str] = []
-    monkeypatch.setattr(c.deleter, "start_space", lambda: spaces.append("space") or True)
+
+    def mark_space() -> bool:
+        spaces.append("space")
+        return True
+
+    monkeypatch.setattr(c.deleter, "start_space", mark_space)
     try:
         assert c.start_recording(_cfg(), {"title": "cancelar", "screen_monitor": "DISPLAY2"})
         qtbot.waitUntil(lambda: c.screen.state == host_mod.RECORDING, timeout=10000)
@@ -301,7 +306,12 @@ def test_recording_without_the_screen_launches_nothing_warns_nothing_keeps_the_m
     notices: list[str] = []
     monkeypatch.setattr(c.screen, "on_error", notices.append)
     spaces: list[str] = []
-    monkeypatch.setattr(c.deleter, "start_space", lambda: spaces.append("space") or True)
+
+    def mark_space() -> bool:
+        spaces.append("space")
+        return True
+
+    monkeypatch.setattr(c.deleter, "start_space", mark_space)
     try:
         assert c.start_recording(_cfg(), {"title": "sem tela", "screen_monitor": None})
         assert children == [] and notices == [] and c.screen.state == host_mod.OFF
