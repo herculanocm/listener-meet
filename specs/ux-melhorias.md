@@ -188,6 +188,6 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-182 | "Tela: Monitor 2" no widget; o clique troca o monitor, para a tela ou a começa no meio da reunião; o widget e o menu fora da captura enquanto a tela grava | Widget | F5.27 |
 | U-183 | Monitor perdido: "Tela: parada" e, na linha de alerta do widget, "A gravação da tela parou: o Monitor 2 saiu. O áudio segue." até ele voltar (e a tela retoma sozinha) | Widget | F5.27 |
 | U-184 | "Apagar a tela desta reunião (1,2 GB)…" no "⋯", com "Manter" no padrão; apaga só a tela e devolve o disco: "Tela apagada: 1,2 GB liberados." | Reunião | F5.27 |
-| U-185 | Fechar a reunião aberta (ou recarregar versão nova) com edição não salva na ata/resumo pergunta "Há alterações não salvas." ("Salvar" padrão, "Descartar", "Cancelar") | Reunião | pendente (F5.28) |
-| U-186 | Disparar "Me situar" direto desde o 1º pedido pelo menu rápido do botão "Sugerir" (bandeja e widget) e pelo item "Me situar…" no menu da bandeja do sistema | Bandeja, widget, menu | pendente (F5.28) |
-| U-187 | "Como sugerir agora" e "Objetivo…" recolhidos em "Direcionar" no cartão (resumo ativo quando fechado) e alternância "Legendas \| Parcial" na bandeja de legendas, fora da captura | Bandeja | pendente (F5.28) |
+| U-185 | Fechar a reunião aberta (ou recarregar versão nova) com edição não salva na ata/resumo pergunta "Há alterações não salvas." ("Salvar" padrão, "Descartar", "Cancelar") | Reunião | F5.28 |
+| U-186 | Disparar "Me situar" direto desde o 1º pedido pelo menu rápido do botão "Sugerir" (bandeja e widget) e pelo item "Me situar…" no menu da bandeja do sistema | Bandeja, widget, menu | F5.28 |
+| U-187 | "Como sugerir agora" e "Objetivo…" recolhidos em "Direcionar" no cartão (resumo ativo quando fechado) e alternância "Legendas \| Parcial" na bandeja de legendas, fora da captura | Bandeja | F5.28 |

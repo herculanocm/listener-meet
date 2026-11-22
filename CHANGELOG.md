@@ -3,6 +3,16 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.17.0 (2026-11-22)
+- F5.28: correções cirúrgicas, fluidez e performance. Ata, resumo, título e chat passam a ler o texto revisado pela IA
+  (`text_llm`); cache OpenAI corrigido na mensagem de contexto; mapas hierárquicos em paralelo com filtro de marcadores
+  e sobreposição de 6 falas; sessão única no agente "Perguntar à base" e na transcrição por LLM. Revisão de vozes sem
+  travas (cache de referências fora da transação, p95 < 20 ms com 100 perfis), fila por `data_version`, partida sem
+  `orphan_report` síncrono, handoff antecipado para o worker leve e `--live` sem anexo de áudio. `MarkerPopup` fora da
+  captura e dentro do monitor; guarda de edição não salva (`U-185`), acesso direto a "Me situar" (`U-186`), bloco
+  "Direcionar" e vista "Parcial" na bandeja (`U-187`), streaming incremental nos chats e pré-import do SDK ao gravar.
+  Exportação em passe único de FLAC e multi-thread offline no MP4; paralelismo granular na suíte `pytest`.
+
 ## 0.16.0 (2026-11-21)
 - F5.27: gravar a tela da reunião. No "Antes de gravar", "Gravar a tela" escolhe o monitor com uma prévia; um processo
   próprio grava 1 quadro por segundo (até 5) no relógio do áudio, em pedaços no SQLite; o widget mostra e troca o

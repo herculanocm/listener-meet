@@ -4,8 +4,8 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-11-22)
-- Versão 0.16.0, esquema do banco v12. F1 a F5.21 e F5.25 a F5.27 implementadas (`CHANGELOG.md`); F5.28 está `aprovada`
-  (D-118; sequência `F5.28 -> F6 -> F6.1 -> F6.2`, D-117); F6 é rascunho; F6.1 e F6.2 estão no roadmap; F7 é futuro.
+- Versão 0.17.0, esquema do banco v12. F1 a F5.21 e F5.25 a F5.28 implementadas (`CHANGELOG.md`); F6 é rascunho; F6.1 e
+  F6.2 estão no roadmap (D-117); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
@@ -21,13 +21,15 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. Implementar a `F5.28` aprovada (`specs/features/F5.28-correcoes-fluidez-e-performance.md`, D-118), em ondas paralelas.
-2. Logo em sequência: detalhar, aprovar e implementar `F6` -> `F6.1` -> `F6.2` (`specs/roadmap.md`, D-117).
-3. Em paralelo, no uso real: o dono confere o que está em "Verificar no Windows".
+1. Detalhar, aprovar e implementar `F6` -> `F6.1` -> `F6.2` (`specs/roadmap.md`, D-117).
+2. Em paralelo, no uso real: o dono confere o que está em "Verificar no Windows".
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F5.28** (três reuniões reais): 1ª sugestão no Claude sem os 4,0 s de import frio após 5 s de gravação; `U-185`,
+  `U-186` e `U-187` ("Legendas | Parcial" e "Direcionar" na bandeja fora da captura); `MarkerPopup` fora da captura e
+  dentro do monitor; MP4 offline em máquina livre (>= 1,8x mais rápido que a base da F5.19/F5.27).
 - **F5.27** (três reuniões com tela compartilhada, máquina de referência): o lote 0 num monitor 4K a 150 % (CPU do
   filho e ciclo p95 no `--check`) e o atraso p95 da legenda ao vivo com a tela gravando (D-114); o BitBlt com escala
   dentro do filho; o `--screen` no `.exe` congelado (pipes num build `--windowed`, a prioridade abaixo do normal no
@@ -99,8 +101,6 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Quem junta 5 notas de grupo passa a exigir ~0,75 de similaridade (F5.15). Se gente conhecida começar a cair em
   pendente, a variante do limiar só global está a uma constante.
 - Desfazer a voz transportada de um reprocessamento não acha o vetor (D-078).
-- O recálculo das referências de voz roda na thread da interface, dentro da transação ([chute] 20 a 60 ms com 200
-  pessoas).
 
 **LLM e busca**
 - O chat em streaming não tem retentativa antes do primeiro pedaço, e o cancelado é gravado como `OK` sem custo.
@@ -132,7 +132,6 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - A falha fora do esquema numa tarefa automática não oferece "Restaurar o prompt padrão" na reunião, só na página.
 - Pegar a trava da instância única antes dos imports pesados cortaria ~1 s do clique no ícone fixado.
 - Acessibilidade: o medidor e a linha do tempo não têm leitor de tela.
-- A 640 px de largura, o campo do título da reunião rola e esconde a primeira letra.
 - Os textos são fixos em pt-BR (`specs/roadmap.md`).
 - No log, o "Windows fatal exception: code 0x8001010d" é o faulthandler registrando uma exceção COM já tratada: ruído.
 
@@ -144,7 +143,6 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - A suíte inteira leva ~140 s com `-n 4 --dist loadgroup` e a rápida ~62 s (a meta era 8 s); mais processos pioram
   numa máquina com 2 núcleos de desempenho.
 - Testes e sondas deixam pastas `listener-*` na pasta temporária: passar os testes para o `tmp_path`.
-- A regra `test_app_modules_do_not_import_models` deveria rodar num subprocesso.
 - O `mypy` sobre `scripts/` (fora do gate do `pyproject`) acusa 54 erros; o `pyproject` não liga o `C901`, e o limite
   de complexidade 10 é só convenção.
 

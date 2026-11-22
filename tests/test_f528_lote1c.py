@@ -143,13 +143,21 @@ def test_meeting_window_close_guards_unsaved_edits_and_shutdown_never_prompts(qt
     assert calls == ["cancel"] and win.isVisible() and tab.editor.toPlainText() == "# edição pendente"
 
     calls.clear()
-    win.shutdown()                                                            # saída do app: NUNCA abre modal
-    assert calls == []
-
     monkeypatch.setattr(tab, "confirm_unsaved", pick("save"))
     win.close()
     assert calls == ["save"] and not win.isVisible()
     assert store.summaries.display_text(store.summaries.current(mid, SummaryKind.MINUTES)) == "# edição pendente"
+
+    win2 = MeetingWindow(store, mid)
+    qtbot.addWidget(win2)
+    win2.show()
+    tab2 = win2.llm.text_tabs[str(SummaryKind.MINUTES)]
+    tab2.start_edit()
+    tab2.editor.setPlainText("# edição na saída")
+    calls.clear()
+    monkeypatch.setattr(tab2, "confirm_unsaved", pick("cancel"))
+    win2.shutdown()                                                           # saída do app: NUNCA abre modal nem no close()
+    assert win2.close() is True and calls == []
 
 
 # ---------------------------------------------------------------- 3. Cache de miniaturas na aba Sugestões
