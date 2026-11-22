@@ -1,14 +1,6 @@
-"""Assistente de primeira inicialização (D-026, D-029): dados do usuário, pasta do banco, chaves de acesso (U-038, D-054:
-a LLM escolhida com a chave e o token do Hugging Face, opcionais; `ui/keys.py`), arquivo e nível de log (D-033), teste do
-microfone; dica para fixar o ícone da bandeja (U-017).
-
-F5.4 L4 (U-088, A-21): o `QWizard.ModernStyle`, sem a faixa vazia do Aero; no cabeçalho, o título da página em 20 px e
-"Passo n de 6" em legenda (o texto que explicava a página desce para o começo dela); Próximo e Concluir como primários
-(U-056). O cabeçalho é privado do Qt: os rótulos dele são achados pelo texto, a cada troca de página.
-F5.11 (U-113): o assistente conta os passos que mostra: as boas-vindas não são passo, e o "Em cinco passos" dela sai da
-mesma conta do "Passo n de 5"; o token do Hugging Face tem "Testar" (`ui/hf_test.py`), que morre com o assistente.
-F5.12 (U-122): o link "Sobre o listener-meet" nas boas-vindas abre o Sobre, sem pedido de doação (pergunta 4).
-F5.13 (U-132): no `.exe`, a última página ensina numa linha a fixar o ícone na barra de tarefas (`ui/taskbar.py`)."""
+"""Assistente de primeira inicialização (D-026, D-029, U-013, U-017, U-038, U-088, U-113, U-122, U-132):
+dados do usuário, pasta do banco, chaves de acesso opcionais (`ui/keys.py`), arquivo e nível de log (D-033),
+teste do microfone e escolha opcional do app de reunião preferido (`ui/wizard_app.py`), no `QWizard.ModernStyle`."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -34,6 +26,7 @@ from .keys import note as hint_label
 from .meters import LevelMeter
 from .taskbar import pin_hint
 from .theme import FONT_PROP, PRIMARY, Tone, note, role, set_kind, tone
+from .wizard_app import add_preferred_app_section
 
 if TYPE_CHECKING:
     from ..platform.base import AudioDevice, CaptureHandle, Platform
@@ -217,6 +210,7 @@ class MicPage(QWizardPage):
         lay.addWidget(self.combo)
         lay.addWidget(self.meter)
         lay.addWidget(self.status)
+        self.preferred_app = add_preferred_app_section(lay)       # F6 (U-013): app de reunião preferido (opcional)
         if hint := pin_hint(platform):                      # F5.13 (U-132): o Windows não deixa o app se fixar sozinho
             lay.addWidget(hint_label(hint))
         self._handle: CaptureHandle | None = None
@@ -322,6 +316,7 @@ class FirstRunWizard(QWizard):
         self.log_page = LogPage()
         self.addPage(self.log_page)
         self.mic_page = MicPage(platform)
+        self.preferred_app = self.mic_page.preferred_app
         self.addPage(self.mic_page)
         for which in (QWizard.WizardButton.NextButton, QWizard.WizardButton.FinishButton):   # F5.4 (U-056): o primário
             set_kind(self.button(which), PRIMARY)
@@ -377,6 +372,7 @@ class FirstRunWizard(QWizard):
         store.upsert_me(self.field("name").strip(), self.field("email").strip(), self.field("role").strip(),
                         self.field("company").strip())
         store.seed_default_presets()
+        self.preferred_app.apply_to_store(store)
         keys = self.keys_page
         save_wizard_keys(store, keys.chosen(), keys.key.text(), keys.hf_token.text(), keys.last_test)
         dev = self.mic_page.selected_device()

@@ -210,10 +210,38 @@ class _State:
 
 
 _STATE = _State()
+_PREF_SCHEMES: dict[str, Qt.ColorScheme | None] = {
+    "system": None,
+    "light": Qt.ColorScheme.Light,
+    "dark": Qt.ColorScheme.Dark,
+}
 
 
 def tokens() -> Tokens:
     """Os tokens do tema vigente (o claro antes do `apply`)."""
+    return _STATE.tokens
+
+
+def current_preference() -> str:
+    """Preferência de tema em vigor: 'system', 'light' ou 'dark' (F6, U-014)."""
+    if _STATE.forced == Qt.ColorScheme.Dark:
+        return "dark"
+    if _STATE.forced == Qt.ColorScheme.Light:
+        return "light"
+    return "system"
+
+
+def set_preference(mode: str, app: QApplication | None = None) -> Tokens:
+    """F6 (U-014): aplica a preferência de tema ('system', 'light', 'dark') em tempo real; Contraste Alto prevalece."""
+    norm = mode.strip().lower()
+    if norm not in _PREF_SCHEMES:
+        raise ValueError(f"preferência de tema desconhecida: {mode!r}")
+    _STATE.forced = _PREF_SCHEMES[norm]
+    target = app if app is not None else QApplication.instance()
+    if isinstance(target, QApplication):
+        return _apply_scheme(target)
+    if not _STATE.high_contrast:
+        _STATE.tokens = tokens_for(_STATE.forced)
     return _STATE.tokens
 
 
@@ -336,6 +364,6 @@ def release(app: QApplication | None = None) -> None:
 __all__ = ["BLACK", "CONTRAST_PAIRS", "CONTRAST_SCHEME", "DANGER", "DARK", "FONTS", "FONT_ROLES", "GRAPHIC_MIN", "INVALID_PROP",
            "KIND_PROP", "LIGHT", "METRICS", "PRIMARY", "SPEAKER_SURFACES", "STATUS_TONES", "TEXT_MIN", "TONE_ROLE", "WHITE",
            "FontToken", "Fonts", "Metrics", "ThemeNotifier", "Tokens", "Tone", "apply", "build_palette", "contrast", "contrast_tokens",
-           "font_for", "html_css", "luminance", "make_font", "mix", "note", "notifier", "primary", "qcolor", "reduced_motion",
-           "release", "role", "set_invalid", "set_kind", "surface_tokens", "system_tokens", "text_on",
-           "text_scale", "tokens", "tokens_for", "tone"]
+           "current_preference", "font_for", "html_css", "luminance", "make_font", "mix", "note", "notifier", "primary", "qcolor",
+           "reduced_motion", "release", "role", "set_invalid", "set_kind", "set_preference", "surface_tokens", "system_tokens",
+           "text_on", "text_scale", "tokens", "tokens_for", "tone"]

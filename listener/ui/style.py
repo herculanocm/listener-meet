@@ -41,6 +41,7 @@ St = QStyle.StateFlag
 SHAPED_FRAME = CE.CE_ShapedFrame                  # a moldura de todo `QFrame` (cada rótulo): uma por pintura de rótulo
 POLISHED_PROP = "theme_polished"
 FLAT_PROP = "theme_flat"                          # L4 (U-078): o campo sem moldura nem fundo até o foco ou o mouse
+NAV_PROP = "theme_nav"                            # F6 (D-061): lista lateral com seleção arredondada + barra de destaque Fluent
 INTERNAL_PARENTS = (QLineEdit, QComboBox, QAbstractSpinBox, QTabBar, QScrollBar, QAbstractItemView)
 TITLE_INSET = 6                                   # o título do cartão desce da borda de cima (px lógicos)
 SIZED = (QGroupBox, QPushButton, QToolButton, QLineEdit, QComboBox, QAbstractSpinBox, QCheckBox, QRadioButton)   # o que o polish mede
@@ -101,7 +102,8 @@ class ThemeStyle(QProxyStyle):
             return                                          # U-078: o título da reunião, sem moldura até o foco
         if element == PE.PE_PanelItemViewRow and option.state & St.State_Selected and isinstance(option, QStyleOptionViewItem):
             opt = QStyleOptionViewItem(option)
-            painter.fillRect(opt.rect, qcolor(self.tokens.selected))
+            if widget is None or not widget.property(NAV_PROP):
+                painter.fillRect(opt.rect, qcolor(self.tokens.selected))
             opt.state &= ~St.State_Selected
             super().drawPrimitive(element, opt, painter, widget)
             return
@@ -130,7 +132,10 @@ class ThemeStyle(QProxyStyle):
                 self._invalid_border(option.rect, painter)      # R-09: a tabela de preços com erro
             return
         if element == CE.CE_ItemViewItem and isinstance(option, QStyleOptionViewItem):
-            self._item(option, painter, widget)
+            if widget is not None and widget.property(NAV_PROP):
+                self._nav_item(option, painter, widget)
+            else:
+                self._item(option, painter, widget)
         elif element == CE.CE_PushButtonBevel and isinstance(option, QStyleOptionButton):
             self._bevel(option, painter, widget)
         elif element == CE.CE_PushButtonLabel and isinstance(option, QStyleOptionButton):
@@ -163,6 +168,30 @@ class ThemeStyle(QProxyStyle):
         if selected:
             painter.fillRect(opt.rect, qcolor(t.selected))
             opt.state &= ~St.State_Selected
+        super().drawControl(CE.CE_ItemViewItem, opt, painter, widget)
+
+    def _nav_item(self, option: QStyleOptionViewItem, painter: QPainter, widget: QWidget | None) -> None:
+        """F6 (D-061): item de navegação lateral estilo Fluent com fundo arredondado e barra lateral de destaque."""
+        opt = QStyleOptionViewItem(option)
+        t = self.tokens
+        r = QRectF(opt.rect).adjusted(4, 2, -4, -2)
+        selected = bool(opt.state & St.State_Selected)
+        hover = bool(opt.state & St.State_MouseOver) and bool(opt.state & St.State_Enabled)
+        if selected:
+            rounded(painter, r, t.metrics.radius, t.selected)
+            bar_h = max(12.0, min(20.0, r.height() - 12.0))
+            bar_y = r.center().y() - bar_h / 2.0
+            rounded(painter, QRectF(r.left() + 2.0, bar_y, 3.0, bar_h), 1.5, t.accent)
+            pal = QPalette(opt.palette)
+            text_color = qcolor(t.selected_text or t.text)
+            for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+                pal.setColor(group, QPalette.ColorRole.Text, text_color)
+            opt.palette = pal
+            opt.state &= ~(St.State_Selected | St.State_MouseOver)
+        elif hover:
+            rounded(painter, r, t.metrics.radius, t.hover)
+            opt.state &= ~St.State_MouseOver
+        opt.rect = opt.rect.adjusted(10, 0, -6, 0)
         super().drawControl(CE.CE_ItemViewItem, opt, painter, widget)
 
     def _bevel(self, option: QStyleOptionButton, painter: QPainter, widget: QWidget | None) -> None:
@@ -283,4 +312,4 @@ def _card_room(box: QGroupBox) -> None:
     lay.setContentsMargins(max(m.left(), TITLE_INSET + 2), m.top() + TITLE_INSET, max(m.right(), TITLE_INSET + 2), m.bottom())
 
 
-__all__ = ["FLAT_PROP", "POLISHED_PROP", "ThemeStyle", "kind_fill", "min_size", "rounded"]
+__all__ = ["FLAT_PROP", "NAV_PROP", "POLISHED_PROP", "ThemeStyle", "kind_fill", "min_size", "rounded"]

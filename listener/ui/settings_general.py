@@ -15,23 +15,24 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton,
                                QWidget)
 
 from ..config.defaults import CAPTURE_KEYS, HOTKEY_KEYS, LLM_KEYS, PIPELINE_KEYS, SPECS
 from ..config.language import LANGUAGES, SETTING, default_language, label
-from ..llm.costs import AUDIO_TOKENS_PER_SECOND, fmt_usd, price_for
-from ..fmt import plural
 from ..live.client import live_models_dir
+from ..llm.costs import AUDIO_TOKENS_PER_SECOND, fmt_usd, price_for
 from ..llm.jobconfig import LlmJobConfig
 from ..model import SettingScope
-from .components import Badge, InfoBar
+from .components import Badge
 from .hf_test import HfTestControl
 from .keys import KEYS_TITLE, STORAGE_NOTE, hf_state, keys_cards, note
-from .settings_editors import ChoiceEditor, SettingEditor, TextEditor
+from .settings_db import DbMaintenancePanel
 from .settings_detect import DetectCardMixin
+from .settings_editors import ChoiceEditor, GlossaryEditor, SettingEditor, TextEditor
+from .settings_hotkeys import HotkeyEditor
 from .settings_pages import SettingsPage
+from .settings_presets import PresetsPanel
 from .theme import Tone
 
 if TYPE_CHECKING:
@@ -40,11 +41,14 @@ if TYPE_CHECKING:
     from .providers import ProviderTabs
 
 TOAST_SECONDS = "ui.toast_seconds"                          # F5.3 (U-048): na página "Idioma e avisos"
+THEME_SETTING = "ui.theme"                                  # F6 (U-014): tema manual
+THEME_CHOICES: tuple[tuple[str, str], ...] = (("Sistema", "system"), ("Claro", "light"), ("Escuro", "dark"))
+GLOSSARY_KEY = "pipeline.glossary"
 NOW = SettingScope.NOW
 SUBTITLES = {
     KEYS_TITLE: "A LLM escreve a ata, o resumo e o título; o token do Hugging Face identifica quem fala. Valem ao salvar.",
-    "Idioma e avisos": "O idioma das reuniões novas e do chat sobre todas as reuniões, o aviso do app no canto da tela e o "
-                       "aviso de reunião sem gravação. Aplica agora.",
+    "Idioma e avisos": "O idioma das reuniões novas e do chat sobre todas as reuniões, o tema da interface, o aviso do app no "
+                       "canto da tela e o aviso de reunião sem gravação. Aplica agora.",
     "Captura": "O áudio gravado, os alertas de silêncio e de eco e os presets do \"Antes de gravar\". Aplica agora; a linha "
                "diz quando vale só na próxima gravação.",
     "Atalhos": "Valem no Windows inteiro, com o app em segundo plano (ex.: ctrl+alt+shift+r; ctrl+alt sozinho é AltGr no "
@@ -123,8 +127,7 @@ class GeneralPagesMixin(DetectCardMixin):
         self.hf_detail.setText(detail)
 
     def _language_page(self) -> SettingsPage:
-        """"Idioma e avisos" (F5.3, A-03): o idioma padrão das reuniões novas e do chat, gravado pelo código (o texto da lista
-        é só o rótulo); (U-048) quanto o aviso do app fica no canto da tela, 0 volta ao balão da bandeja."""
+        """"Idioma e avisos" (F5.3, A-03): o idioma padrão, o tema manual (F6, U-014) e o aviso no canto da tela."""
         page = SettingsPage("Idioma e avisos", SUBTITLES["Idioma e avisos"], NOW)
         form = page.form()
         lang = ChoiceEditor(SETTING, default_language(self.store), [(label(code), code) for code in LANGUAGES])
@@ -132,6 +135,11 @@ class GeneralPagesMixin(DetectCardMixin):
                                "sobre todas as reuniões. Cada reunião guarda o seu: a gravada não muda daqui.")
         self.language_combo = lang.combo
         self._add(page, form, SETTING, lang)
+        theme_ed = ChoiceEditor(THEME_SETTING, self.store.get_setting(THEME_SETTING), THEME_CHOICES)
+        theme_ed.widget.setToolTip("Escolha claro, escuro ou seguir o Windows. Aplica na hora ao salvar; o Contraste Alto do "
+                                   "sistema sempre prevalece.")
+        self.theme_combo = theme_ed.combo
+        self._add(page, form, THEME_SETTING, theme_ed)
         toast = self._add(page, form, TOAST_SECONDS)
         toast.widget.setToolTip("Quanto tempo o aviso do listener-meet (ata pronta, erro na fila, download...) fica no canto da "
                                 "tela; com o mouse em cima ele não some. De 0 a 60; 0 desliga o aviso do app e volta ao balão "
@@ -150,25 +158,22 @@ class GeneralPagesMixin(DetectCardMixin):
             self._add(page, screen, key)
         page.add_note(screen, SCREEN_NOTE)
         presets = page.card("Presets")
-        self.presets = QListWidget()
-        for p in self.store.list_presets():
-            self.presets.addItem(f"{p['id']}: {p['name']} — {p['source_kind']} {p.get('source_exe') or ''}")
-        delete = QPushButton("Apagar preset selecionado")
-        delete.clicked.connect(self._delete_preset)
-        presets.content.addWidget(self.presets)
-        presets.content.addWidget(delete, 0, Qt.AlignmentFlag.AlignLeft)
+        self.presets_panel = PresetsPanel(self.store)
+        self.presets: QListWidget = self.presets_panel.list
+        self.presets_panel.btn_delete.clicked.connect(self._delete_preset)
+        presets.content.addWidget(self.presets_panel)
         page.finish()
         return page
 
     def _hotkeys_page(self) -> SettingsPage:
-        """Os atalhos com o estado do registro em selo (U-075): Registrado ou Falhou, com o motivo embaixo."""
+        """Os atalhos com captura direta de teclas (F6) e o estado do registro em selo (U-075)."""
         page = SettingsPage("Atalhos", SUBTITLES["Atalhos"], NOW)
         form = page.form()
         for key in HOTKEY_KEYS:
             combo = self.store.get_setting(key)
             failed = self.hotkey_errors.get(combo) if combo else None
             badge = (HOTKEY_FAILED, Tone.DANGER) if failed else (HOTKEY_OK, Tone.SUCCESS) if combo else None
-            ed = self._add(page, form, key, badge=badge, compact=True)
+            ed = self._add(page, form, key, HotkeyEditor(key, combo), badge=badge, compact=True)
             ed.widget.setMinimumWidth(HOTKEY_W)
             if failed:
                 page.add_note(form, f"O Windows não registrou: {failed}")
@@ -182,7 +187,8 @@ class GeneralPagesMixin(DetectCardMixin):
         form = page.form()
         for key in PIPELINE_KEYS:
             if not SPECS[key].advanced:
-                self._add(page, form, key)
+                editor = GlossaryEditor(key, self.store.get_setting(key)) if key == GLOSSARY_KEY else None
+                self._add(page, form, key, editor)
         self.advanced, advanced = page.group("Avançado")
         for key in PIPELINE_KEYS:
             if key == MODELS_DIR:
@@ -242,7 +248,7 @@ class GeneralPagesMixin(DetectCardMixin):
         return page
 
     def _data_page(self) -> SettingsPage:
-        """O log (aplica agora) e a pasta do banco; o caminho quebra a linha em vez de alargar a página."""
+        """O log (aplica agora) e a manutenção do banco (F6, U-010): tamanho, projeção, backup e mover pasta."""
         page = SettingsPage("Log e banco de dados", SUBTITLES["Log e banco de dados"], NOW)
         form = page.form("Log")
         log_path = TextEditor("log.path", self.store.get_setting("log.path"), str(self.store.default_log_path()))
@@ -256,15 +262,14 @@ class GeneralPagesMixin(DetectCardMixin):
         form.addRow(SPECS["log.path"].label, row)
         self._add(page, form, "log.level")
         db = page.card("Banco de dados")
-        db.content.addWidget(note(f"Pasta: {breakable_path(self.store.base_dir)} (esquema v{self.store.schema_version()}; "
-                                  f"{plural(len(self.store.audio_files()), 'arquivo')} de áudio, um por mês)"))
-        synced = self.platform.synced_folder_name(self.store.base_dir)
-        if synced:
-            db.content.addWidget(InfoBar("warning", f"Esta pasta está dentro do {synced}: o banco sairá da máquina pela "
-                                                    "sincronização."))
-        db.content.addWidget(note("Mover o banco e fazer backup ainda não estão no app."))
+        self.db_panel = DbMaintenancePanel(self.store, self.platform)
+        self.db_panel.db_moved.connect(self._on_db_moved)
+        db.content.addWidget(self.db_panel)
         page.finish()
         return page
+
+    def _on_db_moved(self, _new_dir: str) -> None:
+        return None
 
     def _browse_log(self) -> None:
         parent = self if isinstance(self, QWidget) else None
@@ -276,7 +281,10 @@ class GeneralPagesMixin(DetectCardMixin):
         it = self.presets.currentItem()
         if not it:
             return
-        pid, _, label = it.text().partition(":")
+        pid = self.presets_panel.selected_id()
+        if pid is None:
+            return
+        _head, _, label = it.text().partition(":")
         # D-092: apagar pede confirmação, com o "Não" no Enter (como o descarte, D-076)
         name = label.split(" — ", 1)[0].strip()                       # "id: nome — fonte exe" na lista
         parent = self if isinstance(self, QWidget) else None
@@ -285,8 +293,10 @@ class GeneralPagesMixin(DetectCardMixin):
                                       QMessageBox.StandardButton.No)
         if answer != QMessageBox.StandardButton.Yes:
             return
-        self.store.delete_preset(int(pid))
+        self.store.delete_preset(pid)
         self.presets.takeItem(self.presets.row(it))
+        self.presets_panel._sync_buttons()
 
 
-__all__ = ["HOTKEY_FAILED", "HOTKEY_OK", "SUBTITLES", "TOAST_SECONDS", "GeneralPagesMixin", "audio_cost_text", "breakable_path"]
+__all__ = ["HOTKEY_FAILED", "HOTKEY_OK", "SUBTITLES", "THEME_CHOICES", "THEME_SETTING", "TOAST_SECONDS",
+           "GeneralPagesMixin", "audio_cost_text", "breakable_path"]
