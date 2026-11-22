@@ -4,8 +4,8 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-11-22)
-- Versão 0.16.0, esquema do banco v12. F1 a F5.21 e F5.25 a F5.27 implementadas (`CHANGELOG.md`); F5.28 está `em revisão`
-  (sequência aprovada `F5.28 -> F6 -> F6.1 -> F6.2`, D-117); F6 é rascunho; F6.1 e F6.2 estão no roadmap; F7 é futuro.
+- Versão 0.16.0, esquema do banco v12. F1 a F5.21 e F5.25 a F5.27 implementadas (`CHANGELOG.md`); F5.28 está `aprovada`
+  (D-118; sequência `F5.28 -> F6 -> F6.1 -> F6.2`, D-117); F6 é rascunho; F6.1 e F6.2 estão no roadmap; F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
@@ -21,8 +21,7 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. O dono revisa e aprova a `F5.28` (`specs/features/F5.28-correcoes-fluidez-e-performance.md`, perguntas 1 a 5) para
-   liberar a implementação em ondas paralelas (CP13).
+1. Implementar a `F5.28` aprovada (`specs/features/F5.28-correcoes-fluidez-e-performance.md`, D-118), em ondas paralelas.
 2. Logo em sequência: detalhar, aprovar e implementar `F6` -> `F6.1` -> `F6.2` (`specs/roadmap.md`, D-117).
 3. Em paralelo, no uso real: o dono confere o que está em "Verificar no Windows".
 
