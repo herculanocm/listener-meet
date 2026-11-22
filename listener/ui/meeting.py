@@ -35,6 +35,7 @@ from ..pipeline.llm_requests import Species
 from ..rag.citations import SentLine, nearest
 from .chat import ChatPanel
 from .common import clamp_to_screens, fit_to_screen, keep_until_destroyed
+from .find_bar import FindController
 from .llm_tabs import LlmTabsGroup
 from .meeting_header import MeetingHeaderMixin
 from .meeting_keys import bar_keys, player_key
@@ -45,6 +46,7 @@ from .sound_check import no_speech_text
 from .timeline import PlaybackFollower
 from .timeline_view import TimelineTab
 from .transcript import TranscriptTab
+from .voices_pane import VoicesPane
 from .widget_parts import _screen_rects
 
 if TYPE_CHECKING:
@@ -54,8 +56,8 @@ if TYPE_CHECKING:
 
 log = get_logger("ui.meeting")
 
-TAB_KEYS = ("ata", "resumo", "acoes", "transcricao", "marcadores", "sugestoes", "linha", "chat")       # F5.20: + sugestões
-TAB_TITLES = ("Ata", "Resumo", "Ações", "Transcrição", "Marcadores", "Sugestões", "Linha do tempo", "Chat")
+TAB_KEYS = ("ata", "resumo", "acoes", "transcricao", "vozes", "marcadores", "sugestoes", "linha", "chat")   # F6 (U-188): + vozes
+TAB_TITLES = ("Ata", "Resumo", "Ações", "Transcrição", "Vozes", "Marcadores", "Sugestões", "Linha do tempo", "Chat")
 DEFAULT_SIZE = (1040, 720)
 MIN_SIZE = (640, 420)
 SAVE_DELAY_MS = 600
@@ -85,6 +87,10 @@ class MeetingWindow(MeetingHeaderMixin, QWidget):
         head = self._build_header(on_launch)             # U-102: a linha do título e a legenda (`ui/meeting_header.py`)
 
         # --- abas ---
+        self.voices = VoicesPane(store, meeting_id, on_launch=on_launch, on_edited=on_edited, player=player,
+                                 on_identify=self.llm.regenerate, show_transcript=False, auto_reload=False)   # F6 (U-188)
+        self.voices.changed.connect(self._voices_changed)
+        self.voices.finished.connect(self._voices_finished)
         self.markers = MarkersTab(store, meeting_id, play=self._play_marker)
         self.suggestions = SuggestionsTab(store, meeting_id, play=self._play_point if player is not None else None,
                                           platform=platform)   # F5.20; F5.21: a cópia da tela fora da captura
@@ -94,9 +100,11 @@ class MeetingWindow(MeetingHeaderMixin, QWidget):
         self.chat = ChatPanel(store, meeting_id, player=player, title=self.title_text, on_answer=on_chat_answer)
         self.tabs = QTabWidget()
         pages = self._request_pages()
-        for widget, title in zip((*pages, self.transcript, self.markers, self.suggestions, self.timeline, self.chat), TAB_TITLES,
-                                 strict=True):
+        for widget, title in zip((*pages, self.transcript, self.voices, self.markers, self.suggestions, self.timeline, self.chat),
+                                 TAB_TITLES, strict=True):
             self.tabs.addTab(widget, title)
+        self._finder = FindController(self, self.tabs, self._find_target, self.focus_content)
+        self.find_bar = self._finder.bar
         m = store.get_meeting(meeting_id) or {}
         self.bar = PlayerBar(player, meeting_id, title=self.title_text, start=self.transcript.current_play_from,
                              duration_ms=m.get("duration_ms"), keys=True) if player else None
@@ -107,10 +115,12 @@ class MeetingWindow(MeetingHeaderMixin, QWidget):
         lay.addLayout(head)
         lay.addWidget(self.message_bar)
         lay.addWidget(self.media.bar)                    # F5.19 (A-15): o progresso da exportação de mídia, com "Cancelar"
+        lay.addWidget(self.find_bar)                     # F6 (U-190): busca local Ctrl+F acima das abas
         lay.addWidget(self.tabs, 1)
         if self.bar is not None:
             lay.addWidget(self.bar)
         QShortcut(QKeySequence(QKeySequence.StandardKey.Close), self, self.close)
+        QShortcut(QKeySequence(QKeySequence.StandardKey.Find), self, self.open_find)
 
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -119,7 +129,9 @@ class MeetingWindow(MeetingHeaderMixin, QWidget):
         self._restoring = True
         self._restore_geometry(cascade)
         self._restoring = False
-        self.llm.reload()
+        busy = self.llm.reload()
+        self.voices.reload()
+        self.voices.sync_identify(busy)
         self.reload_header()
         silent = "" if self.transcript.model.rowCount() else no_speech_text(store, meeting_id)   # F5.11 (U-114)
         if silent:
@@ -165,9 +177,11 @@ class MeetingWindow(MeetingHeaderMixin, QWidget):
     def reload(self) -> None:
         """Um job da reunião terminou (LLM ou índice): recarrega sem roubar o foco nem mexer na rolagem da transcrição."""
         try:
-            self.llm.reload()
+            busy = self.llm.reload()
             if not self.transcript.reload():             # refez a lista: a linha do tempo já releu tudo pelo `modelReset`
                 self.timeline.reload()                   # falas iguais: marcadores e pausas podem ter mudado (uma vez só)
+            self.voices.reload()
+            self.voices.sync_identify(busy)
             self.markers.reload()
             self.suggestions.reload()
             self.chat.reload()
@@ -175,15 +189,50 @@ class MeetingWindow(MeetingHeaderMixin, QWidget):
         except Exception as e:  # a reunião sumiu ou o banco fechou: a janela fica como está
             log.debug("reunião %s: recarga: %s", self.meeting_id, e)
 
+    def _voices_changed(self) -> None:
+        """U-188: confirmação/edição na aba Vozes atualiza transcrição, linha do tempo, cabeçalho e abas de LLM."""
+        busy = self.llm.reload()
+        self.voices.sync_identify(busy)
+        if not self.transcript.reload():
+            self.timeline.reload()
+        self.reload_header()
+
+    def _voices_finished(self) -> None:
+        self.reload()
+        self.show_message("Revisão de falantes concluída.")
+
     def _edited(self) -> None:
         if self.on_edited is not None:
             self.on_edited(self.meeting_id, "edit")
         self.reload_header()
 
+    # ---------------------------------------------------------------- busca local (U-190)
+    def _find_target(self) -> tuple[str, Any]:
+        key = TAB_KEYS[self.tabs.currentIndex()] if 0 <= self.tabs.currentIndex() < len(TAB_KEYS) else ""
+        if key == "transcricao":
+            return "transcript", self.transcript
+        if key == "ata":
+            return "text", (self.llm.text_tabs[str(SummaryKind.MINUTES)],)
+        if key == "resumo":
+            return "text", (self.llm.text_tabs[str(SummaryKind.EXECUTIVE)], self.llm.text_tabs[str(SummaryKind.PRE_SUMMARY)])
+        if key == "acoes":
+            return "actions", self.llm.actions_tab.table
+        if key == "marcadores":
+            return "list", self.markers.list
+        if key == "vozes":
+            return "list", self.voices.list
+        return "", None
+
+    def open_find(self) -> None:
+        self._finder.open()
+
     # ---------------------------------------------------------------- navegação
+    @override
     def show_tab(self, key: str | None) -> None:
         if key in TAB_KEYS:
             self.tabs.setCurrentIndex(TAB_KEYS.index(key))
+            if key == "vozes":
+                self.voices.focus_list()
 
     def open_at(self, t_ms: int, play: bool = False) -> review.TranscriptRow | None:
         """"Abrir neste ponto": a transcrição na fala de início mais perto de `t_ms`, selecionada e no meio da tela; com
@@ -270,8 +319,13 @@ class MeetingWindow(MeetingHeaderMixin, QWidget):
         """R-02 (F5.11): o foco nasce no conteúdo da aba (a lista de falas, a leitura da ata), não no título: o Espaço é do
         player, não de um campo de texto."""
         page = self.tabs.currentWidget()
-        target = self.transcript.view if page is self.transcript else next(
-            (w for w in page.findChildren(QWidget) if w.focusPolicy() & Qt.FocusPolicy.TabFocus and not w.isHidden()), page)
+        if page is self.transcript:
+            target: QWidget = self.transcript.view
+        elif page is self.voices:
+            target = self.voices.list
+        else:
+            target = next(
+                (w for w in page.findChildren(QWidget) if w.focusPolicy() & Qt.FocusPolicy.TabFocus and not w.isHidden()), page)
         target.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _save_title(self) -> None:

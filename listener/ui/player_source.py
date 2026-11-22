@@ -101,7 +101,7 @@ def mix(left: np.ndarray, right: np.ndarray) -> np.ndarray:
     return out
 
 
-def position_ms(anchors: Iterable[tuple[int, int]], frames: int, rate: int) -> int:
+def position_ms(anchors: Iterable[tuple[int, int]], frames: int, rate: int, speed: float = 1.0) -> int:
     """Tempo da reunião no quadro de saída `frames`: a última âncora (quadro, ms) antes dele mais o que andou desde ela."""
     best: tuple[int, int] | None = None
     for f0, t0 in anchors:
@@ -109,7 +109,7 @@ def position_ms(anchors: Iterable[tuple[int, int]], frames: int, rate: int) -> i
             best = (f0, t0)
     if best is None or rate <= 0:
         return 0
-    return int(best[1] + (frames - best[0]) * 1000 / rate)
+    return int(best[1] + (frames - best[0]) * speed * 1000 / rate)
 
 
 def audio_path_missing(store: Store, meeting: Mapping[str, Any]) -> str | None:

@@ -164,6 +164,7 @@ class TextTab(QWidget):
             self._reader = QTextBrowser()
             self._reader.setOpenLinks(False)
             self._reader.setOpenExternalLinks(False)
+            self._reader.document().setDocumentMargin(20)
             self._reader.anchorClicked.connect(self._anchor)
             self.stack.addWidget(self._reader)
         return self._reader

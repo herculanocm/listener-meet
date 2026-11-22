@@ -69,6 +69,9 @@ class MeetingHeaderMixin:
     def title_text(self) -> str:
         raise NotImplementedError
 
+    def show_tab(self, key: str | None) -> None:
+        raise NotImplementedError
+
     def _host(self) -> QWidget:
         return cast(QWidget, self)                       # o mixin só vive na `MeetingWindow`, um `QWidget`
 
@@ -79,7 +82,7 @@ class MeetingHeaderMixin:
         self.btn_review = QPushButton("Revisar falantes…")
         self.btn_review.setToolTip("Confirmar quem é cada voz desta reunião")
         self.btn_review.clicked.connect(self._review_clicked)
-        self.btn_review.setEnabled(self.on_review is not None)
+        self.btn_review.setEnabled(True)                 # U-188: sem callback externo, abre a aba Vozes da janela
         self.btn_export = menu_button("Exportar", EXPORT_TIP, self._export_menu())
         self.language_bar = MeetingLanguage(self.store, self.meeting_id, parent=host, on_launch=on_launch,
                                             on_message=self.show_message, after_change=self.reload_legend)
@@ -132,7 +135,7 @@ class MeetingHeaderMixin:
         menu.addAction(self.docx.action)
         self.media = MediaSaver(host, self.store, self.meeting_id, message=self.show_message, saved=self._saved,   # F5.19
                                 prefer_llm=lambda: self.transcript.prefer_llm, recording=self.recording,
-                                on_review=self._review_clicked if self.on_review is not None else None,   # F5.26 (U-178)
+                                on_review=self._review_clicked,                                           # F5.26 / F6 (U-188)
                                 on_revise=self._revise_clicked)                                           # F5.26 (U-179)
         menu.addSeparator()
         menu.addAction(self.media.act_audio)
@@ -174,7 +177,7 @@ class MeetingHeaderMixin:
         pending = pending_voices(self.store, self.meeting_id)
         self.btn_review.setVisible(pending > 0)                 # pergunta 7: à vista só com voz pendente; senão, no "⋯"
         self.act_review.setVisible(pending == 0)
-        self.act_review.setEnabled(self.on_review is not None)
+        self.act_review.setEnabled(True)                        # U-188: sem callback externo, abre a aba Vozes da janela
         self.act_review_sep.setVisible(pending == 0)
         self.act_revise.setEnabled(self.transcript.btn_revise.isEnabled())
         self.act_revise.setToolTip(self.transcript.btn_revise.toolTip())
@@ -214,6 +217,8 @@ class MeetingHeaderMixin:
     def _review_clicked(self) -> None:
         if self.on_review is not None:
             self.on_review(self.meeting_id)
+            return
+        self.show_tab("vozes")
 
     def _revise_clicked(self) -> None:
         self.transcript.request_revise()

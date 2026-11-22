@@ -181,7 +181,7 @@ class TranscriptTab(TranscriptFooterMixin, QWidget):
         self.view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.view.setWordWrap(True)
         self.view.setUniformItemSizes(False)
-        self.view.setAlternatingRowColors(True)
+        self.view.setAlternatingRowColors(False)
         self.view.setSpacing(1)
         self.view.setLayoutMode(QListView.LayoutMode.Batched)     # F5.18 (PF-21): as 3.000 falas medidas em lotes, não no
         self.view.setBatchSize(LAYOUT_BATCH)                      # primeiro layout (200 a 360 ms) nem a cada redimensionamento

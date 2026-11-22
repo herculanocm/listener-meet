@@ -49,6 +49,7 @@ from .player_route import ROUTE_CHECK_S, ROUTE_STUCK, Follow, OutputDevices, Out
 from .player_source import EMPTY as _EMPTY
 from .player_source import (Chunks, audio_ms, audio_path_missing, meeting_ms, mix, next_pause, pause_intervals, position_ms, seek_target,
                             skip_paused)
+from .player_speed import SPEEDS, time_stretch_pcm, valid_speed
 
 if TYPE_CHECKING:
     from ..store import Store
@@ -134,6 +135,7 @@ class PlayerState(NamedTuple):
     message: str = ""
     note: str = ""               # D-067: a saída não acompanhou o padrão do Windows (tocando ou pausado)
     endpoint: str = ""           # F5.9 (item 10): o endpoint do fluxo que toca ("" = parado ou não se sabe); a barra põe o nome
+    speed: float = 1.0           # F6 (U-189): velocidade de reprodução (1x a 2x)
 
     @property
     def active(self) -> bool:
@@ -175,6 +177,7 @@ class _Feed:
     sess: _Session
     start_t: int
     limit: int                   # quadros prontos à frente, no máximo (`QUEUE_S`)
+    speed: float = 1.0           # F6 (U-189): velocidade deste trecho contínuo
     parts: deque[np.ndarray] = field(default_factory=deque)
     queued: int = 0              # quadros na fila
     produced: int = 0            # quadros produzidos (as âncoras das pausas puladas contam por aqui)
@@ -230,6 +233,8 @@ class PlaybackEngine:
         self._anchors: list[tuple[int, int]] = [(0, 0)]
         self._end_t = 0
         self._paused_at = 0
+        self._speed = 1.0                       # F6 (U-189): velocidade desejada (1x a 2x)
+        self._run_speed = 1.0                   # velocidade do trecho atual (âncoras em curso)
         self.opened = 0                         # instrumentação: fluxos de saída abertos
         self.underflows = self.starved = 0      # instrumentação: buracos na saída (underflow) e esperas pela alimentadora (R7-02)
 
@@ -326,6 +331,31 @@ class PlaybackEngine:
     def seek(self, delta_ms: int) -> None:
         self._send("seek", int(delta_ms))
 
+    def seek_to(self, t_ms: int) -> None:
+        """F6 (U-189): salto absoluto na reunião; tocando ou pausado reposiciona pelo motor; parado, ajusta o ponto."""
+        pos = max(0, int(t_ms))
+        with self._cv:
+            if self._state == STOPPED:
+                if self._req is not None:
+                    limit = self._duration if self._duration is not None else self._end_t
+                    target = min(limit, pos) if limit else pos
+                    self._paused_at = target
+                    self._req = replace(self._req, t_ms=target)
+                return
+        self._send("seek_to", pos, start=False)
+
+    def set_speed(self, speed: float) -> float:
+        """F6 (U-189): troca a velocidade de reprodução (1x a 2x); tocando, recomeça a fila no ponto atual."""
+        val = valid_speed(speed)
+        with self._cv:
+            if val == self._speed:
+                return val
+            self._speed = val
+            playing = self._state == PLAYING
+        if playing:
+            self._send("speed", start=False)
+        return val
+
     def stop(self) -> None:
         with self._cv:
             if self._state != ERROR:
@@ -354,7 +384,7 @@ class PlaybackEngine:
             req = self._req
             t = self._position_locked() if self._state == PLAYING else self._paused_at
             return PlayerState(self._state, req.meeting_id if req else None, t, self._duration, req.title if req else "", self._message,
-                               self.route.note if self._state in (PLAYING, PAUSED) else "", self.route.endpoint)
+                               self.route.note if self._state in (PLAYING, PAUSED) else "", self.route.endpoint, self._speed)
 
     @property
     def alive(self) -> bool:
@@ -386,7 +416,7 @@ class PlaybackEngine:
         played = max(0, self._written - self._latency)
         if self._state == PLAYING and self._written_at is not None:
             played = min(self._written, played + int((self.clock() - self._written_at) * self._rate))
-        t = position_ms(self._anchors, played, self._rate)
+        t = position_ms(self._anchors, played, self._rate, self._run_speed)
         return min(t, self._end_t) if self._end_t else t
 
     # ---------------------------------------------------------------- escritora
@@ -435,7 +465,7 @@ class PlaybackEngine:
                     self._thread = None
 
     def _handle(self, sess: _Session | None, cmd: tuple[str, Any]) -> _Session | None:
-        if cmd[0] in ("play", "resume", "seek", "reattach"):
+        if cmd[0] in ("play", "resume", "seek", "seek_to", "speed", "reattach"):
             self.route.next_check = 0.0               # D-067: o padrão é lido logo depois, antes do primeiro bloco
         match cmd:
             case ("play", PlayRequest() as req):
@@ -446,6 +476,10 @@ class PlaybackEngine:
                 return self._on_resume(sess)
             case ("seek", int() as delta):
                 return self._on_seek(sess, delta)
+            case ("seek_to", int() as target):
+                return self._on_seek_to(sess, target)
+            case ("speed", _):
+                return self._on_speed(sess)
             case ("detach", threading.Event() as done):
                 return self.route.detach(sess, done)
             case ("reattach", _):
@@ -495,6 +529,28 @@ class PlaybackEngine:
             sess.pos = target
             with self._cv:
                 self._paused_at = target
+        return sess
+
+    def _on_seek_to(self, sess: _Session | None, t_ms: int) -> _Session | None:
+        if sess is None:
+            return None
+        limit = sess.duration_ms if sess.duration_ms is not None else sess.end_t
+        target = max(0, min(limit, int(t_ms)))
+        if sess.playing:
+            self._abort(sess)
+            self._start_run(sess, target)
+        else:
+            sess.pos = target
+            with self._cv:
+                self._paused_at = target
+        return sess
+
+    def _on_speed(self, sess: _Session | None) -> _Session | None:
+        if sess is None or not sess.playing:
+            return sess
+        pos = self.snapshot().t_ms
+        self._abort(sess)
+        self._start_run(sess, pos)
         return sess
 
     def _open(self, sess: _Session | None, req: PlayRequest) -> _Session | None:
@@ -558,7 +614,9 @@ class PlaybackEngine:
         start_t = sess.end_t if start is None else min(start, sess.end_t)
         sess.playing = True
         with self._cv:
-            self._feed = _Feed(sess, start_t, max(sess.block, int(sess.rate * self.queue_s)))
+            speed = self._speed
+            self._run_speed = speed
+            self._feed = _Feed(sess, start_t, max(sess.block, int(sess.rate * self.queue_s)), speed=speed)
             self._written, self._anchors, self._state, self._message, self.route.endpoint = 0, [(0, start_t)], PLAYING, "", sess.endpoint
             self._rate, self._latency, self._duration, self._end_t = sess.rate, sess.latency, sess.duration_ms, sess.end_t
             self._written_at = None
@@ -724,6 +782,8 @@ class PlaybackEngine:
             stop = min(stop, pause)
         x = self._decode(cur.chunks, sess, t, stop)
         cur.next_t = stop
+        if cur.feed.speed != 1.0 and len(x):
+            x = time_stretch_pcm(x, cur.feed.speed, sess.in_rate)
         return (cur.resampler.process(x) if cur.resampler is not None else x), None, False
 
     def _decode(self, chunks: Chunks, sess: _Session, t0: int, t1: int) -> np.ndarray:
@@ -904,6 +964,21 @@ class Player(QObject):
             self.engine.seek(delta_ms)
             self._kick()
 
+    def seek_to(self, t_ms: int) -> None:
+        """F6 (U-189): salto absoluto na reunião carregada (tocando, pausado ou parado com reunião conhecida)."""
+        st = self.state()
+        if st.active or (st.state == STOPPED and st.meeting_id is not None):
+            log.debug("player: ir para %s na reunião %s", fmt_mmss(max(0, int(t_ms)) / 1000), st.meeting_id)
+            self.engine.seek_to(t_ms)
+            self._kick()
+
+    def set_speed(self, speed: float) -> float:
+        """F6 (U-189): troca a velocidade de reprodução (1x, 1,25x, 1,5x, 2x)."""
+        val = self.engine.set_speed(speed)
+        log.debug("player: velocidade %.2fx", val)
+        self._kick()
+        return val
+
     def stop(self, meeting_id: int | None = None) -> None:
         """Para o som (só se for desta reunião, quando `meeting_id` é dado: fechar a reunião para o som dela)."""
         st = self.state()
@@ -930,8 +1005,8 @@ class Player(QObject):
         st = self.state()
         last = self._last
         self._last = st
-        if last is None or (st.state, st.meeting_id, st.title, st.message, st.duration_ms, st.note, st.endpoint) != (
-                last.state, last.meeting_id, last.title, last.message, last.duration_ms, last.note, last.endpoint):
+        if last is None or (st.state, st.meeting_id, st.title, st.message, st.duration_ms, st.note, st.endpoint, st.speed) != (
+                last.state, last.meeting_id, last.title, last.message, last.duration_ms, last.note, last.endpoint, last.speed):
             self.state_changed.emit(st)
         if last is None or st.t_ms != last.t_ms or st.meeting_id != last.meeting_id:
             self.position_changed.emit(st)
@@ -941,6 +1016,6 @@ class Player(QObject):
             self._timer.stop()
 
 
-__all__ = ["ERROR", "PAUSED", "PLAYING", "ROUTE_CHECK_S", "ROUTE_STUCK", "STOPPED", "OutputDevices", "OutputStream", "PlayRequest",
-           "PlaybackEngine", "Player", "PlayerState", "audio_ms", "audio_path_missing", "meeting_ms", "mix", "next_pause",
-           "pause_intervals", "position_ms", "prewarm_audio", "seek_target", "skip_paused", "sounddevice_output"]
+__all__ = ["ERROR", "PAUSED", "PLAYING", "ROUTE_CHECK_S", "ROUTE_STUCK", "SPEEDS", "STOPPED", "OutputDevices", "OutputStream",
+           "PlayRequest", "PlaybackEngine", "Player", "PlayerState", "audio_ms", "audio_path_missing", "meeting_ms", "mix",
+           "next_pause", "pause_intervals", "position_ms", "prewarm_audio", "seek_target", "skip_paused", "sounddevice_output"]

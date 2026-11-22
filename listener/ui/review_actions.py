@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QInputDialog, QLabel, QMenu, QMessageBox, QVBoxLayout, QWidget
@@ -115,6 +115,10 @@ class ReviewActionsMixin(PersonActionsMixin):
     def regenerate(self, step: JobStep) -> int | None:
         raise NotImplementedError
 
+    def _action_target(self) -> Any:
+        """O receptor dos sinais/atalhos (o próprio widget, ou o `ReviewDialog` que o envolve)."""
+        return self
+
     # ---------------------------------------------------------------- a coluna (A-19, A-21)
     def build_actions(self) -> QWidget:
         """A coluna das ações, de largura fixa, com o "Mais"; a linha do U-101 (`self.learn`) o diálogo põe embaixo."""
@@ -130,8 +134,9 @@ class ReviewActionsMixin(PersonActionsMixin):
         self.learn.setWordWrap(True)
         self.learn.setTextFormat(Qt.TextFormat.PlainText)                 # o nome é o que o usuário digitou (R7-07)
         self.learn.setMinimumHeight(2 * self.learn.fontMetrics().lineSpacing())   # uma ou duas linhas, sem pular a tela
-        for button, slot in ((self.btn_confirm, self.press_primary), (self.btn_llm, self.accept_llm_current),
-                             (self.btn_other, self.ask_other_person), (self.btn_new, self.ask_new_person)):
+        target = self._action_target()
+        for button, slot in ((self.btn_confirm, target.press_primary), (self.btn_llm, target.accept_llm_current),
+                             (self.btn_other, target.ask_other_person), (self.btn_new, target.ask_new_person)):
             button.clicked.connect(slot)
         column = QWidget()
         lay = QVBoxLayout(column)
@@ -152,8 +157,9 @@ class ReviewActionsMixin(PersonActionsMixin):
         self.act_edit = menu.addAction("Editar pessoa\tE")                  # U-041: a ficha da pessoa desta voz
         menu.addSeparator()
         self.act_identify = menu.addAction(f"Sugerir de novo {BY_CONTEXT}")  # F3.1 R3-05: `identify` sob demanda
-        for act, slot in ((self.act_merge, self.ask_merge), (self.act_ignore, self.ignore_current),
-                          (self.act_edit, self.edit_current), (self.act_identify, self._identify_clicked)):
+        target = self._action_target()
+        for act, slot in ((self.act_merge, target.ask_merge), (self.act_ignore, target.ignore_current),
+                          (self.act_edit, target.edit_current), (self.act_identify, target._identify_clicked)):
             act.triggered.connect(slot)
         return menu
 
@@ -181,18 +187,19 @@ class ReviewActionsMixin(PersonActionsMixin):
     # ---------------------------------------------------------------- ações
     def press_primary(self) -> None:
         """U-098: o Enter (e o clique no principal) faz o que o principal diz; apagado, nada."""
+        target = self._action_target()
         primary = action_labels(self.current_item(), self.names).primary
         if primary is Primary.CONFIRM:
-            self.confirm_current()
+            target.confirm_current()
         elif primary is Primary.CHOOSE:
-            self.ask_other_person()
+            target.ask_other_person()
 
     def confirm_current(self, person_id: int | None = None) -> bool:
         it = self.current_item()
         if it is None:
             return False
         if person_id is None and it.person_id is None:
-            self.ask_other_person()
+            self._action_target().ask_other_person()
             return False
         try:
             review.confirm(self.store, it.cluster_id, person_id)
