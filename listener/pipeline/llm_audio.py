@@ -1,21 +1,23 @@
 """`LLMAudioTranscriber` (D-020, F3 item 9): implementa `Transcriber` com um provedor de LLM que aceita áudio nativo.
-Uma janela por `asyncio.run()` com cliente próprio; FLAC 16 kHz mono (Gemini aceita até 20 MB em linha; 10 min ≈ 8 a 10 MB
-[exp]); provedores sem FLAC recebem WAV em janelas de até 5 min. A saída (falas com tempos relativos) vira `Word`s
-interpoladas: o `Segmenter` decide o falante pelo centro de cada palavra (uma fala de 15 s com dois falantes iria inteira
-para um só). `name = llm:<provedor>:<modelo>`; `language_prob = 0,9` fixa [chute]."""
+F5.28: mantém o `LLMProvider` e o event loop reutilizáveis entre janelas (`LlmSession`), fechados em `close()`/`release()`;
+FLAC 16 kHz mono (Gemini aceita até 20 MB em linha; 10 min ≈ 8 a 10 MB [exp]); provedores sem FLAC recebem WAV em janelas
+de até 5 min. A saída (falas com tempos relativos) vira `Word`s interpoladas: o `Segmenter` decide o falante pelo centro de
+cada palavra (uma fala de 15 s com dois falantes iria inteira para um só). `name = llm:<provedor>:<modelo>`;
+`language_prob = 0,9` fixa [chute]."""
 from __future__ import annotations
 
-import asyncio
 import io
+import sys
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from contextlib import suppress
+from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 
 from ..capture.audio import encode_flac, to_int16
 from ..llm import prompts
-from ..llm.aio import watched
 from ..llm.base import LLMProvider, ProviderUnavailableError
+from ..llm.chat_task import LlmSession
 from ..llm.types import AudioPart, Capability, LlmTask, ProviderKind, Request
 from ..log import get_logger
 from .base import PermanentError, Progress
@@ -82,6 +84,26 @@ class LLMAudioTranscriber:
         self.prompt_version = prompts.prompt_version(LlmTask.TRANSCRIBE, mine) if mine else ""
         self.name = f"llm:{provider_id or kind}:{model}"
         self.calls: list[tuple[int, int, str]] = []          # (idx, bytes de áudio, mime)
+        self._session = LlmSession(provider_factory)         # F5.28: reusa loop e cliente entre janelas do job
+
+    def close(self) -> None:
+        """Fecha o `LLMProvider` e o event loop reutilizáveis (idempotente)."""
+        self._session.close()
+
+    def release(self) -> None:
+        """Compatível com `PipelineDeps.release()`."""
+        self.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        if not sys.is_finalizing():
+            with suppress(Exception):
+                self.close()
 
     def _encode(self, window: AudioWindow) -> list[tuple[AudioPart, int, int]]:
         """[(parte, t0 relativo ms, t1 relativo ms)]: FLAC inteiro, ou WAV em fatias de 5 min para quem não aceita FLAC."""
@@ -106,27 +128,24 @@ class LLMAudioTranscriber:
         del on_segment            # F5.18 (PF-01): sem lotes numa chamada à LLM; o cancelamento e a lease ficam entre janelas
         parts = self._encode(window)
 
-        async def go() -> list[tuple[dict[str, Any], int, int]]:
-            provider = self.provider_factory()
+        async def go(provider: LLMProvider) -> list[tuple[dict[str, Any], int, int]]:
             if Capability.AUDIO_IN not in provider.capabilities:
                 raise ProviderUnavailableError(f"{provider.id} não aceita áudio: escolha outro provedor ou volte ao Whisper")
             results: list[tuple[dict[str, Any], int, int]] = []
-            try:
-                for part, t0, t1 in parts:
-                    ctx = prompts.transcribe.TranscribeCtx(part, language, initial_prompt)
-                    msgs = prompts.transcribe.build(ctx, self.instructions)
-                    req = Request(LlmTask.TRANSCRIBE, self.model, msgs, prompts.transcribe.SCHEMA,
-                                  max_output_tokens=8192, timeout_s=300.0)
-                    comp = await provider.complete(req)
-                    self.calls.append((window.idx, len(part.data), part.mime))
-                    results.append((dict(comp.data or {}), t0, t1))
-            finally:
-                await provider.aclose()
+            for part, t0, t1 in parts:
+                ctx = prompts.transcribe.TranscribeCtx(part, language, initial_prompt)
+                msgs = prompts.transcribe.build(ctx, self.instructions)
+                req = Request(LlmTask.TRANSCRIBE, self.model, msgs, prompts.transcribe.SCHEMA,
+                              max_output_tokens=8192, timeout_s=300.0)
+                comp = await provider.complete(req)
+                self.calls.append((window.idx, len(part.data), part.mime))
+                results.append((dict(comp.data or {}), t0, t1))
             return results
 
         try:
-            results = asyncio.run(watched(go()))         # D-058: laço preso em código nativo não trava a fila
+            results = self._session.run(go)              # D-058 (`watched`) + F5.28: mesma sessão entre janelas
         except ProviderUnavailableError as e:
+            self.close()
             raise PermanentError(str(e)) from e
         words: list[Word] = []
         speech = 0

@@ -9,7 +9,8 @@ from __future__ import annotations
 import asyncio
 import html
 import re
-from collections.abc import Callable, Sequence
+import threading
+from collections.abc import Callable, Coroutine, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -18,8 +19,8 @@ from ..log import get_logger
 from ..model import ChatRole, LlmCallStatus
 from ..store.llm_calls import LlmCallInsert
 from . import prompts, redact
-from .aio import run_async
-from .base import LlmError, classify_exception
+from .aio import run_async, watched
+from .base import LlmError, LLMProvider, classify_exception
 from .costs import cost_usd, price_for
 from .jobconfig import LlmJobConfig
 from .prompts.common import Line
@@ -81,13 +82,64 @@ def rewrite_citations(text: str, lines: Sequence[Line]) -> tuple[str, tuple[Cita
     return "".join(parts).replace("\n", "<br>"), tuple(citations)
 
 
-async def ask(store: Store, provider_id: str, req: Request, emit: Callable[[str], None] | None = None,
-              cancelled: Callable[[], bool] | None = None) -> tuple[Completion | None, str, LlmError | None]:
-    """Uma pergunta ao provedor (o chat de uma reunião e o chat global da F5): em streaming quando `emit` é dado. `cancelled()`
-    é conferido depois de cada pedaço e a cada `POLL_S` enquanto espera a rede, também antes do primeiro pedaço e na chamada
-    sem streaming (a chamada é cancelada, R7-03); cancelada, o `Completion` fica nulo e o texto é o que chegou. Erro do
-    provedor classificado e devolvido, nunca levantado. Provedor sem SDK ou sem chave levanta antes de chamar."""
-    provider, _row = build_provider(store, provider_id)
+class LlmSession:
+    """Mantém um único event loop e uma instância de `LLMProvider` abertos entre chamadas síncronas consecutivas
+    (F5.28: rodadas de `rag/agent.py` e janelas de `LLMAudioTranscriber`), sem esperar o executor ao fechar."""
+
+    def __init__(self, factory: Callable[[], LLMProvider]):
+        self._factory = factory
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._provider: LLMProvider | None = None
+        self._thread_id: int | None = None
+
+    def _ensure_loop(self) -> asyncio.AbstractEventLoop:
+        tid = threading.get_ident()
+        if self._loop is not None and (self._loop.is_closed() or self._thread_id != tid):
+            self.close()
+        if self._loop is None:
+            self._loop = asyncio.new_event_loop()
+            self._thread_id = tid
+        return self._loop
+
+    def run[T](self, fn: Callable[[LLMProvider], Coroutine[Any, Any, T]]) -> T:
+        loop = self._ensure_loop()
+
+        async def go() -> T:
+            if self._provider is None:
+                self._provider = self._factory()
+            return await fn(self._provider)
+
+        asyncio.set_event_loop(loop)
+        try:
+            return loop.run_until_complete(watched(go()))
+        finally:
+            asyncio.set_event_loop(None)
+
+    def close(self) -> None:
+        loop, provider = self._loop, self._provider
+        self._loop = self._provider = self._thread_id = None
+        if loop is None or loop.is_closed() or loop.is_running():
+            return
+        asyncio.set_event_loop(loop)
+        try:
+            if provider is not None:
+                with suppress(Exception):
+                    loop.run_until_complete(provider.aclose())
+            pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+            for t in pending:
+                t.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        finally:
+            asyncio.set_event_loop(None)
+            loop.close()
+
+
+async def ask_provider(provider: LLMProvider, req: Request, emit: Callable[[str], None] | None = None,
+                       cancelled: Callable[[], bool] | None = None) -> tuple[Completion | None, str, LlmError | None]:
+    """Uma chamada num `LLMProvider` já aberto, sem fechá-lo: streaming com `emit` e cancelamento cooperativo a cada
+    `POLL_S` (inclusive antes do primeiro pedaço, R7-03); erros classificados e devolvidos (F5.28)."""
     collected: list[str] = []
     stop = cancelled or (lambda: False)
 
@@ -117,6 +169,15 @@ async def ask(store: Store, provider_id: str, req: Request, emit: Callable[[str]
             call.cancel()
             with suppress(BaseException):
                 await call
+
+
+async def ask(store: Store, provider_id: str, req: Request, emit: Callable[[str], None] | None = None,
+              cancelled: Callable[[], bool] | None = None) -> tuple[Completion | None, str, LlmError | None]:
+    """Uma pergunta ao provedor (o chat de uma reunião e o chat global da F5): abre o provedor, chama `ask_provider` e fecha."""
+    provider, _row = build_provider(store, provider_id)
+    try:
+        return await ask_provider(provider, req, emit, cancelled)
+    finally:
         await provider.aclose()
 
 

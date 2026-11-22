@@ -99,10 +99,12 @@ def citations_u027(store: Store) -> dict[str, Any]:
 
 
 def costs(store: Store) -> dict[str, Any]:
-    """Custo da F5 por `llm_calls`: o vetor da consulta (`rag_embed`, `query`), os lotes do índice (`rag_embed`, `batch:`) e o
-    chat global (`rag_chat`); chamadas e as sem preço."""
-    rows = store._q("SELECT CASE WHEN task = 'rag_chat' THEN 'chat' WHEN strategy = 'query' THEN 'query' ELSE 'index' END AS part, "
-                    "COUNT(*), SUM(cost_usd), SUM(cost_usd IS NULL) FROM llm_calls WHERE task IN ('rag_embed', 'rag_chat') GROUP BY part")
+    """Custo da F5/F5.10 por `llm_calls`: vetor da consulta (`rag_embed`, `query`), lotes do índice (`rag_embed`, `batch:`),
+    chat global (`rag_chat`) e agente (`rag_sql`, `rag_answer`); chamadas e as sem preço (F5.28)."""
+    rows = store._q("SELECT CASE WHEN task = 'rag_chat' THEN 'chat' WHEN task IN ('rag_sql', 'rag_answer') THEN 'agent' "
+                    "WHEN strategy = 'query' THEN 'query' ELSE 'index' END AS part, "
+                    "COUNT(*), SUM(cost_usd), SUM(cost_usd IS NULL) FROM llm_calls "
+                    "WHERE task IN ('rag_embed', 'rag_chat', 'rag_sql', 'rag_answer') GROUP BY part")
     parts = {str(r[0]): {"calls": int(r[1]), "usd": round(float(r[2] or 0.0), 6), "without_price": int(r[3] or 0)} for r in rows}
     total = sum(float(v["usd"]) for v in parts.values())
     return {**parts, "total_usd": round(total, 6)}

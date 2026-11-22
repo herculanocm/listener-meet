@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Any
 
 from ..config.language import default_language
 from ..llm import chat_task, redact
-from ..llm.aio import run_async
 from ..llm.base import LlmError, classify_exception
 from ..llm.costs import cost_usd, estimate_tokens, price_for
 from ..llm.models_table import model_info
@@ -80,6 +79,7 @@ class _Run:
         self.error: str | None = None
         self.t0, self.started = clock(), time.perf_counter()
         self.box: Sandbox | None = None
+        self.session = chat_task.LlmSession(lambda: chat_task.build_provider(self.store, self.cfg.provider_id)[0])
         self.halt = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="camada")
         self.layer = self.pool.submit(self._build)                 # em paralelo com a 1ª rodada, que não usa a sandbox
@@ -106,9 +106,12 @@ class _Run:
 
     def close(self) -> None:
         self.halt.set()
-        self.pool.shutdown(wait=True)
-        if self.box is not None:
-            self.box.close()
+        try:
+            self.session.close()
+        finally:
+            self.pool.shutdown(wait=True)
+            if self.box is not None:
+                self.box.close()
 
     # ---------------------------------------------------------------- o laço
     def loop(self) -> None:
@@ -178,9 +181,9 @@ class _Run:
             return None
 
     def _call(self, req: Request, emit: Emit | None) -> tuple[Completion | None, LlmError | None]:
-        """Uma chamada com o cancelamento valendo também na espera da rede (`chat_task.ask`); o que chegou fica em `partial`."""
+        """Uma chamada na sessão única da pergunta (F5.28), com cancelamento na espera da rede; parcial em `partial`."""
         try:
-            comp, self.partial, err = run_async(chat_task.ask(self.store, self.cfg.provider_id, req, emit, self.stopped))
+            comp, self.partial, err = self.session.run(lambda p: chat_task.ask_provider(p, req, emit, self.stopped))
         except Exception as e:  # SDK ausente, chave apagada no meio
             return None, classify_exception(e)
         return comp, err
