@@ -238,8 +238,15 @@ def _run_job(store: Store, job: Any, *, light: bool, once: bool, held: _Deps, me
         store.jobs.finish(int(job["id"]), JobStatus.ERROR, error=str(e), count_attempt=False)
         log.warning("job %s: %s", job["id"], e)
         return None
-    status = JobRunner(store, deps, job, memory_rss=memory, set_priority=set_priority).run()
-    if status == JobStatus.DONE and not once:                  # `--once` não deixa um leve solto (F5A-16)
+    light_spawned = False
+
+    def after_llm() -> None:
+        nonlocal light_spawned
+        if not once and spawn_light_worker(store, spawn):      # F5.28: esconde o boot do leve durante `sync_text`
+            light_spawned = True
+
+    status = JobRunner(store, deps, job, memory_rss=memory, set_priority=set_priority, on_llm_enqueued=after_llm).run()
+    if status == JobStatus.DONE and not once and not light_spawned:   # `--once` não deixa um leve solto (F5A-16)
         spawn_light_worker(store, spawn)
     return status
 

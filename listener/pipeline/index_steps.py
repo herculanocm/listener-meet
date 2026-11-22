@@ -21,7 +21,7 @@ from typing import Any, override
 
 from ..llm.base import LLMProvider
 from ..log import get_logger
-from ..model import JobStatus, JobStep
+from ..model import EventType, JobStatus, JobStep, SummaryKind
 from ..store import Store
 from ..store.jobs import JobRow
 from .base import PermanentError
@@ -30,6 +30,19 @@ from .jobbase import BaseJobRunner, JobCancelledError
 log = get_logger("pipeline.index")
 
 STEP_WEIGHTS: dict[str, float] = {JobStep.INDEX_TEXT: 0.1, JobStep.INDEX_VECTORS: 0.9}
+_DIRTY_SQL = (
+    "SELECT "
+    "EXISTS (SELECT 1 FROM revisions WHERE entity IN ('meeting', 'cluster', 'summary', 'action', 'person') "
+    "        AND julianday(created_at) >= julianday(?)) "
+    "OR EXISTS (SELECT 1 FROM summaries WHERE meeting_id = ? AND kind IN (?, ?) "
+    "           AND (julianday(created_at) >= julianday(?) OR text_edited IS NOT NULL)) "
+    "OR EXISTS (SELECT 1 FROM action_items WHERE meeting_id = ? AND created_at IS NOT NULL "
+    "           AND julianday(created_at) >= julianday(?)) "
+    "OR EXISTS (SELECT 1 FROM llm_calls WHERE meeting_id = ? AND task IN ('revise', 'minutes', 'executive', 'title') "
+    "           AND status = 'ok' AND julianday(created_at) >= julianday(?)) "
+    "OR EXISTS (SELECT 1 FROM people WHERE julianday(updated_at) > julianday(?)) "
+    "OR EXISTS (SELECT 1 FROM events WHERE meeting_id = ? AND type = ? AND julianday(created_at) >= julianday(?))"
+)
 
 
 class IndexJobRunner(BaseJobRunner):
@@ -68,9 +81,14 @@ class IndexJobRunner(BaseJobRunner):
 
         self._enter(JobStep.INDEX_TEXT)
         t0 = time.perf_counter()
-        synced = sync_text(self.store, self.meeting_id)
+        if (ready_chunks := self._synced_for_pipeline()) is not None:
+            self.info.update(chunks=ready_chunks, kept=ready_chunks, added=0, removed=0, moved=0)
+            log.debug("job index %s (reunião %s): %d trecho(s) já sincronizado(s) pelo pipeline; pulando sync_text",
+                      self.job_id, self.meeting_id, ready_chunks)
+        else:
+            synced = sync_text(self.store, self.meeting_id)
+            self.info.update(chunks=synced.total, kept=synced.kept, added=synced.added, removed=synced.removed, moved=synced.moved)
         self._timing(JobStep.INDEX_TEXT).wall_s += time.perf_counter() - t0
-        self.info.update(chunks=synced.total, kept=synced.kept, added=synced.added, removed=synced.removed, moved=synced.moved)
         self._done_weight = STEP_WEIGHTS[JobStep.INDEX_TEXT]
         self.checkpoint()
         self._enter(JobStep.INDEX_VECTORS)
@@ -93,14 +111,42 @@ class IndexJobRunner(BaseJobRunner):
             log.info("job index %s (reunião %s): %s", self.job_id, self.meeting_id, filled.note)
         return self._finish_ok()
 
-    @property
-    def forced(self) -> bool:
-        """O pedido do usuário ("reindexar", L5): os vetores saem mesmo com os vetores automáticos desligados."""
+    def _params(self) -> dict[str, Any]:
         try:
             params = json.loads(self.job.get("params_json") or "{}")
         except ValueError:
-            return False
-        return isinstance(params, dict) and bool(params.get("force"))
+            return {}
+        return params if isinstance(params, dict) else {}
+
+    @property
+    def forced(self) -> bool:
+        """O pedido do usuário ("reindexar", L5): os vetores saem mesmo com os vetores automáticos desligados."""
+        return bool(self._params().get("force"))
+
+    def _synced_for_pipeline(self) -> int | None:
+        """F5.28: com `reason == 'pipeline'` (não forçado), devolve o total de trechos se `rag_chunks` já está sincronizado
+        para o `job_id` vigente sem revisões, edições nem atas/LLM posteriores; senão None (roda `sync_text`)."""
+        if self.forced or self._params().get("reason") != "pipeline":
+            return None
+        job_id = self.store.segments.current_job_id(self.meeting_id)
+        if job_id is None:
+            return None
+        row = self.store._q(
+            "SELECT COUNT(*), MIN(created_at), SUM(CASE WHEN job_id = ? THEN 1 ELSE 0 END), "
+            "MIN(COALESCE(title, '')), MAX(COALESCE(title, '')) FROM rag_chunks WHERE meeting_id = ?",
+            (job_id, self.meeting_id),
+        )[0]
+        total, since, matching, min_title, max_title = int(row[0]), row[1], int(row[2] or 0), str(row[3] or ""), str(row[4] or "")
+        if total <= 0 or matching != total or not since:
+            return None
+        m = self.store.get_meeting(self.meeting_id) or {}
+        expected_title = str(m.get("title") or m.get("title_llm") or "")
+        if min_title != expected_title or max_title != expected_title:
+            return None
+        dirty = self.store._q(_DIRTY_SQL, (since, self.meeting_id, str(SummaryKind.MINUTES), str(SummaryKind.EXECUTIVE), since,
+                                           self.meeting_id, since, self.meeting_id, since, since, self.meeting_id,
+                                           str(EventType.PROFILE_CONFIRM), since))[0][0]
+        return None if dirty else total
 
     def _beat(self) -> None:
         """O que roda dentro do laço dos lotes: heartbeat e cancelamento, sem bloquear (R5-04)."""

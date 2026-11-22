@@ -91,25 +91,28 @@ def _differs(c: ClusterRow, new: Suggestion) -> bool:
 
 
 def refresh_suggestions(store: Store, meeting_id: int, job_id: int, changed: set[int]) -> int:
-    """Item 9: refaz as sugestões pela voz das pendentes do job depois de mudar o perfil das pessoas de `changed` (vazio:
-    nada); uma carga das referências por modelo. Devolve quantas vozes mudaram; o log leva ids e contagens (D-053)."""
+    """Item 9 + F5.28: refaz as sugestões pela voz das pendentes do job depois de mudar o perfil das pessoas de `changed`
+    (vazio: nada); lê e calcula fora da transação (com cache quente) e grava só o diff numa transação curta."""
     if not changed:
         return 0
     voices = [c for c in store.segments.list_clusters(meeting_id, job_id) if _reachable(c)]
     if not voices:
         return 0
     ref_cos, max_refs = voice_settings(store)
-    n = 0
+    updates: list[tuple[int, Suggestion]] = []
     for model in sorted({str(c["model"]) for c in voices}):
-        refs = load_profile_refs(store, model, ref_cos=ref_cos, max_refs=max_refs)
+        refs = load_profile_refs(store, model, ref_cos=ref_cos, max_refs=max_refs, include_names=False)
         for c in (c for c in voices if c["model"] == model):
             new = _suggestion(c, refs, changed)
             if new is not None and _differs(c, new):
-                store.segments.update_cluster(int(c["id"]), person_id=new[0], similarity=new[1], margin=new[2])
-                n += 1
-    if n:
-        log.info("reunião %s: %d sugestões refeitas (perfis mudados: pessoas %s)", meeting_id, n, sorted(changed))
-    return n
+                updates.append((int(c["id"]), new))
+    if not updates:
+        return 0
+    with store.transaction():
+        for cid, new in updates:
+            store.segments.update_cluster(cid, person_id=new[0], similarity=new[1], margin=new[2])
+    log.info("reunião %s: %d sugestões refeitas (perfis mudados: pessoas %s)", meeting_id, len(updates), sorted(changed))
+    return len(updates)
 
 
 def voice_ranking(store: Store, cluster_id: int) -> list[tuple[int, float]]:
@@ -118,7 +121,7 @@ def voice_ranking(store: Store, cluster_id: int) -> list[tuple[int, float]]:
     if c is None or not c["centroid"].size or not c.get("model"):
         return []
     ref_cos, max_refs = voice_settings(store)
-    scores = _scores(c, load_profile_refs(store, str(c["model"]), ref_cos=ref_cos, max_refs=max_refs))
+    scores = _scores(c, load_profile_refs(store, str(c["model"]), ref_cos=ref_cos, max_refs=max_refs, include_names=False))
     return sorted(scores.items(), key=lambda kv: -kv[1])
 
 

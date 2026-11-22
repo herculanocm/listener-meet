@@ -98,7 +98,7 @@ class JobRunner(BaseJobRunner):
     def __init__(self, store: Store, deps: PipelineDeps, job: JobRow, *, config: JobConfig | None = None, now: Clock | None = None,
                  sleep: Sleep | None = None, heartbeat_s: float = 15.0, heartbeat_thread: bool = True, wait_poll_s: float = 5.0,
                  memory_rss: Callable[[], int | None] | None = None, set_priority: SetPriority | None = None,
-                 lease_poll_s: float = LEASE_POLL_S):
+                 lease_poll_s: float = LEASE_POLL_S, on_llm_enqueued: Callable[[], Any] | None = None):
         super().__init__(store, job, now=now, sleep=sleep, heartbeat_s=heartbeat_s, heartbeat_thread=heartbeat_thread,
                          wait_poll_s=wait_poll_s, memory_rss=memory_rss, set_priority=set_priority, lease_poll_s=lease_poll_s)
         self.deps = deps
@@ -106,6 +106,7 @@ class JobRunner(BaseJobRunner):
         self.me: dict[str, Any] | None = None
         self.language: str | None = None                 # código do Whisper deste job (A-01)
         self.target_language = target_language(job)      # A-05: a troca de idioma pedida na reunião aberta
+        self._on_llm_enqueued = on_llm_enqueued          # F5.28: lança o worker leve antes do `sync_text`
 
     @property
     @override
@@ -226,6 +227,7 @@ class JobRunner(BaseJobRunner):
         self.status = JobStatus.DONE
         self._scrub_orphan_people()
         self._enqueue_llm()
+        self._notify_llm_enqueued()                       # F5.28: esconde o boot do worker leve durante o `sync_text`
         self._index_after_pipeline()
         return JobStatus.DONE
 
@@ -264,6 +266,15 @@ class JobRunner(BaseJobRunner):
             after_pipeline(self.store, self.meeting_id, self.job_id, self.kind)
         except Exception as e:  # a camada de LLM nunca derruba o processamento
             log.warning("job %s: não enfileirei o job de LLM: %s", self.job_id, e)
+
+    def _notify_llm_enqueued(self) -> None:
+        """F5.28: avisa o worker pesado para subir o leve logo após `enqueue_llm`, antes de `sync_text`."""
+        if self._on_llm_enqueued is None:
+            return
+        try:
+            self._on_llm_enqueued()
+        except Exception as e:
+            log.warning("job %s: handoff antecipado para o worker leve falhou: %s", self.job_id, e)
 
     @override
     def _cancelled(self) -> JobStatus:

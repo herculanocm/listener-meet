@@ -62,7 +62,7 @@ import functools
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from contextlib import suppress
@@ -80,7 +80,7 @@ from ..llm import local_embed, partial_task
 from ..llm.prompts.common import stamp
 from ..log import argv_text, get_logger
 from ..model import HEAVY_JOB_KINDS, LIGHT_JOB_KINDS, AppState, EventType, JobKind, JobStatus, JobStep, MeetingStatus, SourceKind
-from ..store.jobs import HELD
+from ..store.jobs import HELD, JobRow
 from ..pipeline import llm_requests, review
 from ..platform.base import log_id
 from ..platform.common import process
@@ -100,6 +100,7 @@ from .notices import (CHAT_FAILED, CHAT_READY, CRASH_SHORT, HISTORY_FAILED, HIST
                       NoticeKind, NoticeMeta, RateLimit, Target, download_text, job_error_text, startup_texts)
 from .player import Player, PlayRequest, prewarm_audio
 from .queue import QueueDialog
+from .queue_poll import QueuePollGate, due_jobs, held_fresh_jobs, queue_tip
 from .recording_devices import RecordingDevices
 from .review import ReviewDialog
 from .screen_rec_host import ScreenRecHost, session_t0
@@ -203,6 +204,8 @@ class Controller(QObject):
         self._reviews: dict[int, ReviewDialog] = {}
         self._review_sigs: dict[int, tuple[int, ...]] = {}
         self._queue_dialog: QueueDialog | None = None
+        self._poll_gate = QueuePollGate()             # F5.28: pula polling sem escrita nem prazo vencido
+        self._polled_active: list[JobRow] | None = None
         self._queue_timer = QTimer(self)
         self._queue_timer.setInterval(QUEUE_POLL_IDLE_MS)
         self._queue_timer.timeout.connect(self._poll_queue)
@@ -277,10 +280,7 @@ class Controller(QObject):
     def start(self) -> None:
         self._adopt_legacy_language()
         interrupted = self.store.mark_interrupted()
-        orphans = self.store.orphan_report()
         missing = self.store.missing_audio_files()
-        if orphans:
-            log.warning("pedaços de áudio sem reunião (não apagados, CP3): %s", orphans)
         if missing:
             log.error("arquivos de áudio citados por reuniões e ausentes da pasta: %s", missing)
         if QSystemTrayIcon.isSystemTrayAvailable():
@@ -293,6 +293,7 @@ class Controller(QObject):
             if self.first_run:
                 self.notify(TRAY_TIP)
         self._run_task(self.register_hotkeys, self._on_hotkeys_registered)
+        self._run_task(self.store.orphan_report, self._on_orphans)        # F5.28: varredura de órfãos fora da partida síncrona
         recent = self.store.jobs.list_jobs(limit=500, exclude_kinds=INDEX_KINDS)
         self._seen_done = {int(j["id"]) for j in recent if j["status"] == JobStatus.DONE}
         self._seen_errors = {_error_key(j) for j in recent if j["status"] == JobStatus.ERROR}    # A-11: os antigos não avisam
@@ -312,6 +313,12 @@ class Controller(QObject):
         self._queue_timer.start()
         QTimer.singleShot(PREWARM_AUDIO_MS, self, self._prewarm_audio)
         log.info("app iniciado; %d gravação(ões) interrompida(s); %d reunião(ões) sem revisão", interrupted, len(waiting))
+
+    def _on_orphans(self, result: Any) -> None:
+        if isinstance(result, BaseException):
+            log.warning("varredura de órfãos falhou: %s", result)
+        elif result:
+            log.warning("pedaços de áudio sem reunião (não apagados, CP3): %s", result)
 
     def _adopt_legacy_language(self) -> None:
         """A-03: o idioma das saídas da F3 em inglês vira o idioma padrão, uma vez; falhar não impede a abertura (fica o padrão pt-BR)."""
@@ -1068,20 +1075,24 @@ class Controller(QObject):
             log.info("%d reunião(ões) sem processamento entraram na fila", n)
         return n
 
-    def launch_worker(self, light: bool = False) -> bool:
+    def launch_worker(self, light: bool = False, *, active_jobs: Sequence[JobRow] | None = None) -> bool:
         """Só se há job ativo da classe (pendente, ou rodando/pausado de um worker que morreu: heartbeat vencido), nenhum
         heartbeat fresco dessa classe e o último lançamento já teve tempo de se anunciar; o claim do worker novo devolve o job
         morto à fila (R2-01). O leve (`light`, jobs `llm`) é lançado mesmo durante a gravação (F3A-13). Um `index` que ainda
-        espera a edição assentar não conta: o polling da fila lança o leve quando ele vence (R5-07; um leve já vivo espera)."""
+        espera a edição assentar não conta: o polling da fila lança o leve quando ele vence (R5-07; um leve já vivo espera).
+        F5.28: quando chamado por `_poll_queue` (ou com `active_jobs`), filtra os ativos em memória sem reconsultar o SQLite."""
         kinds = LIGHT_JOB_KINDS if light else HEAVY_JOB_KINDS
-        active = self.store.jobs.active(kinds=kinds, due_only=True)
+        polled = active_jobs if active_jobs is not None else self._polled_active
+        now = self.now() if polled is not None else None
+        active = (due_jobs(polled, kinds, now) if polled is not None and now is not None
+                  else self.store.jobs.active(kinds=kinds, due_only=True))
         if not active:
             self._launch_reason[light] = None                      # nada a fazer: não é motivo de log
             return False
         self._poll_fast()
         if not light and self.recorder is not None:
             return self._not_launching(light, active, "o pesado espera o fim da gravação")      # Q7
-        held = self.store.jobs.held_fresh(kinds=kinds)
+        held = held_fresh_jobs(polled, kinds, now) if polled is not None and now is not None else self.store.jobs.held_fresh(kinds=kinds)
         if held:
             return self._not_launching(light, active, f"o job {held[0]['id']} está com um worker vivo (pid {held[0].get('worker_pid')})")
         if self.store.get(SPECS["pipeline.paused_manual"]):
@@ -1119,10 +1130,14 @@ class Controller(QObject):
         return False
 
     def _poll_queue(self) -> None:
-        """Lê a fila (um SELECT): tooltip da bandeja, "pronta para revisão", "ata pronta" e relançamento dos workers. Os
-        `index` ficam fora da lista dos concluídos e da contagem (F5A-05): com dezenas deles ativos depois da varredura, o
-        pesado concluído sumiria das 50 linhas e a revisão não abriria."""
+        """Lê a fila (pulando quando `PRAGMA main.data_version` + contador local não mudaram nem venceu prazo, F5.28):
+        tooltip da bandeja, "pronta para revisão", "ata pronta" e relançamento dos workers. Os `index` ficam fora da lista
+        dos concluídos e da contagem (F5A-05)."""
+        now, mono, recording = self.now(), time.monotonic(), self.recorder is not None
         try:
+            stamp = self.store.core.main_stamp()
+            if self._poll_gate.should_skip(stamp, recording=recording, now=now, mono=mono):
+                return
             jobs = self.store.jobs.list_jobs(limit=50, exclude_kinds=INDEX_KINDS)
             active_jobs = self.store.jobs.active()
         except Exception as e:
@@ -1131,19 +1146,19 @@ class Controller(QObject):
         done_now = {int(j["id"]): j for j in jobs if j["status"] == JobStatus.DONE}
         shown = [j for j in active_jobs if str(j.get("kind")) not in INDEX_KINDS]
         indexing = len({int(j["meeting_id"]) for j in active_jobs if str(j.get("kind")) in INDEX_KINDS})
-        active = len(shown)
         running = next((j for j in shown if j["status"] in HELD and str(j.get("kind")) in HEAVY_JOB_KINDS), None)
         if self.tray is not None:
-            if running is not None:
-                pct = float(running["progress"] or 0) * 100
-                tip = f"processando {len(done_now) + 1}/{len(done_now) + active} · {pct:.0f} %"
-            elif active:
-                tip = f"{active} na fila"
-            else:
-                tip = ""
-            if indexing:
-                tip = f"{tip} · índice {indexing}" if tip else f"índice {indexing}"
-            self.tray.set_queue_tip(tip)
+            self.tray.set_queue_tip(queue_tip(len(done_now), len(shown), running, indexing))
+        self._apply_polled_jobs(jobs, done_now, running)
+        self._reload_open_reviews()
+        self._reload_indexed_meetings()
+        self._launch_polled_workers(active_jobs)
+        cooldowns = [t + WORKER_SPAWN_COOLDOWN_S for t in self._worker_spawned_at.values() if t is not None]
+        self._poll_gate.record(stamp, recording=recording, active_jobs=active_jobs, now=now, mono=time.monotonic(),
+                               cooldown_until=min(cooldowns) if cooldowns else None)
+        self._queue_timer.setInterval(QUEUE_POLL_ACTIVE_MS if active_jobs else QUEUE_POLL_IDLE_MS)
+
+    def _apply_polled_jobs(self, jobs: list[JobRow], done_now: dict[int, JobRow], running: JobRow | None) -> None:
         for jid, job in sorted(done_now.items()):
             if jid not in self._seen_done:
                 self._seen_done.add(jid)
@@ -1159,20 +1174,26 @@ class Controller(QObject):
         if running is not None and str(running.get("step") or "") in REVIEW_STEPS:
             mid = int(running["meeting_id"])
             if mid not in self._review_offered:
-                self._review_offered.add(mid)                         # P1: a revisão abre enquanto o Whisper roda
-                if self._pending_voices(mid):                         # D-055: só com voz a confirmar
+                self._review_offered.add(mid)                    # P1: a revisão abre enquanto o Whisper roda
+                if self._pending_voices(mid):                    # D-055: só com voz a confirmar
                     self.open_review(mid)
-        for mid, dlg in list(self._reviews.items()):            # só quando os clusters mudaram: não rouba o foco (R2-26)
+
+    def _reload_open_reviews(self) -> None:
+        for mid, dlg in list(self._reviews.items()):             # só quando os clusters mudaram: não rouba o foco (R2-26)
             sig = self._clusters_signature(mid)
             if sig != self._review_sigs.get(mid):
                 self._review_sigs[mid] = sig
                 dlg.reload()
-        self._reload_indexed_meetings()
-        if any(str(j.get("kind")) in HEAVY_JOB_KINDS for j in active_jobs):
-            self.launch_worker()
-        if any(str(j.get("kind")) in LIGHT_JOB_KINDS for j in active_jobs):
-            self.launch_worker(light=True)                        # rede e JSON não disputam CPU com a gravação (F3A-13)
-        self._queue_timer.setInterval(QUEUE_POLL_ACTIVE_MS if active_jobs else QUEUE_POLL_IDLE_MS)
+
+    def _launch_polled_workers(self, active_jobs: list[JobRow]) -> None:
+        self._polled_active = active_jobs
+        try:
+            if any(str(j.get("kind")) in HEAVY_JOB_KINDS for j in active_jobs):
+                self.launch_worker()
+            if any(str(j.get("kind")) in LIGHT_JOB_KINDS for j in active_jobs):
+                self.launch_worker(light=True)                   # rede e JSON não disputam CPU com a gravação (F3A-13)
+        finally:
+            self._polled_active = None
 
     def _on_job_done(self, job: Any) -> None:
         mid = int(job["meeting_id"])

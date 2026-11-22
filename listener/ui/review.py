@@ -168,7 +168,7 @@ class ReviewDialog(ReviewActionsMixin, QDialog):
 
     # ---------------------------------------------------------------- estado
     @override
-    def reload(self, keep: int | None = None, focus: bool = False) -> None:
+    def reload(self, keep: int | None = None, focus: bool = False, *, prefer_pending: bool = False) -> None:
         """Relê os cards; `focus` só nas ações do próprio diálogo (o polling do app não rouba o foco, R2-26)."""
         self.reloads += 1
         current = keep if keep is not None else self.current_cluster_id()
@@ -185,7 +185,10 @@ class ReviewDialog(ReviewActionsMixin, QDialog):
                             f"{plural(len(waiting), 'voz', 'vozes')} para confirmar. Setas trocam de voz; Espaço ouve 5 s.")
         self.btn_transcript.setEnabled(self.store.segments.count_segments(self.meeting_id) > 0)
         self.reload_llm()
-        target = current if current is not None else (waiting[0].cluster_id if waiting else None)
+        if prefer_pending:
+            target = waiting[0].cluster_id if waiting else current
+        else:
+            target = current if current is not None else (waiting[0].cluster_id if waiting else None)
         for i in range(self.list.count()):
             if self.list.item(i).data(Qt.ItemDataRole.UserRole) == target:
                 self.list.setCurrentRow(i)
@@ -216,8 +219,7 @@ class ReviewDialog(ReviewActionsMixin, QDialog):
 
     @override
     def _next_pending(self) -> None:
-        waiting = review.pending(review.review_items(self.store, self.meeting_id))
-        self.reload(waiting[0].cluster_id if waiting else self.current_cluster_id(), focus=True)
+        self.reload(focus=True, prefer_pending=True)
 
     @override
     def focus_voices(self) -> None:

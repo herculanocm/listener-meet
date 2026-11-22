@@ -66,10 +66,12 @@ class AudioRepo:
         s = self._schema(meeting_id)
         if s is None:
             raise sqlite3.OperationalError(f"reunião {meeting_id} não tem arquivo de áudio")
-        return self.core.insert(
+        row_id = self.core.insert(
             f"INSERT INTO {s}.audio_chunks(meeting_id, channel, idx, t_start_ms, frames, sample_rate, gap_frames, flac, created_at) "  # noqa: S608
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (meeting_id, channel, idx, int(t_start_ms), int(frames), int(sample_rate), int(gap_frames), sqlite3.Binary(flac), _now()))
+        self.core.maybe_checkpoint_32k(s, len(flac))
+        return row_id
 
     def write_chunk(self, chunk: EncodedChunk) -> None:
         self.insert_chunk(chunk.meeting_id, chunk.channel, chunk.idx, chunk.t_start_ms, chunk.frames, chunk.sample_rate,

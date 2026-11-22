@@ -141,6 +141,14 @@ class SegmentsRepo:
                            "ORDER BY t_start_ms, id", (meeting_id, *params))
         return [cast(SegmentRow, dict(r)) for r in rows]
 
+    def first_segment_id(self, meeting_id: int, job_id: int, cluster_id: int) -> int | None:
+        """Id da primeira fala do cluster no job, sem ler `words_json` nem a reunião inteira (F5.28)."""
+        rows = self.core.q(
+            "SELECT id FROM segments WHERE meeting_id = ? AND job_id = ? AND cluster_id = ? ORDER BY t_start_ms, id LIMIT 1",
+            (meeting_id, job_id, cluster_id),
+        )
+        return int(rows[0][0]) if rows else None
+
     def overlapping(self, meeting_id: int, job_id: int | None, t0: int, t1: int) -> list[SegmentRow]:
         """Segmentos que cruzam [t0, t1), sem `words_json` (F5 R6-02: o chat global manda poucas falas de reuniões longas):
         pelo índice (meeting_id, t_start_ms), a partir de `SEGMENT_LOOKBACK_MS` antes de t0."""

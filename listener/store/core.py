@@ -41,7 +41,9 @@ log = get_logger("store")
 MAIN_FILE = "listener.db"
 LEGACY_AUDIO_FILE = "listener-audio.db"
 AUDIO_FILE_PREFIX = "listener-audio-"
-WAL_AUTOCHECKPOINT = 4000        # páginas; vale para a conexão inteira (o main é pequeno)
+WAL_AUTOCHECKPOINT = 4000        # páginas de 4 KB (~16 MB); no SQLite vale para a conexão inteira
+WAL_AUTOCHECKPOINT_32K = 500     # F5.28: ~16 MB em bancos de 32 KB (audio_* e screen_*)
+WAL_32K_BYTES = WAL_AUTOCHECKPOINT_32K * AUDIO_PAGE_SIZE
 MAX_ATTACHED = 8                 # anexos simultâneos por conexão (áudio e, F5.27, tela); os menos usados são desanexados
 VACUUM_MAX_BYTES = 100_000_000   # só arquivos legados pequenos recebem VACUUM para mudar o page_size
 BUSY_TIMEOUT_S = 5.0
@@ -285,6 +287,7 @@ class _Local(threading.local):
         self.conn: sqlite3.Connection | None = None
         self.attached: OrderedDict[str, str] = OrderedDict()   # schema -> arquivo, do menos ao mais recente
         self.in_tx = False
+        self.wal_bytes: dict[str, int] = {}                    # F5.28: bytes gravados por anexo de 32 KB desde o último checkpoint
 
 
 class Core:
@@ -301,6 +304,7 @@ class Core:
         self._meeting_files: dict[int, str] = {}
         self.files = AttachedFiles()                  # F5.6 (R-02): os anexos de áudio deste processo, por arquivo
         self._closed = False
+        self._local_writes = 0                        # F5.28: contador monotônico de escritas desta instância (PRAGMA data_version)
         self.main_version = 0
         if role == StoreRole.APP:
             self.base_dir.mkdir(parents=True, exist_ok=True)
@@ -337,6 +341,7 @@ class Core:
         c = self._connect()
         self._local.conn = c
         self._local.attached = OrderedDict()
+        self._local.wal_bytes = {}
         with self._lock:
             self._conns.append(c)
         return c
@@ -370,6 +375,7 @@ class Core:
         self._local.conn = None
         self.files.detached(self._local.attached.values())
         self._local.attached = OrderedDict()
+        self._local.wal_bytes = {}
         with self._lock, suppress(ValueError):
             self._conns.remove(c)
         with suppress(sqlite3.Error):
@@ -391,6 +397,7 @@ class Core:
         self.files.clear()
         self._local.conn = None
         self._local.attached = OrderedDict()
+        self._local.wal_bytes = {}
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
@@ -409,6 +416,7 @@ class Core:
             raise
         else:
             c.execute("COMMIT")
+            self._local_writes += 1
         finally:
             self._local.in_tx = False
 
@@ -437,10 +445,32 @@ class Core:
 
     def insert(self, sql: str, params: tuple[Any, ...] = ()) -> int:
         cur = self.conn().execute(sql, params)
+        self._local_writes += 1
         return int(cur.lastrowid or 0)
 
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> int:
-        return int(self.conn().execute(sql, params).rowcount)
+        n = int(self.conn().execute(sql, params).rowcount)
+        self._local_writes += 1
+        return n
+
+    def main_stamp(self) -> tuple[int, int]:
+        """F5.28: `(PRAGMA main.data_version, escritas locais)`: muda com commit de outra conexão ou desta instância."""
+        dv = int(self.conn().execute("PRAGMA main.data_version").fetchone()[0])
+        return dv, self._local_writes
+
+    def maybe_checkpoint_32k(self, schema: str, written_bytes: int) -> bool:
+        """F5.28: no SQLite, `PRAGMA <schema>.wal_autocheckpoint` altera a conexão inteira (inclusive `main` de 4 KB).
+        Para limitar o WAL dos anexos de 32 KB a ~500 páginas (~16 MB) mantendo `main` em 4000, fazemos checkpoint PASSIVE
+        só nesse schema ao atingir `WAL_32K_BYTES`."""
+        if self.readonly or written_bytes <= 0:
+            return False
+        total = self._local.wal_bytes.get(schema, 0) + int(written_bytes)
+        if total < WAL_32K_BYTES or self._local.in_tx:
+            self._local.wal_bytes[schema] = total
+            return False
+        self._local.wal_bytes[schema] = 0
+        self.conn().execute(f"PRAGMA {schema}.wal_checkpoint(PASSIVE)")
+        return True
 
     # ---------------------------------------------------------------- migrações
     @staticmethod
@@ -566,6 +596,7 @@ class Core:
         c, attached = self._local.conn, self._local.attached
         while c is not None and len(attached) > keep and not self._local.in_tx:
             schema, file_name = attached.popitem(last=False)
+            self._local.wal_bytes.pop(schema, None)
             c.execute(f"DETACH DATABASE {schema}")
             self.files.detached([file_name])
 
