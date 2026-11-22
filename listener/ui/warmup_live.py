@@ -26,24 +26,27 @@ from __future__ import annotations
 
 import functools
 import threading
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Any, cast
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QCheckBox, QGridLayout, QLabel, QLineEdit
 
 from ..config.defaults import HF_PROVIDER_ID, SPECS
 from ..live.client import is_fake, live_models_dir
-from ..llm.glossary_task import GlossaryResult, merge_glossary
+from ..llm.briefing import build_briefing
+from ..llm.glossary_task import GlossaryResult, match_people_locally, merge_glossary, split_names
 from ..log import get_logger
 from ..pipeline.hf_check import pyannote_ready
 from .live_prepare import missing_models
 from .llm_ask import NO_KEY_TIP, has_key
 from .tasks import run_task
 from .theme import METRICS
+from .warmup_briefing import WarmupBriefingCard
 
 if TYPE_CHECKING:
     from ..store import Store
+    from .components import Card, Collapsible
 
 log = get_logger("ui.warmup")
 
@@ -204,7 +207,7 @@ class LiveBoxes(QObject):
 
 
 class GlossaryMixin:
-    """Glossário sugerido pela IA com debounce no `WarmupPane` (F3 item 4, U-018)."""
+    """Glossário sugerido pela IA com debounce (F3 item 4, U-018) e briefing pré-reunião local (F6.1, U-192)."""
     store: Store
     title_edit: QLineEdit
     participants_edit: QLineEdit
@@ -213,6 +216,9 @@ class GlossaryMixin:
     glossary_result: GlossaryResult | None
     glossary_call_ids: list[int]
     glossary_requests: int
+    live: LiveBoxes
+    more_options: Collapsible
+    briefing_card: WarmupBriefingCard
     on_settings: Any
     on_late_call: Callable[[int], Any] | None
     _glossary_fn: Callable[..., GlossaryResult]
@@ -224,6 +230,43 @@ class GlossaryMixin:
 
     def meeting_language(self) -> str:
         raise NotImplementedError
+
+    def _init_glossary(self, meet_box: Card, debounce_ms: int) -> None:
+        """Instala o cartão de briefing dentro de `meet_box` e liga debounce do glossário e briefing local."""
+        self.briefing_card = WarmupBriefingCard(meet_box)
+        self.briefing_card.goal_suggested.connect(self._apply_suggested_goal)
+        meet_box.content.insertWidget(max(0, meet_box.content.count() - 1), self.briefing_card)
+        self._glossary_timer = QTimer(cast("QObject", self))
+        self._glossary_timer.setSingleShot(True)
+        self._glossary_timer.setInterval(debounce_ms)
+        self._glossary_timer.timeout.connect(self.request_glossary)
+        self.title_edit.editingFinished.connect(self._glossary_timer.start)
+        self.participants_edit.editingFinished.connect(self._on_participants_finished)
+
+    def _on_participants_finished(self) -> None:
+        self._glossary_timer.start()
+        self.refresh_briefing()
+
+    def refresh_briefing(self, extra_person_ids: Sequence[int] = ()) -> None:
+        """Consulta SQLite local (< 5 ms, sem rede) pelos participantes resolvidos e atualiza `briefing_card`."""
+        names = split_names(self.participants_edit.text().strip())
+        resolved_ids: list[int] = []
+        if names:
+            people: list[dict[str, Any]] = [dict(p) for p in self.store.people.list_people()]
+            resolved, _ = match_people_locally(names, people)
+            resolved_ids.extend(pid for _raw, pid in resolved)
+        for pid in extra_person_ids:
+            if pid not in resolved_ids:
+                resolved_ids.append(pid)
+        self.briefing_card.set_briefing(build_briefing(self.store, resolved_ids) if resolved_ids else None)
+
+    def _apply_suggested_goal(self, goal: str) -> None:
+        text = goal.strip()
+        if not text:
+            return
+        self.live.goal_edit.setText(text)
+        if not self.more_options.is_open():
+            self.more_options.expand()
 
     def request_glossary(self) -> None:
         """Uma chamada em voo; mudança durante a chamada agenda outra; nada sem título nem participantes."""
@@ -261,14 +304,17 @@ class GlossaryMixin:
             self.glossary_status.setText(f"glossário indisponível: {result}")
             return
         self.glossary_result = result
+        if result.terms:
+            self.glossary_edit.setText(merge_glossary(result.terms, self.glossary_edit.text()))
         if result.error:
             no_key = result.error.startswith("sem chave")
             self.glossary_status.setText('sem chave da IA: <a href="settings">configurar as chaves</a>' if no_key else result.error)
             return
-        self.glossary_edit.setText(merge_glossary(result.terms, self.glossary_edit.text()))
         n, k = len(result.terms), len(result.people)
         people = f"; {k} {'participante com ficha' if k == 1 else 'participantes com ficha'}" if k else ""
         self.glossary_status.setText(f"{n} {'termo sugerido' if n == 1 else 'termos sugeridos'} pela IA{people}")
+        if result.people:
+            self.refresh_briefing([pid for _name, pid in result.people])
 
     def _open_settings_from_glossary(self, _link: str = "") -> None:
         if self.on_settings is not None:

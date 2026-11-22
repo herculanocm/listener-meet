@@ -196,12 +196,7 @@ class WarmupPane(GlossaryMixin, MicTestMixin, SourceChoiceMixin, QWidget):
         self.glossary_status.setOpenExternalLinks(False)
         self.glossary_status.linkActivated.connect(self._open_settings_from_glossary)
         self._meeting_form(meet_box)
-        self._glossary_timer = QTimer(self)
-        self._glossary_timer.setSingleShot(True)
-        self._glossary_timer.setInterval(GLOSSARY_DEBOUNCE_MS)
-        self._glossary_timer.timeout.connect(self.request_glossary)
-        self.title_edit.editingFinished.connect(self._glossary_timer.start)
-        self.participants_edit.editingFinished.connect(self._glossary_timer.start)
+        self._init_glossary(meet_box, GLOSSARY_DEBOUNCE_MS)
         return meet_box
 
     def _meeting_form(self, meet_box: Card) -> None:

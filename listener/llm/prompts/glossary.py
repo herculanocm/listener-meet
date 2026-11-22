@@ -33,13 +33,20 @@ class GlossaryCtx:
     known: Sequence[Person]
     fixed_glossary: str
     output_language: str
+    recent_terms: str = ""
 
 
 def build(ctx: GlossaryCtx, instructions: str | None = None) -> tuple[Message, ...]:
     known = "; ".join(p.render() for p in ctx.known) or "(nenhuma)"
-    body = "\n".join(x for x in (f"Título: {ctx.title or '(nenhum)'}",
-                                 f"Participantes como digitados: {ctx.participants_text or '(nenhum)'}",
-                                 f"Nomes de participantes não resolvidos: {', '.join(ctx.unresolved) or '(nenhum)'}",
-                                 f"Pessoas conhecidas: {known}", f"Glossário do usuário: {ctx.fixed_glossary or '(nenhum)'}"))
+    lines = [
+        f"Título: {ctx.title or '(nenhum)'}",
+        f"Participantes como digitados: {ctx.participants_text or '(nenhum)'}",
+        f"Nomes de participantes não resolvidos: {', '.join(ctx.unresolved) or '(nenhum)'}",
+        f"Pessoas conhecidas: {known}",
+        f"Glossário do usuário: {ctx.fixed_glossary or '(nenhum)'}",
+    ]
+    if ctx.recent_terms.strip():
+        lines.append(f"Termos de reuniões anteriores com estes participantes: {ctx.recent_terms.strip()}")
+    body = "\n".join(lines)
     text = system_text(INSTRUCTIONS, CONTRACT, instructions, ctx.output_language)
     return (Message(Role.SYSTEM, f"{text}\n{language_instruction(ctx.output_language)}"), Message(Role.USER, body))
