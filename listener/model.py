@@ -101,11 +101,12 @@ class AppState(StrEnum):
 
 class OpenTarget(StrEnum):
     """F5.13 (L1): o que `--open` e o pedido de outro processo abrem (o ícone fixado, o Jump List); `record` é o clique
-    esquerdo na bandeja."""
+    esquerdo na bandeja. F6 (D-120): `profiles` abre a seção Perfis na janela principal."""
     HISTORY = "history"
     QUEUE = "queue"
     SETTINGS = "settings"
     RECORD = "record"
+    PROFILES = "profiles"
 
 
 class JobStatus(StrEnum):

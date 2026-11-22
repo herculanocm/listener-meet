@@ -129,8 +129,9 @@ class ScreenSection(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(PREVIEW_MS)
         self.timer.timeout.connect(self.tick)
-        if isinstance(parent, QDialog):
-            parent.finished.connect(self.stop)           # aceitar, cancelar ou fechar: a prévia para
+        window = parent.window() if parent is not None else None
+        if isinstance(window, QDialog):
+            window.finished.connect(self.stop)           # aceitar, cancelar ou fechar: a prévia para
 
     def _read_monitors(self) -> tuple[Monitor, ...]:
         try:
@@ -154,7 +155,7 @@ class ScreenSection(QWidget):
         self.monitors = self._read_monitors() or self.monitors
         self._build_tiles(self.chosen or str(self.store.get_setting(MONITOR_KEY) or ""))
         self.show()
-        QTimer.singleShot(0, self._fit)                  # A-17: a janela que cresceu segue dentro da área livre
+        QTimer.singleShot(0, self, self._fit)            # A-17: a janela que cresceu segue dentro da área livre
         log.info("\"Antes de gravar\": gravar a tela ligada (%d monitores, prévia %s, último %s)", len(self.monitors),
                  "sim" if self.excluded else "não", "marcado" if self.chosen else "nenhum")
         self._start_preview()
@@ -255,8 +256,12 @@ class ScreenSection(QWidget):
             pixmap.setDevicePixelRatio(self._dpr)
             tile.setIcon(QIcon(pixmap))
 
+    def resume(self) -> None:
+        """Retoma a prévia ao voltar para a aba Gravar com a caixa ainda ligada (F6)."""
+        self._start_preview()
+
     def stop(self, *_args: Any) -> None:
-        """Para a prévia e descarta a volta em curso (roda mais de uma vez: aceitar e depois fechar)."""
+        """Para a prévia e descarta a volta em curso (seguro chamar várias vezes: `deactivate`, aceitar ou fechar)."""
         self.timer.stop()
         self._seq += 1
 

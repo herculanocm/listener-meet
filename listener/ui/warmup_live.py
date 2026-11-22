@@ -24,20 +24,28 @@ de 400 linhas: as caixas "Legenda ao vivo", "Nomes ao vivo" e "Resumo parcial", 
 Sinais ligados a métodos (R-06)."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import functools
+import threading
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QCheckBox, QGridLayout, QLabel, QLineEdit
 
 from ..config.defaults import HF_PROVIDER_ID, SPECS
 from ..live.client import is_fake, live_models_dir
+from ..llm.glossary_task import GlossaryResult, merge_glossary
+from ..log import get_logger
 from ..pipeline.hf_check import pyannote_ready
 from .live_prepare import missing_models
 from .llm_ask import NO_KEY_TIP, has_key
+from .tasks import run_task
 from .theme import METRICS
 
 if TYPE_CHECKING:
     from ..store import Store
+
+log = get_logger("ui.warmup")
 
 LIVE_TIP = "Legenda de quem fala durante a gravação, com 5 a 10 s de atraso (Configurações, grupo Ao vivo)."
 NAMES_TIP = "Nome e cargo de quem tem perfil de voz na legenda (carrega o modelo de voz: mais memória)."
@@ -98,22 +106,18 @@ class LiveBoxes(QObject):
         self.partial_check.toggled.connect(self._partial_toggled)
         self.suggest_check.toggled.connect(self._suggest_toggled)
 
-    def row(self) -> QVBoxLayout:
-        """As caixas numa linha e, embaixo, o objetivo da reunião (F5.20)."""
-        row = QHBoxLayout()
-        row.setSpacing(METRICS.card_padding)
-        for box in (self.live_check, self.names_check, self.partial_check, self.suggest_check):
-            row.addWidget(box)
-        row.addStretch(1)
-        goal = QHBoxLayout()
-        goal.setSpacing(METRICS.card_padding)
-        goal.addWidget(QLabel("Objetivo"))
-        goal.addWidget(self.goal_edit, 1)
-        outer = QVBoxLayout()
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.addLayout(row)
-        outer.addLayout(goal)
-        return outer
+    def row(self) -> QGridLayout:
+        """F6 (U-191): grade 2x2 evitando estouro horizontal a 150 % DPI (`goal_edit` vai em "Mais opções")."""
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(METRICS.card_padding)
+        grid.setVerticalSpacing(4)
+        grid.addWidget(self.live_check, 0, 0)
+        grid.addWidget(self.names_check, 0, 1)
+        grid.addWidget(self.partial_check, 1, 0)
+        grid.addWidget(self.suggest_check, 1, 1)
+        grid.setColumnStretch(2, 1)
+        return grid
 
     def set_values(self, enabled: int | bool | None, names: int | bool | None) -> None:
         """Legenda e nomes: o valor do preset quando não nulo, senão o padrão das Configurações (o parcial não muda); sem os
@@ -199,4 +203,76 @@ class LiveBoxes(QObject):
                 "goal": self.goal_edit.text().strip() or None}                                    # F5.20 (U-156)
 
 
-__all__ = ["NAMES_NEED_HF", "NAMES_NEED_VOICES", "PARTIAL_TIP", "LiveBoxes", "names_reason"]
+class GlossaryMixin:
+    """Glossário sugerido pela IA com debounce no `WarmupPane` (F3 item 4, U-018)."""
+    store: Store
+    title_edit: QLineEdit
+    participants_edit: QLineEdit
+    glossary_edit: QLineEdit
+    glossary_status: QLabel
+    glossary_result: GlossaryResult | None
+    glossary_call_ids: list[int]
+    glossary_requests: int
+    on_settings: Any
+    on_late_call: Callable[[int], Any] | None
+    _glossary_fn: Callable[..., GlossaryResult]
+    _glossary_timer: QTimer
+    _glossary_seq: int
+    _glossary_inflight: bool
+    _glossary_pending: bool
+    _accepted: bool
+
+    def meeting_language(self) -> str:
+        raise NotImplementedError
+
+    def request_glossary(self) -> None:
+        """Uma chamada em voo; mudança durante a chamada agenda outra; nada sem título nem participantes."""
+        title, participants = self.title_edit.text().strip(), self.participants_edit.text().strip()
+        if not title and not participants:
+            return
+        if self._glossary_inflight:
+            self._glossary_pending = True
+            return
+        self._glossary_seq += 1
+        self._glossary_inflight = True
+        self.glossary_requests += 1
+        self.glossary_status.setText("pedindo termos prováveis à IA…")
+        stop = threading.Event()
+        run_task(functools.partial(self._glossary_fn, self.store, title or None, participants or None,
+                                   language=self.meeting_language(), should_stop=stop.is_set),
+                 self.store, functools.partial(self._on_glossary, self._glossary_seq), cancel=stop)
+
+    def _on_glossary(self, seq: int, result: Any) -> None:
+        self._glossary_inflight = False
+        call_id = result.call_id if isinstance(result, GlossaryResult) else None
+        if call_id is not None:
+            if self._accepted:
+                if self.on_late_call is not None:
+                    self.on_late_call(call_id)
+            elif call_id not in self.glossary_call_ids:
+                self.glossary_call_ids.append(call_id)
+        if seq != self._glossary_seq:
+            return
+        if self._glossary_pending:
+            self._glossary_pending = False
+            self._glossary_timer.start()
+        if isinstance(result, BaseException):
+            log.warning("glossário indisponível (%s)", type(result).__name__)
+            self.glossary_status.setText(f"glossário indisponível: {result}")
+            return
+        self.glossary_result = result
+        if result.error:
+            no_key = result.error.startswith("sem chave")
+            self.glossary_status.setText('sem chave da IA: <a href="settings">configurar as chaves</a>' if no_key else result.error)
+            return
+        self.glossary_edit.setText(merge_glossary(result.terms, self.glossary_edit.text()))
+        n, k = len(result.terms), len(result.people)
+        people = f"; {k} {'participante com ficha' if k == 1 else 'participantes com ficha'}" if k else ""
+        self.glossary_status.setText(f"{n} {'termo sugerido' if n == 1 else 'termos sugeridos'} pela IA{people}")
+
+    def _open_settings_from_glossary(self, _link: str = "") -> None:
+        if self.on_settings is not None:
+            self.on_settings()
+
+
+__all__ = ["NAMES_NEED_HF", "NAMES_NEED_VOICES", "PARTIAL_TIP", "GlossaryMixin", "LiveBoxes", "names_reason"]
