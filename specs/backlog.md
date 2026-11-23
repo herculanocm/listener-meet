@@ -4,8 +4,8 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-11-22)
-- Versão 0.19.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 e F6.1 implementadas (`CHANGELOG.md`); F6.2 está
-  no roadmap (D-117); F7 é futuro.
+- Versão 0.20.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6, F6.1 e F6.2 implementadas (`CHANGELOG.md`); F7 é
+  futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
@@ -21,12 +21,15 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. Detalhar, aprovar e implementar `F6.2` (`specs/roadmap.md`, D-117).
-2. Em paralelo, no uso real: o dono confere o que está em "Verificar no Windows".
+1. Uso real no Windows: o dono confere o que está em "Verificar no Windows" (`F5.28`, `F6`, `F6.1`, `F6.2`).
+2. Próximo horizonte após validação real: planejar `F7` (`specs/roadmap.md`).
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.2** (uso real após edições humanas e reunião com provedor de áudio): após 3 edições de ata/título/ação
+  descartada, conferir atualização de `minutes.memo`, promoção em 1 clique em `Prompts -> Ata` (`U-195`) e segunda
+  opinião por áudio em clusters pendentes (`CP11`) + bloco `identity` no `--check`.
 - **F6.1** (três reuniões reais com histórico no banco): Micro-RAG local ao vivo trazendo trechos `[R<id> dd/mm/aaaa]`
   relevantes sem atrasar a 1ª opção; dossiê vivo atualizando ao reconhecer novos falantes; `"Me situar"` cobrindo o
   início sem parcial; cartão de briefing pré-reunião (`U-192`) com `"Sugerir objetivo"`; resumos de tela e propostas de
@@ -121,8 +124,7 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
   e cadastrar em Configurações.
 - Adiados na F5.18, sem medida nova: afinidade de núcleos, memória do e5 local, laço asyncio persistente no app e
   `semantic.build`. Voltam se o e5 virar o embedder ativo.
-- `NetworkConfig.verify()` não tem chamador; `run_global_chat` só é chamado pelos testes desde a F5.10; a chave
-  `llm.audio_second_opinion` existe, mas nenhum passo a lê (a segunda opinião por áudio nunca foi escrita).
+- `NetworkConfig.verify()` não tem chamador; `run_global_chat` só é chamado pelos testes desde a F5.10.
 - Dez cópias de `title or title_llm` poderiam usar `effective_title`.
 - Em "perguntar à base", cada rodada paga os resultados acumulados: o `cache_prefix` só marca a primeira mensagem.
 - A estimativa de custo da ata usa 250 tokens por minuto e 20 caracteres por fala [chute]: calibrar no banco real.

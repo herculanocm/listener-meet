@@ -3,6 +3,28 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.20.0 (2026-11-22)
+
+- **Ciclo de aprendizado contínuo da ata (`F6.2`, `U-195`)**:
+  - `listener/llm/feedback_learn.py` + `prompts/minutes_memo.py` (`minutes_memo/1.0`, `LlmTask.MINUTES_MEMO`): coleta
+    pares `(antes, depois)` das revisões humanas na ata, títulos editados (`recent_title_examples`) e ações
+    descartadas (`recent_discarded_actions`) para atualizar o memorando `minutes.memo` automaticamente a partir de 3
+    edições (`minutes.learn`, ligado por padrão).
+  - Prompts `minutes/2.2` e `title/2.1` (normal e hierárquico) recebem `minutes.memo`, exemplos recentes de título e
+    ações descartadas; `Prompts -> Ata` exibe `MemoBox` para editar/limpar o memorando e `TermsBox` com termos técnicos
+    corrigidos e promoção para `pipeline.glossary` em 1 clique sem sobrescrita ao salvar (`U-195`, `CP3`).
+- **Segunda opinião por áudio e grafo de co-participação (`F6.2`, `CP11`)**:
+  - `listener/pipeline/identify_audio.py`: quando `llm.audio_second_opinion` está ligado e o modelo `strong` efetivo tem
+    `Capability.AUDIO_IN`, anexa trechos WAV 16 kHz (2–8 s, até 6 clips por lote) apenas de clusters `ambíguo` ou
+    `sem_nome`, com validação de evidência contra `audio_labels` em `check_identify` (`identify/2.1`) e fallback
+    transparente para texto em provedores sem áudio (`CP2`).
+  - `listener/pipeline/cooccurrence.py`: ordena os candidatos esperados (até `DEFAULT_CAP = 40`) pela frequência de
+    co-participação com os âncoras da reunião, excluindo pessoas com `is_me=1` da expansão do grafo.
+- **Métrica de identidade no `--check` (`G3`)**:
+  - `listener/pipeline/report.py` e `listener/__main__.py`: blocos `identity` por reunião e geral no JSON do `--check`
+    com contagem e taxas por `decision_source` (linhas legadas `status='auto' AND decision_source IS NULL` contam como
+    `"auto"`).
+
 ## 0.19.0 (2026-11-22)
 - F6.1: copiloto com memória contínua. Micro-RAG local em FTS5 nas sugestões ao vivo (sem rede/custo, até 3 trechos
   `[R<id> dd/mm/aaaa]` de reuniões anteriores); dossiê vivo atualizado ao reconhecer falantes durante a chamada,

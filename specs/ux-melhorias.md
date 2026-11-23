@@ -198,4 +198,4 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-192 | Cartão compacto de briefing pré-reunião no `WarmupPane` (ações abertas/atrasadas, pontos em aberto e decisões recentes dos participantes resolvidos) com botão 1 clique `"Sugerir objetivo"` | Warm-up | F6.1 |
 | U-193 | Faixa de reconciliação na aba Ações da reunião aberta exibindo ações antigas que a ata propôs fechar, com confirmação explícita em 1 clique ("Marcar como feita" / "Ignorar", `CP3`) | Reunião | F6.1 |
 | U-194 | Aviso de queda lexical (`hybrid=False`) repassado ao agente "Perguntar à base" para tentar sinônimos e orientação explícita de buscas semânticas vs SQL | Histórico | F6.1 |
-| U-195 | Memorando de estilo da ata (`minutes.memo`) editável/limpável e lista de termos corrigidos sugeridos com botão `"Adicionar ao glossário"` em 1 clique nas Configurações (Prompts) | Configurações | aprovada (F6.2) |
+| U-195 | Memorando de estilo da ata (`minutes.memo`) editável/limpável e lista de termos corrigidos sugeridos com botão `"Adicionar ao glossário"` em 1 clique nas Configurações (Prompts) | Configurações | F6.2 |
