@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from ..types import Message
+from ..types import AudioPart, Message, Role
 from .common import Line, MeetingCtx, Person, header, system, system_text, text_block, user
 
 PROMPT_VERSION = "2.0"                  # D-071: em pt-BR; 1.1: o cabeçalho lista os falantes identificados
@@ -32,19 +32,34 @@ CONTRACT = ("Os falantes rotulados SPK_n estão por resolver; os outros já são
             "devolva person_id null, new_name null e confidence 0. Nunca invente nomes.")
 
 
+AUDIO_NOTE = ("Trechos de áudio anexados como apoio complementar ao texto (na ordem dos anexos): {labels}. "
+              "Use o timbre e a entonação apenas como apoio às pistas do texto; sem pista suficiente, devolva null.")
+
+
 @dataclass(frozen=True, slots=True)
 class IdentifyCtx:
     meeting: MeetingCtx
     lines: Sequence[Line]             # `Context.identify_lines` (F5.5, A-14): a voz pendente pelo rótulo, como antes
     pending: Sequence[str]            # rótulos SPK_n por decidir (as outras vozes sem pessoa vêm como "Voz 2")
     candidates: Sequence[Person]      # pessoas cadastradas (id, nome, cargo, empresa)
+    audio: Sequence[AudioPart] = ()   # F6.2: trechos de áudio de vozes pendentes (2ª opinião, CP11)
 
 
 def build(ctx: IdentifyCtx, instructions: str | None = None) -> tuple[Message, ...]:
     cands = "; ".join(p.render() for p in ctx.candidates) or "(nenhum)"
     text = system_text(INSTRUCTIONS, CONTRACT, instructions, ctx.meeting.output_language)
-    return (system(text, ctx.meeting),
-            user(header(ctx.meeting), f"Falantes por resolver: {', '.join(ctx.pending)}",
-                 f"Candidatos (person_id) nome — cargo, empresa: {cands}", text_block("Transcrição", ctx.lines),
-                 'Exemplo de uma entrada de falante: {"cluster": "SPK_2", "person_id": 7, "new_name": null, "confidence": 0.8, '
-                 '"evidence": [{"segment_id": 143, "quote": "valeu, Rodrigo"}]}'))
+    blocks = [
+        header(ctx.meeting),
+        f"Falantes por resolver: {', '.join(ctx.pending)}",
+        f"Candidatos (person_id) nome — cargo, empresa: {cands}",
+    ]
+    audio = tuple(ctx.audio)
+    if audio:
+        blocks.append(AUDIO_NOTE.format(labels=", ".join(a.label for a in audio)))
+    blocks.append(text_block("Transcrição", ctx.lines))
+    blocks.append('Exemplo de uma entrada de falante: {"cluster": "SPK_2", "person_id": 7, "new_name": null, "confidence": 0.8, '
+                  '"evidence": [{"segment_id": 143, "quote": "valeu, Rodrigo"}]}')
+    user_msg = user(*blocks)
+    if audio:
+        user_msg = Message(Role.USER, user_msg.text, audio=audio)
+    return (system(text, ctx.meeting), user_msg)

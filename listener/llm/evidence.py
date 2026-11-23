@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 NO_EVIDENCE = "sem evidência"
 CONFIDENCE_PENALTY = 0.5
+AUDIO_CONFIDENCE_FACTOR = 0.85
 _PUNCT = re.compile(r"[^\w\s]", re.UNICODE)
 _SPACES = re.compile(r"\s+")
 
@@ -36,9 +37,11 @@ class Evidence:
 
 
 def check_identify(evidence: Iterable[Mapping[str, Any]], confidence: float,
-                   segments: Mapping[int, tuple[str, int]]) -> tuple[tuple[Evidence, ...], float]:
+                   segments: Mapping[int, tuple[str, int]], *,
+                   cluster: str | None = None, audio_labels: Collection[str] = ()) -> tuple[tuple[Evidence, ...], float]:
     """Evidências válidas (segmento existe e a citação está nele) e a confiança ajustada: vezes 0,5 quando alguma foi
-    descartada ou quando não sobrou nenhuma."""
+    descartada ou quando não sobrou nenhuma; sem citação textual (nem descartada) e com áudio da 2ª opinião anexado
+    para `cluster` (`audio_labels`, F6.2), aplica o fator 0,85 preservando a validação anti-alucinação."""
     valid: list[Evidence] = []
     dropped = 0
     for e in evidence:
@@ -54,8 +57,12 @@ def check_identify(evidence: Iterable[Mapping[str, Any]], confidence: float,
             continue
         valid.append(Evidence(sid, quote, seg[1]))
     conf = max(0.0, min(1.0, float(confidence)))
-    if dropped or not valid:
+    if dropped:
         conf = round(conf * CONFIDENCE_PENALTY, 3)
+    elif not valid:
+        has_audio = bool(cluster and (cluster in audio_labels or f"voz {cluster}" in audio_labels))
+        factor = AUDIO_CONFIDENCE_FACTOR if has_audio else CONFIDENCE_PENALTY
+        conf = round(conf * factor, 3)
     return tuple(valid), conf
 
 
