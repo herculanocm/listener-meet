@@ -9,7 +9,9 @@ Flags de desenvolvimento (não fazem parte do produto; servem ao gate G1):
                                                     pedaços órfãos e arquivos de áudio ausentes; bloco `live` com a medição
                                                     do G4 (F4: atraso, CPU, nome, parciais); bloco `rag` por reunião e um
                                                     objeto `rag` geral no fim com a medição do G5 (F5: índice, vetores,
-                                                    buscas por palavra, U-027, custo); abre o banco só leitura
+                                                    buscas por palavra, U-027, custo); bloco `identity` por reunião e no
+                                                    resumo final com a medição do G3 (`decision_source`, F6.2); abre o
+                                                    banco só leitura
   --worker [--db DIR] [--once] [--light]            worker da fila de processamento (F2): o app o lança sozinho; à mão
                                                     serve para testes (LISTENER_PIPELINE=fake) e diagnóstico; `--light` é
                                                     o worker leve da F3 (só jobs de LLM, sem torch; LISTENER_LLM=fake)
@@ -163,6 +165,12 @@ def meeting_report(store: Store, meeting_id: int) -> dict[str, Any]:
         out["screen_rec"] = screen_rec_report(store, meeting_id, events)
     except Exception as e:                                   # o bloco da tela também nunca derruba o relatório
         out["screen_rec"] = {"error": f"{type(e).__name__}: {e}"}
+    try:                                                     # F6.2: identidade e decision_source (G3), só leitura
+        from .pipeline.report import meeting_identity
+        if (ident := meeting_identity(store, meeting_id)) is not None:
+            out["identity"] = ident
+    except Exception as e:                                   # o bloco de identidade nunca derruba o relatório
+        out["identity"] = {"error": f"{type(e).__name__}: {e}"}
     return out
 
 
@@ -186,7 +194,16 @@ def check(args: argparse.Namespace) -> int:
             overall = overall_rag(store)
         except Exception as e:
             overall = {"error": f"{type(e).__name__}: {e}"}
-        print(json.dumps({"rag": overall}, ensure_ascii=False, default=str, indent=1), flush=True)
+        summary: dict[str, Any] = {"rag": overall}
+        try:                                                 # F6.2: o bloco geral de identidade (`decision_source`, G3)
+            from .pipeline.report import overall_identity
+
+            ident = overall_identity(store)
+            if store.schema_version() >= 8 or ident.get("total"):
+                summary["identity"] = ident
+        except Exception as e:
+            summary["identity"] = {"error": f"{type(e).__name__}: {e}"}
+        print(json.dumps(summary, ensure_ascii=False, default=str, indent=1), flush=True)
     return 0
 
 
