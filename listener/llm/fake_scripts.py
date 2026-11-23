@@ -210,6 +210,11 @@ def suggest_memo(req: Request) -> dict[str, Any]:
     return {"memo": "Prefere opções curtas e em pergunta."}
 
 
+def minutes_memo(req: Request) -> dict[str, Any]:
+    del req
+    return {"memo": "Atas objetivas e diretas, sem ações genéricas."}
+
+
 BLOCK_RE = re.compile(r"^\[(R\d+)\] ", re.MULTILINE)
 
 
@@ -235,4 +240,5 @@ DEFAULTS: dict[LlmTask, Callable[[Request], Any]] = {
     LlmTask.PRE_SUMMARY: summary_text("Pré-resumo simulado:", 600), LlmTask.TITLE: title, LlmTask.REVISE: revise,
     LlmTask.GLOSSARY: glossary, LlmTask.TRANSCRIBE: transcribe, LlmTask.CHAT: chat, LlmTask.PARTIAL: partial,
     LlmTask.RAG_CHAT: rag_chat, LlmTask.SUGGEST: suggest, LlmTask.SUGGEST_MEMO: suggest_memo,
+    LlmTask.MINUTES_MEMO: minutes_memo,
 }

@@ -65,6 +65,21 @@ class MinutesCtx:
     block: tuple[int, int] | None = None     # (índice, total) no modo hierárquico
     screens: Sequence[tuple[int, str]] = ()
     open_actions: Sequence[Any] = ()
+    memo: str | None = None
+    discarded_actions: Sequence[str] = ()
+
+
+def _memo_block(memo: str | None) -> str:
+    text = (memo or "").strip()
+    return f"Preferências de estilo da ata (aprendidas com edições do usuário):\n{text}" if text else ""
+
+
+def _discarded_actions_block(discarded: Sequence[str]) -> str:
+    items = [a.strip() for a in discarded if a and a.strip()]
+    if not items:
+        return ""
+    lead = "Exemplos de ações que o usuário costuma descartar (evite sugerir ações parecidas):"
+    return lead + "\n" + "\n".join(f"- {a}" for a in items)
 
 
 def _screens_block(screens: Sequence[tuple[int, str]]) -> str:
@@ -110,6 +125,7 @@ def build(ctx: MinutesCtx, instructions: str | None = None) -> tuple[Message, ..
     text = system_text(INSTRUCTIONS, CONTRACT, instructions, ctx.meeting.output_language)
     return (system(text, ctx.meeting),
             user(header(ctx.meeting), f"Pessoas conhecidas (person_id) nome — cargo, empresa: {people}", block,
+                 _memo_block(ctx.memo), _discarded_actions_block(ctx.discarded_actions),
                  _screens_block(ctx.screens), _open_actions_block(ctx.open_actions), text_block("Transcrição", ctx.lines)))
 
 
@@ -119,6 +135,8 @@ class ReduceCtx:
     notes_json: Sequence[str]         # JSON das notas por bloco, na ordem
     people: Sequence[Person]
     open_actions: Sequence[Any] = ()
+    memo: str | None = None
+    discarded_actions: Sequence[str] = ()
 
 
 def build_reduce(ctx: ReduceCtx, instructions: str | None = None) -> tuple[Message, ...]:
@@ -128,4 +146,6 @@ def build_reduce(ctx: ReduceCtx, instructions: str | None = None) -> tuple[Messa
     mine = own(INSTRUCTIONS, instructions, ctx.meeting.output_language)
     text = REDUCE_SYSTEM if mine == INSTRUCTIONS else compose(mine, REDUCE_SYSTEM)
     return (system(text, ctx.meeting),
-            user(header(ctx.meeting), f"Pessoas conhecidas: {people}", _open_actions_block(ctx.open_actions), notes))
+            user(header(ctx.meeting), f"Pessoas conhecidas: {people}",
+                 _memo_block(ctx.memo), _discarded_actions_block(ctx.discarded_actions),
+                 _open_actions_block(ctx.open_actions), notes))

@@ -9,8 +9,8 @@ from typing import Any
 
 from ..types import AudioPart, LlmTask, Message, Role
 from ...model import SuggestMode
-from . import (build, chat, executive, glossary, identify, minutes, partial, rag_answer, rag_chat, rag_sql, revise, schema_for,
-               suggest, suggest_memo, title, transcribe)
+from . import (build, chat, executive, glossary, identify, minutes, minutes_memo, partial, rag_answer, rag_chat, rag_sql, revise,
+               schema_for, suggest, suggest_memo, title, transcribe)
 from .common import Line, Marker, MeetingCtx, Person
 from .rag_chat import MeetingBlock
 
@@ -76,6 +76,10 @@ def _context(task: LlmTask) -> Any:
         LlmTask.TITLE: title.TitleCtx(m, "{pré-resumo, contexto da ata ou falas de abertura}"),
         LlmTask.PRE_SUMMARY: summary, LlmTask.EXECUTIVE: summary,
         LlmTask.MINUTES: minutes.MinutesCtx(m, _lines("{transcrição}"), people),
+        LlmTask.MINUTES_MEMO: minutes_memo.MinutesMemoCtx(
+            "{memorando atual}", (("{ata da IA}", "{ata editada}"),), ("{ação descartada}",),
+            (("{título da IA}", "{título editado}"),), "{idioma padrão}",
+        ),
         LlmTask.PARTIAL: partial.PartialCtx(m, "{resumo parcial anterior em JSON}", _lines("{legendas novas}")),
         LlmTask.SUGGEST: suggest.SuggestCtx(m, _Person(0, "{você: nome — cargo, empresa}"), SuggestMode.SPEAK, 3,
                                             "{objetivo da reunião}", "{dossiê}", "{memorando}", "{resumo parcial em JSON}",

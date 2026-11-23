@@ -226,6 +226,11 @@ SPECS: dict[str, SettingSpec] = {s.key: s for s in (
     SettingSpec("suggest.memo", "", _NOW, "O que o assistente aprendeu", _text, phase="F5.20", internal=True),
     SettingSpec("suggest.memo_at", "", _NOW, "Quando o memorando foi refeito", _text, phase="F5.20", internal=True),
     SettingSpec("suggest.memo_ratings", 0, _NOW, "Avaliações usadas no último memorando", int, low=0, phase="F5.20", internal=True),
+    # F6.2 (D-124, U-195): aprendizado de estilo da ata com edições humanas (espelha `suggest.memo`)
+    SettingSpec("minutes.learn", True, _NOW, "Aprender estilo da ata com suas edições", _bool, phase="F6.2"),
+    SettingSpec("minutes.memo", "", _NOW, "Memorando de estilo da ata", _text, phase="F6.2", internal=True),
+    SettingSpec("minutes.memo_at", "", _NOW, "Data da última atualização do memorando da ata", _text, phase="F6.2", internal=True),
+    SettingSpec("minutes.memo_edits", 0, _NOW, "Edições usadas no memorando da ata", int, low=0, phase="F6.2", internal=True),
     # F5.27: a gravação da tela (CP8: a taxa e a resolução valem a partir do próximo pedaço, mesmo gravando); `monitor` é a
     # chave do último monitor escolhido no "Antes de gravar", escrita pelo app
     SettingSpec("screen_rec.fps", 1, _NOW, "Quadros por segundo da tela gravada (1 a 5)", int, low=1, high=5, phase="F5.27"),

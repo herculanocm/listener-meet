@@ -54,6 +54,7 @@ class LlmTask(StrEnum):
     RAG_ANSWER = "rag_answer"      # F5.10: a resposta de "Perguntar à base", em streaming
     SUGGEST = "suggest"            # F5.20: as sugestões ao vivo do que falar, a pedido, em streaming
     SUGGEST_MEMO = "suggest_memo"  # F5.20: o memorando do que o usuário prefere nas sugestões, ao parar a gravação
+    MINUTES_MEMO = "minutes_memo"  # F6.2 (D-124): o memorando do que o usuário prefere nas atas e títulos
 
 
 class Reasoning(StrEnum):
@@ -86,6 +87,7 @@ TASK_CLASS: dict[LlmTask, ModelClass] = {
     LlmTask.PARTIAL: ModelClass.FAST, LlmTask.RAG_EMBED: ModelClass.FAST, LlmTask.RAG_CHAT: ModelClass.FAST,   # F5 Q11: o rápido
     LlmTask.RAG_SQL: ModelClass.FAST, LlmTask.RAG_ANSWER: ModelClass.FAST,      # F5.10 (D-073): o forte nas rodadas, por opção
     LlmTask.SUGGEST: ModelClass.FAST, LlmTask.SUGGEST_MEMO: ModelClass.FAST,     # F5.20: o rápido (a latência manda)
+    LlmTask.MINUTES_MEMO: ModelClass.FAST,                                       # F6.2: memorando de estilo da ata
     LlmTask.IDENTIFY: ModelClass.STRONG, LlmTask.MINUTES: ModelClass.STRONG, LlmTask.EXECUTIVE: ModelClass.STRONG,
 }
 TASK_REASONING: dict[LlmTask, Reasoning] = {t: (Reasoning.LOW if c == ModelClass.STRONG else Reasoning.NONE) for t, c in TASK_CLASS.items()}

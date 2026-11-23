@@ -30,6 +30,21 @@ class TitleCtx:
     meeting: MeetingCtx
     summary: str
     opening: bool = False               # `summary` são as falas de abertura (F5.6 A-07)
+    memo: str | None = None
+    examples: Sequence[tuple[str, str]] = ()
+
+
+def _memo_block(memo: str | None) -> str:
+    text = (memo or "").strip()
+    return f"Preferências de estilo (aprendidas com edições do usuário):\n{text}" if text else ""
+
+
+def _examples_block(examples: Sequence[tuple[str, str]]) -> str:
+    pairs = [(before.strip(), after.strip()) for before, after in examples if before.strip() and after.strip()]
+    if not pairs:
+        return ""
+    lead = "Exemplos recentes de títulos ajustados pelo usuário (sugerido -> preferido):"
+    return lead + "\n" + "\n".join(f"- {before} -> {after}" for before, after in pairs)
 
 
 def opening(lines: Sequence[Line], max_tokens: int = OPENING_TOKENS) -> tuple[Line, ...]:
@@ -49,4 +64,5 @@ def opening(lines: Sequence[Line], max_tokens: int = OPENING_TOKENS) -> tuple[Li
 def build(ctx: TitleCtx, instructions: str | None = None) -> tuple[Message, ...]:
     label = OPENING_LABEL if ctx.opening else SUMMARY_LABEL
     text = system_text(INSTRUCTIONS, CONTRACT, instructions, ctx.meeting.output_language)
-    return (system(text, ctx.meeting), user(header(ctx.meeting), f"{label}\n{ctx.summary}"))
+    return (system(text, ctx.meeting),
+            user(header(ctx.meeting), _memo_block(ctx.memo), _examples_block(ctx.examples), f"{label}\n{ctx.summary}"))
