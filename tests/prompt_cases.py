@@ -12,6 +12,7 @@ from typing import Any
 
 from listener.llm import prompts
 from listener.llm.prompts.common import Line, Marker, MeetingCtx, Person
+from listener.llm.prompts.minutes_memo import MinutesMemoCtx
 from listener.llm.prompts.rag_chat import ExcerptLine, MeetingBlock
 from listener.llm.prompts.suggest import RatedOption, ScreenLine, ScreenRef, SuggestCtx
 from listener.llm.prompts.suggest_memo import MemoCtx
@@ -99,6 +100,9 @@ def _cases() -> dict[str, tuple[ModuleType, str, Any]]:
                                                           screen=ScreenRef("janela do {Teams}", 754_000),       # F5.21
                                                           screens=(ScreenLine(LINES[0].t_start_ms, "slide do orçamento {x}"),))),
         "suggest_memo/first": (p.suggest_memo, "build", MemoCtx(None, RATED, "pt-BR")),
+        "minutes_memo/first": (p.minutes_memo, "build", MinutesMemoCtx(
+            None, (("# Ata antiga", "# Ata editada {x}"),), ("Ação genérica {idioma}",), (("Título LLM", "Título curto"),), "pt-BR",
+        )),
         "glossary/full": (p.glossary, "build", p.glossary.GlossaryCtx("Orçamento {2027}", "Ana, {Bia}", ("Bia",), (ANA,), "OKR", "pt-BR")),
         "glossary/bare-en": (p.glossary, "build", p.glossary.GlossaryCtx(None, None, (), (), "", "en")),
         "transcribe/hints": (p.transcribe, "build", p.transcribe.TranscribeCtx(AUDIO, "pt", "ACME, {idioma}, OKR")),

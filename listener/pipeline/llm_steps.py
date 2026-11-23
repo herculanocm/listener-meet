@@ -21,12 +21,13 @@ import difflib
 import json
 import re
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any, override
 
+from ..config.defaults import SPECS
 from ..config.language import meeting_language, output_code
-from ..llm import prompts, redact
+from ..llm import feedback_learn, prompts, redact
 from ..llm.aio import watched
 from ..log import get_logger
 from ..llm.base import LlmError, LLMProvider, ProviderUnavailableError, RequestTooLargeError, classify_exception
@@ -46,8 +47,9 @@ from ..store.jobs import JobRow
 from ..store.llm_calls import LlmCallInsert
 from ..store.segments import ClusterRow, SegmentRow, role_of
 from ..store.summaries import SummaryInsert
-from . import summary_gate
+from . import cooccurrence, summary_gate
 from .action_reconcile import OpenActionRef, load_open_actions, validate_resolved_actions
+from .identify_audio import build_pending_audio_parts
 from .jobbase import BaseJobRunner, Clock, JobCancelledError, Sleep
 from .llm_hierarchical import run_identify_blocks, run_minutes_hierarchical, split_blocks
 from .llm_outcome import TaskOutcome, llm_timings
@@ -107,6 +109,9 @@ class Context:
     raw_lines: tuple[Line, ...] = ()            # F5.28: texto bruto do Whisper só para `_task_revise`
     screens: tuple[tuple[int, str], ...] = ()   # F6.1: resumos das telas vistas na reunião
     open_actions: tuple[OpenActionRef, ...] = ()  # F6.1 (U-193): ações abertas anteriores dos participantes
+    minutes_memo: str | None = None             # F6.2: memorando de estilo da ata (`minutes.memo`)
+    discarded_actions: tuple[str, ...] = ()     # F6.2: anti-padrões de ações descartadas pelo usuário
+    title_examples: tuple[tuple[str, str], ...] = ()  # F6.2: exemplos recentes (title_llm, title) editados
 
 
 # ---------------------------------------------------------------- enfileirar
@@ -291,6 +296,25 @@ def match_person(name: str | None, people: dict[int, dict[str, Any]]) -> int | N
     return first[0] if len(first) == 1 else None
 
 
+def _expected_people(meeting: Mapping[str, Any], people: Mapping[int, Mapping[str, Any]]) -> list[Person]:
+    out: list[Person] = []
+    try:
+        for pid in json.loads(str(meeting.get("expected_people_json") or "[]")):
+            if int(pid) in people:
+                p = people[int(pid)]
+                out.append(Person(int(pid), str(p["name"]), str(p.get("role") or ""), str(p.get("company") or "")))
+    except (ValueError, TypeError):
+        pass
+    return out
+
+
+def _learning_signals(store: Store) -> tuple[str | None, tuple[str, ...], tuple[tuple[str, str], ...]]:
+    if not bool(store.get(SPECS["minutes.learn"])):
+        return None, (), ()
+    memo = str(store.get(SPECS["minutes.memo"]) or "").strip() or None
+    return memo, feedback_learn.recent_discarded_actions(store), feedback_learn.recent_title_examples(store)
+
+
 def build_context(store: Store, meeting_id: int, parent_job_id: int) -> Context:
     """O contexto que toda tarefa da LLM lê; o idioma das saídas é o da reunião (F5.3 A-02, pergunta 7)."""
     meeting: dict[str, Any] = dict(store.get_meeting(meeting_id) or {})
@@ -298,50 +322,44 @@ def build_context(store: Store, meeting_id: int, parent_job_id: int) -> Context:
     clusters = tuple(store.segments.list_clusters(meeting_id, parent_job_id))
     by_cluster = {int(c["id"]): c for c in clusters}
     people = {int(p["id"]): dict(p) for p in store.people.list_people()}
-    me = store.get_me()
-    names = numbering(clusters, parent_job_id, segments)          # F5.5 (A-15, A-17): os números da tela, das falas já lidas
+    me, names = store.get_me(), numbering(clusters, parent_job_id, segments)
     lines: list[Line] = []
     raw_lines: list[Line] = []
     identify: list[Line] = []
     by_id: dict[int, tuple[str, int]] = {}
-    speakers: dict[int, Person] = {}                     # U-041 (A-10): quem fala, na ordem da primeira fala
+    speakers: dict[int, Person] = {}
     for s in segments:
-        raw_text = str(s.get("text") or "")
-        text = str(s.get("text_llm") or s.get("text") or "")     # F5.28: texto revisado quando já existe
+        raw_text, text = str(s.get("text") or ""), str(s.get("text_llm") or s.get("text") or "")
         cid = s.get("cluster_id")
         crow = by_cluster.get(int(cid)) if cid is not None else None
         label = str(crow["cluster"]) if crow is not None else None
-        who, speaker = speaker_of(s, by_cluster, people, names)  # sem pessoa, "Voz 2", pendente ou não (A-02, A-15)
+        who, speaker = speaker_of(s, by_cluster, people, names)
         if who is None and crow is None and s.get("channel") == "L" and me is not None:
-            who = dict(me)                               # a fala sem cluster no canal L: você, com o seu cargo (A-09, A-04)
+            who = dict(me)
         if who is not None:
-            role = role_of(s, who)                       # o cargo do dia; só nulo cai no da ficha (D-016)
+            role = role_of(s, who)
             speaker = str(who["name"]) + (f" ({role})" if role else "")
             speakers.setdefault(int(who["id"]), Person(int(who["id"]), str(who["name"]), role, str(who.get("company") or "")))
         line = Line(int(s["id"]), int(s["t_start_ms"]), speaker, text, label)
         lines.append(line)
         raw_lines.append(Line(line.segment_id, line.t_start_ms, speaker, raw_text, label))
         pending = who is None and crow is not None and str(crow["status"]) in PENDING
-        identify.append(Line(line.segment_id, line.t_start_ms, str(label), text, label) if pending else line)   # A-14, como antes
+        identify.append(Line(line.segment_id, line.t_start_ms, str(label), text, label) if pending else line)
         by_id[int(s["id"])] = (text, int(s["t_start_ms"]))
-    expected: list[Person] = []
-    try:
-        for pid in json.loads(str(meeting.get("expected_people_json") or "[]")):
-            if int(pid) in people:
-                p = people[int(pid)]
-                expected.append(Person(int(pid), str(p["name"]), str(p.get("role") or ""), str(p.get("company") or "")))
-    except (ValueError, TypeError):
-        pass
+    expected = _expected_people(meeting, people)
     markers = tuple(Marker(int(m["id"]), int(m["t_ms"]), str(m.get("note") or "")) for m in store.list_markers(meeting_id))
-    title = meeting.get("title") or meeting.get("title_llm")
-    participants = meeting.get("expected_participants")
-    ctx = MeetingCtx(str(title) if title else None, str(meeting.get("started_at") or "")[:10], str(participants) if participants else None,
-                     tuple(expected), markers, output_code(meeting_language(store, meeting)),
-                     str(meeting.get("glossary") or ""), tuple(speakers.values()))
-    candidates = tuple(Person(pid, str(p["name"]), str(p.get("role") or ""), str(p.get("company") or "")) for pid, p in people.items())
-    return Context(meeting, ctx, segments, clusters, people, tuple(lines), tuple(identify), by_id, candidates,
+    title, participants = meeting.get("title") or meeting.get("title_llm"), meeting.get("expected_participants")
+    ctx = MeetingCtx(str(title) if title else None, str(meeting.get("started_at") or "")[:10],
+                     str(participants) if participants else None, tuple(expected), markers,
+                     output_code(meeting_language(store, meeting)), str(meeting.get("glossary") or ""), tuple(speakers.values()))
+    all_cands = [Person(pid, str(p["name"]), str(p.get("role") or ""), str(p.get("company") or "")) for pid, p in people.items()]
+    anchor_ids = set(speakers) | {p.id for p in expected}
+    ranked, _ = cooccurrence.rank_candidates(store, all_cands, anchor_ids, get_id=lambda p: p.id, get_name=lambda p: p.name,
+                                           exclude_meeting_id=meeting_id)
+    minutes_memo, discarded, title_ex = _learning_signals(store)
+    return Context(meeting, ctx, segments, clusters, people, tuple(lines), tuple(identify), by_id, tuple(ranked),
                    {m.id: m.note for m in markers}, tuple(raw_lines), tuple(store.suggestions.all_screen_summaries(meeting_id)),
-                   load_open_actions(store, meeting_id, set(speakers) | {p.id for p in expected}))
+                   load_open_actions(store, meeting_id, anchor_ids), minutes_memo, discarded, title_ex)
 
 
 def estimate_meeting_usd(store: Store, meeting_id: int, steps: Sequence[JobStep] = TASKS_AFTER_MEETING) -> float | None:
@@ -458,7 +476,18 @@ class LlmJobRunner(BaseJobRunner):
         self.status = JobStatus.DONE
         self._scrub_orphan_people()
         self._enqueue_index()
+        self._maybe_update_minutes_memo()
         return JobStatus.DONE
+
+    def _maybe_update_minutes_memo(self) -> None:
+        """F6.2: atualiza `minutes.memo` fora do `asyncio.run` quando o usuário acumulou edições suficientes."""
+        if JobStep.MINUTES not in self.outcomes or self.store.jobs.cancel_requested(self.job_id):
+            return
+        try:
+            if feedback_learn.minutes_memo_due(self.store):
+                feedback_learn.run_minutes_memo(self.store, provider=self._provider_override)
+        except Exception as e:
+            log.debug("job llm %s: atualização de minutes.memo ignorada (%s)", self.job_id, type(e).__name__)
 
     def _fail_partial(self, failed: list[TaskOutcome]) -> JobStatus:
         names = [step_task(o.step) for o in failed]                      # A-28: o prefixo da fila só no `model`
@@ -739,13 +768,15 @@ class LlmJobRunner(BaseJobRunner):
         blocks = [lines]
         if estimate_tokens(render_lines(lines)) > WINDOW_SHARE * window:
             blocks = split_blocks(lines, int(BLOCK_SHARE * window))
-        best = await run_identify_blocks(self, ctx, blocks, labels)
+        audio_parts, audio_labels = build_pending_audio_parts(self.store, self.meeting_id, pending, ctx.segments, self.config)
+        best = await run_identify_blocks(self, ctx, blocks, labels, audio_parts=audio_parts, audio_labels=audio_labels)
         if not self.store.jobs.cancel_requested(self.job_id):
-            self._apply_identify(best)
+            self._apply_identify(best, audio_labels=audio_labels)
 
     @staticmethod
     def _merge_identify(best: dict[str, dict[str, Any]], comp: Completion,
-                        by_id: Mapping[int, tuple[str, int]] | None = None) -> None:
+                        by_id: Mapping[int, tuple[str, int]] | None = None, *,
+                        audio_labels: Collection[str] = ()) -> None:
         """Escolhe por cluster a maior confiança; com `by_id`, valida `check_identify` antes da escolha (F5.28)."""
         for sp in (comp.data or {}).get("speakers") or []:
             label = str(sp.get("cluster") or "")
@@ -753,7 +784,8 @@ class LlmJobRunner(BaseJobRunner):
                 continue
             item = dict(sp)
             if by_id is not None:
-                evidence, conf = check_identify(item.get("evidence") or [], float(item.get("confidence") or 0.0), by_id)
+                evidence, conf = check_identify(item.get("evidence") or [], float(item.get("confidence") or 0.0), by_id,
+                                                cluster=label, audio_labels=audio_labels)
                 item["confidence"] = conf
                 item["_checked_evidence"] = evidence
             rank = (float(item.get("confidence") or 0.0), bool(item.get("_checked_evidence")))
@@ -762,7 +794,7 @@ class LlmJobRunner(BaseJobRunner):
             if prev_rank is None or rank > prev_rank:
                 best[label] = item
 
-    def _apply_identify(self, best: dict[str, dict[str, Any]]) -> None:
+    def _apply_identify(self, best: dict[str, dict[str, Any]], *, audio_labels: Collection[str] = ()) -> None:
         ctx = self._ctx()
         by_label = {str(c["cluster"]): c for c in self._pending_clusters()}      # relidos de novo: a revisão pode ter andado
         suggested = 0
@@ -773,7 +805,8 @@ class LlmJobRunner(BaseJobRunner):
             if "_checked_evidence" in sp:
                 evidence, conf = sp["_checked_evidence"], float(sp.get("confidence") or 0.0)
             else:
-                evidence, conf = check_identify(sp.get("evidence") or [], float(sp.get("confidence") or 0.0), ctx.by_id)
+                evidence, conf = check_identify(sp.get("evidence") or [], float(sp.get("confidence") or 0.0), ctx.by_id,
+                                                cluster=label, audio_labels=audio_labels)
             pid = sp.get("person_id")
             pid = int(pid) if isinstance(pid, int) and int(pid) in ctx.people else None
             name = str(sp.get("new_name") or "").strip() or None
@@ -801,7 +834,10 @@ class LlmJobRunner(BaseJobRunner):
         strategy = "direct"
         if direct:
             try:
-                mctx = prompts.minutes.MinutesCtx(ctx.meeting_ctx, ctx.lines, people, screens=ctx.screens, open_actions=ctx.open_actions)
+                mctx = prompts.minutes.MinutesCtx(
+                    ctx.meeting_ctx, ctx.lines, people, screens=ctx.screens, open_actions=ctx.open_actions,
+                    memo=ctx.minutes_memo, discarded_actions=ctx.discarded_actions,
+                )
                 msgs = self.config.build(LlmTask.MINUTES, mctx)
                 comp, call_id = await self._call(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(mctx))
             except RequestTooLargeError:
@@ -888,7 +924,9 @@ class LlmJobRunner(BaseJobRunner):
                 summary = ""
         opening = not summary
         summary = summary or render_lines(prompts.title.opening(ctx.lines))
-        msgs = self.config.build(LlmTask.TITLE, prompts.title.TitleCtx(ctx.meeting_ctx, summary, opening))
+        msgs = self.config.build(LlmTask.TITLE, prompts.title.TitleCtx(
+            ctx.meeting_ctx, summary, opening, memo=ctx.minutes_memo, examples=ctx.title_examples,
+        ))
         comp, _ = await self._call(LlmTask.TITLE, msgs, prompts.title.SCHEMA)
         title = str((comp.data or {}).get("title") or "").strip().strip('"').rstrip(".")
         if not title:

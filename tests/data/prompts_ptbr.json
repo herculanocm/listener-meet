@@ -206,6 +206,18 @@
         []
       ]
     ],
+    "minutes_memo/first": [
+      [
+        "system",
+        "Descreva como esta pessoa prefere as atas, ações e títulos das reuniões: estrutura, tom, nível de detalhe, tipo de ação indesejada e estilo de título. O pedido traz o memorando atual (ou nenhum) e sinais recentes de edições humanas: trechos de atas editadas (antes e depois), ações descartadas e títulos alterados. Devolva 'memo' com até 600 caracteres, apenas sobre preferências de estilo, estrutura, tom, nível de detalhe, tipo de ação indesejada e estilo de título: nunca copie nomes próprios, números, valores, datas ou fatos específicos das reuniões. Comece pelo que mais importa; se os sinais se contradizem, prevalecem os mais recentes; o memorando atual só muda no que as edições novas justificam.\nEscreva todo texto livre em português do Brasil. Nunca traduza nomes próprios, siglas, nomes de produto nem termos do glossário; mantenha-os exatamente como aparecem na transcrição.",
+        []
+      ],
+      [
+        "user",
+        "Memorando atual: nenhum\n\nAtas editadas (mais recentes primeiro):\n- Antes: # Ata antiga\n  Depois: # Ata editada {x}\n\nAções descartadas:\n- Ação genérica {idioma}\n\nTítulos editados (antes -> depois):\n- Título LLM -> Título curto",
+        []
+      ]
+    ],
     "partial/first": [
       [
         "system",

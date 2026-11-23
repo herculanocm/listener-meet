@@ -203,7 +203,7 @@ def test_minutes_and_title_prompts_stay_byte_identical_when_optional_fields_empt
     lines = (Line(1, 0, "Ana", "Aprovamos o orçamento."),)
     people = (Person(1, "Ana", "CFO"),)
 
-    assert prompts.minutes.PROMPT_VERSION == "2.1" and prompts.title.PROMPT_VERSION == "2.0"
+    assert prompts.minutes.PROMPT_VERSION == "2.2" and prompts.title.PROMPT_VERSION == "2.1"
 
     base_min = prompts.minutes.build(MinutesCtx(m, lines, people))
     empty_min = prompts.minutes.build(MinutesCtx(m, lines, people, memo=None, discarded_actions=()))
@@ -275,10 +275,12 @@ def test_settings_prompts_minutes_memo_box_and_suggested_terms(qtbot: Any, store
     pane.memo.edit.setPlainText("Atas em tópicos sem ações genéricas.")
     pane.memo.learn_box.setChecked(False)
 
-    # CP3: promover termo corrigido exige clique explícito e atualiza a lista
+    # CP3: promover termo corrigido exige clique explícito e sobrevive a `SettingsPane.save()` (`dlg._save()`)
+    dlg.editors["pipeline.glossary"].show("TermoManual")
     assert "FIDC" in pane.terms_box.buttons and "FIDC" not in store.get_setting("pipeline.glossary")
     pane.terms_box.buttons["FIDC"].click()
     assert "FIDC" in store.get_setting("pipeline.glossary")
+    assert "FIDC" in dlg.editors["pipeline.glossary"].raw() and "TermoManual" in dlg.editors["pipeline.glossary"].raw()
     assert "FIDC" not in pane.terms_box.buttons
 
     # suggest_memo segue funcionando em paralelo sem interferência
@@ -286,7 +288,8 @@ def test_settings_prompts_minutes_memo_box_and_suggested_terms(qtbot: Any, store
     assert sug_pane.memo is not None and sug_pane.memo.edit.toPlainText() == "Prefere perguntas."
     sug_pane.memo.edit.setPlainText("Opções curtas.")
 
-    dlg.save_prompts()
+    assert dlg._save() is True
+    assert "FIDC" in store.get_setting("pipeline.glossary") and "TermoManual" in store.get_setting("pipeline.glossary")
     assert store.get_setting("minutes.memo") == "Atas em tópicos sem ações genéricas."
     assert store.get(SPECS["minutes.learn"]) is False
     assert store.get_setting("suggest.memo") == "Opções curtas."

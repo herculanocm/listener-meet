@@ -227,7 +227,7 @@ def test_the_title_reads_the_opening_lines_cut_at_a_speaker_change(store):
     meeting = MeetingCtx("x", "2026-10-29", None, (), (), "pt-BR")
     user = prompts.title.build(prompts.title.TitleCtx(meeting, "falas", True))[1].text
     assert "Abertura da transcrição:\nfalas" in user and "Resumo:" not in user and "do resumo dela:" not in prompts.title.INSTRUCTIONS
-    assert prompts.prompt_version(LlmTask.TITLE) == "title/2.0"
+    assert prompts.prompt_version(LlmTask.TITLE) == "title/2.1"
     ana, bia = store.people.create_person("Ana"), store.people.create_person("Bia")
     mid = store.create_meeting("Longa", None, None, None)
     store.finish_meeting(mid, 60_000)

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from ..types import AudioPart, Message, Role
 from .common import Line, MeetingCtx, Person, header, system, system_text, text_block, user
 
-PROMPT_VERSION = "2.0"                  # D-071: em pt-BR; 1.1: o cabeçalho lista os falantes identificados
+PROMPT_VERSION = "2.1"                  # D-071: em pt-BR; 2.1: apoio complementar por áudio (F6.2)
 SCHEMA: dict = {
     "type": "object", "additionalProperties": False, "required": ["speakers"],
     "properties": {"speakers": {"type": "array", "items": {

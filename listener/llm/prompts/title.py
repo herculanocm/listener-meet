@@ -12,7 +12,7 @@ from ..costs import estimate_tokens
 from ..types import Message
 from .common import Line, MeetingCtx, header, system, system_text, user
 
-PROMPT_VERSION = "2.0"                  # D-071: em pt-BR; 1.3 (R-07): instruções e contrato em frases separadas
+PROMPT_VERSION = "2.1"                  # D-071: em pt-BR; 2.1: exemplos editados e memo (F6.2)
 MAX_CHARS = 80
 OPENING_TOKENS = 1500                   # F5.6 (A-07): a abertura da reunião que o título lê sem resumo
 SCHEMA: dict = {"type": "object", "additionalProperties": False, "required": ["title"],

@@ -6,14 +6,14 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ..llm import prompts
 from ..llm.base import RequestTooLargeError
 from ..llm.costs import estimate_tokens
 from ..llm.prompts.common import Line, MeetingCtx, Person, render_lines
-from ..llm.types import Completion, LlmTask
+from ..llm.types import AudioPart, Completion, LlmTask
 from ..model import JobStep
 
 if TYPE_CHECKING:
@@ -72,8 +72,15 @@ def _present_labels(block: Sequence[Line], labels: Sequence[str]) -> list[str]:
     return [lb for lb in labels if any(ln.label == lb or ln.speaker == lb for ln in block)]
 
 
+def _block_audio(audio_parts: Sequence[AudioPart], present: Sequence[str]) -> tuple[AudioPart, ...]:
+    if not audio_parts or not present:
+        return ()
+    wanted = {f"voz {lb}" for lb in present} | set(present)
+    return tuple(a for a in audio_parts if a.label in wanted)
+
+
 async def _identify_parallel(runner: LlmJobRunner, ctx: Context, active: Sequence[tuple[tuple[Line, ...], list[str]]],
-                             strategy: str) -> dict[int, Completion]:
+                             strategy: str, audio_parts: Sequence[AudioPart] = ()) -> dict[int, Completion]:
     """Blocos de `identify` em paralelo num `TaskGroup` sob `runner._sem`; cancelamento cooperativo sem `ExceptionGroup`."""
     comps: dict[int, Completion] = {}
     errors: list[Exception] = []
@@ -81,7 +88,8 @@ async def _identify_parallel(runner: LlmJobRunner, ctx: Context, active: Sequenc
     async def one(idx: int, block: tuple[Line, ...], present: list[str]) -> None:
         if runner.store.jobs.cancel_requested(runner.job_id):
             return
-        msgs = runner.config.build(LlmTask.IDENTIFY, prompts.identify.IdentifyCtx(ctx.meeting_ctx, block, present, ctx.candidates))
+        ictx = prompts.identify.IdentifyCtx(ctx.meeting_ctx, block, present, ctx.candidates, audio=_block_audio(audio_parts, present))
+        msgs = runner.config.build(LlmTask.IDENTIFY, ictx)
         try:
             called = await runner._call_if_active(LlmTask.IDENTIFY, msgs, prompts.identify.SCHEMA, strategy=strategy)
         except Exception as e:
@@ -99,7 +107,8 @@ async def _identify_parallel(runner: LlmJobRunner, ctx: Context, active: Sequenc
 
 
 async def run_identify_blocks(runner: LlmJobRunner, ctx: Context, blocks: Sequence[tuple[Line, ...]],
-                              labels: Sequence[str]) -> dict[str, dict[str, Any]]:
+                              labels: Sequence[str], *, audio_parts: Sequence[AudioPart] = (),
+                              audio_labels: Collection[str] = ()) -> dict[str, dict[str, Any]]:
     """Mapa paralelo de `identify` (com fallback em `RequestTooLargeError` no bloco único) validando evidência antes do merge."""
     active = [(block, present) for block in blocks if (present := _present_labels(block, labels))]
     if not active or runner.store.jobs.cancel_requested(runner.job_id):
@@ -107,23 +116,24 @@ async def run_identify_blocks(runner: LlmJobRunner, ctx: Context, blocks: Sequen
     best: dict[str, dict[str, Any]] = {}
     if len(active) == 1:
         block, present = active[0]
-        msgs = runner.config.build(LlmTask.IDENTIFY, prompts.identify.IdentifyCtx(ctx.meeting_ctx, block, present, ctx.candidates))
+        ictx = prompts.identify.IdentifyCtx(ctx.meeting_ctx, block, present, ctx.candidates, audio=_block_audio(audio_parts, present))
+        msgs = runner.config.build(LlmTask.IDENTIFY, ictx)
         try:
             called = await runner._call_if_active(LlmTask.IDENTIFY, msgs, prompts.identify.SCHEMA, strategy="direct")
         except RequestTooLargeError:
             half = max(1, int(estimate_tokens(render_lines(block)) / 2))
             subs = [(sub, p) for sub in split_blocks(block, half) if (p := _present_labels(sub, present))]
-            comps = await _identify_parallel(runner, ctx, subs, f"map_reduce:{max(2, len(subs))}")
+            comps = await _identify_parallel(runner, ctx, subs, f"map_reduce:{max(2, len(subs))}", audio_parts)
         else:
             if called is not None:
-                runner._merge_identify(best, called[0], ctx.by_id)
+                runner._merge_identify(best, called[0], ctx.by_id, audio_labels=audio_labels)
             return best
     else:
-        comps = await _identify_parallel(runner, ctx, active, f"map_reduce:{len(active)}")
+        comps = await _identify_parallel(runner, ctx, active, f"map_reduce:{len(active)}", audio_parts)
     if runner.store.jobs.cancel_requested(runner.job_id):
         return {}
     for idx in sorted(comps):
-        runner._merge_identify(best, comps[idx], ctx.by_id)
+        runner._merge_identify(best, comps[idx], ctx.by_id, audio_labels=audio_labels)
     return best
 
 
@@ -138,7 +148,9 @@ async def _minutes_map(runner: LlmJobRunner, ctx: Context, blocks: Sequence[tupl
             return
         mctx = block_meeting_ctx(ctx.meeting_ctx, blocks[i], end_by_id=end_by_id)
         screens = block_screens(ctx.screens, blocks[i], end_by_id=end_by_id)
-        pctx = prompts.minutes.MinutesCtx(mctx, blocks[i], people, (i, len(blocks)), screens=screens, open_actions=ctx.open_actions)
+        pctx = prompts.minutes.MinutesCtx(mctx, blocks[i], people, (i, len(blocks)), screens=screens,
+                                          open_actions=ctx.open_actions, memo=ctx.minutes_memo,
+                                          discarded_actions=ctx.discarded_actions)
         msgs = runner.config.build(LlmTask.MINUTES, pctx)
         try:
             called = await runner._call_if_active(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(pctx), strategy=strategy)
@@ -180,7 +192,9 @@ async def run_minutes_hierarchical(runner: LlmJobRunner, ctx: Context, window: i
             raise errors[0]
     else:
         await runner.acheckpoint()
-    rctx = prompts.minutes.ReduceCtx(ctx.meeting_ctx, [n or "{}" for n in notes], people, open_actions=ctx.open_actions)
+    rctx = prompts.minutes.ReduceCtx(ctx.meeting_ctx, [n or "{}" for n in notes], people,
+                                     open_actions=ctx.open_actions, memo=ctx.minutes_memo,
+                                     discarded_actions=ctx.discarded_actions)
     msgs = runner.config.build(LlmTask.MINUTES, rctx, reduce=True)
     comp, call_id = await runner._call(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(rctx), strategy=strategy)
     return comp, call_id, strategy
