@@ -104,6 +104,7 @@ export async function subscribeEvents(onEvent: (name: string, data: Record<strin
     "recording.marker",
     "recording.stopped",
     "recording.cancelled",
+    "screen.state",
     "live.caption",
     "live.state",
     "partial.state",

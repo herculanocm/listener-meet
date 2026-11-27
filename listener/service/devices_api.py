@@ -1,0 +1,177 @@
+"""Rotas de dispositivos, prévia de monitores, troca em gravação, tela e teste de eco (Lote W1.2, sem Qt)."""
+from __future__ import annotations
+
+import time
+from contextlib import suppress
+from typing import TYPE_CHECKING, Any
+
+from ..config.defaults import SPECS
+from ..model import DeviceReason, SourceKind
+from . import screen_capture
+
+if TYPE_CHECKING:
+    from ..platform.base import AudioDevice
+    from .runtime import ServiceRuntime
+
+
+def list_devices(rt: ServiceRuntime) -> dict[str, Any]:
+    mics = rt.platform.list_input_devices()
+    default_mic = rt.platform.default_input_device()
+    ep = rt.platform.audio_endpoints()
+    default_out_id = rt.platform.default_output_id()
+    apps = rt.platform.list_playing_apps()
+    monitors = rt.platform.monitors()
+    outputs = [{"id": e.id, "name": e.name, "is_default": default_out_id is not None and e.id == default_out_id}
+               for e in (ep.render if ep is not None else ())]
+    return {
+        "mics": [{"id": d.id, "name": d.name, "channels": d.channels, "sample_rate": d.sample_rate,
+                  "is_default": default_mic is not None and d.id == default_mic.id} for d in mics],
+        "outputs": outputs,
+        "apps": [{"pid": a.pid, "exe": a.exe, "title": a.title, "is_meeting": a.is_meeting_app,
+                  "level": round(float(a.peak), 3)} for a in apps],
+        "monitors": [{"key": m.key, "label": m.label, "width": m.rect.width, "height": m.rect.height,
+                      "primary": m.primary} for m in monitors],
+    }
+
+
+def find_mic(rt: ServiceRuntime, device_id: str | None, *, allow_follow_none: bool = False) -> AudioDevice | None:
+    if not device_id or device_id == "follow":
+        return None if allow_follow_none else rt.platform.default_input_device()
+    for d in rt.platform.list_input_devices():
+        if d.id == device_id:
+            return d
+    return None if allow_follow_none else rt.platform.default_input_device()
+
+
+def monitor_preview_jpeg(rt: ServiceRuntime, monitor_key: str) -> bytes:
+    mon = next((m for m in rt.platform.monitors() if m.key == monitor_key), None)
+    if mon is None:
+        raise KeyError("monitor não encontrado")
+    frame = rt.platform.grab_screen(mon.rect)
+    if frame is None:
+        raise KeyError("prévia indisponível")
+    return screen_capture.frame_to_jpeg(frame, 320, 180, 72)
+
+
+def test_mic_and_echo(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    import numpy as np
+
+    from ..capture.align import estimate_offset
+    from ..capture.audio import resample, rms, to_mono
+
+    dev = find_mic(rt, body.get("mic_device_id"))
+    seconds = max(0.2, min(5.0, float(body.get("seconds") or 3.0)))
+    check_echo = bool(body.get("check_echo", True))
+    samples: list[np.ndarray] = []
+    r_samples: list[np.ndarray] = []
+
+    def on_audio(data: np.ndarray, _ts: float) -> None:
+        samples.append(np.asarray(data, dtype=np.float32).reshape(-1))
+
+    def on_r(data: np.ndarray, _ts: float) -> None:
+        r_samples.append(np.asarray(data, dtype=np.float32))
+
+    mic_handle = rt.platform.open_mic(dev, 16000, on_audio)
+    r_handle: Any = None
+    if check_echo:
+        with suppress(Exception):
+            sk = str(body.get("source_kind") or SourceKind.SYSTEM)
+            spid = int(body["source_pid"]) if body.get("source_pid") else None
+            out_id = str(body.get("output_id") or "") or None
+            r_handle = (rt.platform.open_app_loopback(spid, on_r) if sk == SourceKind.APP and spid
+                        else rt.platform.open_system_loopback(on_r, output_id=out_id))
+            r_handle.start()
+    try:
+        mic_handle.start()
+        time.sleep(seconds)
+    finally:
+        with suppress(Exception):
+            mic_handle.stop()
+        if r_handle is not None:
+            with suppress(Exception):
+                r_handle.stop()
+    merged = np.concatenate(samples) if samples else np.zeros(0, dtype=np.float32)
+    level = float(rms(merged)) if len(merged) else 0.0
+    peak = float(np.max(np.abs(merged))) if len(merged) else 0.0
+    echo = None
+    if check_echo:
+        r_rate = getattr(r_handle, "sample_rate", None) if r_handle is not None else None
+        if not r_samples or not r_rate:
+            echo = {"status": "no_output", "detected": False, "correlation": None, "offset_ms": None,
+                    "message": "Eco: a saída não entregou áudio durante o teste (nada tocando?)."}
+        else:
+            r_mono = resample(to_mono(np.concatenate(r_samples)), int(r_rate), 16000)
+            res = estimate_offset(merged, r_mono, 16000)
+            if res is None:
+                echo = {"status": "insufficient", "detected": False, "correlation": None, "offset_ms": None,
+                        "message": "Eco: sinal insuficiente para testar (fale e deixe a saída tocando)."}
+            else:
+                corr = float(res["correlation"])
+                limit = float(rt.store.get(SPECS["capture.echo_corr_min"]))
+                detected = corr >= limit
+                corr_txt = f"{corr:.2f}".replace(".", ",")
+                msg = (f"Eco: seu microfone está ouvindo a reunião (correlação {corr_txt}, atraso aproximado "
+                       f"{res['offset_ms']:.0f} ms). Use fone ou marque 'Sala presencial'." if detected
+                       else f"Sem eco: o microfone não ouve a saída (correlação {corr_txt}).")
+                echo = {"status": "echo" if detected else "ok", "detected": detected, "correlation": round(corr, 3),
+                        "offset_ms": round(float(res["offset_ms"]), 1), "message": msg}
+    return {"ok": True, "rms": round(level, 4), "peak": round(peak, 4), "has_signal": level > 0.004, "echo": echo}
+
+
+def switch_recording_devices(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    from ..capture.recorder import SourceSpec
+    from ..platform.base import AudioDevice
+
+    sess = rt.active_session()
+    rec = sess.recorder
+    mic_res: dict[str, Any] | None = None
+    source_switched: bool | None = None
+    if "mic_device_id" in body:
+        raw_id = body.get("mic_device_id")
+        dev = find_mic(rt, str(raw_id) if raw_id is not None else None, allow_follow_none=True)
+        if dev is None and raw_id and raw_id != "follow":
+            dev = AudioDevice(str(raw_id), "", "", 1, 0)
+        sw = rec.switch_mic(dev, reason=DeviceReason.USER, strict=False)
+        if sw.ok:
+            with suppress(Exception):
+                mute_dev = AudioDevice(sw.endpoint_id, "", "", 1, 0) if sw.endpoint_id else dev
+                rt.platform.mic_mute().set_device(mute_dev, rec.muted)
+        mic_res = {"ok": sw.ok, "endpoint_id": sw.endpoint_id, "message": sw.message}
+    if "source_kind" in body or "output_id" in body:
+        sk = str(body.get("source_kind") or SourceKind.SYSTEM)
+        out_id = str(body.get("output_id") or "")
+        ep = rt.platform.audio_endpoints()
+        out_ep = ep.output(out_id) if ep is not None and out_id else None
+        default_lbl = f"Sistema inteiro: {out_ep.name}" if out_ep is not None else "Sistema inteiro"
+        spec = SourceSpec(
+            kind=sk,
+            pid=int(body["source_pid"]) if body.get("source_pid") else None,
+            exe=str(body.get("source_exe") or ""),
+            label=str(body.get("source_label") or (default_lbl if sk == SourceKind.SYSTEM else "App")),
+            output_id=out_id,
+        )
+        source_switched = bool(rec.switch_source(spec))
+    if "is_in_room" in body:
+        rt.store.meetings.set_in_room(sess.meeting_id, bool(body["is_in_room"]))
+    snap = rt.recording_snapshot()
+    rt.bus.publish("recording.state", snap)
+    return {"ok": True, "mic": mic_res, "source_switched": source_switched, "recording": snap}
+
+
+def control_recording_screen(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    sess = rt.active_session()
+    action = str(body.get("action") or "").strip().lower()
+    key = str(body.get("monitor_key") or "").strip()
+    if action == "stop" or (not action and not key):
+        rt.screen.stop_screen()
+        rt.set_session_screen_monitor(None)
+    else:
+        if not key:
+            raise ValueError("informe o monitor a gravar")
+        if not rt.screen.switch(key):
+            raise ValueError("monitor não encontrado para gravar a tela")
+        rt.set_session_screen_monitor(key)
+    del sess
+    snap = rt.recording_snapshot()
+    rt.bus.publish("recording.state", snap)
+    return {"ok": True, "recording": snap, **rt.screen.snapshot()}

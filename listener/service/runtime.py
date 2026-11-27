@@ -17,6 +17,7 @@ from ..platform.common import process
 from .events import EventBus
 from .live_controller import LiveController
 from .media_storage import compute_waveform, pcm_to_wav_bytes
+from .screen_controller import ScreenController, session_t0
 
 if TYPE_CHECKING:
     import numpy as np
@@ -53,6 +54,7 @@ class ServiceRuntime:
         self.platform = platform
         self.bus = bus or EventBus()
         self.live = LiveController(store, platform, self.bus)
+        self.screen = ScreenController(store, platform, self.bus)
         self._lock = threading.RLock()
         self._state = AppState.IDLE
         self._session: ActiveSession | None = None
@@ -79,6 +81,17 @@ class ServiceRuntime:
             "paused": bool(rec.paused), "muted": bool(rec.muted), "markers": int(rec.markers),
         }
 
+    def active_session(self) -> ActiveSession:
+        with self._lock:
+            if self._session is None or self._state == AppState.SAVING:
+                raise ValueError("nenhuma gravação ativa")
+            return self._session
+
+    def set_session_screen_monitor(self, key: str | None) -> None:
+        with self._lock:
+            if self._session is not None:
+                self._session.screen_monitor = key
+
     def recording_snapshot(self) -> dict[str, Any]:
         with self._lock:
             sess, st, last = self._session, self._state, self._last_summary
@@ -88,10 +101,11 @@ class ServiceRuntime:
             "state": str(st), "active": True, **self._rec_fields(sess),
             "title": sess.title, "source_label": sess.recorder.source.label,
             "live_enabled": sess.live_enabled, "partial_enabled": sess.partial_enabled,
-            "suggest_enabled": sess.suggest_enabled, "screen_monitor": sess.screen_monitor,
+            "suggest_enabled": sess.suggest_enabled,
             "captions": [dict(r) for r in self.store.captions.list_from(sess.meeting_id, 0)[-80:]],
             "partial": self._latest_partial(sess.meeting_id),
             **self.live.snapshot(sess.meeting_id),
+            **self.screen.snapshot(),
         }
 
     def _latest_partial(self, meeting_id: int) -> dict[str, Any] | None:
@@ -103,54 +117,19 @@ class ServiceRuntime:
 
     # ---------------------------------------------------------------- dispositivos & pré-voo
     def list_devices(self) -> dict[str, Any]:
-        mics = self.platform.list_input_devices()
-        default_mic = self.platform.default_input_device()
-        ep = self.platform.audio_endpoints()
-        default_out_id = self.platform.default_output_id()
-        apps = self.platform.list_playing_apps()
-        monitors = self.platform.monitors()
-        outputs = [{"id": e.id, "name": e.name, "is_default": default_out_id is not None and e.id == default_out_id}
-                   for e in (ep.render if ep is not None else ())]
-        return {
-            "mics": [{"id": d.id, "name": d.name, "channels": d.channels, "sample_rate": d.sample_rate,
-                      "is_default": default_mic is not None and d.id == default_mic.id} for d in mics],
-            "outputs": outputs,
-            "apps": [{"pid": a.pid, "exe": a.exe, "title": a.title, "is_meeting": a.is_meeting_app,
-                      "level": round(float(a.peak), 3)} for a in apps],
-            "monitors": [{"key": m.key, "label": m.label, "width": m.rect.width, "height": m.rect.height,
-                          "primary": m.primary} for m in monitors],
-        }
+        from . import devices_api
+
+        return devices_api.list_devices(self)
 
     def test_microphone(self, mic_device_id: str | None = None, seconds: float = 1.5) -> dict[str, Any]:
-        import numpy as np
+        from . import devices_api
 
-        from ..capture.audio import rms
-
-        dev = self._find_mic(mic_device_id)
-        samples: list[np.ndarray] = []
-
-        def on_audio(data: np.ndarray, _ts: float) -> None:
-            samples.append(np.asarray(data, dtype=np.float32).reshape(-1))
-
-        handle = self.platform.open_mic(dev, 16000, on_audio)
-        try:
-            handle.start()
-            time.sleep(max(0.2, min(3.0, seconds)))
-        finally:
-            with suppress(Exception):
-                handle.stop()
-        merged = np.concatenate(samples) if samples else np.zeros(0, dtype=np.float32)
-        level = float(rms(merged)) if len(merged) else 0.0
-        peak = float(np.max(np.abs(merged))) if len(merged) else 0.0
-        return {"ok": True, "rms": round(level, 4), "peak": round(peak, 4), "has_signal": level > 0.004}
+        return devices_api.test_mic_and_echo(self, {"mic_device_id": mic_device_id, "seconds": seconds, "check_echo": False})
 
     def _find_mic(self, device_id: str | None) -> AudioDevice | None:
-        if not device_id or device_id == "follow":
-            return self.platform.default_input_device()
-        for d in self.platform.list_input_devices():
-            if d.id == device_id:
-                return d
-        return self.platform.default_input_device()
+        from . import devices_api
+
+        return devices_api.find_mic(self, device_id)
 
     # ---------------------------------------------------------------- gravação
     def start_recording(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -199,6 +178,10 @@ class ServiceRuntime:
             self._last_summary = None
             self.live.start_for_session(rec, mid, live_enabled=live_on, live_names=live_names,
                                         partial_enabled=partial_on, suggest_enabled=suggest_on)
+            t0 = session_t0(rec)
+            self.screen.attach_meeting(mid, t0)
+            if self._session.screen_monitor:
+                self.screen.start(mid, t0, self._session.screen_monitor)
             self._write_lease()
             self._start_tick_loop()
             log.info("serviço: gravação %s iniciada", mid)
@@ -213,9 +196,11 @@ class ServiceRuntime:
                 raise ValueError("nenhuma gravação ativa")
             if sess.recorder.paused:
                 sess.recorder.resume()
+                self.screen.resume()
                 self._state = AppState.RECORDING
             else:
                 sess.recorder.pause()
+                self.screen.pause()
                 self._state = AppState.PAUSED
         snap = self.recording_snapshot()
         self.bus.publish("recording.state", snap)
@@ -254,7 +239,9 @@ class ServiceRuntime:
         self.bus.publish("recording.state", self.recording_snapshot())
         self._stop_tick_loop()
         self.live.stop(sess.recorder, cancel=False)
+        self.screen.stop()
         stats = sess.recorder.stop()
+        self.screen.wait_closed()
         if sess.recorder.muted:
             with suppress(Exception):
                 self.platform.mic_mute().set(False)
@@ -281,6 +268,7 @@ class ServiceRuntime:
             self._state = AppState.SAVING
         self._stop_tick_loop()
         self.live.stop(sess.recorder, cancel=True)
+        self.screen.cancel()
         sess.recorder.cancel()
         if sess.recorder.muted:
             with suppress(Exception):
@@ -393,6 +381,7 @@ class ServiceRuntime:
             with suppress(Exception):
                 self.stop_recording()
         self.live.shutdown()
+        self.screen.shutdown()
         self.bus.close()
         with suppress(Exception):
             self.store.close()

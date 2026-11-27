@@ -141,6 +141,26 @@ def _encode_jpeg(img: Any, side: int, quality: int, *, exact: tuple[int, int] | 
     return buf.getvalue(), int(resized.width), int(resized.height)
 
 
+def _bgra_to_rgb(frame: Frame) -> tuple[Any, int, int]:
+    import numpy as np
+
+    w, h = frame.width, frame.height
+    raw = np.frombuffer(frame.data, dtype=np.uint8).reshape(h, frame.stride)[:, :w * 4].reshape(h, w, 4)
+    return np.ascontiguousarray(raw[..., 2::-1]), w, h
+
+
+def frame_to_jpeg(frame: Frame, width: int = THUMB_W, height: int = THUMB_H, quality: int = 72) -> bytes:
+    """Converte um `Frame` BGRA em miniatura JPEG sem depender de Qt."""
+    from PIL import Image
+
+    rgb, _w, _h = _bgra_to_rgb(frame)
+    img = Image.fromarray(rgb, "RGB")
+    img.thumbnail((max(1, width), max(1, height)), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=quality)
+    return buf.getvalue()
+
+
 def prepare(frame: Frame | None, target: Target, keep: bool) -> ScreenShot:
     """Prepara miniatura, imagem enviada (1.600 px) e cópia opcional (960 px) em PIL/numpy."""
     import numpy as np
@@ -152,9 +172,7 @@ def prepare(frame: Frame | None, target: Target, keep: bool) -> ScreenShot:
     t0 = time.perf_counter()
     if frame is None:
         return ScreenShot(ScreenStatus.FAILED, target.source, target.app, note=target.note)
-    w, h = frame.width, frame.height
-    raw = np.frombuffer(frame.data, dtype=np.uint8).reshape(h, frame.stride)[:, :w * 4].reshape(h, w, 4)
-    rgb = np.ascontiguousarray(raw[..., 2::-1])
+    rgb, w, h = _bgra_to_rgb(frame)
     small_rgb = np.asarray(Image.fromarray(rgb, "RGB").resize((GRID_W, GRID_H), Image.Resampling.BOX), dtype=np.uint8)
     empty = is_empty_rgb(small_rgb)
     share = covered_share(target)

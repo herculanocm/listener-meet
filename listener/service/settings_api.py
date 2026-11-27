@@ -108,6 +108,8 @@ def update_settings(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("; ".join(errors.values()))
     for key, raw in values.items():
         rt.store.set_setting(str(key), str(raw))
+    if any(str(k).startswith("screen_rec.") for k in values):
+        rt.screen.settings_changed()
     if "hf_token" in body:
         tok = str(body["hf_token"] or "").strip()
         rt.store.upsert_provider(HF_PROVIDER_ID, "huggingface", api_key=tok or None)
@@ -122,6 +124,8 @@ def reset_settings(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
     ]
     for k in targets:
         rt.store.set_setting(k, SPECS[k].default_text)
+    if any(k.startswith("screen_rec.") for k in targets):
+        rt.screen.settings_changed()
     rt.bus.publish("settings.changed", {"keys": targets})
     return get_settings_bundle(rt)
 

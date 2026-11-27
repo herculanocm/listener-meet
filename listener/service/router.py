@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote
 
 if TYPE_CHECKING:
     from .runtime import ServiceRuntime
@@ -33,7 +34,14 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
 
         return settings_api.complete_onboarding(rt, body)
     if head == "devices" and method == "GET":
-        return rt.list_devices()
+        from . import devices_api
+
+        if len(parts) == 1:
+            return devices_api.list_devices(rt)
+        if len(parts) >= 2 and parts[1] == "monitor-preview":
+            key = query.get("key") or unquote("/".join(parts[2:]))
+            return ("image/jpeg", devices_api.monitor_preview_jpeg(rt, key))
+        raise KeyError(f"rota não encontrada: {path}")
     if head == "recording":
         return _dispatch_recording(rt, method, parts[1:], body)
     if head == "meetings":
@@ -68,6 +76,8 @@ def _set_recording_goal(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, A
 
 
 def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+    from . import devices_api
+
     action = "/".join(rest) if rest else "state"
     if method == "GET" and action == "state":
         return rt.recording_snapshot()
@@ -80,7 +90,9 @@ def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: 
         "mark": lambda: rt.add_marker(str(body.get("note") or "")),
         "stop": rt.stop_recording,
         "cancel": rt.cancel_recording,
-        "test-mic": lambda: rt.test_microphone(body.get("mic_device_id"), float(body.get("seconds") or 1.5)),
+        "test-mic": lambda: devices_api.test_mic_and_echo(rt, body),
+        "screen": lambda: devices_api.control_recording_screen(rt, body),
+        "devices": lambda: devices_api.switch_recording_devices(rt, body),
         "partial": lambda: rt.live.request_partial(manual=True),
         "suggest": lambda: rt.live.suggest.request(body),
         "suggest/rate": lambda: rt.live.suggest.rate(body),

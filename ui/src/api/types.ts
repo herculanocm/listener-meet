@@ -80,6 +80,22 @@ export interface SuggestStateSnapshot {
   items: LiveSuggestionItem[];
 }
 
+export interface EchoCheckResult {
+  status: string;
+  detected: boolean;
+  correlation: number | null;
+  offset_ms: number | null;
+  message: string;
+}
+
+export interface MicTestResult {
+  ok: boolean;
+  rms: number;
+  peak: number;
+  has_signal: boolean;
+  echo?: EchoCheckResult | null;
+}
+
 export interface RecordingState {
   state: "idle" | "recording" | "paused" | "saving";
   active: boolean;
@@ -101,6 +117,9 @@ export interface RecordingState {
   suggest_enabled?: boolean;
   suggest?: SuggestStateSnapshot;
   screen_monitor?: string | null;
+  screen_state?: string;
+  screen_label?: string;
+  screen_alert?: string | null;
   captions?: LiveCaptionRow[];
   partial?: { id: number; t_until_ms: number | null; text: string; created_at: string | null } | null;
   last_summary?: RecordingSummary | null;
