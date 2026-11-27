@@ -62,7 +62,7 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
     if head == "ask":
         return _dispatch_ask(rt, method, parts[1:], body)
     if head == "people":
-        return _dispatch_people(rt, method, parts[1:], body)
+        return _dispatch_people(rt, method, parts[1:], query, body)
     if head == "queue":
         return _dispatch_queue(rt, method, parts[1:])
     if head == "costs" and method == "GET":
@@ -102,6 +102,7 @@ def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: 
         "test-mic": lambda: devices_api.test_mic_and_echo(rt, body),
         "screen": lambda: devices_api.control_recording_screen(rt, body),
         "devices": lambda: devices_api.switch_recording_devices(rt, body),
+        "glossary": lambda: copilot_api.request_preflight_glossary(rt, body),
         "briefing": lambda: copilot_api.get_preflight_briefing(rt, body),
         "partial": lambda: rt.live.request_partial(manual=True),
         "suggest": lambda: rt.live.suggest.request(body),
@@ -260,7 +261,7 @@ def _dispatch_ask(rt: ServiceRuntime, method: str, rest: list[str], body: dict[s
     raise KeyError("rota de perguntas à base inválida")
 
 
-def _dispatch_people(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+def _dispatch_people(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
     from . import review_people_api
 
     if not rest:
@@ -270,10 +271,17 @@ def _dispatch_people(rt: ServiceRuntime, method: str, rest: list[str], body: dic
     if rest == ["merge"] and method == "POST":
         return review_people_api.merge_people(rt, body)
     pid = _parse_int(rest[0])
-    if method == "PATCH":
+    if len(rest) == 2 and rest[1] == "samples" and method == "GET":
+        return review_people_api.get_person_samples(rt, pid)
+    if len(rest) == 2 and rest[1] == "split" and method == "POST":
+        return review_people_api.split_person_profile(rt, pid, body)
+    if len(rest) == 2 and rest[1] == "enroll-range" and method == "POST":
+        return review_people_api.enroll_voice_range(rt, pid, body)
+    if len(rest) == 1 and method == "PATCH":
         return review_people_api.update_person(rt, pid, body)
-    if method == "DELETE":
-        return review_people_api.delete_person(rt, pid)
+    if len(rest) == 1 and method == "DELETE":
+        keep = query.get("keep_names") in ("1", "true", "True") or bool(body.get("keep_names"))
+        return review_people_api.delete_person(rt, pid, keep_names=keep)
     raise KeyError("rota de pessoas inválida")
 
 

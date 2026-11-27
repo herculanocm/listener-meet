@@ -5,8 +5,9 @@ from typing import Any
 
 import numpy as np
 
-from ..model import ClusterStatus
-from ..pipeline import llm_requests, review
+from ..model import ClusterStatus, JobKind
+from ..pipeline import llm_requests, profile_ops, review
+from ..pipeline.embed_range import MIN_RANGE_MS, VALID_CHANNELS
 from ..pipeline.voices import voice_names
 from ..store.meetings import effective_title
 from ..store.profiles import from_blob, normalize
@@ -181,44 +182,119 @@ def update_person(rt: ServiceRuntime, person_id: int, body: dict[str, Any]) -> d
     return {"id": person_id, "person": dict(rt.store.people.get_person(person_id) or {})}
 
 
-def delete_person(rt: ServiceRuntime, person_id: int) -> dict[str, Any]:
-    meetings = rt.store.people.forget(person_id)
+def delete_person(rt: ServiceRuntime, person_id: int, *, keep_names: bool = False) -> dict[str, Any]:
+    meetings = profile_ops.delete_person(rt.store, person_id, keep_names=keep_names)
     for mid in meetings:
         rt.enqueue_index(mid, "edit")
-    return {"deleted": True, "id": person_id, "affected_meetings": len(meetings)}
+    if not keep_names:
+        rt.bus.publish("meetings.changed", {"person_id": person_id, "deleted": True})
+    return {"deleted": True, "id": person_id, "keep_names": keep_names, "affected_meetings": len(meetings)}
 
 
 def merge_people(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
-    """F6: mescla `source_id` em `target_id`, transferindo clusters, segmentos, ações e amostras de voz."""
+    """F6: mescla `source_id` em `target_id` delegando ao motor atômico `profile_ops.merge_people`."""
     source_id, target_id = int(body["source_id"]), int(body["target_id"])
     if source_id == target_id:
         raise ValueError("escolha duas pessoas diferentes")
-    src = rt.store.people.get_person(source_id)
-    dst = rt.store.people.get_person(target_id)
-    if src is None or dst is None:
+    if rt.store.people.get_person(source_id) is None or rt.store.people.get_person(target_id) is None:
         raise KeyError("pessoa não encontrada")
-    if src.get("is_me"):
-        raise ValueError("o seu perfil principal não pode ser mesclado em outra pessoa")
-    affected = rt.store.people.meetings_of(source_id)
-    with rt.store.transaction():
-        rt.store._x("UPDATE segments SET person_id = ?, role_at_time = COALESCE(role_at_time, ?) WHERE person_id = ?",
-                    (target_id, dst.get("role") or None, source_id))
-        rt.store._x("UPDATE clusters SET person_id = ? WHERE person_id = ?", (target_id, source_id))
-        rt.store._x("UPDATE clusters SET llm_person_id = ? WHERE llm_person_id = ?", (target_id, source_id))
-        rt.store._x("UPDATE captions SET person_id = ? WHERE person_id = ?", (target_id, source_id))
-        rt.store._x("UPDATE action_items SET owner_person_id = ? WHERE owner_person_id = ?", (target_id, source_id))
-        for prof in rt.store._q("SELECT id, model FROM voice_profiles WHERE person_id = ?", (source_id,)):
-            target_prof = rt.store.profiles.profile_for(target_id, str(prof["model"]))
-            if target_prof is not None:
-                rt.store._x("UPDATE voice_embeddings SET profile_id = ? WHERE profile_id = ?",
-                            (int(target_prof["id"]), int(prof["id"])))
-                rt.store._x("DELETE FROM voice_profiles WHERE id = ?", (int(prof["id"]),))
-            else:
-                rt.store._x("UPDATE voice_profiles SET person_id = ? WHERE id = ?", (target_id, int(prof["id"])))
-        rt.store._x("DELETE FROM people WHERE id = ?", (source_id,))
+    affected = profile_ops.merge_people(rt.store, target_id, source_id)
     for mid in affected:
         rt.enqueue_index(mid, "edit")
+    rt.bus.publish("meetings.changed", {"source_id": source_id, "target_id": target_id})
     return {"merged": True, "source_id": source_id, "target_id": target_id, "affected_meetings": len(affected)}
+
+
+def _sample_play_info(rt: ServiceRuntime, sample: Any) -> dict[str, Any] | None:
+    cid = sample.get("cluster_id")
+    if cid is not None:
+        rng = review.clip_range(rt.store, int(cid))
+        cluster = rt.store.segments.get_cluster(int(cid))
+        if rng is not None and cluster is not None:
+            return {"meeting_id": int(cluster["meeting_id"]), "channel": rng[0], "t0_ms": int(rng[1]), "t1_ms": int(rng[2])}
+    sid = sample.get("segment_id")
+    if sid is not None:
+        seg = rt.store.segments.get_segment(int(sid))
+        if seg is not None:
+            t0 = int(seg.get("t_start_ms") or 0)
+            t1 = int(seg.get("t_end_ms") or (t0 + 5000))
+            return {"meeting_id": int(seg["meeting_id"]), "channel": seg.get("channel"),
+                    "t0_ms": t0, "t1_ms": min(max(t1, t0 + 1000), t0 + 5000)}
+    mid = sample.get("meeting_id")
+    if mid is not None:
+        return {"meeting_id": int(mid), "channel": None, "t0_ms": 0, "t1_ms": 5000}
+    return None
+
+
+def get_person_samples(rt: ServiceRuntime, person_id: int) -> dict[str, Any]:
+    """Amostras ativas de voz e subgrupos sugeridos para separar perfil (F6 / W2.2)."""
+    if rt.store.people.get_person(person_id) is None:
+        raise KeyError(f"pessoa {person_id} não encontrada")
+    samples = rt.store.profiles.list_samples(person_id)
+    titles = rt.store.meetings.titles_for(int(m) for s in samples if (m := s.get("meeting_id")) is not None)
+    suggested = profile_ops.suggest_split_groups(rt.store, person_id)
+    out: list[dict[str, Any]] = []
+    for s in samples:
+        mid = s.get("meeting_id")
+        meta = titles.get(int(mid), {}) if mid is not None else {}
+        out.append({
+            "id": int(s["id"]),
+            "profile_id": int(s["profile_id"]),
+            "model": str(s.get("model") or ""),
+            "meeting_id": int(mid) if mid is not None else None,
+            "meeting_title": (effective_title(meta) or f"Reunião #{mid}") if mid is not None else "Cadastro sem reunião",
+            "source": str(s.get("source") or ""),
+            "created_at": s.get("created_at"),
+            "play": _sample_play_info(rt, s),
+        })
+    return {"person_id": person_id, "samples": out, "suggested_groups": suggested}
+
+
+def split_person_profile(rt: ServiceRuntime, person_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    """Separa amostras de `person_id` em nova pessoa ou perfil existente (`profile_ops.split_profile`)."""
+    if rt.store.people.get_person(person_id) is None:
+        raise KeyError(f"pessoa {person_id} não encontrada")
+    sample_ids = [int(x) for x in (body.get("sample_ids") or [])]
+    new_name = str(body.get("new_name") or "")
+    raw_target = body.get("target_person_id")
+    target_id = int(raw_target) if raw_target not in (None, "") else None
+    dest_id, affected = profile_ops.split_profile(
+        rt.store, person_id, sample_ids, new_name, target_person_id=target_id,
+        email=str(body.get("email") or ""), role=str(body.get("role") or ""), company=str(body.get("company") or ""),
+    )
+    for mid in affected:
+        rt.enqueue_index(mid, "edit")
+    rt.bus.publish("meetings.changed", {"person_id": person_id, "dest_person_id": dest_id})
+    return {
+        "split": True,
+        "source_person_id": person_id,
+        "dest_person_id": dest_id,
+        "dest_person": dict(rt.store.people.get_person(dest_id) or {}),
+        "affected_meetings": len(affected),
+    }
+
+
+def enroll_voice_range(rt: ServiceRuntime, person_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    """Enfileira `JobKind.EMBED_RANGE` para cadastrar voz de um trecho livre `[t0_ms, t1_ms)` (F6 / W2.2)."""
+    if rt.store.people.get_person(person_id) is None:
+        raise KeyError(f"pessoa {person_id} não encontrada")
+    meeting_id = int(body["meeting_id"])
+    if rt.store.get_meeting(meeting_id) is None:
+        raise KeyError(f"reunião {meeting_id} não encontrada")
+    channel = str(body.get("channel") or "R").strip().upper()
+    if channel not in VALID_CHANNELS:
+        raise ValueError("canal inválido para trecho livre (use 'R' ou 'L')")
+    t0_ms, t1_ms = int(body["t0_ms"]), int(body["t1_ms"])
+    if t0_ms < 0 or t1_ms <= t0_ms:
+        raise ValueError("intervalo de tempo inválido: o fim precisa ser maior que o início")
+    if t1_ms - t0_ms < MIN_RANGE_MS:
+        raise ValueError(f"trecho curto demais: selecione ao menos {MIN_RANGE_MS} ms")
+    job_id = rt.store.jobs.enqueue(meeting_id, JobKind.EMBED_RANGE, {
+        "person_id": person_id, "meeting_id": meeting_id, "channel": channel, "t0_ms": t0_ms, "t1_ms": t1_ms,
+    })
+    rt.launch_worker(light=False)
+    rt.bus.publish("queue.changed", {"job_id": job_id, "kind": str(JobKind.EMBED_RANGE)})
+    return {"job_id": job_id, "person_id": person_id, "meeting_id": meeting_id, "channel": channel, "t0_ms": t0_ms, "t1_ms": t1_ms}
 
 
 def list_unknown_voices(rt: ServiceRuntime) -> dict[str, Any]:

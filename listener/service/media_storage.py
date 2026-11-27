@@ -54,7 +54,8 @@ def compute_waveform(samples: np.ndarray, bars: int = WAVEFORM_BARS) -> list[flo
     return [round(p / top, 3) if top > 1e-6 else 0.0 for p in peaks]
 
 
-def mix_meeting_audio(store: Store, meeting_id: int, t0_ms: int = 0, t1_ms: int | None = None) -> tuple[np.ndarray, int]:
+def mix_meeting_audio(store: Store, meeting_id: int, t0_ms: int = 0, t1_ms: int | None = None, *,
+                      channel: str | None = None) -> tuple[np.ndarray, int]:
     import numpy as np
 
     from ..store.playback import decode_range
@@ -66,6 +67,8 @@ def mix_meeting_audio(store: Store, meeting_id: int, t0_ms: int = 0, t1_ms: int 
     end = dur if t1_ms is None else (min(dur, int(t1_ms)) if dur > 0 else int(t1_ms))
     if end <= t0_ms:
         return np.zeros(0, dtype=np.float32), 16000
+    if channel in ("L", "R"):
+        return decode_range(store, meeting_id, channel, t0_ms, end)
     left, sr_l = decode_range(store, meeting_id, "L", t0_ms, end)
     right, sr_r = decode_range(store, meeting_id, "R", t0_ms, end)
     sr = sr_l if len(left) else sr_r

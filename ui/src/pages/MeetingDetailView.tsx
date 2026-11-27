@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
+  AudioLines,
   CheckSquare,
   Edit3,
   ExternalLink,
@@ -28,6 +29,7 @@ import type {
   TranscriptRow,
 } from "../api/types";
 import { ActionProposalsBanner } from "../components/ActionProposalsBanner";
+import { EnrollRangeModal } from "../components/EnrollRangeModal";
 import { InlineReviewPanel } from "../components/InlineReviewPanel";
 import { MeetingExportMenu } from "../components/MeetingExportMenu";
 import { PlayerDock } from "../components/PlayerDock";
@@ -72,6 +74,7 @@ export function MeetingDetailView({
   const [chatBusy, setChatBusy] = useState(false);
   const [markerNote, setMarkerNote] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [enrollDraft, setEnrollDraft] = useState<{ startSec: number; endSec: number; channel: "R" | "L" } | null>(null);
   const [toast, setToast] = useState("");
   const [cursorMs, setCursorMs] = useState(0);
   const [seekTarget, setSeekTarget] = useState<{ ms: number | null; nonce: number }>({
@@ -251,6 +254,17 @@ export function MeetingDetailView({
           </Button>
           {menuOpen && (
             <div className="absolute right-0 top-10 z-30 w-56 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-[var(--shadow-md)]">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  const start = Math.max(0, Math.floor(cursorMs / 1000));
+                  setEnrollDraft({ startSec: start, endSec: start + 5, channel: "R" });
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <AudioLines className="h-3.5 w-3.5" /> Cadastrar voz de trecho livre…
+              </button>
               <button
                 type="button"
                 onClick={async () => {
@@ -568,11 +582,17 @@ export function MeetingDetailView({
                 ) : (
                   filteredTranscript.map((row) => {
                     const active = cursorMs >= row.t_start_ms && cursorMs <= row.t_end_ms;
+                    const startSec = Math.max(0, Math.floor(row.t_start_ms / 1000));
+                    const endSec = Math.max(startSec + 1, Math.ceil(row.t_end_ms / 1000));
                     return (
-                      <button
+                      <div
                         key={row.segment_id}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => seek(row.play_from_ms)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") seek(row.play_from_ms);
+                        }}
                         className={`block w-full rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
                           active
                             ? "border-[var(--accent)] bg-[var(--bg-selected)]"
@@ -585,10 +605,27 @@ export function MeetingDetailView({
                             {row.name}
                             {row.role && <span className="font-normal text-[var(--text-muted)]">· {row.role}</span>}
                           </span>
-                          <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">{row.stamp}</span>
+                          <span className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEnrollDraft({
+                                  startSec,
+                                  endSec,
+                                  channel: row.channel === "L" ? "L" : "R",
+                                });
+                              }}
+                              title="Cadastrar voz deste trecho livre"
+                              className="rounded px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] cursor-pointer"
+                            >
+                              Cadastrar voz
+                            </button>
+                            <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums">{row.stamp}</span>
+                          </span>
                         </div>
                         <p className="m-0 text-sm text-[var(--text-secondary)]">{row.text}</p>
-                      </button>
+                      </div>
                     );
                   })
                 )}
@@ -683,8 +720,23 @@ export function MeetingDetailView({
         playbackRate={playbackRate}
         onChangeRate={onChangeRate}
         onTimeUpdate={setCursorMs}
-        shortcutsEnabled={!reviewOpen && !editingMinutes}
+        shortcutsEnabled={!reviewOpen && !editingMinutes && !enrollDraft}
       />
+
+      {enrollDraft && (
+        <EnrollRangeModal
+          people={people}
+          fixedMeeting={{ id: meetingId, title: detail.title, duration_ms: detail.duration_ms }}
+          initialStartSec={enrollDraft.startSec}
+          initialEndSec={enrollDraft.endSec}
+          initialChannel={enrollDraft.channel}
+          onClose={() => setEnrollDraft(null)}
+          onEnqueued={(msg) => {
+            setEnrollDraft(null);
+            flash(msg);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -24,15 +24,16 @@ Tamanho-alvo: 12 KB.
 
 ## Próximos passos
 1. No Windows 11, seguir o playbook [F6-playbook-windows.md](features/F6-playbook-windows.md) (`D-126`):
-   - **Lote W0 (build + sonda automatizada concluídos)** e **Lote W1 (paridade completa do `listener/service/` e
-     Workspace React com F6.1/F6.2 — `W1.1` a `W1.5` concluídos)**, mantendo o legado PySide6 (`listener/ui/`) intacto
-     até a validação em uso real no W3 (`CP13`).
+   - **Lote W0 (build + sonda automatizada)**, **Lote W1 (paridade completa do `listener/service/` e Workspace React com
+     F6.1/F6.2 — `W1.1` a `W1.5`)** e **Lote W2 (ciclo automático e posicionamento seguro de overlays no Tauri v2,
+     cartão pós-gravação `U-204`, atalhos da revisão inline/player, glossário automático no Pré-voo, separação de
+     perfil e cadastro por trecho livre — `W2.1` e `W2.2`) concluidos**, mantendo o legado PySide6 (`listener/ui/`)
+     intacto até a validação em uso real no W3 (`CP13`).
    - Validar visualmente no uso real o que a sonda automatizada não cobre (Mica/DPI em 4K 150 % e notebook 150 %,
      exclusão de captura em compartilhamento real no Teams, cliques em overlays sem perder o foco do Teams e CPU real
      gravando com `--live` + `--screen`) para fechar a decisão **GO** (100 % Tauri v2) vs **Modo Híbrido**.
-   - Em seguida: **Lote W2** (abertura automática dos overlays, cartão pós-gravação não bloqueante, atalhos da revisão
-     inline e do player, glossário automático no Pré-voo e criar/separar perfil por trecho livre) e **Lote W3**
-     (Gate G6 e empacotamento/aposentadoria do legado só após OK explícito do dono).
+   - Próxima etapa: **Lote W3** (Gate G6 com 1 semana de uso diário real sem terminal, empacotamento integrado
+     Tauri + sidecar PyInstaller e aposentadoria do legado PySide6 **somente após OK explícito do dono**, `CP13`).
 2. Conferir no uso real os demais itens em "Verificar no Windows" (`F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e
    anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
 

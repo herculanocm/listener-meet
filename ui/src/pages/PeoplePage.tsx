@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { GitMerge, Play, Search, Trash2, UserPlus, Users, Volume2 } from "lucide-react";
+import { AudioLines, GitMerge, Play, Scissors, Search, Trash2, UserPlus, Users, Volume2 } from "lucide-react";
 import { api, authMediaUrl } from "../api/client";
-import type { PersonItem, UnknownVoiceGroup } from "../api/types";
+import type { MeetingItem, PersonItem, UnknownVoiceGroup } from "../api/types";
+import { EnrollRangeModal } from "../components/EnrollRangeModal";
 import { Badge, Button, Card, EmptyState } from "../components/Primitives";
+import { SplitProfileModal } from "../components/SplitProfileModal";
 import { formatDuration, initials, speakerColor } from "../lib/format";
 
 export function PeoplePage({
   people,
+  meetings,
   onChanged,
   onOpenMeeting,
 }: {
   people: PersonItem[];
+  meetings?: MeetingItem[];
   onChanged: () => void;
   onOpenMeeting: (meetingId: number) => void;
 }) {
@@ -21,6 +25,10 @@ export function PeoplePage({
   const [editing, setEditing] = useState<PersonItem | null>(null);
   const [mergeSource, setMergeSource] = useState<PersonItem | null>(null);
   const [mergeTargetId, setMergeTargetId] = useState("");
+  const [splitTarget, setSplitTarget] = useState<PersonItem | null>(null);
+  const [enrollTarget, setEnrollTarget] = useState<PersonItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PersonItem | null>(null);
+  const [notice, setNotice] = useState("");
   const [form, setForm] = useState({ name: "", role: "", company: "", email: "" });
   const [error, setError] = useState("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -59,9 +67,10 @@ export function PeoplePage({
     }
   };
 
-  const removePerson = async (p: PersonItem) => {
-    if (!window.confirm(`Apagar ${p.name} e desvincular o perfil de voz de todas as reuniões?`)) return;
-    await api.del(`/api/people/${p.id}`);
+  const confirmDelete = async (p: PersonItem, keepNames: boolean) => {
+    await api.del(`/api/people/${p.id}${keepNames ? "?keep_names=1" : ""}`);
+    setDeleteTarget(null);
+    setNotice(keepNames ? `Perfil de voz de ${p.name} removido (nomes mantidos).` : `${p.name} apagado(a) das reuniões.`);
     onChanged();
   };
 
@@ -131,6 +140,27 @@ export function PeoplePage({
       </div>
 
       {error && <div className="rounded-xl bg-[var(--danger-bg)] px-4 py-2.5 text-xs text-[var(--danger)]">{error}</div>}
+      {notice && <div className="rounded-xl bg-[var(--info-bg)] px-4 py-2.5 text-xs text-[var(--info)]">{notice}</div>}
+
+      {deleteTarget && (
+        <Card title={`Apagar ${deleteTarget.name}?`} subtitle="Escolha conforme a política de retenção e privacidade (CP3)">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+              Cancelar
+            </Button>
+            <Button variant="secondary" onClick={() => confirmDelete(deleteTarget, true)}>
+              Manter nome nas reuniões (apagar só a voz)
+            </Button>
+            <Button
+              variant="primary"
+              className="!bg-[var(--danger)] !text-white"
+              onClick={() => confirmDelete(deleteTarget, false)}
+            >
+              Apagar tudo (LGPD)
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {(adding || editing) && (
         <Card title={editing ? `Editar ${editing.name}` : "Cadastrar pessoa"}>
@@ -254,6 +284,16 @@ export function PeoplePage({
                   )}
 
                   <div className="flex items-center gap-1">
+                    {(meetings || []).length > 0 && (
+                      <Button size="icon" variant="ghost" title="Cadastrar voz de trecho livre" onClick={() => setEnrollTarget(p)}>
+                        <AudioLines className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                    {p.samples_count >= 2 && (
+                      <Button size="icon" variant="ghost" title="Separar perfil de voz" onClick={() => setSplitTarget(p)}>
+                        <Scissors className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="ghost"
@@ -270,7 +310,7 @@ export function PeoplePage({
                         <Button size="icon" variant="ghost" title="Mesclar com outra pessoa" onClick={() => setMergeSource(p)}>
                           <GitMerge className="h-3.5 w-3.5" />
                         </Button>
-                        <Button size="icon" variant="ghost" title="Apagar pessoa" onClick={() => removePerson(p)}>
+                        <Button size="icon" variant="ghost" title="Apagar pessoa" onClick={() => setDeleteTarget(p)}>
                           <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
                         </Button>
                       </>
@@ -332,6 +372,33 @@ export function PeoplePage({
             );
           })}
         </div>
+      )}
+
+      {splitTarget && (
+        <SplitProfileModal
+          person={splitTarget}
+          people={people}
+          onClose={() => setSplitTarget(null)}
+          onDone={(msg) => {
+            setSplitTarget(null);
+            setNotice(msg);
+            onChanged();
+          }}
+        />
+      )}
+
+      {enrollTarget && (
+        <EnrollRangeModal
+          people={people}
+          meetings={meetings || []}
+          fixedPerson={enrollTarget}
+          onClose={() => setEnrollTarget(null)}
+          onEnqueued={(msg) => {
+            setEnrollTarget(null);
+            setNotice(msg);
+            onChanged();
+          }}
+        />
       )}
     </div>
   );

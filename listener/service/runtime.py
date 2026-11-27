@@ -2,6 +2,7 @@
 e lançamento de workers — 100 % livre de Qt e `torch`."""
 from __future__ import annotations
 
+import json
 import threading
 import time
 from contextlib import suppress
@@ -164,6 +165,27 @@ class ServiceRuntime:
             raise ValueError("; ".join(errors))
         return mic, src, lang, title, cfg
 
+    def _create_session_meeting(self, payload: dict[str, Any], src: Any, lang: str, title: str | None) -> int:
+        raw_ids = payload.get("expected_people_ids")
+        pids = sorted({int(x) for x in raw_ids if isinstance(x, int) and not isinstance(x, bool)}) if isinstance(raw_ids, list) else []
+        expected_json = json.dumps(pids) if pids else None
+        mid = self.store.create_meeting(
+            title=title, platform=src.exe or src.kind,
+            preset_id=int(payload["preset_id"]) if payload.get("preset_id") else None,
+            expected_participants=str(payload.get("participants") or "").strip() or None,
+            is_in_room=bool(payload.get("is_in_room", False)),
+            glossary=str(payload.get("glossary") or "").strip() or None,
+            expected_people_json=expected_json,
+            language=lang, goal=str(payload.get("goal") or "").strip() or None,
+        )
+        raw_calls = payload.get("glossary_call_ids")
+        if isinstance(raw_calls, list):
+            for raw_cid in raw_calls:
+                if isinstance(raw_cid, int) and not isinstance(raw_cid, bool):
+                    with suppress(Exception):
+                        self.store.llm_calls.set_meeting(raw_cid, mid)
+        return mid
+
     def start_recording(self, payload: dict[str, Any]) -> dict[str, Any]:
         from ..capture.recorder import Recorder
 
@@ -173,14 +195,7 @@ class ServiceRuntime:
             if self.models.is_running:
                 self.models.cancel_prepare(PREPARE_INTERRUPTED)
             mic, src, lang, title, cfg = self._build_record_config(payload)
-            mid = self.store.create_meeting(
-                title=title, platform=src.exe or src.kind,
-                preset_id=int(payload["preset_id"]) if payload.get("preset_id") else None,
-                expected_participants=str(payload.get("participants") or "").strip() or None,
-                is_in_room=bool(payload.get("is_in_room", False)),
-                glossary=str(payload.get("glossary") or "").strip() or None,
-                language=lang, goal=str(payload.get("goal") or "").strip() or None,
-            )
+            mid = self._create_session_meeting(payload, src, lang, title)
             self.platform.mic_mute().set_device(mic)
             self.platform.keep_awake(True)
             rec = Recorder(self.platform, self.store, mid, cfg)
@@ -348,8 +363,9 @@ class ServiceRuntime:
     def enqueue_index(self, meeting_id: int, reason: str = "edit", *, now: bool = False) -> None:
         queue_ops.enqueue_index(self, meeting_id, reason, now=now)
 
-    def mix_meeting_audio(self, meeting_id: int, t0_ms: int = 0, t1_ms: int | None = None) -> tuple[np.ndarray, int]:
-        return media_storage.mix_meeting_audio(self.store, meeting_id, t0_ms, t1_ms)
+    def mix_meeting_audio(self, meeting_id: int, t0_ms: int = 0, t1_ms: int | None = None, *,
+                          channel: str | None = None) -> tuple[np.ndarray, int]:
+        return media_storage.mix_meeting_audio(self.store, meeting_id, t0_ms, t1_ms, channel=channel)
 
     def storage_stats(self) -> dict[str, Any]:
         return media_storage.storage_stats(self.store)

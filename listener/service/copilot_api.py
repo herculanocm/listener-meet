@@ -214,3 +214,35 @@ def promote_term(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
     if promoted:
         rt.bus.publish("settings.changed", {"keys": ["pipeline.glossary"]})
     return {"promoted": promoted, "term": term.strip(",;"), **get_learning_state(rt)}
+
+
+def request_preflight_glossary(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    """Sugere termos de glossário e participantes resolvidos para o Pré-voo (Lote W2.2, F6)."""
+    from ..llm.glossary_task import merge_glossary, request_glossary
+
+    title = str(body.get("title") or "").strip() or None
+    participants = str(body.get("participants") or "").strip() or None
+    language = str(body.get("language") or "").strip() or None
+    current = str(body.get("glossary") or "")
+    if not title and not participants:
+        return {
+            "terms": [],
+            "merged_glossary": current.strip(),
+            "people": [],
+            "expected_people_ids": [],
+            "call_id": None,
+            "error": None,
+            "cost_usd": None,
+        }
+    res = request_glossary(rt.store, title, participants, language=language)
+    merged = merge_glossary(res.terms, current) if res.terms else current.strip()
+    expected_ids = sorted({int(pid) for _name, pid in res.people})
+    return {
+        "terms": list(res.terms),
+        "merged_glossary": merged,
+        "people": [{"name": name, "person_id": int(pid)} for name, pid in res.people],
+        "expected_people_ids": expected_ids,
+        "call_id": res.call_id,
+        "error": res.error,
+        "cost_usd": res.cost_usd,
+    }

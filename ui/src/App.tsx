@@ -397,7 +397,7 @@ function WorkspaceShell() {
         )}
         {section === "ask" && <AskBasePage onOpenMeeting={(id, seekMs) => openMeeting(id, seekMs ?? null)} />}
         {section === "people" && (
-          <PeoplePage people={people} onChanged={loadWorkspace} onOpenMeeting={(id) => openMeeting(id)} />
+          <PeoplePage people={people} meetings={meetings} onChanged={loadWorkspace} onOpenMeeting={(id) => openMeeting(id)} />
         )}
         {section === "activity" && (
           <ActivityPage queue={status.queue} onOpenMeeting={(id) => openMeeting(id)} onRefresh={refreshQueue} />

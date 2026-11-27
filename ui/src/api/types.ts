@@ -595,6 +595,40 @@ export interface CorrectedTermItem {
   count: number;
 }
 
+export interface GlossarySuggestResponse {
+  terms: string[];
+  merged_glossary: string;
+  people: { name: string; person_id: number }[];
+  expected_people_ids: number[];
+  call_id: number | null;
+  error: string | null;
+  cost_usd: number | null;
+}
+
+export interface PersonSamplePlay {
+  meeting_id: number;
+  channel: string | null;
+  t0_ms: number;
+  t1_ms: number;
+}
+
+export interface PersonSampleItem {
+  id: number;
+  profile_id: number;
+  model: string;
+  meeting_id: number | null;
+  meeting_title: string;
+  source: string;
+  created_at: string | null;
+  play: PersonSamplePlay | null;
+}
+
+export interface PersonSamplesResponse {
+  person_id: number;
+  samples: PersonSampleItem[];
+  suggested_groups: number[][];
+}
+
 export interface LearningState {
   minutes: LearningMemoState;
   suggest: LearningMemoState;

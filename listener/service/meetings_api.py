@@ -284,7 +284,9 @@ def export_meeting(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) ->
 def get_audio_wav(rt: ServiceRuntime, meeting_id: int, params: dict[str, str]) -> bytes:
     t0 = int(params["t0_ms"]) if params.get("t0_ms", "").isdigit() else 0
     t1 = int(params["t1_ms"]) if params.get("t1_ms", "").isdigit() else None
-    samples, sr = rt.mix_meeting_audio(meeting_id, t0, t1)
+    raw_ch = params.get("channel", "").strip().upper()
+    channel = raw_ch if raw_ch in ("L", "R") else None
+    samples, sr = rt.mix_meeting_audio(meeting_id, t0, t1, channel=channel)
     return pcm_to_wav_bytes(samples, sr)
 
 

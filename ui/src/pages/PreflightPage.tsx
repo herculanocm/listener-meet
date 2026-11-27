@@ -1,7 +1,32 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Disc3, Headphones, Mic, RefreshCw, Sliders, Sparkles, Volume2 } from "lucide-react";
 import { api } from "../api/client";
-import type { DeviceSnapshot, MicTestResult, PreMeetingBriefing, PresetItem, RecordingState, BriefingResponse } from "../api/types";
+import type {
+  BriefingResponse,
+  DeviceSnapshot,
+  GlossarySuggestResponse,
+  MicTestResult,
+  PreMeetingBriefing,
+  PresetItem,
+  RecordingState,
+} from "../api/types";
+
+function mergeTerms(terms: string[], current: string): string {
+  const existing = current
+    .split(/[,;\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const seen = new Set(existing.map((s) => s.toLowerCase()));
+  const out = [...existing];
+  for (const term of terms) {
+    const clean = term.trim();
+    if (clean && !seen.has(clean.toLowerCase())) {
+      seen.add(clean.toLowerCase());
+      out.push(clean);
+    }
+  }
+  return out.join(", ");
+}
 import { PreMeetingBriefingCard } from "../components/PreMeetingBriefingCard";
 import { Badge, Button, Card, LevelMeter, Switch } from "../components/Primitives";
 import { formatSeconds } from "../lib/format";
@@ -34,7 +59,13 @@ export function PreflightPage({
   const [participants, setParticipants] = useState("");
   const [goal, setGoal] = useState("");
   const [glossary, setGlossary] = useState("");
+  const [glossaryStatus, setGlossaryStatus] = useState("");
+  const [glossaryBusy, setGlossaryBusy] = useState(false);
+  const [expectedPeopleIds, setExpectedPeopleIds] = useState<number[]>([]);
+  const [glossaryCallIds, setGlossaryCallIds] = useState<number[]>([]);
   const [briefing, setBriefing] = useState<PreMeetingBriefing | null>(null);
+  const glossaryRef = useRef(glossary);
+  glossaryRef.current = glossary;
   const [language, setLanguage] = useState("pt-BR");
   const [inRoom, setInRoom] = useState(false);
   const [liveEnabled, setLiveEnabled] = useState(true);
@@ -103,6 +134,64 @@ export function PreflightPage({
     };
   }, [participants]);
 
+  useEffect(() => {
+    const t = title.trim();
+    const p = participants.trim();
+    if (!t && !p) {
+      setGlossaryStatus("");
+      setGlossaryBusy(false);
+      setExpectedPeopleIds([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setGlossaryBusy(true);
+      try {
+        const res = await api.post<GlossarySuggestResponse>("/api/recording/glossary", {
+          title: t,
+          participants: p,
+          language,
+          glossary: glossaryRef.current,
+        });
+        if (cancelled) return;
+        if (res.terms.length > 0) {
+          setGlossary((prev) => mergeTerms(res.terms, prev));
+        }
+        if (res.call_id != null) {
+          setGlossaryCallIds((prev) => (prev.includes(res.call_id!) ? prev : [...prev, res.call_id!]));
+        }
+        if (res.expected_people_ids.length > 0) {
+          setExpectedPeopleIds(res.expected_people_ids);
+          api
+            .post<BriefingResponse>("/api/recording/briefing", {
+              participants: p,
+              person_ids: res.expected_people_ids,
+            })
+            .then((br) => {
+              if (!cancelled && br.briefing) setBriefing(br.briefing);
+            })
+            .catch(() => {});
+        }
+        if (res.error) {
+          setGlossaryStatus(res.error);
+        } else {
+          const n = res.terms.length;
+          const k = res.people.length;
+          const peopleNote = k > 0 ? `; ${k} ${k === 1 ? "participante com ficha" : "participantes com ficha"}` : "";
+          setGlossaryStatus(`${n} ${n === 1 ? "termo sugerido" : "termos sugeridos"} pela IA${peopleNote}`);
+        }
+      } catch {
+        if (!cancelled) setGlossaryStatus("Glossário indisponível agora.");
+      } finally {
+        if (!cancelled) setGlossaryBusy(false);
+      }
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [title, participants, language]);
+
   const applyPreset = (p: PresetItem) => {
     setMicId(p.mic_device_id || "follow");
     setSourceKind(p.source_kind === "app" ? "app" : "system");
@@ -138,6 +227,7 @@ export function PreflightPage({
       await api.post("/api/recording/start", {
         mic_device_id: micId, source_kind: sourceKind, source_pid: sourcePid, source_exe: sourceExe,
         source_label: sourceLabel, title, participants, goal, glossary, language,
+        expected_people_ids: expectedPeopleIds, glossary_call_ids: glossaryCallIds,
         is_in_room: inRoom, live_enabled: liveEnabled, live_partial: livePartial,
         suggest_enabled: suggestEnabled, screen_monitor: recordScreen ? monitorKey : null,
       });
@@ -331,6 +421,11 @@ export function PreflightPage({
                          className="mt-1 h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-3 text-sm" />
                 </label>
               </div>
+              {(glossaryBusy || glossaryStatus) && (
+                <p className="m-0 text-[11px] text-[var(--text-muted)]">
+                  {glossaryBusy ? "Pedindo termos prováveis à IA…" : glossaryStatus}
+                </p>
+              )}
             </div>
           </Card>
 
