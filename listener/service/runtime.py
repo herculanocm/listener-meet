@@ -15,6 +15,7 @@ from ..log import get_logger
 from ..model import HEAVY_JOB_KINDS, LIGHT_JOB_KINDS, AppState, MeetingStatus, SourceKind
 from ..platform.common import process
 from .events import EventBus
+from .live_controller import LiveController
 from .media_storage import compute_waveform, pcm_to_wav_bytes
 
 if TYPE_CHECKING:
@@ -51,6 +52,7 @@ class ServiceRuntime:
         self.store = store
         self.platform = platform
         self.bus = bus or EventBus()
+        self.live = LiveController(store, platform, self.bus)
         self._lock = threading.RLock()
         self._state = AppState.IDLE
         self._session: ActiveSession | None = None
@@ -67,30 +69,29 @@ class ServiceRuntime:
     def is_first_run(self) -> bool:
         return self.store.get_me() is None
 
+    @staticmethod
+    def _rec_fields(sess: ActiveSession) -> dict[str, Any]:
+        rec = sess.recorder
+        return {
+            "meeting_id": sess.meeting_id, "elapsed_s": round(rec.elapsed(), 2),
+            "levels": {k: round(float(v), 4) for k, v in rec.levels().items()},
+            "health": {k: str(v) for k, v in rec.health().items()},
+            "paused": bool(rec.paused), "muted": bool(rec.muted), "markers": int(rec.markers),
+        }
+
     def recording_snapshot(self) -> dict[str, Any]:
         with self._lock:
             sess, st, last = self._session, self._state, self._last_summary
         if sess is None:
             return {"state": str(st), "active": False, "last_summary": last}
-        rec = sess.recorder
         return {
-            "state": str(st),
-            "active": True,
-            "meeting_id": sess.meeting_id,
-            "title": sess.title,
-            "elapsed_s": round(rec.elapsed(), 2),
-            "levels": {k: round(float(v), 4) for k, v in rec.levels().items()},
-            "health": {k: str(v) for k, v in rec.health().items()},
-            "paused": bool(rec.paused),
-            "muted": bool(rec.muted),
-            "markers": int(rec.markers),
-            "source_label": rec.source.label,
-            "live_enabled": sess.live_enabled,
-            "partial_enabled": sess.partial_enabled,
-            "suggest_enabled": sess.suggest_enabled,
-            "screen_monitor": sess.screen_monitor,
+            "state": str(st), "active": True, **self._rec_fields(sess),
+            "title": sess.title, "source_label": sess.recorder.source.label,
+            "live_enabled": sess.live_enabled, "partial_enabled": sess.partial_enabled,
+            "suggest_enabled": sess.suggest_enabled, "screen_monitor": sess.screen_monitor,
             "captions": [dict(r) for r in self.store.captions.list_from(sess.meeting_id, 0)[-80:]],
             "partial": self._latest_partial(sess.meeting_id),
+            **self.live.snapshot(sess.meeting_id),
         }
 
     def _latest_partial(self, meeting_id: int) -> dict[str, Any] | None:
@@ -185,15 +186,19 @@ class ServiceRuntime:
             self.platform.keep_awake(True)
             rec = Recorder(self.platform, self.store, mid, cfg)
             rec.start()
+            live_on = bool(payload.get("live_enabled", self.store.get(SPECS["live.enabled"])))
+            live_names = bool(payload.get("live_names", self.store.get(SPECS["live.names"])))
+            partial_on = bool(payload.get("live_partial", self.store.get(SPECS["live.partial"])))
+            suggest_on = bool(payload.get("suggest_enabled", self.store.get(SPECS["suggest.enabled"])))
             self._session = ActiveSession(
-                recorder=rec, meeting_id=mid, title=title or f"Reunião {mid}",
-                live_enabled=bool(payload.get("live_enabled", self.store.get(SPECS["live.enabled"]))),
-                partial_enabled=bool(payload.get("live_partial", self.store.get(SPECS["live.partial"]))),
-                suggest_enabled=bool(payload.get("suggest_enabled", self.store.get(SPECS["suggest.enabled"]))),
+                recorder=rec, meeting_id=mid, title=title or f"Reunião {mid}", live_enabled=live_on,
+                partial_enabled=partial_on, suggest_enabled=suggest_on,
                 screen_monitor=str(payload["screen_monitor"]) if payload.get("screen_monitor") else None,
             )
             self._state = AppState.RECORDING
             self._last_summary = None
+            self.live.start_for_session(rec, mid, live_enabled=live_on, live_names=live_names,
+                                        partial_enabled=partial_on, suggest_enabled=suggest_on)
             self._write_lease()
             self._start_tick_loop()
             log.info("serviço: gravação %s iniciada", mid)
@@ -248,6 +253,7 @@ class ServiceRuntime:
             self._state = AppState.SAVING
         self.bus.publish("recording.state", self.recording_snapshot())
         self._stop_tick_loop()
+        self.live.stop(sess.recorder, cancel=False)
         stats = sess.recorder.stop()
         if sess.recorder.muted:
             with suppress(Exception):
@@ -274,6 +280,7 @@ class ServiceRuntime:
                 raise ValueError("nenhuma gravação ativa")
             self._state = AppState.SAVING
         self._stop_tick_loop()
+        self.live.stop(sess.recorder, cancel=True)
         sess.recorder.cancel()
         if sess.recorder.muted:
             with suppress(Exception):
@@ -303,18 +310,20 @@ class ServiceRuntime:
     def _tick_loop(self) -> None:
         lease_at = time.monotonic()
         while not self._tick_stop.wait(TICK_INTERVAL_S):
-            snap = self.recording_snapshot()
-            if not snap.get("active"):
+            with self._lock:
+                sess = self._session
+                tick = self._rec_fields(sess) if sess is not None else None
+            if tick is None:
                 break
-            self.bus.publish("recording.tick", {k: snap[k] for k in ("meeting_id", "elapsed_s", "levels", "health",
-                                                                     "paused", "muted", "markers")})
+            self.bus.publish("recording.tick", tick)
+            self.live.tick_partial(int(tick["meeting_id"]))
             if time.monotonic() - lease_at >= 60.0:
                 self._write_lease()
                 lease_at = time.monotonic()
 
     # ---------------------------------------------------------------- fila, áudio e armazenamento
     def _write_lease(self) -> None:
-        if not self.store.get(SPECS["pipeline.pause_on_record"]):
+        if not self.live.has_live_child() and not self.store.get(SPECS["pipeline.pause_on_record"]):
             return
         until = (datetime.now().astimezone() + timedelta(seconds=LEASE_S)).isoformat(timespec="milliseconds")
         with suppress(Exception):
@@ -383,6 +392,7 @@ class ServiceRuntime:
         if self.state != AppState.IDLE and self._session is not None:
             with suppress(Exception):
                 self.stop_recording()
+        self.live.shutdown()
         self.bus.close()
         with suppress(Exception):
             self.store.close()

@@ -61,8 +61,14 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
     raise KeyError(f"rota não encontrada: {path}")
 
 
+def _set_recording_goal(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    res = rt.live.suggest.set_goal(str(body.get("goal") or ""))
+    rt.bus.publish("recording.state", rt.recording_snapshot())
+    return res
+
+
 def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
-    action = rest[0] if rest else "state"
+    action = "/".join(rest) if rest else "state"
     if method == "GET" and action == "state":
         return rt.recording_snapshot()
     if method != "POST":
@@ -75,6 +81,11 @@ def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: 
         "stop": rt.stop_recording,
         "cancel": rt.cancel_recording,
         "test-mic": lambda: rt.test_microphone(body.get("mic_device_id"), float(body.get("seconds") or 1.5)),
+        "partial": lambda: rt.live.request_partial(manual=True),
+        "suggest": lambda: rt.live.suggest.request(body),
+        "suggest/rate": lambda: rt.live.suggest.rate(body),
+        "suggest/cancel": rt.live.suggest.cancel,
+        "goal": lambda: _set_recording_goal(rt, body),
     }
     if action not in routes:
         raise KeyError(f"ação de gravação desconhecida: {action}")

@@ -37,6 +37,49 @@ export interface LiveCaptionRow {
   person_id?: number | null;
 }
 
+export interface SuggestOptionItem {
+  id?: number;
+  suggestion_id?: number;
+  idx: number;
+  kind: string;
+  text: string;
+  facts: { caption_id: number; t_ms: number }[];
+  evidence: string;
+  screen: boolean;
+  rating?: number | null;
+  reason?: string | null;
+  used?: number | boolean;
+}
+
+export interface LiveSuggestionItem {
+  id: number;
+  t_ms: number;
+  mode: string;
+  thread_summary?: string | null;
+  status: string;
+  error?: string | null;
+  screen_summary?: string | null;
+  screen?: { status: string; source: string; app: string; thumb_b64?: string | null } | null;
+  options: SuggestOptionItem[];
+}
+
+export interface SuggestStateSnapshot {
+  active: boolean;
+  enabled: boolean;
+  in_flight: boolean;
+  budget_stopped: string | null;
+  name_hint: boolean;
+  screen_visible: boolean;
+  screen_enabled: boolean;
+  screen_tip: string;
+  screen_consent_needed: boolean;
+  screen_provider: string;
+  screen_source: string;
+  dossier_chars: number;
+  streaming_options: SuggestOptionItem[];
+  items: LiveSuggestionItem[];
+}
+
 export interface RecordingState {
   state: "idle" | "recording" | "paused" | "saving";
   active: boolean;
@@ -50,8 +93,13 @@ export interface RecordingState {
   markers?: number;
   source_label?: string;
   live_enabled?: boolean;
+  live_status?: string;
+  live_names_status?: string;
+  goal?: string;
   partial_enabled?: boolean;
+  partial_status?: { meeting_id: number | null; state: string; summary_id?: number; t_until_ms?: number; left?: number; message?: string };
   suggest_enabled?: boolean;
+  suggest?: SuggestStateSnapshot;
   screen_monitor?: string | null;
   captions?: LiveCaptionRow[];
   partial?: { id: number; t_until_ms: number | null; text: string; created_at: string | null } | null;
