@@ -188,3 +188,13 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-182 | "Tela: Monitor 2" no widget; o clique troca o monitor, para a tela ou a começa no meio da reunião; o widget e o menu fora da captura enquanto a tela grava | Widget | F5.27 |
 | U-183 | Monitor perdido: "Tela: parada" e, na linha de alerta do widget, "A gravação da tela parou: o Monitor 2 saiu. O áudio segue." até ele voltar (e a tela retoma sozinha) | Widget | F5.27 |
 | U-184 | "Apagar a tela desta reunião (1,2 GB)…" no "⋯", com "Manter" no padrão; apaga só a tela e devolve o disco: "Tela apagada: 1,2 GB liberados." | Reunião | F5.27 |
+| U-185 | Workspace principal único com sidebar colapsável, barra de status da fila/gravação no rodapé e navegação entre Pré-voo, Reuniões, Ações, Perguntar à base, Pessoas & Vozes, Atividade & Custos e Configurações | Workspace | F6 |
+| U-186 | Command Palette global (`Ctrl+K`) para buscar reuniões, navegar para qualquer seção/configuração, alternar tema e iniciar gravação pelo teclado | Workspace | F6 |
+| U-187 | Reunião aberta em Split View redimensionável: Resumo/Ata/Ações + Linha do Tempo + Sugestões à esquerda e Transcrição + Chat + Marcadores à direita, com opção de abrir em nova janela | Reunião | F6 |
+| U-188 | Revisão de falantes inline na própria reunião (banner + painel guiado) mantendo todos os atalhos de teclado (`Enter`, `Espaço` 5 s, setas, `O`, `N`, `M`, `I`), sem janela modal duplicada | Reunião | F6 |
+| U-189 | Player dock fixo na base com scrubber visual, `-10 s`, `Play/Pause`, `+10 s`, velocidade (`1×`, `1,25×`, `1,5×`, `2×`) e acompanhamento da fala | Reunião | F6 |
+| U-190 | Busca instantânea nas Configurações (CP8), switches modernos, capturador visual de atalhos e seletor de tema (Claro, Escuro, Sistema) | Configurações | F6 |
+| U-191 | Tela "Pessoas & Vozes": fichas com avatares/cores, contagem de reuniões, amostras de áudio inline, mesclar perfis e caixa de "vozes desconhecidas" agrupadas (U-007) | Pessoas | F6 |
+| U-192 | Ilha flutuante de gravação + Drawer ao vivo unificado (Legendas em chat, Sugestões ao vivo e Resumo parcial numa única superfície fora da captura de tela e sem foco, aposentando a `LiveWindow` separada) | Gravação | F6 |
+| U-193 | Pós-gravação não intrusiva: cartão de resumo ao parar com ações diretas ("Gerar ata quando identificar vozes", "Só transcrever", "Abrir") em vez de diálogo modal bloqueante | Gravação | F6 |
+| U-194 | Indicador visual do tamanho do banco por arquivo (principal, áudio, tela) com projeção mensal e botão de backup com progresso (U-010) | Configurações | F6 |

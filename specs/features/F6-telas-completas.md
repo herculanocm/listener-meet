@@ -1,33 +1,102 @@
-# F6 — Telas completas e UX de fábrica
+# F6 — Telas completas, Workspace moderno e casca Tauri v2
 
-Status: rascunho (precisa de detalhamento, revisão de arquitetura e aprovação do dono antes de qualquer código)
-CPs: CP5, CP7, CP8, CP9, CP12, CP15
-Quando ler: ao detalhar ou implementar esta fase. Tamanho-alvo: 3 KB.
+Status: aprovada · Aprovada em: 2026-11-27 · Decisões: D-117 · CPs: CP5, CP6, CP7, CP8, CP9, CP10, CP12, CP13, CP14, CP15, CP17
+Quando ler: ao trabalhar no serviço local (`listener/service/`), na nova interface Web (`ui/`) ou na casca Tauri v2 (`ui/src-tauri/`). Tamanho-alvo: 8 KB.
 
 ## Objetivo
-O usuário faz tudo pela janela principal, sem terminal: gerencia perfis de voz, edita toda configuração durante o
-uso e cuida do banco.
+O usuário opera o `listener-meet` inteiro em uma interface moderna, fluida e adaptável (Workspace único + Ilha de gravação
+unificada + cartões discretos), sem terminal, com gestão completa de perfis de voz, configurações totais (CP8) e core
+100 % em Python via serviço local.
 
 ## Escopo
-1. **Janela principal** com navegação entre Gravar, Histórico, Perfis e Configurações; a bandeja segue como atalho.
-2. **Perfis de voz**: lista de pessoas com amostras de áudio para ouvir e o número de reuniões em que aparecem; criar
-   um perfil, inclusive de um trecho de áudio escolhido (`embed_range`); renomear; apagar, perguntando se o nome fica
-   nas reuniões antigas; mesclar perfis da mesma pessoa; separar um perfil que juntou duas vozes; a ficha da pessoa;
-   a caixa de "vozes desconhecidas" de todas as reuniões, agrupadas por similaridade (U-007).
-3. **Configurações totais (CP8)**: toda chave com a marca "aplica agora" ou "na próxima gravação"; editor de atalhos
-   que captura as teclas; presets por plataforma, editáveis; glossário fixo; tamanho do banco com projeção e backup
-   com progresso (U-010); mover o banco; restaurar padrão.
-4. **Assistente de primeiro uso completo** (U-013): o que falta além das chaves, do token e do teste do microfone,
-   como o app de reunião preferido.
-5. **Tema escolhido à mão** (claro, escuro ou o do sistema; U-014).
+1. **Serviço local Python (`listener/service/`)**: servidor HTTP JSON + Server-Sent Events (SSE) em `127.0.0.1` (porta
+   efêmera ou configurada), autenticado por token aleatório por sessão (`Bearer`), construído sobre a biblioteca padrão
+   do Python 3.12 (zero dependência nova no Python) e sem importar Qt nem `torch`. Expõe o core completo: onboarding,
+   pré-voo/dispositivos/presets, controle de gravação + eventos em tempo real, reuniões (ata, resumos, ações,
+   transcrição, linha do tempo, marcadores, sugestões, chat, exportação, stream de áudio/waveform), revisão de falantes
+   inline, busca híbrida, ações abertas, perguntar à base, pessoas/perfis/vozes desconhecidas (U-007), fila/custos,
+   armazenamento/backup (U-010) e configurações totais (CP8 + provedores + prompts). Entrada CLI: `python -m listener --service`.
+2. **Workspace principal moderno (`ui/`, React + TypeScript + Tailwind CSS + Vite)**:
+   - Janela única adaptável (640 px até 4K a 150 %) com sidebar colapsável, rodapé de atividade e Command Palette (`Ctrl+K`, U-186).
+   - **Pré-voo ("Antes de gravar")**: seleção de microfone com medidor e teste de 3 s, cards de apps tocando com medidores
+     e selo de reunião, prévia dos monitores para gravação de tela, presets em pills, idioma, sala, ao vivo, sugestões,
+     objetivo e glossário.
+   - **Reuniões (Lista + Split View, U-187)**: busca instantânea com filtros em chips; reunião aberta em dois painéis
+     redimensionáveis (Resumo/Ata/Ações + Linha do Tempo interativa + Sugestões à esquerda; Transcrição sincronizada +
+     Chat da reunião + Marcadores à direita), revisão de falantes inline com atalhos de teclado (U-188), player dock fixo
+     com scrubber e velocidade `1× / 1,25× / 1,5× / 2×` (U-189) e opção de abrir em nova janela.
+   - **Ações abertas**: visão consolidada agrupada por urgência/dono, marcação em 1 clique e salto à evidência.
+   - **Perguntar à base**: chat local em duas colunas, sugestões no estado vazio, citações `[mm:ss]` clicáveis e tabela
+     "Ver dados" inline.
+   - **Pessoas & Vozes (U-191, U-007)**: fichas editáveis, amostras de áudio inline, criação/exclusão/mesclagem de perfis
+     e caixa de "vozes desconhecidas" agrupadas por similaridade.
+   - **Atividade & Custos**: fila em tempo real (pausar, retomar, cancelar, tentar de novo, reprocessar) e custos da LLM
+     por mês e por provedor.
+   - **Configurações totais (CP8, U-190, U-194)**: busca nas configurações, switches, capturador visual de atalhos, tema
+     escolhido à mão (`system`, `light`, `dark`; U-014), chaves/provedores com teste, editor de prompts com restaurar
+     padrão, tamanho do banco com projeção + backup com progresso (U-010) e Sobre/Apoiar.
+   - **Onboarding**: fluxo guiado de primeiro uso dentro da janela principal quando ainda não há perfil "Você".
+3. **Ilha de gravação + Drawer ao vivo unificado (`/#/overlay/island`, `/#/overlay/drawer`, U-192, U-193)** e **cartões
+   de sistema (`/#/overlay/toast`, `/#/overlay/call-prompt`)**:
+   - Ilha flutuante compacta (relógio tabular, medidores L/R, saúde, pausar, marcador inline, mudo, dispositivos, tela,
+     sugerir, parar e descartar afastado).
+   - Drawer acoplado unificando Legendas em chat, Sugestões ao vivo e Resumo parcial (aposenta a `LiveWindow` separada),
+     com modo recolhido de 1 linha.
+4. **Casca nativa Tauri v2 (`ui/src-tauri/`) e sonda Windows 11 (`scripts/tauri_probe.py`)**:
+   - Gerencia o sidecar `listener --service`, aplica Mica no Windows 11, bandeja nativa, instância única e overlays com
+     `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` e `WS_EX_NOACTIVATE`.
+   - Sonda de go/no-go para o Windows 11 medir CPU/RAM, foco e exclusão de captura no Teams antes de aposentar o PySide6.
 
 ## Fora de escopo
-- O aviso de reunião sem gravação (já entregue na F5.7).
-- O executável (já entregue na F5.8).
-- Linux e macOS (F7).
+- Remover `listener/ui/` (PySide6) antes de a sonda e o uso real no Windows 11 fecharem o aceite (os testes existentes
+  seguem verdes).
+- Mudar o esquema do SQLite (v12 continua intacto) ou a arquitetura dos workers (`--worker`, `--live`, `--screen`).
+- Empacotamento Linux/macOS (F7).
+
+## Cláusulas
+- **CP5**: tela Pessoas & Vozes expõe perfis do pyannote, amostras, mesclagem e caixa de vozes desconhecidas.
+- **CP6**: Pré-voo completo acessível por `+ Nova gravação`, bandeja e atalho global.
+- **CP7**: interface corporativa moderna em Tauri v2 + React/Tailwind sobre o core Python (D-117).
+- **CP8**: toda chave de `SPECS` editável com busca, escopo visível (`aplica agora` / `próxima gravação`) e restaurar padrão.
+- **CP9 / CP10**: tudo continua no SQLite local, incluindo `ui.theme` e `ui.playback_rate`; chaves permanecem no banco.
+- **CP12**: todas as melhorias U-185 a U-194 saem prontas de fábrica.
+- **CP13**: aprovada pelo dono em 2026-11-27 (D-117).
+- **CP14 / CP15**: 100 % CPU e open source; nada de Win32 fora de `listener/platform/win32/` e `ui/src-tauri/src/win32.rs`.
+- **CP17**: serviço Python 3.12+ usando stdlib moderna, `slots`, PEP 695 e zero dependência nova.
+
+## Interface
+- U-007, U-010, U-013, U-014 (da F6 original) + U-185 a U-194 (aprovadas em D-117).
+- Tema Claro, Escuro e Sistema (`ui.theme`), contrastes WCAG ≥ 4,5:1, movimento reduzido respeitado (`prefers-reduced-motion`).
+- Atalhos: `Ctrl+K` (Command Palette), `Ctrl+F` (busca), `Espaço` / `←` / `→` (player), atalhos da revisão inline
+  (`Enter`, `Espaço`, `↑/↓`, `L`, `O`, `N`, `M`, `I`, `E`).
+
+## Dados
+- Sem migração de esquema (mantém v12).
+- Novas chaves em `listener/config/defaults.py` (`SPECS`):
+  - `ui.theme` (`"system"`, escolhas `{"system", "light", "dark"}`, escopo `NOW`, F6).
+  - `ui.playback_rate` (`1.0`, float `0.5..3.0`, escopo `NOW`, F6).
+
+## Comportamento
+- O serviço Python liga em `127.0.0.1:0` (ou `--port`), gera token efêmero de 32 bytes e imprime JSON de handshake no
+  stdout (`{"url": "...", "token": "...", "pid": ...}`) para a casca Tauri (ou abre o navegador com `--open-browser`).
+- Toda requisição à `/api/*` exige `Authorization: Bearer <token>` (ou `?token=...` apenas para `EventSource` e `<audio>`).
+- Em erro de banco ocupado ou rede ausente, respostas JSON estruturadas (`{"error": "..."}`) com status HTTP adequado;
+  nunca vaza chave, fala ou caminho pessoal no log (D-053).
+- A parada do serviço encerra streams SSE, gravação ativa (se houver, salvando com segurança) e fecha o `Store`.
 
 ## Aceite
-G6: uma semana de uso diário sem terminal; toda configuração do CP8 editável durante o uso.
+1. Suíte Python do serviço (`tests/test_service_*.py`) cobrindo auth, reuniões, revisão inline, busca, ações, pessoas/vozes
+   desconhecidas, fila, configurações, armazenamento/backup e eventos SSE: 100 % verde, `ruff` e `mypy` limpos.
+2. Build de produção do frontend (`cd ui && npm run build` e `npx tsc --noEmit`) sem erros nem warnings de tipo.
+3. No Windows 11 (sonda `scripts/tauri_probe.py` e uso real):
+   - Abertura do Workspace a frio ≤ 2,0 s; RAM parada ≤ 220 MB.
+   - Overlays (`island`, `drawer`, `toast`) excluídos da captura no Teams (`WDA_EXCLUDEFROMCAPTURE`) e sem roubar foco (`WS_EX_NOACTIVATE`).
+   - CPU adicional dos overlays durante gravação com `--live` + `--screen` ≤ 3 % de um núcleo (caso contrário, manter modo híbrido).
+   - G6: uma semana de uso diário sem terminal; toda configuração do CP8 editável em uso.
 
-## Perguntas
-A levantar no detalhamento. Antes desta fase, decidir a tradução da interface (`specs/roadmap.md`).
+## Riscos
+- **WebView2 em múltiplas janelas flutuantes consumir CPU/RAM demais durante gravação**: mitigado pela sonda Lote 0
+  (`scripts/tauri_probe.py`) e manutenção do PySide6 até a confirmação no Windows 11.
+- **EDR/SmartScreen em dois executáveis**: mitigado por named/loopback estritamente em `127.0.0.1` sem escutar rede
+  externa e validação na máquina corporativa antes de gerar o `.exe` final.
+- **Segurança do serviço local**: token efêmero obrigatório em todas as rotas `/api/*` e bloqueio de `Origin` externo.
