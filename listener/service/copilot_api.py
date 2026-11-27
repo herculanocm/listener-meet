@@ -1,0 +1,216 @@
+"""Recursos de copiloto contínuo no serviço local (Lote W1.5, F6.1/F6.2): briefing pré-reunião (U-192),
+reconciliação de ações abertas (U-193), aprendizado da ata/sugestões e promoção ao glossário (U-195, CP3)."""
+from __future__ import annotations
+
+import sqlite3
+from typing import TYPE_CHECKING, Any
+
+from ..log import get_logger
+from ..model import ActionStatus
+
+if TYPE_CHECKING:
+    from .runtime import ServiceRuntime
+
+log = get_logger("service.copilot")
+
+MEMO_MAX = 600
+SUGGEST_MEMO_MIN_RATINGS = 10
+
+
+def _resolve_person_ids(rt: ServiceRuntime, participants: str, raw_ids: Any) -> list[int]:
+    from ..llm.glossary_task import match_people_locally, split_names
+
+    resolved: list[int] = []
+    seen: set[int] = set()
+    names = split_names(participants)
+    if names:
+        people: list[dict[str, Any]] = [dict(p) for p in rt.store.people.list_people()]
+        matched, _ = match_people_locally(names, people)
+        for _raw, pid in matched:
+            if pid not in seen:
+                seen.add(pid)
+                resolved.append(pid)
+    if isinstance(raw_ids, list):
+        for raw in raw_ids:
+            if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 and raw not in seen:
+                seen.add(raw)
+                resolved.append(raw)
+    return resolved
+
+
+def _serialize_briefing_action(item: Any) -> dict[str, Any]:
+    return {
+        "action_id": int(item.action_id),
+        "text": str(item.text),
+        "owner": str(item.owner),
+        "due": item.due,
+        "overdue": bool(item.overdue),
+        "meeting_title": str(item.meeting_title),
+    }
+
+
+def _serialize_briefing_point(item: Any) -> dict[str, Any]:
+    return {"text": str(item.text), "meeting_title": str(item.meeting_title)}
+
+
+def get_preflight_briefing(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    """Briefing pré-reunião puramente local (U-192), nunca lê `email` ou `notes` (D-057)."""
+    from ..llm.briefing import build_briefing
+
+    participants = str(body.get("participants") or "").strip()
+    raw_ids = body.get("person_ids") or []
+    try:
+        resolved_ids = _resolve_person_ids(rt, participants, raw_ids)
+        briefing = build_briefing(rt.store, resolved_ids) if resolved_ids else None
+    except sqlite3.Error as e:
+        log.debug("serviço: briefing pré-reunião indisponível (%s)", type(e).__name__)
+        return {"resolved_person_ids": [], "briefing": None}
+    if briefing is None:
+        return {"resolved_person_ids": resolved_ids, "briefing": None}
+    return {
+        "resolved_person_ids": resolved_ids,
+        "briefing": {
+            "person_ids": list(briefing.person_ids),
+            "overdue_actions": [_serialize_briefing_action(a) for a in briefing.overdue_actions],
+            "open_actions": [_serialize_briefing_action(a) for a in briefing.open_actions],
+            "open_points": [_serialize_briefing_point(p) for p in briefing.open_points],
+            "decisions": [_serialize_briefing_point(d) for d in briefing.decisions],
+            "recent_meetings": list(briefing.recent_meetings),
+            "suggested_goal": str(briefing.suggested_goal),
+        },
+    }
+
+
+def _require_meeting(rt: ServiceRuntime, meeting_id: int) -> None:
+    if rt.store.get_meeting(meeting_id) is None:
+        raise KeyError(f"reunião {meeting_id} não encontrada")
+
+
+def list_action_proposals(rt: ServiceRuntime, meeting_id: int) -> list[dict[str, Any]]:
+    """Lista propostas pendentes de reconciliação da ata vigente com timestamps dos segmentos citados (U-193)."""
+    from ..pipeline.action_reconcile import pending_proposals
+
+    _require_meeting(rt, meeting_id)
+    proposals = pending_proposals(rt.store, meeting_id)
+    if not proposals:
+        return []
+    seg_times: dict[int, int] = {}
+    if any(p.get("segment_ids") for p in proposals):
+        seg_times = {int(s["id"]): int(s["t_start_ms"]) for s in rt.store.segments.list_segments_light(meeting_id)}
+    enriched: list[dict[str, Any]] = []
+    for prop in proposals:
+        item = dict(prop)
+        seg_ids = [sid for sid in (prop.get("segment_ids") or []) if isinstance(sid, int) and sid in seg_times]
+        item["segments"] = [{"segment_id": sid, "t_start_ms": seg_times[sid]} for sid in seg_ids]
+        enriched.append(item)
+    return enriched
+
+
+def accept_action_proposal(rt: ServiceRuntime, meeting_id: int, action_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    """Confirma reconciliação de uma ação anterior após clique explícito do usuário (CP3)."""
+    from ..pipeline.action_reconcile import RESOLVED_STATUSES, pending_proposals
+
+    _require_meeting(rt, meeting_id)
+    proposals = pending_proposals(rt.store, meeting_id)
+    proposal = next((p for p in proposals if int(p["action_id"]) == action_id), None)
+    if proposal is None:
+        raise KeyError(f"proposta para ação {action_id} não encontrada")
+    raw_status = str(body.get("status") or proposal.get("status") or ActionStatus.DONE).strip()
+    if raw_status not in RESOLVED_STATUSES:
+        raise ValueError("estado inválido para reconciliação")
+    action = rt.store.actions.get(action_id)
+    written = rt.store.actions.set_status(action_id, ActionStatus(raw_status))
+    if written and action is not None:
+        origin_mid = int(action["meeting_id"])
+        rt.enqueue_index(origin_mid, "edit")
+        rt.bus.publish("meetings.changed", {"meeting_id": origin_mid, "reconciled_from": meeting_id})
+    log.info("serviço: proposta de ação %d aceita na reunião %d", action_id, meeting_id)
+    return {
+        "ok": True,
+        "written": written,
+        "action_id": action_id,
+        "status": raw_status,
+        "action_proposals": list_action_proposals(rt, meeting_id),
+    }
+
+
+def ignore_action_proposal(rt: ServiceRuntime, meeting_id: int, action_id: int) -> dict[str, Any]:
+    """Marca proposta de reconciliação como ignorada sem tocar em `action_items` (CP3)."""
+    from ..pipeline.action_reconcile import ignore_proposal
+
+    _require_meeting(rt, meeting_id)
+    ignored = ignore_proposal(rt.store, meeting_id, action_id)
+    if ignored:
+        rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
+        log.info("serviço: proposta de ação %d ignorada na reunião %d", action_id, meeting_id)
+    return {"ok": True, "ignored": ignored, "action_id": action_id, "action_proposals": list_action_proposals(rt, meeting_id)}
+
+
+def get_learning_state(rt: ServiceRuntime) -> dict[str, Any]:
+    """Retorna estado dos memorandos de ata/sugestões, termos corrigidos sugeridos e glossário vigente (U-195)."""
+    from ..config.defaults import SPECS
+    from ..llm.feedback_learn import MINUTES_MEMO_MIN_EDITS, count_edits_since, extract_corrected_terms
+
+    minutes_at = str(rt.store.get(SPECS["minutes.memo_at"]))
+    pending_edits = count_edits_since(rt.store, minutes_at)
+    return {
+        "minutes": {
+            "key": "minutes.memo",
+            "memo": str(rt.store.get(SPECS["minutes.memo"])),
+            "updated_at": minutes_at,
+            "count": int(rt.store.get(SPECS["minutes.memo_edits"])),
+            "pending_edits": pending_edits,
+            "min_edits": MINUTES_MEMO_MIN_EDITS,
+            "learn": bool(rt.store.get(SPECS["minutes.learn"])),
+            "max_chars": MEMO_MAX,
+        },
+        "suggest": {
+            "key": "suggest.memo",
+            "memo": str(rt.store.get(SPECS["suggest.memo"])),
+            "updated_at": str(rt.store.get(SPECS["suggest.memo_at"])),
+            "count": int(rt.store.get(SPECS["suggest.memo_ratings"])),
+            "min_ratings": SUGGEST_MEMO_MIN_RATINGS,
+            "learn": bool(rt.store.get(SPECS["suggest.learn"])),
+            "max_chars": MEMO_MAX,
+        },
+        "corrected_terms": [
+            {"term": s.term, "replaced": s.replaced, "count": s.count}
+            for s in extract_corrected_terms(rt.store)
+        ],
+        "glossary": str(rt.store.get(SPECS["pipeline.glossary"])),
+    }
+
+
+def update_learning_memo(rt: ServiceRuntime, kind: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Atualiza texto e/ou toggle `learn` de `minutes.memo` ou `suggest.memo`."""
+    if kind not in ("minutes", "suggest"):
+        raise KeyError("memorando desconhecido")
+    changed: list[str] = []
+    if "memo" in body:
+        text = str(body["memo"] or "").strip()
+        if len(text) > MEMO_MAX:
+            raise ValueError(f"o memorando tem {len(text)} caracteres; o limite é {MEMO_MAX}.")
+        rt.store.set_setting(f"{kind}.memo", text)
+        changed.append(f"{kind}.memo")
+        log.info("serviço: memorando %s editado (%d caracteres)", kind, len(text))
+    if "learn" in body:
+        val = bool(body["learn"])
+        rt.store.set_setting(f"{kind}.learn", "True" if val else "False")
+        changed.append(f"{kind}.learn")
+        log.info("serviço: %s.learn = %s", kind, val)
+    if changed:
+        rt.bus.publish("settings.changed", {"keys": changed})
+    return get_learning_state(rt)
+
+
+def promote_term(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    """Promove explicitamente um termo sugerido para `pipeline.glossary` após clique do usuário (CP3)."""
+    from ..llm.feedback_learn import promote_glossary_term
+
+    term = str(body.get("term") or "").strip()
+    if not term:
+        raise ValueError("informe o termo para adicionar ao glossário")
+    promoted = promote_glossary_term(rt.store, term)
+    if promoted:
+        rt.bus.publish("settings.changed", {"keys": ["pipeline.glossary"]})
+    return {"promoted": promoted, "term": term.strip(",;"), **get_learning_state(rt)}

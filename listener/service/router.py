@@ -73,6 +73,8 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         return rt.storage_stats() if method == "GET" else rt.create_backup(body.get("target_dir"))
     if head in ("settings", "providers", "prompts", "presets"):
         return _dispatch_config(rt, method, head, parts[1:], body)
+    if head == "learning":
+        return _dispatch_learning(rt, method, parts[1:], body)
     raise KeyError(f"rota não encontrada: {path}")
 
 
@@ -83,7 +85,7 @@ def _set_recording_goal(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, A
 
 
 def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
-    from . import devices_api
+    from . import copilot_api, devices_api
 
     action = "/".join(rest) if rest else "state"
     if method == "GET" and action == "state":
@@ -100,6 +102,7 @@ def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: 
         "test-mic": lambda: devices_api.test_mic_and_echo(rt, body),
         "screen": lambda: devices_api.control_recording_screen(rt, body),
         "devices": lambda: devices_api.switch_recording_devices(rt, body),
+        "briefing": lambda: copilot_api.get_preflight_briefing(rt, body),
         "partial": lambda: rt.live.request_partial(manual=True),
         "suggest": lambda: rt.live.suggest.request(body),
         "suggest/rate": lambda: rt.live.suggest.rate(body),
@@ -193,6 +196,15 @@ def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: 
         from . import search_queue_api
 
         return search_queue_api.reprocess_meeting(rt, mid)
+    if sub == "proposals":
+        from . import copilot_api
+
+        if len(rest) == 2 and method == "GET":
+            return {"meeting_id": mid, "proposals": copilot_api.list_action_proposals(rt, mid)}
+        if len(rest) == 4 and rest[3] == "accept" and method == "POST":
+            return copilot_api.accept_action_proposal(rt, mid, _parse_int(rest[2]), body)
+        if len(rest) == 4 and rest[3] == "ignore" and method == "POST":
+            return copilot_api.ignore_action_proposal(rt, mid, _parse_int(rest[2]))
     if sub == "review":
         return _dispatch_review(rt, method, mid, rest[2:], body)
     raise KeyError(f"sub-rota de reunião desconhecida: {sub}")
@@ -311,3 +323,15 @@ def _dispatch_config(rt: ServiceRuntime, method: str, head: str, rest: list[str]
         if len(rest) == 1 and method == "DELETE":
             return settings_api.delete_preset(rt, _parse_int(rest[0]))
     raise KeyError("rota de configuração inválida")
+
+
+def _dispatch_learning(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+    from . import copilot_api
+
+    if not rest and method == "GET":
+        return copilot_api.get_learning_state(rt)
+    if len(rest) == 2 and rest[0] == "memo" and method == "PUT":
+        return copilot_api.update_learning_memo(rt, rest[1], body)
+    if rest == ["glossary", "promote"] and method == "POST":
+        return copilot_api.promote_term(rt, body)
+    raise KeyError("rota de aprendizado inválida")

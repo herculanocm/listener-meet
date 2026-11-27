@@ -24,6 +24,7 @@ CATEGORY_OF = {
     "hotkeys": "hotkeys",
     "pipeline": "processing",
     "llm": "llm",
+    "minutes": "llm",
     "live": "live",
     "suggest": "live",
     "screen_rec": "capture",
@@ -38,6 +39,7 @@ PROMPT_LABELS: dict[str, str] = {
     "title": "Sugestão de título",
     "pre_summary": "Pré-resumo",
     "minutes": "Ata e ações",
+    "minutes_memo": "Memorando da ata",
     "executive": "Resumo executivo",
     "partial": "Resumo parcial ao vivo",
     "suggest": "Sugestões ao vivo",
@@ -63,6 +65,8 @@ def _spec_type(spec: SettingSpec[Any]) -> str:
 
 
 def get_settings_bundle(rt: ServiceRuntime) -> dict[str, Any]:
+    from . import copilot_api
+
     saved = rt.store.all_settings()
     items: list[dict[str, Any]] = []
     for key, spec in SPECS.items():
@@ -93,6 +97,7 @@ def get_settings_bundle(rt: ServiceRuntime) -> dict[str, Any]:
         "me": dict(rt.store.get_me() or {}),
         "storage": rt.storage_stats(),
         "hotkey_errors": rt.hotkeys.errors,
+        "learning": copilot_api.get_learning_state(rt),
     }
 
 

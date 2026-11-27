@@ -16,8 +16,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import { api } from "../api/client";
-import type { AboutInfo, HfTestResult, SettingsBundle, ThemeMode } from "../api/types";
+import type { AboutInfo, HfTestResult, LearningState, SettingsBundle, ThemeMode } from "../api/types";
 import { HotkeyInput } from "../components/HotkeyInput";
+import { CorrectedTermsCard, LearningMemoCard } from "../components/LearningPromptsPanel";
 import { ModelsCard } from "../components/ModelsCard";
 import { Badge, Button, Card, Switch } from "../components/Primitives";
 import { applyTheme, formatBytes } from "../lib/format";
@@ -76,6 +77,16 @@ export function SettingsPage({
   const flash = (msg: string) => {
     setNotice(msg);
     window.setTimeout(() => setNotice(""), 3200);
+  };
+
+  const syncLearning = (next: LearningState) => {
+    setBundle((prev) => (prev ? { ...prev, learning: next } : prev));
+    setDraft((prev) => ({
+      ...prev,
+      "pipeline.glossary": next.glossary,
+      "minutes.learn": next.minutes.learn ? "True" : "False",
+      "suggest.learn": next.suggest.learn ? "True" : "False",
+    }));
   };
 
   const saveAll = async () => {
@@ -365,6 +376,24 @@ export function SettingsPage({
                       className="w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] p-3 font-mono text-xs leading-relaxed"
                     />
                   </Card>
+
+                  {(activePrompt.task === "minutes" || activePrompt.task === "minutes_memo") && bundle.learning && (
+                    <>
+                      <LearningMemoCard kind="minutes" state={bundle.learning.minutes} onSaved={syncLearning} onFlash={flash} />
+                      <CorrectedTermsCard
+                        terms={bundle.learning.corrected_terms}
+                        onPromoted={(next, term) => {
+                          syncLearning(next);
+                          flash(`“${term}” adicionado ao glossário`);
+                        }}
+                        onFlash={flash}
+                      />
+                    </>
+                  )}
+
+                  {(activePrompt.task === "suggest" || activePrompt.task === "suggest_memo") && bundle.learning && (
+                    <LearningMemoCard kind="suggest" state={bundle.learning.suggest} onSaved={syncLearning} onFlash={flash} />
+                  )}
                 </div>
               )}
             </div>

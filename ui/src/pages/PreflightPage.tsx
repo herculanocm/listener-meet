@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Disc3, Headphones, Mic, RefreshCw, Sliders, Sparkles, Volume2 } from "lucide-react";
 import { api } from "../api/client";
-import type { DeviceSnapshot, MicTestResult, PresetItem, RecordingState } from "../api/types";
+import type { DeviceSnapshot, MicTestResult, PreMeetingBriefing, PresetItem, RecordingState, BriefingResponse } from "../api/types";
+import { PreMeetingBriefingCard } from "../components/PreMeetingBriefingCard";
 import { Badge, Button, Card, LevelMeter, Switch } from "../components/Primitives";
 import { formatSeconds } from "../lib/format";
 import { ActiveRecordingView } from "./ActiveRecordingView";
@@ -33,6 +34,7 @@ export function PreflightPage({
   const [participants, setParticipants] = useState("");
   const [goal, setGoal] = useState("");
   const [glossary, setGlossary] = useState("");
+  const [briefing, setBriefing] = useState<PreMeetingBriefing | null>(null);
   const [language, setLanguage] = useState("pt-BR");
   const [inRoom, setInRoom] = useState(false);
   const [liveEnabled, setLiveEnabled] = useState(true);
@@ -79,6 +81,27 @@ export function PreflightPage({
     }
     onConsumeHint?.();
   }, [sourceHint, devicesLoaded, devices.apps, onConsumeHint]);
+
+  useEffect(() => {
+    const raw = participants.trim();
+    if (!raw) {
+      setBriefing(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.post<BriefingResponse>("/api/recording/briefing", { participants: raw });
+        if (!cancelled) setBriefing(res.briefing);
+      } catch {
+        if (!cancelled) setBriefing(null);
+      }
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [participants]);
 
   const applyPreset = (p: PresetItem) => {
     setMicId(p.mic_device_id || "follow");
@@ -287,6 +310,7 @@ export function PreflightPage({
                 <input value={participants} onChange={(e) => setParticipants(e.target.value)} placeholder="Ana, Rodrigo, Camila"
                        className="mt-1 h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-3 text-sm" />
               </label>
+              <PreMeetingBriefingCard briefing={briefing} onSuggestGoal={(text) => setGoal(text)} />
               <label className="block">
                 <span className="text-xs font-medium text-[var(--text-secondary)]">Meu objetivo nesta reunião</span>
                 <input value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="Usado pelas sugestões ao vivo"

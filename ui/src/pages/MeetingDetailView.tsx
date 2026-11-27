@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { api, invokeTauri } from "../api/client";
 import type {
+  ActionProposalItem,
   ChatMessageRow,
   MeetingDetail,
   PersonItem,
@@ -26,6 +27,7 @@ import type {
   TimelineData,
   TranscriptRow,
 } from "../api/types";
+import { ActionProposalsBanner } from "../components/ActionProposalsBanner";
 import { InlineReviewPanel } from "../components/InlineReviewPanel";
 import { MeetingExportMenu } from "../components/MeetingExportMenu";
 import { PlayerDock } from "../components/PlayerDock";
@@ -131,9 +133,23 @@ export function MeetingDetailView({
     loadAll();
   };
 
-  const toggleAction = async (actionId: number, currentStatus: string) => {
-    await api.patch(`/api/actions/${actionId}`, { status: currentStatus === "feita" ? "aberta" : "feita" });
-    loadAll();
+  const setActionStatus = async (actionId: number, status: "aberta" | "feita" | "descartada") => {
+    await api.patch(`/api/actions/${actionId}`, { status });
+    await loadAll();
+  };
+
+  const acceptProposal = async (proposal: ActionProposalItem) => {
+    await api.post(`/api/meetings/${meetingId}/proposals/${proposal.action_id}/accept`, {
+      status: proposal.status,
+    });
+    flash(proposal.status === "descartada" ? "Ação anterior marcada como descartada" : "Ação anterior marcada como feita");
+    await loadAll();
+  };
+
+  const ignoreProposal = async (proposal: ActionProposalItem) => {
+    await api.post(`/api/meetings/${meetingId}/proposals/${proposal.action_id}/ignore`, {});
+    flash("Sugestão de reconciliação ignorada");
+    await loadAll();
   };
 
   const sendChat = async () => {
@@ -389,6 +405,14 @@ export function MeetingDetailView({
                   />
                 )}
 
+                {/* Propostas de reconciliação de ações anteriores (U-193) */}
+                <ActionProposalsBanner
+                  proposals={detail.action_proposals || []}
+                  onAccept={acceptProposal}
+                  onIgnore={ignoreProposal}
+                  onSeek={seek}
+                />
+
                 {/* Ações da reunião */}
                 {detail.actions.length > 0 && (
                   <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-4">
@@ -398,6 +422,7 @@ export function MeetingDetailView({
                     <div className="space-y-2">
                       {detail.actions.map((a) => {
                         const done = a.status === "feita";
+                        const struck = a.status === "feita" || a.status === "descartada";
                         return (
                           <div
                             key={a.id}
@@ -407,25 +432,37 @@ export function MeetingDetailView({
                               <input
                                 type="checkbox"
                                 checked={done}
-                                onChange={() => toggleAction(a.id, a.status)}
+                                onChange={() => setActionStatus(a.id, done ? "aberta" : "feita")}
                                 className="mt-1 h-4 w-4 accent-[var(--accent)]"
                               />
-                              <span className={`text-sm ${done ? "line-through text-[var(--text-muted)]" : "text-[var(--text)]"}`}>
+                              <span className={`text-sm ${struck ? "line-through text-[var(--text-muted)]" : "text-[var(--text)]"}`}>
                                 {a.text}
                                 <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
-                                  {a.owner_text || "Sem dono"} · {formatShortDate(a.due)}
+                                  {a.owner || a.owner_text || "Sem dono"} · {formatShortDate(a.due)}
                                 </span>
                               </span>
                             </label>
-                            {a.t_ms != null && (
-                              <button
-                                type="button"
-                                onClick={() => seek(a.t_ms!)}
-                                className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-xs text-[var(--accent)] cursor-pointer tabular-nums"
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <select
+                                value={a.status}
+                                onChange={(e) => setActionStatus(a.id, e.target.value as "aberta" | "feita" | "descartada")}
+                                aria-label="Estado da ação"
+                                className="h-7 rounded-md border border-[var(--border)] bg-[var(--bg-app)] px-2 text-xs text-[var(--text-secondary)]"
                               >
-                                [{formatStamp(a.t_ms)}]
-                              </button>
-                            )}
+                                <option value="aberta">aberta</option>
+                                <option value="feita">feita</option>
+                                <option value="descartada">descartada</option>
+                              </select>
+                              {a.t_ms != null && (
+                                <button
+                                  type="button"
+                                  onClick={() => seek(a.t_ms!)}
+                                  className="rounded bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-xs text-[var(--accent)] cursor-pointer tabular-nums"
+                                >
+                                  [{formatStamp(a.t_ms)}]
+                                </button>
+                              )}
+                            </div>
                           </div>
                         );
                       })}

@@ -180,51 +180,70 @@ export function AskBasePage({
                         </div>
                       )}
 
-                      {/* Ver dados SQL inline (U-097) */}
-                      {m.trace?.rounds && m.trace.rounds.length > 0 && (
-                        <div className="space-y-2">
-                          <div className="flex flex-wrap gap-1.5">
-                            {m.trace.rounds.flatMap((r, ri) =>
-                              (r.queries || []).map((q, qi) => {
-                                const key = `${m.id}-${ri}-${qi}`;
+                      {/* Ver dados SQL inline (U-097) + aviso lexical (U-194) */}
+                      {(() => {
+                        const rodadas = m.trace?.rodadas || [];
+                        const queriesFromRodadas = rodadas.flatMap((r, ri) =>
+                          (r.itens || [])
+                            .map((item, ii) => ({ item, ri, ii }))
+                            .filter(({ item }) => item.tipo === "consulta" && item.sql && item.status === "ok"),
+                        );
+                        const legacyQueries = (m.trace?.rounds || []).flatMap((r, ri) =>
+                          (r.queries || []).map((q, qi) => ({
+                            item: { sql: q.sql, params: q.params, linhas: q.rows },
+                            ri,
+                            ii: qi,
+                          })),
+                        );
+                        const queries = queriesFromRodadas.length > 0 ? queriesFromRodadas : legacyQueries;
+                        const lexicalOnly = rodadas.some((r) =>
+                          (r.itens || []).some((item) => item.tipo === "busca" && item.status === "ok" && item.hibrida === false),
+                        );
+                        if (queries.length === 0 && !lexicalOnly) return null;
+                        return (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {lexicalOnly && <Badge tone="warning">Busca só por palavras</Badge>}
+                              {queries.map(({ item, ri, ii }) => {
+                                const key = `${m.id}-${ri}-${ii}`;
                                 return (
-                                  <Button key={key} size="sm" variant="ghost" onClick={() => inspectSql(key, q.sql, q.params)}>
-                                    <Database className="h-3.5 w-3.5" /> Ver dados ({q.rows ?? 0} linhas)
+                                  <Button key={key} size="sm" variant="ghost" onClick={() => inspectSql(key, item.sql!, item.params)}>
+                                    <Database className="h-3.5 w-3.5" /> Ver dados ({item.linhas ?? 0} linhas)
                                   </Button>
                                 );
-                              }),
-                            )}
-                          </div>
-                          {sqlResult && sqlResult.key.startsWith(`${m.id}-`) && (
-                            <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--bg-app)] p-2">
-                              {sqlResult.error ? (
-                                <p className="text-xs text-[var(--danger)]">{sqlResult.error}</p>
-                              ) : (
-                                <table className="w-full text-left text-xs">
-                                  <thead>
-                                    <tr className="border-b border-[var(--border)] text-[var(--text-muted)]">
-                                      {sqlResult.columns.map((col) => (
-                                        <th key={col} className="px-2 py-1 font-medium">{col}</th>
-                                      ))}
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {sqlResult.rows.slice(0, 30).map((row, rIdx) => (
-                                      <tr key={rIdx} className="border-b border-[var(--border)]/50">
-                                        {row.map((cell, cIdx) => (
-                                          <td key={cIdx} className="px-2 py-1 text-[var(--text-secondary)]">
-                                            {String(cell ?? "")}
-                                          </td>
+                              })}
+                            </div>
+                            {sqlResult && sqlResult.key.startsWith(`${m.id}-`) && (
+                              <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--bg-app)] p-2">
+                                {sqlResult.error ? (
+                                  <p className="text-xs text-[var(--danger)]">{sqlResult.error}</p>
+                                ) : (
+                                  <table className="w-full text-left text-xs">
+                                    <thead>
+                                      <tr className="border-b border-[var(--border)] text-[var(--text-muted)]">
+                                        {sqlResult.columns.map((col) => (
+                                          <th key={col} className="px-2 py-1 font-medium">{col}</th>
                                         ))}
                                       </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
+                                    </thead>
+                                    <tbody>
+                                      {sqlResult.rows.slice(0, 30).map((row, rIdx) => (
+                                        <tr key={rIdx} className="border-b border-[var(--border)]/50">
+                                          {row.map((cell, cIdx) => (
+                                            <td key={cIdx} className="px-2 py-1 text-[var(--text-secondary)]">
+                                              {String(cell ?? "")}
+                                            </td>
+                                          ))}
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* Rodapé da resposta: custo + Citação certa? (U-027) */}
                       <div className="flex items-center justify-between border-t border-[var(--border)] pt-2 text-[11px] text-[var(--text-muted)]">

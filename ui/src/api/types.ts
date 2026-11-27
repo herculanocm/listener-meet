@@ -215,6 +215,7 @@ export interface MeetingDetail {
   cost_usd: number;
   summaries: Record<string, SummaryDoc>;
   actions: ActionItemRow[];
+  action_proposals?: ActionProposalItem[];
   markers: MarkerItem[];
   request_states: Record<string, { state: string; when: string | null; error: string; reasons: string[] }>;
 }
@@ -277,7 +278,26 @@ export interface ChatMessageRow {
   provider?: string | null;
   model?: string | null;
   citations: { alias?: string; meeting_id?: number; t_ms: number; segment_id?: number }[];
-  trace?: { rounds?: { queries?: { sql: string; params?: unknown[]; rows?: number }[] }[] } | null;
+  trace?: {
+    rodadas?: {
+      n?: number;
+      nota?: string;
+      itens?: {
+        tipo: "consulta" | "busca";
+        ref?: string;
+        sql?: string;
+        params?: unknown[];
+        objetivo?: string;
+        status?: string;
+        linhas?: number | null;
+        texto?: string;
+        trechos?: number;
+        novos?: number;
+        hibrida?: boolean | null;
+      }[];
+    }[];
+    rounds?: { queries?: { sql: string; params?: unknown[]; rows?: number }[] }[];
+  } | null;
   cost_usd?: number | null;
   rating?: number | null;
   created_at?: string;
@@ -443,6 +463,7 @@ export interface SettingsBundle {
   me: Partial<PersonItem>;
   storage: StorageStats;
   hotkey_errors?: Record<string, string>;
+  learning?: LearningState;
 }
 
 export interface ExportOptions {
@@ -511,4 +532,70 @@ export interface AboutInfo {
   python: string;
   system: string;
   credits: { name: string; license: string }[];
+}
+
+export interface BriefingActionItem {
+  action_id: number;
+  text: string;
+  owner: string;
+  due: string | null;
+  overdue: boolean;
+  meeting_title: string;
+}
+
+export interface BriefingPointItem {
+  text: string;
+  meeting_title: string;
+}
+
+export interface PreMeetingBriefing {
+  person_ids: number[];
+  overdue_actions: BriefingActionItem[];
+  open_actions: BriefingActionItem[];
+  open_points: BriefingPointItem[];
+  decisions: BriefingPointItem[];
+  recent_meetings: string[];
+  suggested_goal: string;
+}
+
+export interface BriefingResponse {
+  resolved_person_ids: number[];
+  briefing: PreMeetingBriefing | null;
+}
+
+export interface ActionProposalItem {
+  action_id: number;
+  action_meeting_id?: number;
+  status: string;
+  reason: string;
+  text: string;
+  owner?: string;
+  meeting_title?: string;
+  segment_ids?: number[];
+  segments?: { segment_id: number; t_start_ms: number }[];
+}
+
+export interface LearningMemoState {
+  key: string;
+  memo: string;
+  updated_at: string;
+  count: number;
+  pending_edits?: number;
+  min_edits?: number;
+  min_ratings?: number;
+  learn: boolean;
+  max_chars: number;
+}
+
+export interface CorrectedTermItem {
+  term: string;
+  replaced: string;
+  count: number;
+}
+
+export interface LearningState {
+  minutes: LearningMemoState;
+  suggest: LearningMemoState;
+  corrected_terms: CorrectedTermItem[];
+  glossary: string;
 }

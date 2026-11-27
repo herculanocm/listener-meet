@@ -66,7 +66,20 @@ def list_meetings(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any]:
     return {"meetings": items, "total": len(items)}
 
 
+def _serialize_meeting_actions(rt: ServiceRuntime, meeting_id: int) -> list[dict[str, Any]]:
+    people_by_id = {int(p["id"]): str(p["name"]) for p in rt.store.people.list_people()}
+    actions: list[dict[str, Any]] = []
+    for a in rt.store.actions.list_for_meeting(meeting_id):
+        row: dict[str, Any] = dict(a)
+        pid = a.get("owner_person_id")
+        row["owner"] = people_by_id.get(int(pid), "") if pid is not None else str(a.get("owner_text") or "")
+        actions.append(row)
+    return actions
+
+
 def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
+    from . import copilot_api
+
     m = rt.store.get_meeting(meeting_id)
     if m is None:
         raise KeyError(f"reunião {meeting_id} não encontrada")
@@ -83,7 +96,8 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
             "model": srow.get("model"),
             "created_at": srow.get("created_at"),
         }
-    actions = [dict(a) for a in rt.store.actions.list_for_meeting(meeting_id)]
+    actions = _serialize_meeting_actions(rt, meeting_id)
+    action_proposals = copilot_api.list_action_proposals(rt, meeting_id)
     markers = [dict(mk) for mk in rt.store.list_markers(meeting_id)]
     people = review.participants(rt.store, meeting_id)
     rev_items = review.review_items(rt.store, meeting_id)
@@ -111,6 +125,7 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
         "cost_usd": round(cost, 6),
         "summaries": summaries,
         "actions": actions,
+        "action_proposals": action_proposals,
         "markers": markers,
         "request_states": req_states,
     }
