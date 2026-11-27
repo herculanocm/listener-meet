@@ -22,9 +22,10 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. O dono confere no uso real no Windows 11 o que está em "Verificar no Windows" (começando pela sonda da F6 e
-   validação dos overlays Tauri v2 no Teams).
-2. Depois: F7 (Linux e macOS) ou limpeza do PySide6 após o aceite da F6 no Windows.
+1. No Windows 11, seguir o playbook [F6-playbook-windows.md](features/F6-playbook-windows.md) (Lote W0: sonda Go/No-Go
+   Tauri v2 + compilação; Lote W1: paridade do `listener/service/`; Lote W2: overlays automáticos e atalhos; Lote W3:
+   Gate G6 e empacotamento).
+2. Conferir no uso real os demais itens de "Verificar no Windows" e depois seguir para F7 (Linux e macOS).
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
