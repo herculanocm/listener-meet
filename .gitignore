@@ -18,3 +18,8 @@ models/
 *.db-wal
 *.db-shm
 *.sqlite
+# Interface Web / Tauri v2 (F6)
+ui/node_modules/
+ui/dist/
+ui/src-tauri/target/
+ui/src-tauri/gen/

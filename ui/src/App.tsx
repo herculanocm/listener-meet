@@ -1,0 +1,314 @@
+import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, RefreshCw } from "lucide-react";
+import { api, setManualConnection, subscribeEvents } from "./api/client";
+import type {
+  AppStatus,
+  MeetingItem,
+  NavSection,
+  PersonItem,
+  PresetItem,
+  QueueSnapshot,
+  RecordingState,
+  SettingsBundle,
+  ThemeMode,
+} from "./api/types";
+import { CommandPalette } from "./components/CommandPalette";
+import { Button } from "./components/Primitives";
+import { Sidebar } from "./components/Sidebar";
+import { applyTheme } from "./lib/format";
+import { LiveDrawerOverlay } from "./overlays/LiveDrawerOverlay";
+import { RecordingIslandOverlay } from "./overlays/RecordingIslandOverlay";
+import { SystemCardsOverlay } from "./overlays/SystemCardsOverlay";
+import { ActionsPage } from "./pages/ActionsPage";
+import { ActivityPage } from "./pages/ActivityPage";
+import { AskBasePage } from "./pages/AskBasePage";
+import { MeetingDetailView } from "./pages/MeetingDetailView";
+import { MeetingsPage } from "./pages/MeetingsPage";
+import { OnboardingPage } from "./pages/OnboardingPage";
+import { PeoplePage } from "./pages/PeoplePage";
+import { PreflightPage } from "./pages/PreflightPage";
+import { SettingsPage } from "./pages/SettingsPage";
+
+function getHashRoute(): string {
+  const clean = window.location.hash.replace(/^#/, "").split("?")[0];
+  return clean.startsWith("/") ? clean : "/";
+}
+
+export function App() {
+  const [route, setRoute] = useState(getHashRoute);
+
+  useEffect(() => {
+    const onHash = () => setRoute(getHashRoute());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  if (route === "/overlay/island") return <RecordingIslandOverlay />;
+  if (route === "/overlay/drawer") return <LiveDrawerOverlay />;
+  if (route === "/overlay/toast") return <SystemCardsOverlay mode="toast" />;
+  if (route === "/overlay/call-prompt") return <SystemCardsOverlay mode="call-prompt" />;
+
+  const standaloneMatch = route.match(/^\/meeting\/(\d+)$/);
+  if (standaloneMatch) {
+    return <StandaloneMeeting meetingId={Number(standaloneMatch[1])} />;
+  }
+
+  return <WorkspaceShell />;
+}
+
+function StandaloneMeeting({ meetingId }: { meetingId: number }) {
+  const [people, setPeople] = useState<PersonItem[]>([]);
+  const [rate, setRate] = useState(1);
+
+  useEffect(() => {
+    api.get<{ people: PersonItem[] }>("/api/people").then((r) => setPeople(r.people)).catch(() => {});
+    api.get<AppStatus>("/api/status").then((st) => {
+      applyTheme(st.theme);
+      setRate(st.playback_rate || 1);
+    }).catch(() => {});
+  }, []);
+
+  return (
+    <div className="h-full">
+      <MeetingDetailView
+        meetingId={meetingId}
+        people={people}
+        playbackRate={rate}
+        onChangeRate={(r) => {
+          setRate(r);
+          api.patch("/api/settings", { settings: { "ui.playback_rate": String(r) } }).catch(() => {});
+        }}
+        onBack={() => window.close()}
+        onDeleted={() => window.close()}
+      />
+    </div>
+  );
+}
+
+function WorkspaceShell() {
+  const [status, setStatus] = useState<AppStatus | null>(null);
+  const [connectErr, setConnectErr] = useState("");
+  const [manualUrl, setManualUrl] = useState("http://127.0.0.1:8765");
+  const [manualToken, setManualToken] = useState("");
+  const [section, setSection] = useState<NavSection>("meetings");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [meetings, setMeetings] = useState<MeetingItem[]>([]);
+  const [people, setPeople] = useState<PersonItem[]>([]);
+  const [presets, setPresets] = useState<PresetItem[]>([]);
+  const [overdueActions, setOverdueActions] = useState(0);
+  const [selectedMeeting, setSelectedMeeting] = useState<{ id: number | null; seekMs: number | null }>({ id: null, seekMs: null });
+  const [theme, setTheme] = useState<ThemeMode>("system");
+  const [playbackRate, setPlaybackRate] = useState(1);
+
+  const loadWorkspace = useCallback(async () => {
+    try {
+      const st = await api.get<AppStatus>("/api/status");
+      setStatus(st);
+      setConnectErr("");
+      setTheme(st.theme);
+      applyTheme(st.theme);
+      setPlaybackRate(st.playback_rate || 1);
+      if (!st.first_run) {
+        const [mRes, pRes, aRes, sRes] = await Promise.all([
+          api.get<{ meetings: MeetingItem[] }>("/api/meetings"),
+          api.get<{ people: PersonItem[] }>("/api/people"),
+          api.get<{ overdue_count: number }>("/api/actions"),
+          api.get<SettingsBundle>("/api/settings"),
+        ]);
+        setMeetings(mRes.meetings);
+        setPeople(pRes.people);
+        setOverdueActions(aRes.overdue_count);
+        setPresets(sRes.presets);
+      }
+    } catch (e) {
+      setConnectErr(e instanceof Error ? e.message : "Serviço local inacessível");
+    }
+  }, []);
+
+  useEffect(() => {
+    loadWorkspace();
+  }, [loadWorkspace]);
+
+  // Atalho global Ctrl+K (U-186) e escuta de tema do sistema
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandOpen((v) => !v);
+      }
+    };
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const onSys = () => {
+      if (theme === "system") applyTheme("system");
+    };
+    window.addEventListener("keydown", onKey);
+    mq?.addEventListener?.("change", onSys);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      mq?.removeEventListener?.("change", onSys);
+    };
+  }, [theme]);
+
+  // Eventos SSE em tempo real
+  useEffect(() => {
+    if (!status) return;
+    let unsub: (() => void) | null = null;
+    subscribeEvents((name, data) => {
+      if (name === "recording.state") {
+        setStatus((prev) => (prev ? { ...prev, recording: data as unknown as RecordingState } : prev));
+      } else if (name === "recording.tick") {
+        setStatus((prev) =>
+          prev ? { ...prev, recording: { ...prev.recording, ...(data as Partial<RecordingState>), active: true } } : prev,
+        );
+      } else if (name === "recording.stopped" || name === "meetings.changed" || name === "queue.changed") {
+        loadWorkspace();
+      }
+    }).then((fn) => {
+      unsub = fn;
+    });
+    return () => unsub?.();
+  }, [Boolean(status), loadWorkspace]);
+
+  const cycleTheme = async () => {
+    const next: ThemeMode = theme === "system" ? "dark" : theme === "dark" ? "light" : "system";
+    setTheme(next);
+    applyTheme(next);
+    await api.patch("/api/settings", { settings: { "ui.theme": next } }).catch(() => {});
+  };
+
+  const changeRate = async (r: number) => {
+    setPlaybackRate(r);
+    await api.patch("/api/settings", { settings: { "ui.playback_rate": String(r) } }).catch(() => {});
+  };
+
+  const openMeeting = (id: number | null, seekMs: number | null = null) => {
+    setSelectedMeeting({ id, seekMs });
+    setSection("meetings");
+  };
+
+  if (connectErr && !status) {
+    return (
+      <div className="flex h-full items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-md)] space-y-4">
+          <div className="flex items-center gap-2.5 text-[var(--danger)]">
+            <AlertCircle className="h-5 w-5" />
+            <h1 className="text-base font-semibold">Conectando ao core Python…</h1>
+          </div>
+          <p className="text-xs text-[var(--text-muted)]">
+            {connectErr}. Inicie o serviço com <code className="font-mono">python -m listener --service --open-browser</code> ou informe o endereço e o token da sessão:
+          </p>
+          <div className="space-y-2">
+            <input
+              value={manualUrl}
+              onChange={(e) => setManualUrl(e.target.value)}
+              placeholder="http://127.0.0.1:..."
+              className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-3 font-mono text-xs"
+            />
+            <input
+              value={manualToken}
+              onChange={(e) => setManualToken(e.target.value)}
+              placeholder="Token Bearer da sessão"
+              className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-3 font-mono text-xs"
+            />
+          </div>
+          <Button
+            variant="primary"
+            className="w-full justify-center"
+            onClick={() => {
+              setManualConnection(manualUrl, manualToken);
+              loadWorkspace();
+            }}
+          >
+            <RefreshCw className="h-4 w-4" /> Conectar
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!status) {
+    return <div className="flex h-full items-center justify-center text-sm text-[var(--text-muted)]">Iniciando listener-meet…</div>;
+  }
+
+  if (status.first_run) {
+    return <OnboardingPage onDone={loadWorkspace} />;
+  }
+
+  const refreshQueue = () => {
+    api.get<QueueSnapshot>("/api/queue").then((q) => {
+      setStatus((prev) => (prev ? { ...prev, queue: q } : prev));
+    });
+  };
+
+  return (
+    <div className="flex h-full overflow-hidden bg-[var(--bg-app)]">
+      <Sidebar
+        section={section}
+        onSelect={(s) => {
+          setSection(s);
+          if (s !== "meetings") setSelectedMeeting({ id: null, seekMs: null });
+        }}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        onOpenCommand={() => setCommandOpen(true)}
+        recording={status.recording}
+        queue={status.queue}
+        overdueActions={overdueActions}
+        theme={theme}
+        onCycleTheme={cycleTheme}
+      />
+
+      <main className="min-w-0 flex-1 overflow-y-auto">
+        {section === "preflight" && (
+          <PreflightPage
+            recording={status.recording}
+            presets={presets}
+            onRecordingChange={loadWorkspace}
+            onOpenMeeting={(id) => openMeeting(id)}
+          />
+        )}
+        {section === "meetings" && (
+          <MeetingsPage
+            meetings={meetings}
+            people={people}
+            selectedId={selectedMeeting.id}
+            initialSeekMs={selectedMeeting.seekMs}
+            playbackRate={playbackRate}
+            onChangeRate={changeRate}
+            onSelectMeeting={(id, seekMs) => openMeeting(id, seekMs ?? null)}
+            onNewRecording={() => setSection("preflight")}
+            onRefresh={loadWorkspace}
+          />
+        )}
+        {section === "actions" && (
+          <ActionsPage
+            people={people}
+            onOpenMeeting={(id, seekMs) => openMeeting(id, seekMs ?? null)}
+            onChanged={loadWorkspace}
+          />
+        )}
+        {section === "ask" && <AskBasePage onOpenMeeting={(id, seekMs) => openMeeting(id, seekMs ?? null)} />}
+        {section === "people" && (
+          <PeoplePage people={people} onChanged={loadWorkspace} onOpenMeeting={(id) => openMeeting(id)} />
+        )}
+        {section === "activity" && (
+          <ActivityPage queue={status.queue} onOpenMeeting={(id) => openMeeting(id)} onRefresh={refreshQueue} />
+        )}
+        {section === "settings" && <SettingsPage onThemeChange={setTheme} />}
+      </main>
+
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        meetings={meetings}
+        onNavigate={(s) => {
+          setSection(s);
+          if (s !== "meetings") setSelectedMeeting({ id: null, seekMs: null });
+        }}
+        onOpenMeeting={(id) => openMeeting(id)}
+        onCycleTheme={cycleTheme}
+      />
+    </div>
+  );
+}
