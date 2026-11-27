@@ -2,13 +2,18 @@ mod sidecar;
 mod win32;
 
 use sidecar::{ServiceInfo, SidecarState};
+use std::io::Write;
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
 #[tauri::command]
-fn get_service_info(state: State<'_, SidecarState>) -> ServiceInfo {
-    state.info.clone()
+async fn get_service_info(state: State<'_, SidecarState>) -> Result<ServiceInfo, String> {
+    let cloned = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || cloned.wait_info())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -59,6 +64,32 @@ fn open_meeting_window(app: AppHandle, meeting_id: u64) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn set_tray_state(app: AppHandle, state: String) -> Result<(), String> {
+    let tip = match state.as_str() {
+        "recording" => "listener-meet: gravando",
+        "paused" => "listener-meet: pausado",
+        "saving" => "listener-meet: salvando…",
+        _ => "listener-meet: pronto",
+    };
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let icon = tray_icon_for(&state).map_err(|e| e.to_string())?;
+        tray.set_icon(Some(icon)).map_err(|e| e.to_string())?;
+        tray.set_tooltip(Some(tip)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn tray_icon_for(state: &str) -> tauri::Result<Image<'static>> {
+    let bytes: &[u8] = match state {
+        "recording" => include_bytes!("../icons/tray-recording.png"),
+        "paused" => include_bytes!("../icons/tray-paused.png"),
+        "saving" => include_bytes!("../icons/tray-saving.png"),
+        _ => include_bytes!("../icons/tray-idle.png"),
+    };
+    Image::from_bytes(bytes)
+}
+
 fn spawn_overlay(app: &AppHandle, label: &str) -> Result<(), String> {
     let (route, width, height) = match label {
         "island" => ("index.html#/overlay/island", 376.0, 152.0),
@@ -94,9 +125,20 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &island, &quit])?;
 
-    TrayIconBuilder::new()
+    TrayIconBuilder::with_id("main-tray")
+        .icon(tray_icon_for("idle")?)
         .menu(&menu)
-        .tooltip("listener-meet")
+        .tooltip("listener-meet: pronto")
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let _ = focus_main(tray.app_handle().clone(), None);
+            }
+        })
         .on_menu_event(|app, ev| match ev.id.as_ref() {
             "open" => {
                 let _ = focus_main(app.clone(), None);
@@ -116,18 +158,44 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn window_hwnd(app: &AppHandle, label: &str) -> Option<isize> {
+    #[cfg(target_os = "windows")]
+    {
+        app.get_webview_window(label)
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| h.0 as isize)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, label);
+        None
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let sidecar = SidecarState::spawn().expect("não foi possível iniciar o serviço Python do listener-meet");
+    win32::set_app_user_model_id("listener-meet");
+    let allow_multi = std::env::var("LISTENER_ALLOW_MULTI").ok().as_deref() == Some("1");
+    let _instance_guard = if allow_multi {
+        None
+    } else {
+        match win32::SingleInstanceGuard::claim("Local\\listener-meet-workspace", "listener-meet") {
+            Some(g) => Some(g),
+            None => return,
+        }
+    };
 
-    tauri::Builder::default()
+    let sidecar = SidecarState::spawn_background();
+
+    let app = tauri::Builder::default()
         .manage(sidecar)
         .invoke_handler(tauri::generate_handler![
             get_service_info,
             toggle_overlay,
             hide_overlay,
             focus_main,
-            open_meeting_window
+            open_meeting_window,
+            set_tray_state
         ])
         .setup(|app| {
             #[cfg(target_os = "windows")]
@@ -137,8 +205,41 @@ pub fn run() {
                 }
             }
             let _ = build_tray(app.handle());
+
+            if std::env::var("LISTENER_PROBE_OVERLAYS").ok().as_deref() == Some("1") {
+                let _ = spawn_overlay(app.handle(), "island");
+                let _ = spawn_overlay(app.handle(), "drawer");
+            }
+            if std::env::var("LISTENER_PROBE_PRINT_HANDSHAKE").ok().as_deref() == Some("1") {
+                let info = app
+                    .state::<SidecarState>()
+                    .wait_info()
+                    .expect("não foi possível iniciar o serviço Python do listener-meet");
+                let payload = serde_json::json!({
+                    "probe_ready": true,
+                    "url": info.url,
+                    "token": info.token,
+                    "service_pid": info.pid,
+                    "tauri_pid": std::process::id(),
+                    "hwnds": {
+                        "main": window_hwnd(app.handle(), "main"),
+                        "island": window_hwnd(app.handle(), "island"),
+                        "drawer": window_hwnd(app.handle(), "drawer"),
+                    }
+                });
+                println!("{payload}");
+                let _ = std::io::stdout().flush();
+            }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("erro ao executar a casca Tauri do listener-meet");
+        .build(tauri::generate_context!())
+        .expect("erro ao construir a casca Tauri do listener-meet");
+
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            if let Some(st) = app.try_state::<SidecarState>() {
+                st.shutdown();
+            }
+        }
+    });
 }

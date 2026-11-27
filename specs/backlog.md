@@ -23,24 +23,29 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. No Windows 11, seguir o playbook [F6-playbook-windows.md](features/F6-playbook-windows.md) (`D-126`): **Lote W0**
-   (instalar Rust/Cargo, sonda Go/No-Go Tauri v2 e compilação), **Lote W1** (paridade do `listener/service/`, incluindo
-   exposição dos recursos de F6.1 e F6.2 já no core), **Lote W2** (overlays automáticos e atalhos) e **Lote W3** (Gate
-   G6 e empacotamento/aposentadoria do legado só após OK explícito do dono).
+1. No Windows 11, seguir o playbook [F6-playbook-windows.md](features/F6-playbook-windows.md) (`D-126`):
+   - **Lote W0 (build + sonda automatizada concluídos)**: validar visualmente no uso real o que a sonda automatizada não
+     cobre (Mica/DPI em 4K 150 % e notebook 150 %, exclusão de captura em compartilhamento real no Teams, cliques em
+     overlays sem perder o foco do Teams e CPU real gravando com `--live` + `--screen`) para fechar a decisão **GO**
+     (100 % Tauri v2) vs **Modo Híbrido**.
+   - Em seguida: **Lote W1** (paridade do `listener/service/`, incluindo exposição dos recursos de F6.1 e F6.2 já no
+     core), **Lote W2** (overlays automáticos e atalhos) e **Lote W3** (Gate G6 e empacotamento/aposentadoria do legado só
+     após OK explícito do dono).
 2. Conferir no uso real os demais itens em "Verificar no Windows" (`F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e
    anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
-- **F6 (D-126, Workspace moderno + Tauri v2)**: rodar `python scripts/tauri_probe.py` e `cd ui && npx @tauri-apps/cli dev`
-  no Windows 11 (com Rust/Cargo instalado) ou `python -m listener --service --open-browser`; confirmar abertura a frio
-  ≤ 2,0 s, RAM parada ≤ 220 MB e efeito Mica (`DwmSetWindowAttribute`) na janela principal; compartilhar tela no Teams
-  e confirmar que `island`, `drawer` e `toast` somem da captura (`WDA_EXCLUDEFROMCAPTURE`) e que cliques neles não tiram
-  o foco do Teams (`WS_EX_NOACTIVATE`); medir CPU adicional dos overlays durante gravação com `--live` e `--screen`
-  (teto ≤ 3 % de um núcleo; acima disso, manter modo híbrido com overlays nativos); conferir Split View, revisão inline,
-  Pessoas & Vozes (U-007), backup com progresso (U-010), `Ctrl+K`, velocidade `1×..2×` e temas Claro/Escuro/Sistema em
-  4K a 150 % e notebook a 150 %.
+- **F6 (D-126, Workspace moderno + Tauri v2)**: sonda `scripts/tauri_probe.py --tauri` já confirmou no Windows 11
+  abertura a frio em `1.472 ms` (mediana de 5, meta ≤ 2,0 s), RAM parada em `128,8 MB` Private WS (`180,7 MB` com
+  `island` + `drawer`, meta ≤ 220 MB), flags Win32 `WDA_EXCLUDEFROMCAPTURE` + `WS_EX_NOACTIVATE` + `WS_EX_TOOLWINDOW`
+  ativos nos overlays e delta de CPU ocioso `+1,41 %` de 1 núcleo (meta ≤ 3,0 %). Falta confirmar no uso real:
+  efeito Mica (`DwmSetWindowAttribute`) nos temas Claro/Escuro/Sistema em 4K a 150 % e notebook a 150 %; compartilhamento
+  de tela no Teams com `island`, `drawer` e `toast` invisíveis na captura e cliques sem roubar foco do Teams; CPU
+  adicional dos overlays durante gravação real com `--live` e `--screen` (teto ≤ 3 % de um núcleo; acima disso, adotar
+  modo híbrido com overlays nativos); Split View, revisão inline, Pessoas & Vozes (U-007), backup com progresso
+  (U-010), `Ctrl+K` e velocidade `1×..2×`.
 - **F6.2** (uso real após edições humanas e reunião com provedor de áudio): após 3 edições de ata/título/ação
   descartada, conferir atualização de `minutes.memo`, promoção em 1 clique em `Prompts -> Ata` (`U-195`) e segunda
   opinião por áudio em clusters pendentes (`CP11`) + bloco `identity` no `--check`.

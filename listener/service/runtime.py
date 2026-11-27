@@ -7,21 +7,22 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
-
-from ..capture.audio import rms
-from ..capture.recorder import RecordConfig, Recorder, SourceSpec
 from ..config import language
 from ..config.defaults import SPECS
 from ..log import get_logger
 from ..model import HEAVY_JOB_KINDS, LIGHT_JOB_KINDS, AppState, MeetingStatus, SourceKind
-from ..platform.base import AudioDevice, Platform
 from ..platform.common import process
-from ..store import Store
 from .events import EventBus
-from .media_storage import compute_waveform, create_backup, mix_meeting_audio, pcm_to_wav_bytes, storage_stats
+from .media_storage import compute_waveform, pcm_to_wav_bytes
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from ..capture.recorder import Recorder
+    from ..platform.base import AudioDevice, Platform
+    from ..store import Store
 
 log = get_logger("service.runtime")
 
@@ -120,6 +121,10 @@ class ServiceRuntime:
         }
 
     def test_microphone(self, mic_device_id: str | None = None, seconds: float = 1.5) -> dict[str, Any]:
+        import numpy as np
+
+        from ..capture.audio import rms
+
         dev = self._find_mic(mic_device_id)
         samples: list[np.ndarray] = []
 
@@ -148,6 +153,8 @@ class ServiceRuntime:
 
     # ---------------------------------------------------------------- gravação
     def start_recording(self, payload: dict[str, Any]) -> dict[str, Any]:
+        from ..capture.recorder import RecordConfig, Recorder, SourceSpec
+
         with self._lock:
             if self._state != AppState.IDLE:
                 raise ValueError("já existe uma gravação em andamento")
@@ -357,12 +364,18 @@ class ServiceRuntime:
             self.launch_worker(light=True)
 
     def mix_meeting_audio(self, meeting_id: int, t0_ms: int = 0, t1_ms: int | None = None) -> tuple[np.ndarray, int]:
+        from .media_storage import mix_meeting_audio
+
         return mix_meeting_audio(self.store, meeting_id, t0_ms, t1_ms)
 
     def storage_stats(self) -> dict[str, Any]:
+        from .media_storage import storage_stats
+
         return storage_stats(self.store)
 
     def create_backup(self, target_dir: str | None = None) -> dict[str, Any]:
+        from .media_storage import create_backup
+
         return create_backup(self.store, target_dir)
 
     def shutdown(self) -> None:

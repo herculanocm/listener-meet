@@ -7,13 +7,14 @@ import sqlite3
 import wave
 from datetime import datetime
 from pathlib import Path
-from typing import Any
-
-import numpy as np
+from typing import TYPE_CHECKING, Any
 
 from ..log import get_logger
-from ..store import Store
-from ..store.playback import decode_range
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from ..store import Store
 
 log = get_logger("service.storage")
 
@@ -22,6 +23,8 @@ WAVEFORM_BARS = 160
 
 def pcm_to_wav_bytes(samples: np.ndarray, sample_rate: int) -> bytes:
     """Converte float32 mono (-1..1) em WAV PCM 16-bit para `<audio>` na interface."""
+    import numpy as np
+
     clipped = np.clip(samples, -1.0, 1.0)
     pcm16 = (clipped * 32767.0).astype("<i2")
     buf = io.BytesIO()
@@ -35,6 +38,8 @@ def pcm_to_wav_bytes(samples: np.ndarray, sample_rate: int) -> bytes:
 
 def compute_waveform(samples: np.ndarray, bars: int = WAVEFORM_BARS) -> list[float]:
     """Calcula envelope normalizado (0..1) para a barra do player."""
+    import numpy as np
+
     if not len(samples) or bars <= 0:
         return []
     step = max(1, len(samples) // bars)
@@ -50,6 +55,10 @@ def compute_waveform(samples: np.ndarray, bars: int = WAVEFORM_BARS) -> list[flo
 
 
 def mix_meeting_audio(store: Store, meeting_id: int, t0_ms: int = 0, t1_ms: int | None = None) -> tuple[np.ndarray, int]:
+    import numpy as np
+
+    from ..store.playback import decode_range
+
     m = store.get_meeting(meeting_id)
     if m is None:
         raise KeyError(f"reunião {meeting_id} não encontrada")

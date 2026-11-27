@@ -3,23 +3,23 @@ from __future__ import annotations
 
 import json
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..model import JOB_KIND_LABELS, JOB_STEP_LABELS, JobKind, JobStatus
-from ..pipeline.reprocess import request_reprocess
-from ..rag import agent as rag_agent
-from ..rag import index as rag_index
-from ..rag import search as rag_search
-from ..rag import semantic as rag_semantic
 from ..store.meetings import effective_title
-from ..store.rag import SearchFilters
-from .meetings_api import is_overdue, period_dates
-from .runtime import ServiceRuntime
+
+if TYPE_CHECKING:
+    from .runtime import ServiceRuntime
 
 INDEX_KINDS = (str(JobKind.INDEX),)
 
 
 def search_meetings(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any]:
+    from ..rag import index as rag_index
+    from ..rag import search as rag_search
+    from ..store.rag import SearchFilters
+    from .meetings_api import period_dates
+
     query = params.get("q", "").strip()
     if not query:
         return {"query": "", "hybrid": False, "reason": "", "groups": [], "total_hits": 0}
@@ -59,6 +59,8 @@ def search_meetings(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any
 
 
 def _index_coverage(rt: ServiceRuntime) -> dict[str, Any]:
+    from ..rag import index as rag_index
+
     st = rag_index.embedder_status(rt.store)
     cov = rt.store.rag.coverage(st.model_key)
     total_meetings = len(rt.store.list_meetings())
@@ -73,6 +75,8 @@ def _index_coverage(rt: ServiceRuntime) -> dict[str, Any]:
 
 
 def list_open_actions(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any]:
+    from .meetings_api import is_overdue, period_dates
+
     person_id = int(params["person_id"]) if params.get("person_id", "").isdigit() else None
     date_from, date_to = period_dates(params.get("period"))
     rows = rt.store.actions.list_open(person_id=person_id, date_from=date_from, date_to=date_to)
@@ -123,6 +127,10 @@ def get_ask_thread(rt: ServiceRuntime, thread_id: int) -> dict[str, Any]:
 
 
 def post_ask_message(rt: ServiceRuntime, thread_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    from ..rag import agent as rag_agent
+    from ..store.rag import SearchFilters
+    from .meetings_api import period_dates
+
     question = str(body.get("question") or "").strip()
     if not question:
         raise ValueError("escreva uma pergunta")
@@ -150,6 +158,8 @@ def rate_ask_message(rt: ServiceRuntime, message_id: int, body: dict[str, Any]) 
 
 def replay_ask_query(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
     """U-097: reexecuta uma consulta SQL somente leitura do trace na sandbox para mostrar 'Ver dados' inline."""
+    from ..rag import semantic as rag_semantic
+
     sql = str(body.get("sql") or "").strip()
     params = body.get("params") or []
     if not sql:
@@ -245,6 +255,8 @@ def retry_job(rt: ServiceRuntime, job_id: int) -> dict[str, Any]:
 
 
 def reprocess_meeting(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
+    from ..pipeline.reprocess import request_reprocess
+
     res = request_reprocess(rt.store, meeting_id)
     if res.job_id is not None:
         rt.launch_worker(light=False)

@@ -94,3 +94,13 @@ google.genai 0,8 s, openai 0,9 s, anthropic 4,0 s.
 - Medidas de tempo comparam sempre com a base da fase, com as duas cópias na mesma pasta e `--runs 7`: o ruído do
   Teams e do EDR chega a 40 %.
 - Comando longo de medição roda sem `timeout` e com `python -u`.
+- **Launcher do `.venv` no Windows (`pymanager`, 2026-11-27)**: `.venv\Scripts\python.exe` atua como processo
+  lançador e gera um processo filho `python.exe` com PID diferente (`12868` vs `32756`). Encerrar só o `Child` do
+  lançador pode deixar o serviço filho segurando o banco: use o `pid` do handshake JSON (`terminate_pid` em
+  `sidecar.rs` e `scripts/tauri_probe.py`).
+- **Toolchain Web/Tauri v2 no Windows 11 (2026-11-27)**: `Node v24.21.0`, `npm 11.19.0`, `Microsoft Edge WebView2
+  Runtime 158.0.4370.45` e `rustup` / `rustc` / `cargo 1.100.0` (`x86_64-pc-windows-msvc` em `%USERPROFILE%\.cargo\bin`,
+  instalado sem admin). Sem workload completo de C++ no Build Tools, o compilador `cl.exe 19.12`, `link.exe`, `rc.exe` e
+  bibliotecas Win32/UCRT presentes em `Visual Studio\18\Community\SDK\ScopeCppSDK\vc15` compilam Tauri v2 e `cargo test`
+  passando `PATH` (`VC\bin`, `SDK\bin`), `LIB` (`VC\lib`, `SDK\lib`) e `INCLUDE` (`VC\include`, `SDK\include\{um,shared,ucrt}`)
+  na sessão.

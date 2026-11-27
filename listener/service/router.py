@@ -1,10 +1,10 @@
 """Roteador da API REST local (`/api/*`, F6 / D-126): despacha chamadas HTTP para os módulos de domínio."""
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from . import meetings_api, review_people_api, search_queue_api, settings_api
-from .runtime import ServiceRuntime
+if TYPE_CHECKING:
+    from .runtime import ServiceRuntime
 
 
 def _parse_int(value: str) -> int:
@@ -19,12 +19,18 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         raise KeyError("rota inválida")
     head = parts[0]
     if head == "status" and method == "GET":
+        from . import search_queue_api
+
         return {"ok": True, "first_run": rt.is_first_run(), "recording": rt.recording_snapshot(),
                 "queue": search_queue_api.get_queue(rt), "theme": rt.store.get_setting("ui.theme", "system"),
                 "playback_rate": rt.store.get_float("ui.playback_rate") or 1.0}
     if head == "about" and method == "GET":
+        from . import settings_api
+
         return settings_api.get_about()
     if head == "onboarding" and method == "POST":
+        from . import settings_api
+
         return settings_api.complete_onboarding(rt, body)
     if head == "devices" and method == "GET":
         return rt.list_devices()
@@ -35,6 +41,8 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
     if head == "actions":
         return _dispatch_actions(rt, method, parts[1:], query, body)
     if head == "search" and method == "GET":
+        from . import search_queue_api
+
         return search_queue_api.search_meetings(rt, query)
     if head == "ask":
         return _dispatch_ask(rt, method, parts[1:], body)
@@ -43,6 +51,8 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
     if head == "queue":
         return _dispatch_queue(rt, method, parts[1:])
     if head == "costs" and method == "GET":
+        from . import search_queue_api
+
         return search_queue_api.get_costs(rt)
     if head == "storage":
         return rt.storage_stats() if method == "GET" else rt.create_backup(body.get("target_dir"))
@@ -72,6 +82,8 @@ def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: 
 
 
 def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
+    from . import meetings_api
+
     if not rest:
         if method == "GET":
             return meetings_api.list_meetings(rt, query)
@@ -109,6 +121,8 @@ def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: 
     if sub == "screen" and method == "DELETE":
         return meetings_api.delete_meeting_screen(rt, mid)
     if sub == "reprocess" and method == "POST":
+        from . import search_queue_api
+
         return search_queue_api.reprocess_meeting(rt, mid)
     if sub == "review":
         return _dispatch_review(rt, method, mid, rest[2:], body)
@@ -116,6 +130,8 @@ def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: 
 
 
 def _dispatch_review(rt: ServiceRuntime, method: str, mid: int, rest: list[str], body: dict[str, Any]) -> Any:
+    from . import review_people_api
+
     if not rest and method == "GET":
         return review_people_api.get_meeting_review(rt, mid)
     if len(rest) == 2 and rest[0] == "sample" and method == "GET":
@@ -135,13 +151,19 @@ def _dispatch_review(rt: ServiceRuntime, method: str, mid: int, rest: list[str],
 
 def _dispatch_actions(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
     if not rest and method == "GET":
+        from . import search_queue_api
+
         return search_queue_api.list_open_actions(rt, query)
     if len(rest) == 1 and method == "PATCH":
+        from . import meetings_api
+
         return meetings_api.update_action(rt, _parse_int(rest[0]), body)
     raise KeyError("rota de ações inválida")
 
 
 def _dispatch_ask(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+    from . import search_queue_api
+
     if rest == ["threads"] and method == "GET":
         return search_queue_api.list_ask_threads(rt)
     if rest == ["threads"] and method == "POST":
@@ -158,6 +180,8 @@ def _dispatch_ask(rt: ServiceRuntime, method: str, rest: list[str], body: dict[s
 
 
 def _dispatch_people(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+    from . import review_people_api
+
     if not rest:
         return review_people_api.list_people(rt) if method == "GET" else review_people_api.create_person(rt, body)
     if rest == ["unknown"] and method == "GET":
@@ -173,6 +197,8 @@ def _dispatch_people(rt: ServiceRuntime, method: str, rest: list[str], body: dic
 
 
 def _dispatch_queue(rt: ServiceRuntime, method: str, rest: list[str]) -> Any:
+    from . import search_queue_api
+
     if not rest and method == "GET":
         return search_queue_api.get_queue(rt)
     if rest == ["pause"] and method == "POST":
@@ -189,6 +215,8 @@ def _dispatch_queue(rt: ServiceRuntime, method: str, rest: list[str]) -> Any:
 
 
 def _dispatch_config(rt: ServiceRuntime, method: str, head: str, rest: list[str], body: dict[str, Any]) -> Any:
+    from . import settings_api
+
     if head == "settings":
         if not rest and method == "GET":
             return settings_api.get_settings_bundle(rt)
