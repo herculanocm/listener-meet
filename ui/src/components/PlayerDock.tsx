@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pause, Play, RotateCcw, RotateCw, Volume2 } from "lucide-react";
 import { api, authMediaUrl } from "../api/client";
 import { formatDuration } from "../lib/format";
+import { isInteractiveControl, isTypingTarget } from "../lib/keyboard";
 
 const RATES = [1, 1.25, 1.5, 2];
 
@@ -13,6 +14,7 @@ export function PlayerDock({
   playbackRate,
   onChangeRate,
   onTimeUpdate,
+  shortcutsEnabled = true,
 }: {
   meetingId: number;
   durationMs: number;
@@ -21,6 +23,7 @@ export function PlayerDock({
   playbackRate: number;
   onChangeRate: (rate: number) => void;
   onTimeUpdate: (tMs: number) => void;
+  shortcutsEnabled?: boolean;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [src, setSrc] = useState("");
@@ -86,6 +89,26 @@ export function PlayerDock({
     onTimeUpdate(ms);
   };
 
+  useEffect(() => {
+    if (!shortcutsEnabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isTypingTarget(e.target)) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        jump(-10);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        jump(10);
+      } else if (e.key === " " && !isInteractiveControl(e.target)) {
+        e.preventDefault();
+        togglePlay();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shortcutsEnabled, totalMs]);
+
   const pct = totalMs > 0 ? Math.min(100, (currentMs / totalMs) * 100) : 0;
 
   return (
@@ -113,7 +136,7 @@ export function PlayerDock({
         <button
           type="button"
           onClick={() => jump(-10)}
-          title="Voltar 10 s"
+          title="Voltar 10 s (←)"
           className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] cursor-pointer"
         >
           <RotateCcw className="h-4 w-4" />
@@ -121,7 +144,7 @@ export function PlayerDock({
         <button
           type="button"
           onClick={togglePlay}
-          title={playing ? "Pausar" : "Tocar"}
+          title={playing ? "Pausar (Espaço)" : "Tocar (Espaço)"}
           className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)] hover:bg-[var(--accent-hover)] shadow-xs cursor-pointer"
         >
           {playing ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 translate-x-0.5 fill-current" />}
@@ -129,7 +152,7 @@ export function PlayerDock({
         <button
           type="button"
           onClick={() => jump(10)}
-          title="Avançar 10 s"
+          title="Avançar 10 s (→)"
           className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] cursor-pointer"
         >
           <RotateCw className="h-4 w-4" />

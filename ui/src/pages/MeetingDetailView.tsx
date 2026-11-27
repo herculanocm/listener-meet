@@ -683,6 +683,7 @@ export function MeetingDetailView({
         playbackRate={playbackRate}
         onChangeRate={onChangeRate}
         onTimeUpdate={setCursorMs}
+        shortcutsEnabled={!reviewOpen && !editingMinutes}
       />
     </div>
   );

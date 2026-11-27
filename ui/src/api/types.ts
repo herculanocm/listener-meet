@@ -36,6 +36,7 @@ export interface RecordingSummary {
   markers: number;
   job_id: number | null;
   warnings: string[];
+  has_llm_key?: boolean;
 }
 
 export interface LiveCaptionRow {
@@ -124,6 +125,7 @@ export interface RecordingState {
   live_names_status?: string;
   goal?: string;
   partial_enabled?: boolean;
+  caption_tray?: boolean;
   partial_status?: { meeting_id: number | null; state: string; summary_id?: number; t_until_ms?: number; left?: number; message?: string };
   suggest_enabled?: boolean;
   suggest?: SuggestStateSnapshot;

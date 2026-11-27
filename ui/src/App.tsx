@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Disc3, RefreshCw } from "lucide-react";
 import { api, invokeTauri, setManualConnection, subscribeEvents } from "./api/client";
 import type {
@@ -10,10 +10,12 @@ import type {
   PresetItem,
   QueueSnapshot,
   RecordingState,
+  RecordingSummary,
   SettingsBundle,
   ThemeMode,
 } from "./api/types";
 import { CommandPalette } from "./components/CommandPalette";
+import { PostRecordingCard } from "./components/PostRecordingCard";
 import { Button } from "./components/Primitives";
 import { Sidebar } from "./components/Sidebar";
 import { applyTheme } from "./lib/format";
@@ -102,11 +104,30 @@ function WorkspaceShell() {
   const [theme, setTheme] = useState<ThemeMode>("system");
   const [playbackRate, setPlaybackRate] = useState(1);
   const [preflightHint, setPreflightHint] = useState<{ exe: string; label?: string } | null>(null);
+  const [postSummary, setPostSummary] = useState<RecordingSummary | null>(null);
+  const wasActiveRef = useRef(false);
+
+  const syncOverlays = useCallback((rec: RecordingState) => {
+    void invokeTauri("set_tray_state", { state: rec.state || "idle" });
+    if (rec.active && !wasActiveRef.current) {
+      wasActiveRef.current = true;
+      setPostSummary(null);
+      void invokeTauri("sync_recording_overlays", {
+        active: true,
+        showDrawer: Boolean(rec.live_enabled && rec.caption_tray !== false),
+        state: rec.state,
+      });
+    } else if (!rec.active && wasActiveRef.current) {
+      wasActiveRef.current = false;
+      void invokeTauri("sync_recording_overlays", { active: false, showDrawer: false, state: "idle" });
+    }
+  }, []);
 
   const loadWorkspace = useCallback(async () => {
     try {
       const st = await api.get<AppStatus>("/api/status");
       setStatus(st);
+      syncOverlays(st.recording);
       setConnectErr("");
       setTheme(st.theme);
       applyTheme(st.theme);
@@ -126,11 +147,27 @@ function WorkspaceShell() {
     } catch (e) {
       setConnectErr(e instanceof Error ? e.message : "Serviço local inacessível");
     }
-  }, []);
+  }, [syncOverlays]);
 
   useEffect(() => {
     loadWorkspace();
   }, [loadWorkspace]);
+
+  useEffect(() => {
+    const onNavigate = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ section?: NavSection; meetingId?: number | null }>).detail;
+      if (!detail) return;
+      if (detail.meetingId != null) {
+        setSelectedMeeting({ id: detail.meetingId, seekMs: null });
+        setSection("meetings");
+      } else if (detail.section) {
+        setSection(detail.section);
+        if (detail.section !== "meetings") setSelectedMeeting({ id: null, seekMs: null });
+      }
+    };
+    window.addEventListener("listener:navigate", onNavigate);
+    return () => window.removeEventListener("listener:navigate", onNavigate);
+  }, []);
 
   // Atalho global Ctrl+K (U-197) e escuta de tema do sistema
   useEffect(() => {
@@ -158,21 +195,30 @@ function WorkspaceShell() {
     let unsub: (() => void) | null = null;
     subscribeEvents((name, data) => {
       if (name === "recording.state") {
-        setStatus((prev) => (prev ? { ...prev, recording: data as unknown as RecordingState } : prev));
+        const rec = data as unknown as RecordingState;
+        syncOverlays(rec);
+        setStatus((prev) => (prev ? { ...prev, recording: rec } : prev));
       } else if (name === "recording.tick") {
         setStatus((prev) =>
           prev ? { ...prev, recording: { ...prev.recording, ...(data as Partial<RecordingState>), active: true } } : prev,
         );
-      } else if (name === "recording.stopped" || name === "meetings.changed" || name === "queue.changed") {
+      } else if (name === "recording.stopped") {
+        const summary = data as unknown as RecordingSummary;
+        setPostSummary(summary);
+        void invokeTauri("show_overlay", { label: "toast" });
+        loadWorkspace();
+      } else if (name === "meetings.changed" || name === "queue.changed") {
         loadWorkspace();
       } else if (name === "call.detected") {
         setStatus((prev) => (prev ? { ...prev, pending_call: data as unknown as PendingCallInfo } : prev));
+        void invokeTauri("show_overlay", { label: "call-prompt" });
       } else if (name === "call.dismissed") {
         setStatus((prev) => {
           if (!prev?.pending_call) return prev;
           if (data.exe && prev.pending_call.exe !== data.exe) return prev;
           return { ...prev, pending_call: null };
         });
+        void invokeTauri("hide_overlay", { label: "call-prompt" });
       } else if (name === "hotkey.action") {
         const action = String(data.action || "");
         if (action === "start") {
@@ -187,14 +233,14 @@ function WorkspaceShell() {
           setSection("meetings");
           void invokeTauri("focus_main", { section: "meetings" });
         } else if ((action === "suggest" || action === "suggest_screen") && data.open_drawer) {
-          void invokeTauri("toggle_overlay", { label: "drawer" });
+          void invokeTauri("show_overlay", { label: "drawer" });
         }
       }
     }).then((fn) => {
       unsub = fn;
     });
     return () => unsub?.();
-  }, [Boolean(status), loadWorkspace]);
+  }, [Boolean(status), loadWorkspace, syncOverlays]);
 
   const cycleTheme = async () => {
     const next: ThemeMode = theme === "system" ? "dark" : theme === "dark" ? "light" : "system";
@@ -370,6 +416,19 @@ function WorkspaceShell() {
         onOpenMeeting={(id) => openMeeting(id)}
         onCycleTheme={cycleTheme}
       />
+
+      {postSummary && (
+        <div className="fixed bottom-4 right-4 z-40 w-[376px] max-w-[calc(100vw-2rem)]">
+          <PostRecordingCard
+            summary={postSummary}
+            onDismiss={() => setPostSummary(null)}
+            onOpen={(id) => {
+              openMeeting(id);
+              setPostSummary(null);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }

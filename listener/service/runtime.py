@@ -121,6 +121,7 @@ class ServiceRuntime:
             "title": sess.title, "source_label": sess.recorder.source.label,
             "live_enabled": sess.live_enabled, "partial_enabled": sess.partial_enabled,
             "suggest_enabled": sess.suggest_enabled,
+            "caption_tray": bool(self.store.get(SPECS["live.caption_tray"])),
             "captions": [dict(r) for r in self.store.captions.list_from(sess.meeting_id, 0)[-80:]],
             "partial": self._latest_partial(sess.meeting_id),
             **self.live.snapshot(sess.meeting_id),
@@ -265,7 +266,8 @@ class ServiceRuntime:
         self._release_controls(sess.recorder)
         job_id = self._enqueue_processing(sess.meeting_id)
         summary = {"meeting_id": sess.meeting_id, "title": sess.title, "duration_ms": int(sess.recorder.elapsed() * 1000),
-                   "markers": int(sess.recorder.markers), "job_id": job_id, "warnings": list(stats.get("warnings") or [])}
+                   "markers": int(sess.recorder.markers), "job_id": job_id, "warnings": list(stats.get("warnings") or []),
+                   "has_llm_key": self.store.providers.active_with_key("llm") is not None}
         with self._lock:
             self._session = None
             self._state = AppState.IDLE

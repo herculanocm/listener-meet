@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Disc3, Info, X } from "lucide-react";
 import { api, invokeTauri, subscribeEvents } from "../api/client";
-import type { AppStatus, PendingCallInfo } from "../api/types";
+import type { AppStatus, PendingCallInfo, RecordingState, RecordingSummary } from "../api/types";
+import { PostRecordingCard } from "../components/PostRecordingCard";
 import { Button } from "../components/Primitives";
 
 interface ToastItem {
@@ -13,12 +14,20 @@ interface ToastItem {
 
 export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [postSummary, setPostSummary] = useState<RecordingSummary | null>(null);
   const [callInfo, setCallInfo] = useState<PendingCallInfo | null>(null);
 
   useEffect(() => {
     document.body.classList.add("overlay-transparent");
     if (mode === "call-prompt") {
       api.get<AppStatus>("/api/status").then((st) => setCallInfo(st.pending_call ?? null)).catch(() => {});
+    } else {
+      api
+        .get<RecordingState>("/api/recording/state")
+        .then((st) => {
+          if (!st.active && st.last_summary) setPostSummary(st.last_summary);
+        })
+        .catch(() => {});
     }
     let unsub: (() => void) | null = null;
     subscribeEvents((name, data) => {
@@ -33,6 +42,10 @@ export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) 
         window.setTimeout(() => {
           setToasts((prev) => prev.filter((t) => t.id !== item.id));
         }, 6000);
+      } else if (name === "recording.stopped" && mode === "toast") {
+        setPostSummary(data as unknown as RecordingSummary);
+      } else if (name === "recording.state" && mode === "toast" && Boolean((data as { active?: boolean }).active)) {
+        setPostSummary(null);
       } else if (name === "call.detected") {
         setCallInfo(data as unknown as PendingCallInfo);
       } else if (name === "call.dismissed") {
@@ -115,8 +128,26 @@ export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) 
     );
   }
 
+  const dismissPost = () => {
+    setPostSummary(null);
+    if (toasts.length === 0) {
+      void invokeTauri("hide_overlay", { label: "toast" });
+    }
+  };
+
   return (
     <div className="flex flex-col justify-end gap-2 p-2 select-none">
+      {postSummary && (
+        <PostRecordingCard
+          summary={postSummary}
+          compact
+          onDismiss={dismissPost}
+          onOpen={(mid) => {
+            void invokeTauri("focus_main", { section: "meetings", meetingId: mid });
+            dismissPost();
+          }}
+        />
+      )}
       {toasts.map((t) => (
         <div
           key={t.id}
@@ -132,7 +163,13 @@ export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) 
           <div className="min-w-0 flex-1 text-xs text-[var(--text)]">{t.text}</div>
           <button
             type="button"
-            onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
+            onClick={() => {
+              const remaining = toasts.filter((x) => x.id !== t.id);
+              setToasts(remaining);
+              if (remaining.length === 0 && !postSummary) {
+                void invokeTauri("hide_overlay", { label: "toast" });
+              }
+            }}
             className="text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />

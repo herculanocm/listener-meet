@@ -6,7 +6,118 @@ use std::io::Write;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, RunEvent, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+
+const DEFAULT_PRIMARY_RECT: (i32, i32, i32, i32) = (0, 0, 1920, 1080);
+
+pub(crate) fn clamp_rect_to_monitors(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    monitors: &[(i32, i32, i32, i32)],
+) -> (i32, i32) {
+    if monitors.is_empty() {
+        return (x, y);
+    }
+    let cx = x.saturating_add(w / 2);
+    let cy = y.saturating_add(h / 2);
+    let &(mx, my, mw, mh) = monitors
+        .iter()
+        .find(|&&(rx, ry, rw, rh)| cx >= rx && cx < rx + rw && cy >= ry && cy < ry + rh)
+        .unwrap_or(&monitors[0]);
+    let max_x = mx.saturating_add((mw - w).max(0));
+    let max_y = my.saturating_add((mh - h).max(0));
+    (x.clamp(mx, max_x), y.clamp(my, max_y))
+}
+
+pub(crate) fn default_overlay_pos(
+    label: &str,
+    w: i32,
+    h: i32,
+    primary: (i32, i32, i32, i32),
+    scale: f64,
+) -> (i32, i32) {
+    let s = if scale.is_finite() && scale > 0.25 {
+        scale
+    } else {
+        1.0
+    };
+    let margin = (20.0 * s).round() as i32;
+    let taskbar = (56.0 * s).round() as i32;
+    let drawer_offset = (164.0 * s).round() as i32;
+    let (px, py, pw, ph) = primary;
+    let (raw_x, raw_y) = match label {
+        "island" => (px + pw - w - margin, py + margin),
+        "drawer" => (px + pw - w - margin, py + margin + drawer_offset),
+        "toast" | "call-prompt" => (px + pw - w - margin, py + ph - h - taskbar),
+        _ => (px + pw - w - margin, py + margin),
+    };
+    clamp_rect_to_monitors(raw_x, raw_y, w, h, &[primary])
+}
+
+fn overlay_spec(label: &str) -> Result<(&'static str, f64, f64), String> {
+    match label {
+        "island" => Ok(("index.html#/overlay/island", 376.0, 152.0)),
+        "drawer" => Ok(("index.html#/overlay/drawer", 392.0, 440.0)),
+        "toast" => Ok(("index.html#/overlay/toast", 376.0, 260.0)),
+        "call-prompt" => Ok(("index.html#/overlay/call-prompt", 376.0, 148.0)),
+        _ => Err(format!("overlay desconhecido: {label}")),
+    }
+}
+
+fn monitor_rects(app: &AppHandle) -> (Vec<(i32, i32, i32, i32)>, (i32, i32, i32, i32), f64) {
+    let primary_mon = app.primary_monitor().ok().flatten();
+    let scale = primary_mon
+        .as_ref()
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0);
+    let primary = primary_mon
+        .as_ref()
+        .map(|m| {
+            let p = m.position();
+            let s = m.size();
+            (p.x, p.y, s.width as i32, s.height as i32)
+        })
+        .unwrap_or(DEFAULT_PRIMARY_RECT);
+    let mut rects = vec![primary];
+    if let Ok(list) = app.available_monitors() {
+        for m in list {
+            let p = m.position();
+            let s = m.size();
+            let r = (p.x, p.y, s.width as i32, s.height as i32);
+            if !rects.contains(&r) {
+                rects.push(r);
+            }
+        }
+    }
+    (rects, primary, scale)
+}
+
+fn ensure_overlay_on_screen(app: &AppHandle, win: &WebviewWindow) {
+    let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else {
+        return;
+    };
+    let (rects, _primary, _scale) = monitor_rects(app);
+    let (nx, ny) = clamp_rect_to_monitors(pos.x, pos.y, size.width as i32, size.height as i32, &rects);
+    if (nx, ny) != (pos.x, pos.y) {
+        let _ = win.set_position(PhysicalPosition::new(nx, ny));
+    }
+}
+
+fn apply_overlay_win32(win: &WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = win.hwnd() {
+        let raw = hwnd.0 as isize;
+        win32::exclude_from_capture(raw);
+        win32::make_non_activating_overlay(raw);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = win;
+}
 
 #[tauri::command]
 async fn get_service_info(state: State<'_, SidecarState>) -> Result<ServiceInfo, String> {
@@ -17,11 +128,24 @@ async fn get_service_info(state: State<'_, SidecarState>) -> Result<ServiceInfo,
 }
 
 #[tauri::command]
+fn show_overlay(app: AppHandle, label: String) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(&label) {
+        ensure_overlay_on_screen(&app, &win);
+        apply_overlay_win32(&win);
+        win.show().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    spawn_overlay(&app, &label)
+}
+
+#[tauri::command]
 fn toggle_overlay(app: AppHandle, label: String) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(&label) {
         if win.is_visible().unwrap_or(false) {
             win.hide().map_err(|e| e.to_string())?;
         } else {
+            ensure_overlay_on_screen(&app, &win);
+            apply_overlay_win32(&win);
             win.show().map_err(|e| e.to_string())?;
         }
         return Ok(());
@@ -38,11 +162,39 @@ fn hide_overlay(app: AppHandle, label: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn focus_main(app: AppHandle, _section: Option<String>) -> Result<(), String> {
+fn sync_recording_overlays(
+    app: AppHandle,
+    active: bool,
+    show_drawer: bool,
+    state: Option<String>,
+) -> Result<(), String> {
+    if active {
+        show_overlay(app.clone(), "island".to_string())?;
+        if show_drawer {
+            let _ = show_overlay(app.clone(), "drawer".to_string());
+        }
+        let _ = set_tray_state(app, state.unwrap_or_else(|| "recording".to_string()));
+    } else {
+        let _ = hide_overlay(app.clone(), "island".to_string());
+        let _ = hide_overlay(app.clone(), "drawer".to_string());
+        let _ = set_tray_state(app, "idle".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn focus_main(app: AppHandle, section: Option<String>, meeting_id: Option<u64>) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
+        if section.is_some() || meeting_id.is_some() {
+            let payload = serde_json::json!({ "section": section, "meetingId": meeting_id });
+            let js = format!(
+                "window.dispatchEvent(new CustomEvent('listener:navigate', {{ detail: {payload} }}));"
+            );
+            let _ = win.eval(&js);
+        }
     }
     Ok(())
 }
@@ -91,13 +243,12 @@ fn tray_icon_for(state: &str) -> tauri::Result<Image<'static>> {
 }
 
 fn spawn_overlay(app: &AppHandle, label: &str) -> Result<(), String> {
-    let (route, width, height) = match label {
-        "island" => ("index.html#/overlay/island", 376.0, 152.0),
-        "drawer" => ("index.html#/overlay/drawer", 392.0, 440.0),
-        "toast" => ("index.html#/overlay/toast", 376.0, 260.0),
-        "call-prompt" => ("index.html#/overlay/call-prompt", 376.0, 148.0),
-        _ => return Err(format!("overlay desconhecido: {label}")),
-    };
+    let (route, width, height) = overlay_spec(label)?;
+    let (_rects, primary, scale) = monitor_rects(app);
+    let w_phys = (width * scale).round() as i32;
+    let h_phys = (height * scale).round() as i32;
+    let (px, py) = default_overlay_pos(label, w_phys, h_phys, primary, scale);
+
     let win = WebviewWindowBuilder::new(app, label, WebviewUrl::App(route.into()))
         .decorations(false)
         .transparent(true)
@@ -109,13 +260,8 @@ fn spawn_overlay(app: &AppHandle, label: &str) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    #[cfg(target_os = "windows")]
-    if let Ok(hwnd) = win.hwnd() {
-        let raw = hwnd.0 as isize;
-        win32::exclude_from_capture(raw);
-        win32::make_non_activating_overlay(raw);
-    }
-
+    let _ = win.set_position(PhysicalPosition::new(px, py));
+    apply_overlay_win32(&win);
     Ok(())
 }
 
@@ -136,12 +282,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                let _ = focus_main(tray.app_handle().clone(), None);
+                let _ = focus_main(tray.app_handle().clone(), None, None);
             }
         })
         .on_menu_event(|app, ev| match ev.id.as_ref() {
             "open" => {
-                let _ = focus_main(app.clone(), None);
+                let _ = focus_main(app.clone(), None, None);
             }
             "island" => {
                 let _ = toggle_overlay(app.clone(), "island".to_string());
@@ -191,8 +337,10 @@ pub fn run() {
         .manage(sidecar)
         .invoke_handler(tauri::generate_handler![
             get_service_info,
+            show_overlay,
             toggle_overlay,
             hide_overlay,
+            sync_recording_overlays,
             focus_main,
             open_meeting_window,
             set_tray_state
@@ -242,4 +390,44 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clamp_rect_to_monitors, default_overlay_pos};
+
+    #[test]
+    fn clamp_keeps_window_inside_primary_monitor() {
+        let monitors = [(0, 0, 1920, 1080)];
+        assert_eq!(clamp_rect_to_monitors(1800, 1000, 376, 152, &monitors), (1544, 928));
+        assert_eq!(clamp_rect_to_monitors(-40, -10, 376, 152, &monitors), (0, 0));
+    }
+
+    #[test]
+    fn clamp_brings_disconnected_monitor_window_back_to_primary() {
+        let monitors = [(0, 0, 1920, 1080)];
+        let (x, y) = clamp_rect_to_monitors(2400, 300, 376, 152, &monitors);
+        assert_eq!((x, y), (1544, 300));
+    }
+
+    #[test]
+    fn clamp_preserves_window_on_secondary_monitor() {
+        let monitors = [(0, 0, 1920, 1080), (1920, 0, 2560, 1440)];
+        assert_eq!(clamp_rect_to_monitors(2200, 200, 376, 152, &monitors), (2200, 200));
+    }
+
+    #[test]
+    fn default_overlay_positions_stay_within_monitor() {
+        let primary = (0, 0, 2560, 1440);
+        for (label, w, h) in [
+            ("island", 564, 228),
+            ("drawer", 588, 660),
+            ("toast", 564, 390),
+            ("call-prompt", 564, 222),
+        ] {
+            let (x, y) = default_overlay_pos(label, w, h, primary, 1.5);
+            assert!(x >= primary.0 && x + w <= primary.0 + primary.2);
+            assert!(y >= primary.1 && y + h <= primary.1 + primary.3);
+        }
+    }
 }
