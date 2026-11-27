@@ -17,12 +17,12 @@ import soundfile as sf
 
 from listener.model import ClusterStatus
 from listener.store.segments import ClusterInsert, SegmentInsert
-from listener.ui import media_audio as ma
+from listener.media import audio as ma
+from listener.media import audio_source as ps
+from listener.media import cues as mc
+from listener.media import video as mv
 from listener.ui import media_compose as mcomp
-from listener.ui import media_cues as mc
-from listener.ui import media_video as mv
 from listener.ui import media_video_dialog as mvd
-from listener.ui import player_source as ps
 from tests import conftest as test_conftest
 from tests.test_llm_steps import _provider_ready
 from tests.test_media_export import _audio_meeting, _speech_meeting

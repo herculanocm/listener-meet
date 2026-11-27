@@ -6,20 +6,20 @@ import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from ..config import language
 from ..config.defaults import SPECS
 from ..log import get_logger
-from ..model import HEAVY_JOB_KINDS, LIGHT_JOB_KINDS, AppState, MeetingStatus, SourceKind
-from ..platform.common import process
-from . import devices_api, media_storage
+from ..model import AppState, SourceKind
+from . import devices_api, media_storage, queue_ops
 from .call_controller import CallController
 from .events import EventBus
+from .export_controller import ExportController
 from .hotkeys_controller import HotkeysController
 from .live_controller import LiveController
 from .media_storage import compute_waveform, pcm_to_wav_bytes
+from .models_controller import PREPARE_INTERRUPTED, ModelsController
 from .screen_controller import ScreenController, session_t0
 
 if TYPE_CHECKING:
@@ -60,6 +60,8 @@ class ServiceRuntime:
         self.screen = ScreenController(store, platform, self.bus)
         self.hotkeys = HotkeysController(self)
         self.calls = CallController(self)
+        self.exports = ExportController(self)
+        self.models = ModelsController(self)
         self._lock = threading.RLock()
         self._state = AppState.IDLE
         self._session: ActiveSession | None = None
@@ -167,6 +169,8 @@ class ServiceRuntime:
         with self._lock:
             if self._state != AppState.IDLE:
                 raise ValueError("já existe uma gravação em andamento")
+            if self.models.is_running:
+                self.models.cancel_prepare(PREPARE_INTERRUPTED)
             mic, src, lang, title, cfg = self._build_record_config(payload)
             mid = self.store.create_meeting(
                 title=title, platform=src.exe or src.kind,
@@ -328,52 +332,19 @@ class ServiceRuntime:
 
     # ---------------------------------------------------------------- fila, áudio e armazenamento
     def _write_lease(self) -> None:
-        if not self.live.has_live_child() and not self.store.get(SPECS["pipeline.pause_on_record"]):
-            return
-        until = (datetime.now().astimezone() + timedelta(seconds=LEASE_S)).isoformat(timespec="milliseconds")
-        with suppress(Exception):
-            self.store.set_setting("pipeline.paused_until", until)
+        queue_ops.write_lease(self)
 
     def _clear_lease(self) -> None:
-        with suppress(Exception):
-            if self.store.get_setting("pipeline.paused_until"):
-                self.store.set_setting("pipeline.paused_until", "")
+        queue_ops.clear_lease(self)
 
     def _enqueue_processing(self, meeting_id: int) -> int | None:
-        m = self.store.get_meeting(meeting_id)
-        if m is None or m.get("status") not in (MeetingStatus.RECORDED, MeetingStatus.INTERRUPTED):
-            return None
-        if not self.store.get(SPECS["pipeline.auto_start"]):
-            return None
-        jid = self.store.jobs.enqueue(meeting_id)
-        self.launch_worker(light=False)
-        return jid
+        return queue_ops.enqueue_processing(self, meeting_id)
 
     def launch_worker(self, light: bool = False) -> bool:
-        kinds = LIGHT_JOB_KINDS if light else HEAVY_JOB_KINDS
-        active = self.store.jobs.active(kinds=kinds, due_only=True)
-        if not active or self.store.get(SPECS["pipeline.paused_manual"]) or (not light and self.state != AppState.IDLE):
-            return False
-        if self.store.jobs.held_fresh(kinds=kinds):
-            return False
-        last = self._worker_spawned[light]
-        if last is not None and time.monotonic() - last < WORKER_COOLDOWN_S:
-            return False
-        try:
-            self.platform.spawn_detached(process.worker_command(light=light),
-                                         process.worker_env(1 if light else self.store.get(SPECS["pipeline.torch_threads"])))
-        except Exception as e:
-            log.warning("serviço: worker%s não lançado: %s", " leve" if light else "", e)
-            return False
-        self._worker_spawned[light] = time.monotonic()
-        return True
+        return queue_ops.launch_worker(self, light=light)
 
     def enqueue_index(self, meeting_id: int, reason: str = "edit", *, now: bool = False) -> None:
-        from ..rag.index import EDIT_DELAY_S, enqueue_index
-
-        with suppress(Exception):
-            enqueue_index(self.store, meeting_id, reason, delay_s=0.0 if now else EDIT_DELAY_S)
-            self.launch_worker(light=True)
+        queue_ops.enqueue_index(self, meeting_id, reason, now=now)
 
     def mix_meeting_audio(self, meeting_id: int, t0_ms: int = 0, t1_ms: int | None = None) -> tuple[np.ndarray, int]:
         return media_storage.mix_meeting_audio(self.store, meeting_id, t0_ms, t1_ms)
@@ -389,6 +360,8 @@ class ServiceRuntime:
         if self.state != AppState.IDLE and self._session is not None:
             with suppress(Exception):
                 self.stop_recording()
+        self.exports.shutdown()
+        self.models.shutdown()
         self.calls.shutdown()
         self.hotkeys.shutdown()
         self.live.shutdown()

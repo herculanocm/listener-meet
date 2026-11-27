@@ -92,6 +92,7 @@ def get_settings_bundle(rt: ServiceRuntime) -> dict[str, Any]:
         "presets": [dict(p) for p in rt.store.list_presets()],
         "me": dict(rt.store.get_me() or {}),
         "storage": rt.storage_stats(),
+        "hotkey_errors": rt.hotkeys.errors,
     }
 
 

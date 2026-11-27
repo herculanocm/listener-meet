@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   CheckSquare,
-  Download,
   Edit3,
   ExternalLink,
   Flag,
@@ -28,6 +27,7 @@ import type {
   TranscriptRow,
 } from "../api/types";
 import { InlineReviewPanel } from "../components/InlineReviewPanel";
+import { MeetingExportMenu } from "../components/MeetingExportMenu";
 import { PlayerDock } from "../components/PlayerDock";
 import { Badge, Button, EmptyState, MarkdownView } from "../components/Primitives";
 import { TimelineView } from "../components/TimelineView";
@@ -136,18 +136,6 @@ export function MeetingDetailView({
     loadAll();
   };
 
-  const exportDoc = async (format: "md" | "minutes_md" | "transcript_txt") => {
-    const res = await api.post<{ filename: string; content: string; mime: string }>(`/api/meetings/${meetingId}/export`, { format });
-    const blob = new Blob([res.content], { type: res.mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = res.filename;
-    a.click();
-    URL.revokeObjectURL(url);
-    flash(`Exportado: ${res.filename}`);
-  };
-
   const sendChat = async () => {
     if (!chatInput.trim() || chatBusy) return;
     setChatBusy(true);
@@ -229,9 +217,7 @@ export function MeetingDetailView({
               <Users className="h-3.5 w-3.5" /> {reviewOpen ? "Ocultar revisão" : "Revisar vozes"}
             </Button>
           )}
-          <Button size="sm" onClick={() => exportDoc("md")}>
-            <Download className="h-3.5 w-3.5" /> Exportar .md
-          </Button>
+          <MeetingExportMenu meetingId={meetingId} onOpenReview={() => setReviewOpen(true)} onFlash={flash} />
           <Button
             size="icon"
             variant="ghost"
@@ -249,16 +235,6 @@ export function MeetingDetailView({
           </Button>
           {menuOpen && (
             <div className="absolute right-0 top-10 z-30 w-56 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-[var(--shadow-md)]">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  exportDoc("transcript_txt");
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5" /> Exportar transcrição (.txt)
-              </button>
               <button
                 type="button"
                 onClick={async () => {

@@ -47,6 +47,10 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         return _dispatch_recording(rt, method, parts[1:], body)
     if head == "calls":
         return _dispatch_calls(rt, method, parts[1:], body)
+    if head == "exports":
+        return _dispatch_exports(rt, method, parts[1:])
+    if head == "models":
+        return _dispatch_models(rt, method, parts[1:], body)
     if head == "meetings":
         return _dispatch_meetings(rt, method, parts[1:], query, body)
     if head == "actions":
@@ -122,6 +126,26 @@ def _dispatch_calls(rt: ServiceRuntime, method: str, rest: list[str], body: dict
     raise KeyError(f"ação de chamada desconhecida: {action}")
 
 
+def _dispatch_exports(rt: ServiceRuntime, method: str, rest: list[str]) -> Any:
+    if rest == ["active"] and method == "GET":
+        return {"active": rt.exports.active_snapshot()}
+    if len(rest) == 2 and rest[1] == "cancel" and method == "POST":
+        return rt.exports.cancel(rest[0])
+    if len(rest) == 2 and rest[1] == "download" and method == "GET":
+        return rt.exports.download(rest[0])
+    raise KeyError("rota de exportação inválida")
+
+
+def _dispatch_models(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+    if rest == ["status"] and method == "GET":
+        return rt.models.status()
+    if rest == ["prepare"] and method == "POST":
+        return rt.models.start_prepare(str(body.get("what") or "live"))
+    if rest == ["cancel"] and method == "POST":
+        return rt.models.cancel_prepare()
+    raise KeyError("rota de modelos inválida")
+
+
 def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
     from . import meetings_api
 
@@ -153,8 +177,12 @@ def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: 
         return meetings_api.get_suggestions(rt, mid)
     if sub == "chat":
         return meetings_api.get_meeting_chat(rt, mid) if method == "GET" else meetings_api.post_meeting_chat(rt, mid, body)
+    if sub == "export-options" and method == "GET":
+        return rt.exports.options(mid)
     if sub == "export" and method == "POST":
-        return meetings_api.export_meeting(rt, mid, body)
+        return rt.exports.export_document(mid, body)
+    if sub == "export-media" and method == "POST":
+        return rt.exports.start_media_export(mid, body)
     if sub == "audio" and method == "GET":
         return ("audio/wav", meetings_api.get_audio_wav(rt, mid, query))
     if sub == "waveform" and method == "GET":
@@ -269,6 +297,8 @@ def _dispatch_config(rt: ServiceRuntime, method: str, head: str, rest: list[str]
         if len(rest) == 1 and method == "PUT":
             return settings_api.update_provider(rt, rest[0], body)
         if len(rest) == 2 and rest[1] == "test" and method == "POST":
+            if rest[0] == "huggingface":
+                return rt.models.test_huggingface(body.get("token"))
             return settings_api.test_provider_connection(rt, rest[0])
     if head == "prompts" and len(rest) >= 1:
         if len(rest) == 1 and method == "PUT":

@@ -140,15 +140,18 @@ class LiveController:
                             meeting_id=rec.meeting_id)
         client.on_message = functools.partial(self._on_live_message, client)
         self._live_error = None
+        with self._lock:
+            self._live = client
         try:
             client.start()
         except Exception as e:
+            with self._lock:
+                if self._live is client:
+                    self._live = None
             log.warning("ao vivo da gravação %s não iniciou (%s)", rec.meeting_id, type(e).__name__)
             self.bus.publish("toast", {"kind": "error", "text": f"A legenda ao vivo não iniciou: {type(e).__name__}"})
             self._set_live_status("unavailable", reason=type(e).__name__)
             return False
-        with self._lock:
-            self._live = client
         rec.set_live_tap(client.tap)
         self._set_live_status("starting")
         return True

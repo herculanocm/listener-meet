@@ -442,6 +442,58 @@ export interface SettingsBundle {
   presets: PresetItem[];
   me: Partial<PersonItem>;
   storage: StorageStats;
+  hotkey_errors?: Record<string, string>;
+}
+
+export interface ExportOptions {
+  meeting_id: number;
+  docx_available: boolean;
+  video_available: boolean;
+  audio_formats: { key: string; label: string; ext: string }[];
+  has_audio: boolean;
+  has_screen: boolean;
+  has_revised: boolean;
+  blocking_voices: number;
+  reprocessing: boolean;
+  active_export: ExportProgressState | null;
+}
+
+export interface ExportProgressState {
+  export_id: string;
+  meeting_id: number;
+  kind: "audio" | "video";
+  format: string;
+  state: "running" | "done" | "cancelled" | "error";
+  stage: string;
+  percent: number;
+  filename: string;
+  download_url: string;
+  message: string;
+}
+
+export interface PrepareState {
+  state: "idle" | "running" | "done" | "error";
+  what: "live" | "rag";
+  model: string;
+  status: string;
+  fraction: number;
+  message: string;
+}
+
+export interface ModelsStatus {
+  live: { ready: boolean; missing: string[]; missing_size_mb: number; required: string[]; status_text: string };
+  rag: { ready: boolean; status_text: string };
+  pyannote: { ready: boolean };
+  prepare: PrepareState;
+}
+
+export interface HfTestResult {
+  ok: boolean;
+  status: string;
+  badge: string;
+  tone: "success" | "warning" | "danger" | "neutral";
+  message: string;
+  repo: string;
 }
 
 export interface AboutInfo {

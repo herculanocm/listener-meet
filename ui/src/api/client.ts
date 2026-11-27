@@ -122,6 +122,8 @@ export async function subscribeEvents(onEvent: (name: string, data: Record<strin
     "call.detected",
     "call.dismissed",
     "hotkey.action",
+    "export.progress",
+    "models.prepare",
   ];
   for (const name of names) {
     es.addEventListener(name, (ev) => {

@@ -11,7 +11,6 @@ from ..config.language import meeting_language
 from ..model import ActionStatus, JobStep, SummaryKind
 from ..pipeline import llm_requests, review
 from ..pipeline.reprocess import request_reprocess
-from ..rag import export as rag_export
 from ..store.meetings import effective_title
 from .runtime import ServiceRuntime, compute_waveform, pcm_to_wav_bytes
 
@@ -264,21 +263,7 @@ def post_meeting_chat(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any])
 
 
 def export_meeting(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> dict[str, Any]:
-    fmt = str(body.get("format") or "md").lower()
-    data = rag_export.gather(rt.store, meeting_id)
-    if data is None:
-        raise KeyError(f"reunião {meeting_id} não encontrada")
-    if fmt == "md":
-        return {"filename": rag_export.default_filename(data, ".md"), "mime": "text/markdown; charset=utf-8",
-                "content": rag_export.meeting_markdown(data)}
-    if fmt == "minutes_md":
-        return {"filename": rag_export.default_filename(data, ".md"), "mime": "text/markdown; charset=utf-8",
-                "content": data.minutes_md}
-    if fmt == "transcript_txt":
-        lines = [f"[{r.t_ms // 60000:02d}:{(r.t_ms // 1000) % 60:02d}] {r.speaker}: {r.text}" for r in data.transcript]
-        return {"filename": rag_export.default_filename(data, ".txt"), "mime": "text/plain; charset=utf-8",
-                "content": "\n".join(lines)}
-    raise ValueError(f"formato de exportação não suportado: {fmt}")
+    return rt.exports.export_document(meeting_id, body)
 
 
 def get_audio_wav(rt: ServiceRuntime, meeting_id: int, params: dict[str, str]) -> bytes:

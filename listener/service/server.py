@@ -18,7 +18,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from ..config import bootstrap
 from ..log import get_logger, setup
@@ -173,10 +173,13 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_bytes(self, content_type: str, data: bytes) -> None:
+    def _send_bytes(self, content_type: str, data: bytes, filename: str | None = None) -> None:
         self.send_response(HTTPStatus.OK)
         self._cors_headers(self.headers.get("Origin"))
         self.send_header("Content-Type", content_type)
+        if filename:
+            ascii_name = filename.encode("ascii", "ignore").decode("ascii").replace('"', "_") or "export"
+            self.send_header("Content-Disposition", f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -244,7 +247,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
             log.exception("serviço: falha em %s %s", method, path)
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(e).__name__}: {e}"})
         else:
-            if isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], str) and isinstance(result[1], bytes):
+            if isinstance(result, tuple) and len(result) == 3 and isinstance(result[0], str) and isinstance(result[1], bytes):
+                self._send_bytes(result[0], result[1], str(result[2]) if result[2] else None)
+            elif isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], str) and isinstance(result[1], bytes):
                 self._send_bytes(result[0], result[1])
             else:
                 self._send_json(HTTPStatus.OK, result)

@@ -16,7 +16,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import { api } from "../api/client";
-import type { AboutInfo, SettingsBundle, ThemeMode } from "../api/types";
+import type { AboutInfo, HfTestResult, SettingsBundle, ThemeMode } from "../api/types";
+import { HotkeyInput } from "../components/HotkeyInput";
+import { ModelsCard } from "../components/ModelsCard";
 import { Badge, Button, Card, Switch } from "../components/Primitives";
 import { applyTheme, formatBytes } from "../lib/format";
 
@@ -44,6 +46,8 @@ export function SettingsPage({
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [hfToken, setHfToken] = useState("");
+  const [hfTest, setHfTest] = useState<HfTestResult | null>(null);
+  const [hfTesting, setHfTesting] = useState(false);
   const [testStatus, setTestStatus] = useState<Record<string, string>>({});
   const [selectedPrompt, setSelectedPrompt] = useState("");
   const [promptDraft, setPromptDraft] = useState("");
@@ -175,13 +179,42 @@ export function SettingsPage({
           {/* Chaves & Provedores */}
           {!search && cat === "keys" && (
             <div className="space-y-4">
-              <Card title="Hugging Face (pyannote)" subtitle="Usado para baixar o motor de diarização e perfis de voz (CP5)">
-                <input
-                  value={hfToken}
-                  onChange={(e) => setHfToken(e.target.value)}
-                  placeholder="hf_..."
-                  className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-3 font-mono text-xs"
-                />
+              <Card
+                title="Hugging Face (pyannote)"
+                subtitle="Usado para baixar o motor de diarização e perfis de voz (CP5)"
+                action={
+                  <div className="flex items-center gap-2">
+                    {hfTest && <Badge tone={hfTest.tone}>{hfTest.badge}</Badge>}
+                    <Button
+                      size="sm"
+                      disabled={hfTesting}
+                      onClick={async () => {
+                        setHfTesting(true);
+                        try {
+                          const res = await api.post<HfTestResult>("/api/providers/huggingface/test", { token: hfToken });
+                          setHfTest(res);
+                        } finally {
+                          setHfTesting(false);
+                        }
+                      }}
+                    >
+                      {hfTesting ? "Testando…" : "Testar token"}
+                    </Button>
+                  </div>
+                }
+              >
+                <div className="space-y-2">
+                  <input
+                    value={hfToken}
+                    onChange={(e) => {
+                      setHfToken(e.target.value);
+                      setHfTest(null);
+                    }}
+                    placeholder="hf_..."
+                    className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-3 font-mono text-xs"
+                  />
+                  {hfTest?.message && <p className="m-0 text-xs text-[var(--text-muted)]">{hfTest.message}</p>}
+                </div>
               </Card>
 
               {bundle.providers.map((p) => (
@@ -337,6 +370,9 @@ export function SettingsPage({
             </div>
           )}
 
+          {/* Modelos locais em Ao vivo / Busca */}
+          {!search && (cat === "live" || cat === "search") && <ModelsCard focus={cat === "live" ? "live" : "rag"} />}
+
           {/* Armazenamento & Backup (U-010 / U-205) */}
           {!search && cat === "search" && (
             <Card
@@ -435,7 +471,13 @@ export function SettingsPage({
                       </div>
 
                       <div className="w-56 flex justify-end">
-                        {s.type === "bool" ? (
+                        {s.key.startsWith("hotkeys.") ? (
+                          <HotkeyInput
+                            value={val}
+                            onChange={(next) => setDraft({ ...draft, [s.key]: next })}
+                            error={bundle.hotkey_errors?.[val]}
+                          />
+                        ) : s.type === "bool" ? (
                           <Switch
                             checked={boolVal}
                             onChange={(next) => setDraft({ ...draft, [s.key]: next ? "True" : "False" })}
