@@ -1,0 +1,238 @@
+"""Testes do serviço local HTTP/SSE (`listener/service/`, F6 / D-117): autenticação, origem, onboarding, gravação,
+reuniões, revisão inline, pessoas/vozes desconhecidas (U-007), busca, ações, fila, configurações (CP8) e backup (U-010)."""
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from listener.capture.audio import encode_flac
+from listener.model import ActionStatus, Attribution, ClusterStatus, MeetingStatus, SegmentSource, SummaryKind
+from listener.service import EventBus, ServiceRuntime, ServiceServer
+from listener.store import Store
+from listener.store.actions import ActionInsert
+from listener.store.segments import ClusterInsert, SegmentInsert
+from listener.store.summaries import SummaryInsert
+from tests.fake_platform import FakePlatform
+
+TEST_AUTH = "unit-session-key"
+
+
+@pytest.fixture
+def svc(store: Store, tmp_path: Path) -> Iterator[tuple[ServiceServer, ServiceRuntime, Store]]:
+    plat = FakePlatform(tmp_path / "plat")
+    rt = ServiceRuntime(store, plat)
+    ui_dir = tmp_path / "ui"
+    ui_dir.mkdir()
+    (ui_dir / "index.html").write_text("<html><body>listener-meet</body></html>", encoding="utf-8")
+    server = ServiceServer(rt, port=0, token=TEST_AUTH, ui_dir=ui_dir)
+    t = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    try:
+        yield server, rt, store
+    finally:
+        server.shutdown()
+        server.server_close()
+        rt.shutdown()
+        t.join(timeout=2.0)
+
+
+def _req(server: ServiceServer, method: str, path: str, body: dict[str, Any] | None = None, *,
+         auth: str | None = TEST_AUTH, origin: str | None = "http://127.0.0.1:5173") -> tuple[int, Any]:
+    headers: dict[str, str] = {}
+    if auth is not None:
+        headers["Authorization"] = f"Bearer {auth}"
+    if origin is not None:
+        headers["Origin"] = origin
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(f"{server.base_url}{path}", data=data, headers=headers, method=method)  # noqa: S310
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310
+            raw = resp.read()
+            ctype = resp.headers.get("Content-Type", "")
+            return resp.status, json.loads(raw.decode("utf-8")) if "json" in ctype else raw
+    except urllib.error.HTTPError as err:
+        raw = err.read()
+        return err.code, json.loads(raw.decode("utf-8"))
+
+
+def _seed_meeting(store: Store) -> tuple[int, int, int]:
+    me_id = store.upsert_me("Ana", "ana@ex.com", "Diretora", "Acme")
+    other_id = store.people.create_person("Bruno", "bruno@ex.com", "Gerente", "Acme")
+    mid = store.create_meeting("Alinhamento Q4", "ms-teams.exe", None, "Bruno", language="pt-BR", goal="Fechar escopo")
+    samples = (np.sin(np.linspace(0, 80, 16000)).astype(np.float32) * 0.2)
+    store.insert_chunk(mid, "L", 0, 0, 16000, 16000, 0, encode_flac(samples, 16000))
+    store.insert_chunk(mid, "R", 0, 0, 16000, 16000, 0, encode_flac(samples, 16000))
+    store.finish_meeting(mid, 1000, MeetingStatus.PROCESSED)
+    jid = store.jobs.enqueue(mid)
+    vec = np.ones(8, dtype=np.float32)
+    cids = store.segments.insert_clusters([
+        ClusterInsert(mid, jid, "R", "SPEAKER_00", 800, vec, "fake-emb", ClusterStatus.UNNAMED, None, None, None),
+    ])
+    cid = cids["SPEAKER_00"]
+    store.segments.insert_segments([
+        SegmentInsert(mid, jid, "L", 0, 400, "Vamos fechar o orçamento hoje.", str(Attribution.CHANNEL),
+                      str(SegmentSource.FINAL), None, None, me_id, "Diretora", None, None),
+        SegmentInsert(mid, jid, "R", 450, 950, "Combinado, mando a planilha amanhã.", str(Attribution.PYANNOTE),
+                      str(SegmentSource.FINAL), "SPEAKER_00", cid, None, None, None, None),
+    ])
+    sid = store.summaries.insert(SummaryInsert(
+        meeting_id=mid, kind=SummaryKind.MINUTES, data_json="{}", text_llm="## Decisões\n- Orçamento aprovado [00:00]",
+        provider="gemini", model="gemini-fake", prompt_version="minutes/1.0", job_id=jid, call_id=None, language="pt-BR",
+    ))
+    store.actions.insert_many([ActionInsert(
+        meeting_id=mid, summary_id=sid, text="Enviar planilha revisada", owner_text="Bruno",
+        owner_person_id=other_id, due="2020-01-01", t_ms=500, segment_id=None, job_id=jid, status=ActionStatus.OPEN,
+    )])
+    store.add_marker(mid, 450, "Compromisso de entrega")
+    return mid, cid, other_id
+
+
+def test_auth_and_origin_guards(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
+    server, _rt, _store = svc
+    code, _ = _req(server, "GET", "/api/status", auth=None)
+    assert code == 401
+    code, _ = _req(server, "GET", "/api/status", auth="invalid")
+    assert code == 401
+    code, _ = _req(server, "GET", "/api/status", origin="https://evil.example")
+    assert code == 403
+    code, data = _req(server, "GET", "/api/status")
+    assert code == 200 and data["ok"] is True and data["first_run"] is True
+    code, html = _req(server, "GET", "/", auth=None)
+    assert code == 200 and b"listener-meet" in html
+
+
+def test_onboarding_and_about(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
+    server, _rt, _store = svc
+    code, data = _req(server, "POST", "/api/onboarding", {"name": "Carla", "role": "CTO", "theme": "dark"})
+    assert code == 200 and data["first_run"] is False and data["me"]["name"] == "Carla"
+    code, st = _req(server, "GET", "/api/status")
+    assert code == 200 and st["first_run"] is False and st["theme"] == "dark"
+    code, ab = _req(server, "GET", "/api/about")
+    assert code == 200 and ab["name"] == "listener-meet" and len(ab["credits"]) > 5
+
+
+def test_meetings_review_people_and_actions_end_to_end(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
+    server, _rt, store = svc
+    mid, cid, bruno_id = _seed_meeting(store)
+    code, listed = _req(server, "GET", "/api/meetings")
+    assert code == 200 and listed["total"] == 1 and listed["meetings"][0]["pending_voices"] == 1
+
+    code, detail = _req(server, "GET", f"/api/meetings/{mid}")
+    assert code == 200 and detail["title"] == "Alinhamento Q4" and len(detail["actions"]) == 1
+
+    code, tr = _req(server, "GET", f"/api/meetings/{mid}/transcript")
+    assert code == 200 and len(tr["rows"]) == 2
+
+    code, tl = _req(server, "GET", f"/api/meetings/{mid}/timeline")
+    assert code == 200 and len(tl["lanes"]) == 2 and len(tl["markers"]) == 1
+
+    code, wav = _req(server, "GET", f"/api/meetings/{mid}/audio")
+    assert code == 200 and wav[:4] == b"RIFF"
+
+    code, wf = _req(server, "GET", f"/api/meetings/{mid}/waveform?bars=40")
+    assert code == 200 and len(wf["peaks"]) > 0
+
+    code, exp = _req(server, "POST", f"/api/meetings/{mid}/export", {"format": "md"})
+    assert code == 200 and "Alinhamento Q4" in exp["content"]
+
+    # Revisão inline + caixa de vozes desconhecidas (U-007)
+    code, unk = _req(server, "GET", "/api/people/unknown")
+    assert code == 200 and unk["total_clusters"] == 1
+
+    code, rev = _req(server, "GET", f"/api/meetings/{mid}/review")
+    assert code == 200 and rev["pending_count"] == 1
+
+    code, clip = _req(server, "GET", f"/api/meetings/{mid}/review/sample/{cid}")
+    assert code == 200 and clip[:4] == b"RIFF"
+
+    code, confirmed = _req(server, "POST", f"/api/meetings/{mid}/review/confirm", {"cluster_id": cid, "person_id": bruno_id})
+    assert code == 200 and confirmed["review"]["pending_count"] == 0
+
+    code, _ = _req(server, "POST", f"/api/meetings/{mid}/review/finish")
+    assert code == 200
+
+    # Ações abertas
+    code, acts = _req(server, "GET", "/api/actions")
+    assert code == 200 and acts["total"] == 1 and acts["overdue_count"] == 1
+    aid = acts["actions"][0]["id"]
+    code, _ = _req(server, "PATCH", f"/api/actions/{aid}", {"status": "feita"})
+    assert code == 200
+    code, acts_after = _req(server, "GET", "/api/actions")
+    assert code == 200 and acts_after["total"] == 0
+
+    # Pessoas: criar e mesclar (F6)
+    code, created = _req(server, "POST", "/api/people", {"name": "Bruno Duplicado", "role": "Gerente"})
+    assert code == 200
+    dup_id = created["id"]
+    code, merged = _req(server, "POST", "/api/people/merge", {"source_id": dup_id, "target_id": bruno_id})
+    assert code == 200 and merged["merged"] is True
+
+
+def test_settings_prompts_presets_queue_and_storage(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
+    server, _rt, store = svc
+    store.upsert_me("Ana")
+    code, cfg = _req(server, "GET", "/api/settings")
+    assert code == 200 and any(s["key"] == "ui.theme" for s in cfg["settings"])
+
+    code, updated = _req(server, "PATCH", "/api/settings", {"settings": {"ui.theme": "dark", "ui.playback_rate": "1.5"}})
+    assert code == 200
+    assert next(s["value"] for s in updated["settings"] if s["key"] == "ui.theme") == "dark"
+
+    code, bad = _req(server, "PATCH", "/api/settings", {"settings": {"ui.theme": "neon"}})
+    assert code == 400 and "error" in bad
+
+    code, pr = _req(server, "POST", "/api/presets", {"name": "Meet Escritório", "source_kind": "system"})
+    assert code == 200 and any(p["name"] == "Meet Escritório" for p in pr["presets"])
+
+    code, q = _req(server, "POST", "/api/queue/pause")
+    assert code == 200 and q["paused_manual"] is True
+    code, q = _req(server, "POST", "/api/queue/resume")
+    assert code == 200 and q["paused_manual"] is False
+
+    code, st = _req(server, "GET", "/api/storage")
+    assert code == 200 and st["main_bytes"] > 0 and st["schema_version"] >= 12
+
+    code, bk = _req(server, "POST", "/api/storage/backup", {})
+    assert code == 200 and len(bk["files"]) >= 1
+
+
+def test_recording_lifecycle_and_event_bus(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
+    server, rt, store = svc
+    store.upsert_me("Ana")
+    sub = rt.bus.subscribe()
+    code, started = _req(server, "POST", "/api/recording/start", {"title": "Daily", "source_kind": "system"})
+    assert code == 200 and started["active"] is True and started["state"] == "recording"
+
+    code, paused = _req(server, "POST", "/api/recording/pause")
+    assert code == 200 and paused["paused"] is True
+
+    code, muted = _req(server, "POST", "/api/recording/mute")
+    assert code == 200 and muted["muted"] is True
+
+    code, marked = _req(server, "POST", "/api/recording/mark", {"note": "Ponto importante"})
+    assert code == 200 and marked["note"] == "Ponto importante"
+
+    code, stopped = _req(server, "POST", "/api/recording/stop")
+    assert code == 200 and stopped["meeting_id"] == started["meeting_id"]
+    assert not sub.empty()
+    rt.bus.unsubscribe(sub)
+
+
+def test_event_bus_stream_and_close() -> None:
+    bus = EventBus()
+    q = bus.subscribe()
+    bus.publish("recording.tick", {"elapsed_s": 1.2})
+    bus.close()
+    chunks = list(bus.stream(q, heartbeat_s=0.1))
+    assert any(b"event: recording.tick" in c for c in chunks)

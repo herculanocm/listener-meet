@@ -243,6 +243,10 @@ def _dispatch(argv: list[str] | None) -> int:
         from .pipeline.hf_check import main as hf_main
 
         return hf_main([a for a in argv if a != "--hf-check"])
+    if "--service" in argv:                                  # F6 (D-117): serviço local HTTP/SSE para a interface Web/Tauri
+        from .service.server import main as service_main
+
+        return service_main([a for a in argv if a != "--service"])
     from .log import setup
     from .model import OpenTarget
 

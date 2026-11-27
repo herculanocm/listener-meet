@@ -1,0 +1,265 @@
+"""Rotas de Busca Híbrida, Ações Abertas, Perguntar à Base, Fila de Processamento e Custos (F6, D-117)."""
+from __future__ import annotations
+
+import json
+import threading
+from typing import Any
+
+from ..model import JOB_KIND_LABELS, JOB_STEP_LABELS, JobKind, JobStatus
+from ..pipeline.reprocess import request_reprocess
+from ..rag import agent as rag_agent
+from ..rag import index as rag_index
+from ..rag import search as rag_search
+from ..rag import semantic as rag_semantic
+from ..store.meetings import effective_title
+from ..store.rag import SearchFilters
+from .meetings_api import is_overdue, period_dates
+from .runtime import ServiceRuntime
+
+INDEX_KINDS = (str(JobKind.INDEX),)
+
+
+def search_meetings(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any]:
+    query = params.get("q", "").strip()
+    if not query:
+        return {"query": "", "hybrid": False, "reason": "", "groups": [], "total_hits": 0}
+    person_id = int(params["person_id"]) if params.get("person_id", "").isdigit() else None
+    date_from, date_to = period_dates(params.get("period"))
+    filters = SearchFilters(person_ids=(person_id,) if person_id is not None else (), date_from=date_from, date_to=date_to)
+    status = rag_index.embedder_status(rt.store)
+    qvec = rag_search.embed_query(rt.store, query, status=status) if (params.get("semantic", "1") != "0" and status.ready) else None
+    cache = rag_search.signature_cache(rt.store, status.model_key) if status.model_key else None
+    res = rag_search.search(rt.store, query, filters=filters, query_vector=qvec,
+                            cache=cache, status=status, per_meeting=rag_search.HISTORY_PER_MEETING)
+    groups = [{
+        "meeting_id": grp.meeting_id,
+        "meeting_title": grp.title or f"Reunião {grp.meeting_id}",
+        "meeting_date": grp.date,
+        "hits": [{
+            "chunk_id": h.chunk_id,
+            "kind": h.kind,
+            "kind_label": h.kind_label,
+            "t_start_ms": h.t_start_ms,
+            "t_end_ms": h.t_end_ms,
+            "speakers": h.speakers,
+            "text": h.text,
+            "snippet_html": h.snippet_html,
+            "score": round(float(h.score), 4),
+        } for h in grp.hits],
+    } for grp in rag_search.group_by_meeting(res.hits)]
+    return {
+        "query": query,
+        "hybrid": res.hybrid,
+        "label": res.label,
+        "reason": res.reason,
+        "total_hits": len(res.hits),
+        "groups": groups,
+        "coverage": _index_coverage(rt),
+    }
+
+
+def _index_coverage(rt: ServiceRuntime) -> dict[str, Any]:
+    st = rag_index.embedder_status(rt.store)
+    cov = rt.store.rag.coverage(st.model_key)
+    total_meetings = len(rt.store.list_meetings())
+    return {
+        "indexed_meetings": int(cov.get("meetings", 0)),
+        "total_meetings": total_meetings,
+        "chunks": int(cov.get("chunks", 0)),
+        "vectors": int(cov.get("vectors", 0)),
+        "model_key": st.model_key,
+        "ready": st.ready,
+    }
+
+
+def list_open_actions(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any]:
+    person_id = int(params["person_id"]) if params.get("person_id", "").isdigit() else None
+    date_from, date_to = period_dates(params.get("period"))
+    rows = rt.store.actions.list_open(person_id=person_id, date_from=date_from, date_to=date_to)
+    items: list[dict[str, Any]] = []
+    overdue_count = 0
+    for r in rows:
+        overdue = is_overdue(r.get("due"))
+        if overdue:
+            overdue_count += 1
+        title = str(r.get("meeting_title") or r.get("meeting_title_llm") or f"Reunião {r['meeting_id']}")
+        items.append({
+            "id": int(r["id"]),
+            "meeting_id": int(r["meeting_id"]),
+            "meeting_title": title,
+            "started_at": r.get("started_at"),
+            "text": str(r.get("text") or ""),
+            "owner_person_id": r.get("owner_person_id"),
+            "owner": str(r.get("owner_name") or r.get("owner_text") or "Sem dono"),
+            "due": r.get("due"),
+            "overdue": overdue,
+            "t_ms": r.get("t_ms"),
+            "status": str(r.get("status") or "aberta"),
+        })
+    return {"actions": items, "total": len(items), "overdue_count": overdue_count}
+
+
+# ---------------------------------------------------------------- perguntar à base (F5.10)
+def list_ask_threads(rt: ServiceRuntime) -> dict[str, Any]:
+    threads = [dict(t) for t in rt.store.chat.list_threads(limit=100)]
+    return {"threads": threads}
+
+
+def create_ask_thread(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    title = str(body.get("title") or "Nova conversa").strip()[:120]
+    tid = rt.store.chat.create_thread(title)
+    return {"id": tid, "thread": dict(rt.store.chat.get_thread(tid) or {})}
+
+
+def get_ask_thread(rt: ServiceRuntime, thread_id: int) -> dict[str, Any]:
+    thread = rt.store.chat.get_thread(thread_id)
+    if thread is None:
+        raise KeyError(f"conversa {thread_id} não encontrada")
+    msgs = rt.store.chat.list_for_thread(thread_id)
+    return {
+        "thread": dict(thread),
+        "messages": [_serialize_ask_msg(dict(m)) for m in msgs],
+    }
+
+
+def post_ask_message(rt: ServiceRuntime, thread_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    question = str(body.get("question") or "").strip()
+    if not question:
+        raise ValueError("escreva uma pergunta")
+    person_id = int(body["person_id"]) if body.get("person_id") else None
+    date_from, date_to = period_dates(body.get("period"))
+    filters = SearchFilters(person_ids=(person_id,) if person_id is not None else (), date_from=date_from, date_to=date_to)
+    stop = threading.Event()
+    ans = rag_agent.run_agent(rt.store, thread_id, question, filters=filters, emit=lambda _c: None,
+                              cancelled=stop.is_set, memory_rss=rt.platform.memory_rss)
+    return {
+        "ok": ans.error is None,
+        "error": ans.error,
+        "text": ans.text,
+        "cost_usd": ans.cost_usd,
+        "thread": get_ask_thread(rt, thread_id),
+    }
+
+
+def rate_ask_message(rt: ServiceRuntime, message_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    raw = body.get("rating")
+    rating = None if raw is None else int(raw)
+    ok = rt.store.chat.set_rating(message_id, rating)
+    return {"updated": ok, "message_id": message_id, "rating": rating}
+
+
+def replay_ask_query(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    """U-097: reexecuta uma consulta SQL somente leitura do trace na sandbox para mostrar 'Ver dados' inline."""
+    sql = str(body.get("sql") or "").strip()
+    params = body.get("params") or []
+    if not sql:
+        raise ValueError("consulta vazia")
+    with rag_semantic.open_sandbox(rt.store, memory_rss=rt.platform.memory_rss) as box:
+        res = box.run(sql, params, max_rows=200, timeout_s=3.0)
+    return {"columns": list(res.columns), "rows": [list(r) for r in res.rows],
+            "truncated": res.total > len(res.rows), "error": res.message if res.error else None}
+
+
+def _serialize_ask_msg(m: dict[str, Any]) -> dict[str, Any]:
+    def _j(raw: Any, default: Any) -> Any:
+        if not raw:
+            return default
+        try:
+            return json.loads(str(raw))
+        except ValueError:
+            return default
+
+    return {
+        "id": int(m["id"]),
+        "role": m["role"],
+        "text": m["text"],
+        "provider": m.get("provider"),
+        "model": m.get("model"),
+        "citations": _j(m.get("citations_json"), []),
+        "trace": _j(m.get("trace_json"), None),
+        "cost_usd": m.get("cost_usd"),
+        "rating": m.get("rating"),
+        "created_at": m.get("created_at"),
+    }
+
+
+# ---------------------------------------------------------------- fila & custos
+def get_queue(rt: ServiceRuntime) -> dict[str, Any]:
+    jobs = rt.store.jobs.list_jobs(limit=60, exclude_kinds=INDEX_KINDS)
+    titles = rt.store.meetings.titles_for(int(j["meeting_id"]) for j in jobs)
+    paused = bool(rt.store.get_setting("pipeline.paused_manual", "0") in ("1", "true", "True"))
+    active_index = rt.store.jobs.active(kinds=INDEX_KINDS)
+    items: list[dict[str, Any]] = []
+    for j in jobs:
+        mid = int(j["meeting_id"])
+        meta = titles.get(mid, {})
+        kind = str(j.get("kind") or "")
+        step = str(j.get("step") or "")
+        items.append({
+            "id": int(j["id"]),
+            "meeting_id": mid,
+            "meeting_title": effective_title(meta) or f"Reunião {mid}",
+            "kind": kind,
+            "kind_label": JOB_KIND_LABELS.get(kind, kind),
+            "status": str(j.get("status") or ""),
+            "step": step,
+            "step_label": JOB_STEP_LABELS.get(step, step),
+            "progress": round(float(j.get("progress") or 0.0), 3),
+            "error": j.get("error"),
+            "attempts": int(j.get("attempts") or 0),
+            "created_at": j.get("created_at"),
+            "started_at": j.get("started_at"),
+            "finished_at": j.get("finished_at"),
+        })
+    active_count = sum(1 for i in items if i["status"] in (JobStatus.PENDING, JobStatus.RUNNING, JobStatus.PAUSED))
+    return {
+        "paused_manual": paused,
+        "active_count": active_count,
+        "index_active_count": len(active_index),
+        "jobs": items,
+    }
+
+
+def pause_queue(rt: ServiceRuntime, paused: bool) -> dict[str, Any]:
+    rt.store.set_setting("pipeline.paused_manual", "1" if paused else "0")
+    if not paused:
+        rt.launch_worker(light=False)
+        rt.launch_worker(light=True)
+    snap = get_queue(rt)
+    rt.bus.publish("queue.changed", {"paused_manual": paused, "active_count": snap["active_count"]})
+    return snap
+
+
+def cancel_job(rt: ServiceRuntime, job_id: int) -> dict[str, Any]:
+    rt.store.jobs.request_cancel(job_id)
+    return get_queue(rt)
+
+
+def retry_job(rt: ServiceRuntime, job_id: int) -> dict[str, Any]:
+    job = rt.store.jobs.get(job_id)
+    if job is None:
+        raise KeyError(f"job {job_id} não encontrado")
+    rt.store.jobs.retry(job_id)
+    rt.launch_worker(light=str(job.get("kind")) in (JobKind.LLM, JobKind.INDEX))
+    return get_queue(rt)
+
+
+def reprocess_meeting(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
+    res = request_reprocess(rt.store, meeting_id)
+    if res.job_id is not None:
+        rt.launch_worker(light=False)
+    return {"job_id": res.job_id, "message": res.message, "queue": get_queue(rt)}
+
+
+def get_costs(rt: ServiceRuntime) -> dict[str, Any]:
+    by_month = [dict(r) for r in rt.store._q(
+        "SELECT substr(created_at, 1, 7) AS month, COUNT(*) AS calls, "
+        "SUM(COALESCE(cost_usd, 0)) AS cost_usd, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens "
+        "FROM llm_calls GROUP BY substr(created_at, 1, 7) ORDER BY month DESC LIMIT 12"
+    )]
+    by_provider = [dict(r) for r in rt.store._q(
+        "SELECT provider, COUNT(*) AS calls, SUM(COALESCE(cost_usd, 0)) AS cost_usd, "
+        "ROUND(AVG(latency_ms)) AS avg_latency_ms FROM llm_calls GROUP BY provider ORDER BY cost_usd DESC"
+    )]
+    total_usd = sum(float(r.get("cost_usd") or 0.0) for r in by_provider)
+    return {"total_usd": round(total_usd, 6), "by_month": by_month, "by_provider": by_provider}
