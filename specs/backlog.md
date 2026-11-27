@@ -3,9 +3,10 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-11-21)
-- Versão 0.16.0, esquema do banco v12. F1 a F5.21 e F5.25 a F5.27 implementadas (`CHANGELOG.md`); F6 é rascunho e F7
-  é futuro.
+## Estado (2026-11-27)
+- Versão 0.17.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.27 e F6 (Workspace moderno em React/Tailwind + serviço
+  local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda `scripts/tauri_probe.py`; PySide6 mantido
+  até a validação no Windows) implementadas (`CHANGELOG.md`); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
@@ -21,12 +22,21 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. O dono confere no uso real o que está em "Verificar no Windows".
-2. Depois: F6 (telas completas), pelo fluxo do `AGENTS.md`.
+1. O dono confere no uso real no Windows 11 o que está em "Verificar no Windows" (começando pela sonda da F6 e
+   validação dos overlays Tauri v2 no Teams).
+2. Depois: F7 (Linux e macOS) ou limpeza do PySide6 após o aceite da F6 no Windows.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6 (D-117, Workspace moderno + Tauri v2)**: rodar `python scripts/tauri_probe.py` e `cd ui && npx @tauri-apps/cli dev`
+  no Windows 11 (com Rust/Cargo instalado) ou `python -m listener --service --open-browser`; confirmar abertura a frio
+  ≤ 2,0 s, RAM parada ≤ 220 MB e efeito Mica (`DwmSetWindowAttribute`) na janela principal; compartilhar tela no Teams
+  e confirmar que `island`, `drawer` e `toast` somem da captura (`WDA_EXCLUDEFROMCAPTURE`) e que cliques neles não tiram
+  o foco do Teams (`WS_EX_NOACTIVATE`); medir CPU adicional dos overlays durante gravação com `--live` e `--screen`
+  (teto ≤ 3 % de um núcleo; acima disso, manter modo híbrido com overlays nativos); conferir Split View, revisão inline,
+  Pessoas & Vozes (U-007), backup com progresso (U-010), `Ctrl+K`, velocidade `1×..2×` e temas Claro/Escuro/Sistema em
+  4K a 150 % e notebook a 150 %.
 - **F5.27** (três reuniões com tela compartilhada, máquina de referência): o lote 0 num monitor 4K a 150 % (CPU do
   filho e ciclo p95 no `--check`) e o atraso p95 da legenda ao vivo com a tela gravando (D-114); o BitBlt com escala
   dentro do filho; o `--screen` no `.exe` congelado (pipes num build `--windowed`, a prioridade abaixo do normal no

@@ -17,15 +17,56 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 from ..config import bootstrap
 from ..log import get_logger, setup
 from ..platform import get_platform
+from ..platform.base import AudioDevice, Monitor, Platform, PlayingApp
+from ..platform.common import paths
 from ..store import Store
 from .router import dispatch_api
 from .runtime import ServiceRuntime
+
+
+class _HeadlessPlatform:
+    """Fallback somente para sistemas sem adaptador de captura (Linux/macOS antes da F7): permite abrir o Workspace e a API."""
+
+    def config_dir(self) -> Path:
+        return paths.config_dir()
+
+    def data_dir_suggestion(self) -> Path:
+        return paths.data_dir_suggestion()
+
+    def list_input_devices(self) -> list[AudioDevice]:
+        return []
+
+    def default_input_device(self) -> AudioDevice | None:
+        return None
+
+    def audio_endpoints(self) -> Any:
+        return None
+
+    def default_output_id(self) -> str | None:
+        return None
+
+    def list_playing_apps(self) -> list[PlayingApp]:
+        return []
+
+    def monitors(self) -> tuple[Monitor, ...]:
+        return ()
+
+    def memory_rss(self) -> int | None:
+        return None
+
+
+def _resolve_platform() -> Platform:
+    try:
+        return get_platform()
+    except NotImplementedError:
+        log.info("serviço: plataforma nativa indisponível; rodando em modo workspace sem captura local")
+        return cast(Platform, _HeadlessPlatform())
 
 log = get_logger("service.server")
 
@@ -200,7 +241,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
 def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None = None,
                 ui_dir: Path | None = None, open_browser: bool = False) -> int:
     setup("INFO")
-    plat = get_platform()
+    plat = _resolve_platform()
     resolved_dir = db_dir or bootstrap.read_db_dir(plat.config_dir()) or plat.data_dir_suggestion()
     resolved_dir.mkdir(parents=True, exist_ok=True)
     store = Store(resolved_dir)

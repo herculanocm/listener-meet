@@ -1,6 +1,6 @@
 # F6 — Telas completas, Workspace moderno e casca Tauri v2
 
-Status: aprovada · Aprovada em: 2026-11-27 · Decisões: D-117 · CPs: CP5, CP6, CP7, CP8, CP9, CP10, CP12, CP13, CP14, CP15, CP17
+Status: implementada · Versão: 0.17.0 · Aprovada em: 2026-11-27 · Decisões: D-117 · CPs: CP5, CP6, CP7, CP8, CP9, CP10, CP12, CP13, CP14, CP15, CP17
 Quando ler: ao trabalhar no serviço local (`listener/service/`), na nova interface Web (`ui/`) ou na casca Tauri v2 (`ui/src-tauri/`). Tamanho-alvo: 8 KB.
 
 ## Objetivo

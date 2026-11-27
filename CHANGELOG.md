@@ -3,6 +3,18 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.17.0 (2026-11-27)
+- F6 (D-117): redesenho completo da interface e telas completas sobre serviço local Python (`listener/service/`,
+  HTTP JSON + SSE em `127.0.0.1` com token efêmero por sessão, entrada `python -m listener --service`).
+- Novo Workspace principal único em React + TypeScript + Tailwind (`ui/`) com sidebar colapsável, Command Palette
+  (`Ctrl+K`), Pré-voo fluido, Reuniões em Split View com revisão de falantes inline e player dock com waveform e
+  velocidade (`1× / 1,25× / 1,5× / 2×`), Ações abertas, Perguntar à base com "Ver dados" inline, Pessoas & Vozes
+  (mesclar perfis e caixa de vozes desconhecidas U-007), Atividade & Custos, Configurações totais (CP8) com busca,
+  seletor de tema (Claro/Escuro/Sistema) e indicador de tamanho do banco + backup (U-010).
+- Ilha flutuante de gravação + Drawer ao vivo unificado (Legendas em chat, Sugestões ao vivo e Resumo parcial) e casca
+  nativa Tauri v2 (`ui/src-tauri/`) com Mica, bandeja e overlays `WDA_EXCLUDEFROMCAPTURE` + `WS_EX_NOACTIVATE`, mais
+  sonda de go/no-go (`scripts/tauri_probe.py`). PySide6 mantido durante a transição até a verificação no Windows.
+
 ## 0.16.0 (2026-11-21)
 - F5.27: gravar a tela da reunião. No "Antes de gravar", "Gravar a tela" escolhe o monitor com uma prévia; um processo
   próprio grava 1 quadro por segundo (até 5) no relógio do áudio, em pedaços no SQLite; o widget mostra e troca o
