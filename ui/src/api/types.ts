@@ -9,6 +9,15 @@ export type NavSection =
   | "activity"
   | "settings";
 
+export interface PendingCallInfo {
+  exe: string;
+  label: string;
+  off_label: string;
+  rule: string;
+  seconds: number;
+  reminder: boolean;
+}
+
 export interface AppStatus {
   ok: boolean;
   first_run: boolean;
@@ -16,6 +25,8 @@ export interface AppStatus {
   queue: QueueSnapshot;
   theme: ThemeMode;
   playback_rate: number;
+  pending_call?: PendingCallInfo | null;
+  hotkey_errors?: Record<string, string>;
 }
 
 export interface RecordingSummary {

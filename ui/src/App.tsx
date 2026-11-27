@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, RefreshCw } from "lucide-react";
-import { api, setManualConnection, subscribeEvents } from "./api/client";
+import { AlertCircle, Disc3, RefreshCw } from "lucide-react";
+import { api, invokeTauri, setManualConnection, subscribeEvents } from "./api/client";
 import type {
   AppStatus,
   MeetingItem,
   NavSection,
+  PendingCallInfo,
   PersonItem,
   PresetItem,
   QueueSnapshot,
@@ -100,6 +101,7 @@ function WorkspaceShell() {
   const [selectedMeeting, setSelectedMeeting] = useState<{ id: number | null; seekMs: number | null }>({ id: null, seekMs: null });
   const [theme, setTheme] = useState<ThemeMode>("system");
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [preflightHint, setPreflightHint] = useState<{ exe: string; label?: string } | null>(null);
 
   const loadWorkspace = useCallback(async () => {
     try {
@@ -163,6 +165,30 @@ function WorkspaceShell() {
         );
       } else if (name === "recording.stopped" || name === "meetings.changed" || name === "queue.changed") {
         loadWorkspace();
+      } else if (name === "call.detected") {
+        setStatus((prev) => (prev ? { ...prev, pending_call: data as unknown as PendingCallInfo } : prev));
+      } else if (name === "call.dismissed") {
+        setStatus((prev) => {
+          if (!prev?.pending_call) return prev;
+          if (data.exe && prev.pending_call.exe !== data.exe) return prev;
+          return { ...prev, pending_call: null };
+        });
+      } else if (name === "hotkey.action") {
+        const action = String(data.action || "");
+        if (action === "start") {
+          if (data.source_exe) {
+            setPreflightHint({ exe: String(data.source_exe), label: data.source_label ? String(data.source_label) : undefined });
+          }
+          setSelectedMeeting({ id: null, seekMs: null });
+          setSection("preflight");
+          void invokeTauri("focus_main", { section: "preflight" });
+        } else if (action === "history") {
+          setSelectedMeeting({ id: null, seekMs: null });
+          setSection("meetings");
+          void invokeTauri("focus_main", { section: "meetings" });
+        } else if ((action === "suggest" || action === "suggest_screen") && data.open_drawer) {
+          void invokeTauri("toggle_overlay", { label: "drawer" });
+        }
       }
     }).then((fn) => {
       unsub = fn;
@@ -260,10 +286,45 @@ function WorkspaceShell() {
       />
 
       <main className="min-w-0 flex-1 overflow-y-auto">
+        {status.pending_call && !status.recording.active && (
+          <div className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-strong)] bg-[var(--accent-soft)]/50 px-4 py-2.5 text-xs">
+            <div className="flex items-center gap-2.5">
+              <Disc3 className="h-4 w-4 text-[var(--accent)]" />
+              <span>
+                <strong>Reunião detectada no {status.pending_call.label}</strong> — áudio ativo há {status.pending_call.seconds} s sem gravação.
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => api.post("/api/calls/ignore-app", { exe: status.pending_call!.exe }).catch(() => {})}
+              >
+                Não avisar para {status.pending_call.off_label}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => api.post("/api/calls/dismiss", { exe: status.pending_call!.exe }).catch(() => {})}
+              >
+                Agora não
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => api.post("/api/calls/record", { exe: status.pending_call!.exe, via: "aviso" }).catch(() => {})}
+              >
+                Gravar agora
+              </Button>
+            </div>
+          </div>
+        )}
         {section === "preflight" && (
           <PreflightPage
             recording={status.recording}
             presets={presets}
+            sourceHint={preflightHint}
+            onConsumeHint={() => setPreflightHint(null)}
             onRecordingChange={loadWorkspace}
             onOpenMeeting={(id) => openMeeting(id)}
           />

@@ -14,7 +14,10 @@ from ..config.defaults import SPECS
 from ..log import get_logger
 from ..model import HEAVY_JOB_KINDS, LIGHT_JOB_KINDS, AppState, MeetingStatus, SourceKind
 from ..platform.common import process
+from . import devices_api, media_storage
+from .call_controller import CallController
 from .events import EventBus
+from .hotkeys_controller import HotkeysController
 from .live_controller import LiveController
 from .media_storage import compute_waveform, pcm_to_wav_bytes
 from .screen_controller import ScreenController, session_t0
@@ -55,6 +58,8 @@ class ServiceRuntime:
         self.bus = bus or EventBus()
         self.live = LiveController(store, platform, self.bus)
         self.screen = ScreenController(store, platform, self.bus)
+        self.hotkeys = HotkeysController(self)
+        self.calls = CallController(self)
         self._lock = threading.RLock()
         self._state = AppState.IDLE
         self._session: ActiveSession | None = None
@@ -87,6 +92,18 @@ class ServiceRuntime:
                 raise ValueError("nenhuma gravação ativa")
             return self._session
 
+    def start_background(self) -> None:
+        self.hotkeys.start()
+        self.calls.start()
+
+    def sync_system_mute(self, muted: bool) -> None:
+        with self._lock:
+            sess = self._session
+            if sess is None or self._state == AppState.SAVING or bool(muted) == sess.recorder.muted:
+                return
+            sess.recorder.set_muted(bool(muted), source="dispositivo")
+        self.bus.publish("recording.state", self.recording_snapshot())
+
     def set_session_screen_monitor(self, key: str | None) -> None:
         with self._lock:
             if self._session is not None:
@@ -117,44 +134,42 @@ class ServiceRuntime:
 
     # ---------------------------------------------------------------- dispositivos & pré-voo
     def list_devices(self) -> dict[str, Any]:
-        from . import devices_api
-
         return devices_api.list_devices(self)
 
     def test_microphone(self, mic_device_id: str | None = None, seconds: float = 1.5) -> dict[str, Any]:
-        from . import devices_api
-
         return devices_api.test_mic_and_echo(self, {"mic_device_id": mic_device_id, "seconds": seconds, "check_echo": False})
 
     def _find_mic(self, device_id: str | None) -> AudioDevice | None:
-        from . import devices_api
-
         return devices_api.find_mic(self, device_id)
 
     # ---------------------------------------------------------------- gravação
+    def _build_record_config(self, payload: dict[str, Any]) -> tuple[AudioDevice | None, Any, str, str | None, Any]:
+        from ..capture.recorder import RecordConfig, SourceSpec
+
+        mic = self._find_mic(payload.get("mic_device_id"))
+        src_kind = str(payload.get("source_kind") or SourceKind.SYSTEM)
+        src = SourceSpec(
+            kind=src_kind, pid=int(payload["source_pid"]) if payload.get("source_pid") else None,
+            exe=str(payload.get("source_exe") or ""), output_id=str(payload.get("output_id") or ""),
+            label=str(payload.get("source_label") or ("Sistema inteiro" if src_kind == SourceKind.SYSTEM else "App")),
+        )
+        lang = str(payload.get("language") or language.default_language(self.store))
+        title = str(payload.get("title") or "").strip() or None
+        cfg = RecordConfig(mic_device=mic, source=src, chunk_seconds=float(self.store.get(SPECS["capture.chunk_seconds"])))
+        errors = cfg.validate()
+        if errors:
+            raise ValueError("; ".join(errors))
+        return mic, src, lang, title, cfg
+
     def start_recording(self, payload: dict[str, Any]) -> dict[str, Any]:
-        from ..capture.recorder import RecordConfig, Recorder, SourceSpec
+        from ..capture.recorder import Recorder
 
         with self._lock:
             if self._state != AppState.IDLE:
                 raise ValueError("já existe uma gravação em andamento")
-            mic = self._find_mic(payload.get("mic_device_id"))
-            src_kind = str(payload.get("source_kind") or SourceKind.SYSTEM)
-            src = SourceSpec(
-                kind=src_kind,
-                pid=int(payload["source_pid"]) if payload.get("source_pid") else None,
-                exe=str(payload.get("source_exe") or ""),
-                label=str(payload.get("source_label") or ("Sistema inteiro" if src_kind == SourceKind.SYSTEM else "App")),
-                output_id=str(payload.get("output_id") or ""),
-            )
-            lang = str(payload.get("language") or language.default_language(self.store))
-            title = str(payload.get("title") or "").strip() or None
-            cfg = RecordConfig(mic_device=mic, source=src, chunk_seconds=float(self.store.get(SPECS["capture.chunk_seconds"])))
-            errors = cfg.validate()
-            if errors:
-                raise ValueError("; ".join(errors))
+            mic, src, lang, title, cfg = self._build_record_config(payload)
             mid = self.store.create_meeting(
-                title=title, platform=src.exe or src_kind,
+                title=title, platform=src.exe or src.kind,
                 preset_id=int(payload["preset_id"]) if payload.get("preset_id") else None,
                 expected_participants=str(payload.get("participants") or "").strip() or None,
                 is_in_room=bool(payload.get("is_in_room", False)),
@@ -174,8 +189,7 @@ class ServiceRuntime:
                 partial_enabled=partial_on, suggest_enabled=suggest_on,
                 screen_monitor=str(payload["screen_monitor"]) if payload.get("screen_monitor") else None,
             )
-            self._state = AppState.RECORDING
-            self._last_summary = None
+            self._state, self._last_summary = AppState.RECORDING, None
             self.live.start_for_session(rec, mid, live_enabled=live_on, live_names=live_names,
                                         partial_enabled=partial_on, suggest_enabled=suggest_on)
             t0 = session_t0(rec)
@@ -184,6 +198,8 @@ class ServiceRuntime:
                 self.screen.start(mid, t0, self._session.screen_monitor)
             self._write_lease()
             self._start_tick_loop()
+            self.hotkeys.start_mute_poller()
+            self.calls.on_busy_changed(True)
             log.info("serviço: gravação %s iniciada", mid)
         snap = self.recording_snapshot()
         self.bus.publish("recording.state", snap)
@@ -242,12 +258,7 @@ class ServiceRuntime:
         self.screen.stop()
         stats = sess.recorder.stop()
         self.screen.wait_closed()
-        if sess.recorder.muted:
-            with suppress(Exception):
-                self.platform.mic_mute().set(False)
-        self.platform.keep_awake(False)
-        self.platform.mic_mute().set_device(None)
-        self._clear_lease()
+        self._release_controls(sess.recorder)
         job_id = self._enqueue_processing(sess.meeting_id)
         summary = {"meeting_id": sess.meeting_id, "title": sess.title, "duration_ms": int(sess.recorder.elapsed() * 1000),
                    "markers": int(sess.recorder.markers), "job_id": job_id, "warnings": list(stats.get("warnings") or [])}
@@ -255,6 +266,7 @@ class ServiceRuntime:
             self._session = None
             self._state = AppState.IDLE
             self._last_summary = summary
+        self.calls.on_busy_changed(False)
         self.bus.publish("recording.stopped", summary)
         self.bus.publish("recording.state", self.recording_snapshot())
         log.info("serviço: gravação %s encerrada (job %s)", sess.meeting_id, job_id)
@@ -270,19 +282,24 @@ class ServiceRuntime:
         self.live.stop(sess.recorder, cancel=True)
         self.screen.cancel()
         sess.recorder.cancel()
-        if sess.recorder.muted:
+        self._release_controls(sess.recorder)
+        with self._lock:
+            self._session = None
+            self._state = AppState.IDLE
+        self.calls.on_busy_changed(False)
+        self.bus.publish("recording.cancelled", {"meeting_id": sess.meeting_id})
+        self.bus.publish("recording.state", self.recording_snapshot())
+        log.info("serviço: gravação %s descartada", sess.meeting_id)
+        return {"cancelled": True, "meeting_id": sess.meeting_id}
+
+    def _release_controls(self, rec: Recorder) -> None:
+        self.hotkeys.stop_mute_poller()
+        if rec.muted:
             with suppress(Exception):
                 self.platform.mic_mute().set(False)
         self.platform.keep_awake(False)
         self.platform.mic_mute().set_device(None)
         self._clear_lease()
-        with self._lock:
-            self._session = None
-            self._state = AppState.IDLE
-        self.bus.publish("recording.cancelled", {"meeting_id": sess.meeting_id})
-        self.bus.publish("recording.state", self.recording_snapshot())
-        log.info("serviço: gravação %s descartada", sess.meeting_id)
-        return {"cancelled": True, "meeting_id": sess.meeting_id}
 
     def _start_tick_loop(self) -> None:
         self._tick_stop.clear()
@@ -335,9 +352,7 @@ class ServiceRuntime:
     def launch_worker(self, light: bool = False) -> bool:
         kinds = LIGHT_JOB_KINDS if light else HEAVY_JOB_KINDS
         active = self.store.jobs.active(kinds=kinds, due_only=True)
-        if not active or self.store.get(SPECS["pipeline.paused_manual"]):
-            return False
-        if not light and self.state != AppState.IDLE:
+        if not active or self.store.get(SPECS["pipeline.paused_manual"]) or (not light and self.state != AppState.IDLE):
             return False
         if self.store.jobs.held_fresh(kinds=kinds):
             return False
@@ -361,25 +376,21 @@ class ServiceRuntime:
             self.launch_worker(light=True)
 
     def mix_meeting_audio(self, meeting_id: int, t0_ms: int = 0, t1_ms: int | None = None) -> tuple[np.ndarray, int]:
-        from .media_storage import mix_meeting_audio
-
-        return mix_meeting_audio(self.store, meeting_id, t0_ms, t1_ms)
+        return media_storage.mix_meeting_audio(self.store, meeting_id, t0_ms, t1_ms)
 
     def storage_stats(self) -> dict[str, Any]:
-        from .media_storage import storage_stats
-
-        return storage_stats(self.store)
+        return media_storage.storage_stats(self.store)
 
     def create_backup(self, target_dir: str | None = None) -> dict[str, Any]:
-        from .media_storage import create_backup
-
-        return create_backup(self.store, target_dir)
+        return media_storage.create_backup(self.store, target_dir)
 
     def shutdown(self) -> None:
         self._stop_tick_loop()
         if self.state != AppState.IDLE and self._session is not None:
             with suppress(Exception):
                 self.stop_recording()
+        self.calls.shutdown()
+        self.hotkeys.shutdown()
         self.live.shutdown()
         self.screen.shutdown()
         self.bus.close()

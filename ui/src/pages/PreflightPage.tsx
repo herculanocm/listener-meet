@@ -10,15 +10,20 @@ import { MonitorPickerCard } from "./MonitorPickerCard";
 export function PreflightPage({
   recording,
   presets,
+  sourceHint,
+  onConsumeHint,
   onRecordingChange,
   onOpenMeeting,
 }: {
   recording: RecordingState;
   presets: PresetItem[];
+  sourceHint?: { exe: string; label?: string } | null;
+  onConsumeHint?: () => void;
   onRecordingChange: () => void;
   onOpenMeeting: (id: number) => void;
 }) {
   const [devices, setDevices] = useState<DeviceSnapshot>({ mics: [], outputs: [], apps: [], monitors: [] });
+  const [devicesLoaded, setDevicesLoaded] = useState(false);
   const [micId, setMicId] = useState("follow");
   const [sourceKind, setSourceKind] = useState<"app" | "system">("system");
   const [sourcePid, setSourcePid] = useState<number | null>(null);
@@ -44,11 +49,12 @@ export function PreflightPage({
     try {
       const d = await api.get<DeviceSnapshot>("/api/devices");
       setDevices(d);
+      setDevicesLoaded(true);
       if (!monitorKey && d.monitors.length > 0) {
         setMonitorKey((d.monitors.find((m) => m.primary) || d.monitors[0]).key);
       }
     } catch {
-      // ignora em ambiente sem áudio local
+      setDevicesLoaded(true);
     }
   };
 
@@ -57,6 +63,22 @@ export function PreflightPage({
     const timer = window.setInterval(loadDevices, 2500);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!sourceHint || !devicesLoaded) return;
+    const wanted = sourceHint.exe.toLowerCase();
+    const match = devices.apps.find((a) => a.exe.toLowerCase() === wanted);
+    if (match) {
+      setSourceKind("app");
+      setSourcePid(match.pid);
+      setSourceExe(match.exe);
+      setSourceLabel(match.title || match.exe);
+    } else if (sourceHint.label) {
+      setSourceExe(sourceHint.exe);
+      setSourceLabel(sourceHint.label);
+    }
+    onConsumeHint?.();
+  }, [sourceHint, devicesLoaded, devices.apps, onConsumeHint]);
 
   const applyPreset = (p: PresetItem) => {
     setMicId(p.mic_device_id || "follow");

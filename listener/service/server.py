@@ -57,6 +57,18 @@ class _HeadlessPlatform:
     def monitors(self) -> tuple[Monitor, ...]:
         return ()
 
+    def watched_apps(self) -> tuple[Any, ...]:
+        return ()
+
+    def audio_activity(self, _titles_for: frozenset[str] = frozenset(), _degraded: bool = False) -> Any:
+        return None
+
+    def close_audio_activity(self) -> None:
+        return None
+
+    def mic_watch(self) -> Any:
+        return None
+
     def memory_rss(self) -> int | None:
         return None
 
@@ -260,6 +272,7 @@ def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None 
     sys.stdout.flush()
     if open_browser:
         webbrowser.open(f"{server.base_url}/#token={server.token}")
+    rt.start_background()
     try:
         server.serve_forever(poll_interval=0.25)
     finally:

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Disc3, Info, X } from "lucide-react";
-import { invokeTauri, subscribeEvents } from "../api/client";
+import { api, invokeTauri, subscribeEvents } from "../api/client";
+import type { AppStatus, PendingCallInfo } from "../api/types";
 import { Button } from "../components/Primitives";
 
 interface ToastItem {
@@ -12,10 +13,13 @@ interface ToastItem {
 
 export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [callApp, setCallApp] = useState<string>("Teams");
+  const [callInfo, setCallInfo] = useState<PendingCallInfo | null>(null);
 
   useEffect(() => {
     document.body.classList.add("overlay-transparent");
+    if (mode === "call-prompt") {
+      api.get<AppStatus>("/api/status").then((st) => setCallInfo(st.pending_call ?? null)).catch(() => {});
+    }
     let unsub: (() => void) | null = null;
     subscribeEvents((name, data) => {
       if (name === "toast") {
@@ -29,9 +33,13 @@ export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) 
         window.setTimeout(() => {
           setToasts((prev) => prev.filter((t) => t.id !== item.id));
         }, 6000);
-      }
-      if (name === "call.detected" && data.label) {
-        setCallApp(String(data.label));
+      } else if (name === "call.detected") {
+        setCallInfo(data as unknown as PendingCallInfo);
+      } else if (name === "call.dismissed") {
+        setCallInfo((prev) => (!data.exe || prev?.exe === data.exe ? null : prev));
+        if (mode === "call-prompt") {
+          void invokeTauri("hide_overlay", { label: "call-prompt" });
+        }
       }
     }).then((fn) => {
       unsub = fn;
@@ -40,9 +48,26 @@ export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) 
       document.body.classList.remove("overlay-transparent");
       unsub?.();
     };
-  }, []);
+  }, [mode]);
 
   if (mode === "call-prompt") {
+    const label = callInfo?.label || "Teams";
+    const offLabel = callInfo?.off_label || label;
+    const exe = callInfo?.exe;
+    const dismiss = () => {
+      api.post("/api/calls/dismiss", exe ? { exe } : {}).catch(() => {});
+      void invokeTauri("hide_overlay", { label: "call-prompt" });
+    };
+    const ignoreApp = () => {
+      api.post("/api/calls/ignore-app", exe ? { exe } : {}).catch(() => {});
+      void invokeTauri("hide_overlay", { label: "call-prompt" });
+    };
+    const recordNow = () => {
+      api.post("/api/calls/record", { ...(exe ? { exe } : {}), via: "aviso" }).catch(() => {});
+      void invokeTauri("hide_overlay", { label: "call-prompt" });
+      void invokeTauri("focus_main", { section: "preflight" });
+    };
+
     return (
       <div className="p-2 select-none">
         <div className="w-[356px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 p-4 shadow-[var(--shadow-float)] backdrop-blur-xl">
@@ -52,25 +77,38 @@ export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) 
                 <Disc3 className="h-4.5 w-4.5" />
               </div>
               <div>
-                <div className="text-sm font-semibold text-[var(--text)]">Reunião detectada no {callApp}</div>
-                <div className="text-xs text-[var(--text-muted)]">O áudio está ativo sem gravação.</div>
+                <div className="text-sm font-semibold text-[var(--text)]">
+                  {callInfo?.reminder ? `Ainda sem gravar: ${label}` : `Reunião detectada no ${label}`}
+                </div>
+                <div className="text-xs text-[var(--text-muted)]">
+                  {callInfo?.reminder ? `Áudio ativo há ${callInfo.seconds} s sem gravação.` : "O áudio está ativo sem gravação."}
+                </div>
               </div>
             </div>
             <button
               type="button"
-              onClick={() => invokeTauri("hide_overlay", { label: "call-prompt" })}
+              onClick={dismiss}
               className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="mt-3 flex justify-end gap-2">
-            <Button size="sm" variant="ghost" onClick={() => invokeTauri("hide_overlay", { label: "call-prompt" })}>
-              Agora não
-            </Button>
-            <Button size="sm" variant="primary" onClick={() => invokeTauri("focus_main", { section: "preflight" })}>
-              Gravar agora
-            </Button>
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={ignoreApp}
+              className="truncate text-[11px] text-[var(--text-muted)] hover:text-[var(--text)] underline cursor-pointer"
+            >
+              Não avisar para {offLabel}
+            </button>
+            <div className="flex shrink-0 gap-1.5">
+              <Button size="sm" variant="ghost" onClick={dismiss}>
+                Agora não
+              </Button>
+              <Button size="sm" variant="primary" onClick={recordNow}>
+                Gravar agora
+              </Button>
+            </div>
           </div>
         </div>
       </div>

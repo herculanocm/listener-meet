@@ -120,6 +120,8 @@ export async function subscribeEvents(onEvent: (name: string, data: Record<strin
     "settings.changed",
     "toast",
     "call.detected",
+    "call.dismissed",
+    "hotkey.action",
   ];
   for (const name of names) {
     es.addEventListener(name, (ev) => {

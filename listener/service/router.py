@@ -24,7 +24,8 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
 
         return {"ok": True, "first_run": rt.is_first_run(), "recording": rt.recording_snapshot(),
                 "queue": search_queue_api.get_queue(rt), "theme": rt.store.get_setting("ui.theme", "system"),
-                "playback_rate": rt.store.get_float("ui.playback_rate") or 1.0}
+                "playback_rate": rt.store.get_float("ui.playback_rate") or 1.0,
+                "pending_call": rt.calls.snapshot(), "hotkey_errors": rt.hotkeys.errors}
     if head == "about" and method == "GET":
         from . import settings_api
 
@@ -44,6 +45,8 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         raise KeyError(f"rota não encontrada: {path}")
     if head == "recording":
         return _dispatch_recording(rt, method, parts[1:], body)
+    if head == "calls":
+        return _dispatch_calls(rt, method, parts[1:], body)
     if head == "meetings":
         return _dispatch_meetings(rt, method, parts[1:], query, body)
     if head == "actions":
@@ -102,6 +105,21 @@ def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: 
     if action not in routes:
         raise KeyError(f"ação de gravação desconhecida: {action}")
     return routes[action]()
+
+
+def _dispatch_calls(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+    action = "/".join(rest) if rest else "state"
+    if method == "GET" and action == "state":
+        return {"active": rt.calls.snapshot(), "pending": rt.calls.pending_list()}
+    if method != "POST":
+        raise KeyError("método não permitido")
+    if action == "dismiss":
+        return rt.calls.dismiss(body.get("exe"))
+    if action == "ignore-app":
+        return rt.calls.ignore_app(body.get("exe"))
+    if action == "record":
+        return rt.calls.record_call(body.get("exe"), via=str(body.get("via") or "aviso"))
+    raise KeyError(f"ação de chamada desconhecida: {action}")
 
 
 def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:

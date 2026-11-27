@@ -136,6 +136,7 @@ def switch_recording_devices(rt: ServiceRuntime, body: dict[str, Any]) -> dict[s
             with suppress(Exception):
                 mute_dev = AudioDevice(sw.endpoint_id, "", "", 1, 0) if sw.endpoint_id else dev
                 rt.platform.mic_mute().set_device(mute_dev, rec.muted)
+            rt.hotkeys.skip_next_mute_read()
         mic_res = {"ok": sw.ok, "endpoint_id": sw.endpoint_id, "message": sw.message}
     if "source_kind" in body or "output_id" in body:
         sk = str(body.get("source_kind") or SourceKind.SYSTEM)
