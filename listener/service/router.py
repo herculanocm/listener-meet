@@ -1,0 +1,214 @@
+"""Roteador da API REST local (`/api/*`, F6 / D-126): despacha chamadas HTTP para os módulos de domínio."""
+from __future__ import annotations
+
+from typing import Any
+
+from . import meetings_api, review_people_api, search_queue_api, settings_api
+from .runtime import ServiceRuntime
+
+
+def _parse_int(value: str) -> int:
+    if not value.isdigit():
+        raise ValueError(f"identificador inválido: {value}")
+    return int(value)
+
+
+def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, str], body: dict[str, Any]) -> Any:
+    parts = [p for p in path.removeprefix("/api/").split("/") if p]
+    if not parts:
+        raise KeyError("rota inválida")
+    head = parts[0]
+    if head == "status" and method == "GET":
+        return {"ok": True, "first_run": rt.is_first_run(), "recording": rt.recording_snapshot(),
+                "queue": search_queue_api.get_queue(rt), "theme": rt.store.get_setting("ui.theme", "system"),
+                "playback_rate": rt.store.get_float("ui.playback_rate") or 1.0}
+    if head == "about" and method == "GET":
+        return settings_api.get_about()
+    if head == "onboarding" and method == "POST":
+        return settings_api.complete_onboarding(rt, body)
+    if head == "devices" and method == "GET":
+        return rt.list_devices()
+    if head == "recording":
+        return _dispatch_recording(rt, method, parts[1:], body)
+    if head == "meetings":
+        return _dispatch_meetings(rt, method, parts[1:], query, body)
+    if head == "actions":
+        return _dispatch_actions(rt, method, parts[1:], query, body)
+    if head == "search" and method == "GET":
+        return search_queue_api.search_meetings(rt, query)
+    if head == "ask":
+        return _dispatch_ask(rt, method, parts[1:], body)
+    if head == "people":
+        return _dispatch_people(rt, method, parts[1:], body)
+    if head == "queue":
+        return _dispatch_queue(rt, method, parts[1:])
+    if head == "costs" and method == "GET":
+        return search_queue_api.get_costs(rt)
+    if head == "storage":
+        return rt.storage_stats() if method == "GET" else rt.create_backup(body.get("target_dir"))
+    if head in ("settings", "providers", "prompts", "presets"):
+        return _dispatch_config(rt, method, head, parts[1:], body)
+    raise KeyError(f"rota não encontrada: {path}")
+
+
+def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+    action = rest[0] if rest else "state"
+    if method == "GET" and action == "state":
+        return rt.recording_snapshot()
+    if method != "POST":
+        raise KeyError("método não permitido")
+    routes = {
+        "start": lambda: rt.start_recording(body),
+        "pause": rt.toggle_pause,
+        "mute": rt.toggle_mute,
+        "mark": lambda: rt.add_marker(str(body.get("note") or "")),
+        "stop": rt.stop_recording,
+        "cancel": rt.cancel_recording,
+        "test-mic": lambda: rt.test_microphone(body.get("mic_device_id"), float(body.get("seconds") or 1.5)),
+    }
+    if action not in routes:
+        raise KeyError(f"ação de gravação desconhecida: {action}")
+    return routes[action]()
+
+
+def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
+    if not rest:
+        if method == "GET":
+            return meetings_api.list_meetings(rt, query)
+        raise KeyError("método não permitido")
+    mid = _parse_int(rest[0])
+    if len(rest) == 1:
+        if method == "GET":
+            return meetings_api.get_meeting_detail(rt, mid)
+        if method == "PATCH":
+            return meetings_api.update_meeting(rt, mid, body)
+        if method == "DELETE":
+            return meetings_api.delete_meeting(rt, mid)
+        raise KeyError("método não permitido")
+    sub = rest[1]
+    if sub == "transcript" and method == "GET":
+        return meetings_api.get_transcript(rt, mid, query)
+    if sub == "timeline" and method == "GET":
+        return meetings_api.get_timeline(rt, mid)
+    if sub == "summaries" and len(rest) == 3 and method == "PUT":
+        return meetings_api.edit_summary(rt, mid, rest[2], body)
+    if sub == "generate" and method == "POST":
+        return meetings_api.request_generation(rt, mid, body)
+    if sub == "markers" and method == "POST":
+        return meetings_api.add_meeting_marker(rt, mid, body)
+    if sub == "suggestions" and method == "GET":
+        return meetings_api.get_suggestions(rt, mid)
+    if sub == "chat":
+        return meetings_api.get_meeting_chat(rt, mid) if method == "GET" else meetings_api.post_meeting_chat(rt, mid, body)
+    if sub == "export" and method == "POST":
+        return meetings_api.export_meeting(rt, mid, body)
+    if sub == "audio" and method == "GET":
+        return ("audio/wav", meetings_api.get_audio_wav(rt, mid, query))
+    if sub == "waveform" and method == "GET":
+        return meetings_api.get_waveform(rt, mid, query)
+    if sub == "screen" and method == "DELETE":
+        return meetings_api.delete_meeting_screen(rt, mid)
+    if sub == "reprocess" and method == "POST":
+        return search_queue_api.reprocess_meeting(rt, mid)
+    if sub == "review":
+        return _dispatch_review(rt, method, mid, rest[2:], body)
+    raise KeyError(f"sub-rota de reunião desconhecida: {sub}")
+
+
+def _dispatch_review(rt: ServiceRuntime, method: str, mid: int, rest: list[str], body: dict[str, Any]) -> Any:
+    if not rest and method == "GET":
+        return review_people_api.get_meeting_review(rt, mid)
+    if len(rest) == 2 and rest[0] == "sample" and method == "GET":
+        return ("audio/wav", review_people_api.get_review_sample_wav(rt, mid, _parse_int(rest[1])))
+    if len(rest) == 1 and method == "POST":
+        action = rest[0]
+        if action == "confirm":
+            return review_people_api.confirm_voice(rt, mid, body)
+        if action == "merge":
+            return review_people_api.merge_voice(rt, mid, body)
+        if action == "ignore":
+            return review_people_api.ignore_voice(rt, mid, body)
+        if action == "finish":
+            return review_people_api.finish_review(rt, mid)
+    raise KeyError("ação de revisão desconhecida")
+
+
+def _dispatch_actions(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
+    if not rest and method == "GET":
+        return search_queue_api.list_open_actions(rt, query)
+    if len(rest) == 1 and method == "PATCH":
+        return meetings_api.update_action(rt, _parse_int(rest[0]), body)
+    raise KeyError("rota de ações inválida")
+
+
+def _dispatch_ask(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+    if rest == ["threads"] and method == "GET":
+        return search_queue_api.list_ask_threads(rt)
+    if rest == ["threads"] and method == "POST":
+        return search_queue_api.create_ask_thread(rt, body)
+    if len(rest) == 2 and rest[0] == "threads" and method == "GET":
+        return search_queue_api.get_ask_thread(rt, _parse_int(rest[1]))
+    if len(rest) == 3 and rest[0] == "threads" and rest[2] == "messages" and method == "POST":
+        return search_queue_api.post_ask_message(rt, _parse_int(rest[1]), body)
+    if len(rest) == 3 and rest[0] == "messages" and rest[2] == "rating" and method == "PATCH":
+        return search_queue_api.rate_ask_message(rt, _parse_int(rest[1]), body)
+    if rest == ["query"] and method == "POST":
+        return search_queue_api.replay_ask_query(rt, body)
+    raise KeyError("rota de perguntas à base inválida")
+
+
+def _dispatch_people(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+    if not rest:
+        return review_people_api.list_people(rt) if method == "GET" else review_people_api.create_person(rt, body)
+    if rest == ["unknown"] and method == "GET":
+        return review_people_api.list_unknown_voices(rt)
+    if rest == ["merge"] and method == "POST":
+        return review_people_api.merge_people(rt, body)
+    pid = _parse_int(rest[0])
+    if method == "PATCH":
+        return review_people_api.update_person(rt, pid, body)
+    if method == "DELETE":
+        return review_people_api.delete_person(rt, pid)
+    raise KeyError("rota de pessoas inválida")
+
+
+def _dispatch_queue(rt: ServiceRuntime, method: str, rest: list[str]) -> Any:
+    if not rest and method == "GET":
+        return search_queue_api.get_queue(rt)
+    if rest == ["pause"] and method == "POST":
+        return search_queue_api.pause_queue(rt, True)
+    if rest == ["resume"] and method == "POST":
+        return search_queue_api.pause_queue(rt, False)
+    if len(rest) == 2 and method == "POST":
+        jid = _parse_int(rest[0])
+        if rest[1] == "cancel":
+            return search_queue_api.cancel_job(rt, jid)
+        if rest[1] == "retry":
+            return search_queue_api.retry_job(rt, jid)
+    raise KeyError("rota de fila inválida")
+
+
+def _dispatch_config(rt: ServiceRuntime, method: str, head: str, rest: list[str], body: dict[str, Any]) -> Any:
+    if head == "settings":
+        if not rest and method == "GET":
+            return settings_api.get_settings_bundle(rt)
+        if not rest and method == "PATCH":
+            return settings_api.update_settings(rt, body)
+        if rest == ["reset"] and method == "POST":
+            return settings_api.reset_settings(rt, body)
+    if head == "providers" and len(rest) >= 1:
+        if len(rest) == 1 and method == "PUT":
+            return settings_api.update_provider(rt, rest[0], body)
+        if len(rest) == 2 and rest[1] == "test" and method == "POST":
+            return settings_api.test_provider_connection(rt, rest[0])
+    if head == "prompts" and len(rest) >= 1:
+        if len(rest) == 1 and method == "PUT":
+            return settings_api.save_prompt(rt, rest[0], body)
+        if len(rest) == 2 and rest[1] == "reset" and method == "POST":
+            return settings_api.reset_prompt(rt, rest[0])
+    if head == "presets":
+        if not rest and method == "POST":
+            return settings_api.upsert_preset(rt, body)
+        if len(rest) == 1 and method == "DELETE":
+            return settings_api.delete_preset(rt, _parse_int(rest[0]))
+    raise KeyError("rota de configuração inválida")

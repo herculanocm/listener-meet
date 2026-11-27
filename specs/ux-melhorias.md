@@ -199,3 +199,13 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-193 | Faixa de reconciliação na aba Ações da reunião aberta exibindo ações antigas que a ata propôs fechar, com confirmação explícita em 1 clique ("Marcar como feita" / "Ignorar", `CP3`) | Reunião | F6.1 |
 | U-194 | Aviso de queda lexical (`hybrid=False`) repassado ao agente "Perguntar à base" para tentar sinônimos e orientação explícita de buscas semânticas vs SQL | Histórico | F6.1 |
 | U-195 | Memorando de estilo da ata (`minutes.memo`) editável/limpável e lista de termos corrigidos sugeridos com botão `"Adicionar ao glossário"` em 1 clique nas Configurações (Prompts) | Configurações | F6.2 |
+| U-196 | Workspace principal único com sidebar colapsável, barra de status da fila/gravação no rodapé e navegação entre Pré-voo, Reuniões, Ações, Perguntar à base, Pessoas & Vozes, Atividade & Custos e Configurações | Workspace | F6 (D-126) |
+| U-197 | Command Palette global (`Ctrl+K`) para buscar reuniões, navegar para qualquer seção/configuração, alternar tema e iniciar gravação pelo teclado | Workspace | F6 (D-126) |
+| U-198 | Reunião aberta em Split View redimensionável: Resumo/Ata/Ações + Linha do Tempo + Sugestões à esquerda e Transcrição + Chat + Marcadores à direita, com opção de abrir em nova janela | Reunião | F6 (D-126) |
+| U-199 | Revisão de falantes inline na própria reunião (banner + painel guiado) mantendo todos os atalhos de teclado (`Enter`, `Espaço` 5 s, setas, `O`, `N`, `M`, `I`), sem janela modal duplicada | Reunião | F6 (D-126) |
+| U-200 | Player dock fixo na base com scrubber visual, `-10 s`, `Play/Pause`, `+10 s`, velocidade (`1×`, `1,25×`, `1,5×`, `2×`) e acompanhamento da fala | Reunião | F6 (D-126) |
+| U-201 | Busca instantânea nas Configurações (CP8), switches modernos, capturador visual de atalhos e seletor de tema (Claro, Escuro, Sistema) | Configurações | F6 (D-126) |
+| U-202 | Tela "Pessoas & Vozes": fichas com avatares/cores, contagem de reuniões, amostras de áudio inline, mesclar perfis e caixa de "vozes desconhecidas" agrupadas (U-007) | Pessoas | F6 (D-126) |
+| U-203 | Ilha flutuante de gravação + Drawer ao vivo unificado (Legendas em chat, Sugestões ao vivo e Resumo parcial numa única superfície fora da captura de tela e sem foco, aposentando a `LiveWindow` separada) | Gravação | F6 (D-126) |
+| U-204 | Pós-gravação não intrusiva: cartão de resumo ao parar com ações diretas ("Gerar ata quando identificar vozes", "Só transcrever", "Abrir") em vez de diálogo modal bloqueante | Gravação | F6 (D-126) |
+| U-205 | Indicador visual do tamanho do banco por arquivo (principal, áudio, tela) com projeção mensal e botão de backup com progresso (U-010) | Configurações | F6 (D-126) |

@@ -250,7 +250,8 @@ TARGETS: dict[str, frozenset[str]] = {
 # a lista fechada de quem chama (`chamado <- arquivo:Classe.função`): um chamador novo falha o teste até entrar aqui
 ALLOWED: frozenset[str] = frozenset({
     "after_pipeline <- runner.py:JobRunner._enqueue_llm", "after_pipeline <- llm_requests.py:request",
-    "release <- voices_pane.py:VoicesPane.release_summary", "request <- llm_ask.py:submit", "submit <- llm_ask.py:ask",
+    "release <- voices_pane.py:VoicesPane.release_summary", "release <- review_people_api.py:_release_deferred",
+    "request <- llm_ask.py:submit", "request <- meetings_api.py:request_generation", "submit <- llm_ask.py:ask",
     "ask <- llm_tabs.py:LlmTabsGroup.ask", "ask <- summary.py:SummaryDialog.ask", "ask <- meeting_language.py:MeetingLanguage._ask_llm",
     "_enqueue_or_join <- llm_requests.py:_apply", "_enqueue_or_join <- llm_requests.py:release",
     "enqueue_llm_job+requested <- llm_requests.py:_enqueue_or_join", "enqueue_llm_job <- llm_steps.py:enqueue_after_pipeline",

@@ -1,0 +1,213 @@
+import { useEffect, useState } from "react";
+import { ChevronDown, ChevronUp, Flag, Lightbulb, Monitor, Sparkles, X } from "lucide-react";
+import { api, invokeTauri, subscribeEvents } from "../api/client";
+import type { RecordingState } from "../api/types";
+import { Badge, Button, MarkdownView } from "../components/Primitives";
+import { formatStamp, speakerColor } from "../lib/format";
+
+const STEER_CHIPS = ["mais curta", "mais firme", "em pergunta", "com números", "em inglês"];
+
+export function LiveDrawerOverlay() {
+  const [rec, setRec] = useState<RecordingState>({ state: "idle", active: false, captions: [] });
+  const [tab, setTab] = useState<"captions" | "suggest" | "partial">("captions");
+  const [collapsed, setCollapsed] = useState(false);
+  const [suggestMode, setSuggestMode] = useState<"fala" | "situar">("fala");
+  const [withScreen, setWithScreen] = useState(false);
+  const [activeChips, setActiveChips] = useState<string[]>([]);
+
+  useEffect(() => {
+    document.body.classList.add("overlay-transparent");
+    const refresh = () => api.get<RecordingState>("/api/recording/state").then(setRec).catch(() => {});
+    refresh();
+    const poll = window.setInterval(refresh, 2500);
+    let unsub: (() => void) | null = null;
+    subscribeEvents((name) => {
+      if (name.startsWith("recording.")) refresh();
+    }).then((fn) => {
+      unsub = fn;
+    });
+    return () => {
+      document.body.classList.remove("overlay-transparent");
+      window.clearInterval(poll);
+      unsub?.();
+    };
+  }, []);
+
+  const captions = rec.captions || [];
+  const latest = captions[captions.length - 1];
+
+  const toggleChip = (chip: string) => {
+    setActiveChips((prev) => (prev.includes(chip) ? prev.filter((c) => c !== chip) : [...prev, chip]));
+  };
+
+  return (
+    <div className="flex h-full flex-col p-2 select-none">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 shadow-[var(--shadow-float)] backdrop-blur-xl">
+        {/* Cabeçalho arrastável */}
+        <header data-tauri-drag-region className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2">
+          <div className="flex items-center gap-2">
+            <Badge tone={rec.active ? "success" : "neutral"}>{rec.active ? "Ao vivo" : "Aguardando"}</Badge>
+            {!collapsed && (
+              <div className="flex gap-0.5 text-xs">
+                {([
+                  { id: "captions", label: "Legendas" },
+                  { id: "suggest", label: "Sugestões" },
+                  { id: "partial", label: "Parcial" },
+                ] as const).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTab(t.id)}
+                    className={`rounded-md px-2 py-1 font-medium cursor-pointer ${
+                      tab === t.id ? "bg-[var(--bg-selected)] text-[var(--accent)]" : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setCollapsed((c) => !c)}
+              title={collapsed ? "Expandir drawer" : "Recolher para 1 linha"}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              {collapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => invokeTauri("hide_overlay", { label: "drawer" })}
+              title="Esconder drawer"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Modo recolhido: última legenda em 1 linha (U-142) */}
+        {collapsed ? (
+          <button
+            type="button"
+            onClick={() => setCollapsed(false)}
+            className="truncate px-3 py-2 text-left text-xs text-[var(--text-secondary)] cursor-pointer"
+          >
+            {latest ? `${latest.label || (latest.channel === "L" ? "Você" : "Participante")}: ${latest.text}` : "Aguardando a primeira legenda…"}
+          </button>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            {tab === "captions" && (
+              <div className="space-y-2">
+                {captions.length === 0 ? (
+                  <p className="py-10 text-center text-xs text-[var(--text-muted)]">Aguardando a primeira legenda…</p>
+                ) : (
+                  captions.map((c) => {
+                    const mine = c.channel === "L";
+                    const who = c.label || (mine ? "Você" : "Participante");
+                    return (
+                      <div key={c.id} className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
+                        <div className="mb-0.5 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                          {!mine && <span className="h-2 w-2 rounded-full" style={{ background: speakerColor(who) }} />}
+                          <span className="font-medium text-[var(--text-secondary)]">{who}</span>
+                          <span className="font-mono tabular-nums">{formatStamp(c.t_start_ms)}</span>
+                        </div>
+                        <div
+                          onClick={() => api.post("/api/recording/mark", { note: `${who}: ${c.text.slice(0, 120)}` })}
+                          title="Clique para criar um marcador com esta fala"
+                          className={`group max-w-[88%] cursor-pointer rounded-2xl px-3 py-2 text-xs leading-relaxed ${
+                            mine
+                              ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                              : "border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text)]"
+                          }`}
+                        >
+                          {c.text}
+                          <Flag className="ml-1.5 inline h-3 w-3 opacity-0 transition-opacity group-hover:opacity-70" />
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {tab === "suggest" && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setSuggestMode("fala")}
+                      className={`rounded-full px-3 py-1 text-xs font-medium cursor-pointer ${
+                        suggestMode === "fala" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      O que falar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSuggestMode("situar")}
+                      className={`rounded-full px-3 py-1 text-xs font-medium cursor-pointer ${
+                        suggestMode === "situar" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      Me situar
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWithScreen((v) => !v)}
+                    className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium cursor-pointer ${
+                      withScreen ? "bg-[var(--info-bg)] text-[var(--info)]" : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <Monitor className="h-3 w-3" /> Com a tela
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {STEER_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => toggleChip(chip)}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] cursor-pointer ${
+                        activeChips.includes(chip)
+                          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                          : "border-[var(--border)] text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="rounded-xl border border-dashed border-[var(--border-strong)] p-4 text-center text-xs text-[var(--text-muted)]">
+                  <Lightbulb className="mx-auto mb-1.5 h-4 w-4 text-[var(--accent)]" />
+                  Peça uma sugestão com o atalho global <kbd className="font-mono">Ctrl+Alt+Shift+D</kbd> ou pelo botão abaixo.
+                </div>
+                <Button variant="primary" className="w-full justify-center" disabled={!rec.active}>
+                  <Sparkles className="h-3.5 w-3.5" /> Nova sugestão {withScreen ? "com a tela" : ""}
+                </Button>
+              </div>
+            )}
+
+            {tab === "partial" && (
+              <div className="space-y-3">
+                {rec.partial?.text ? (
+                  <MarkdownView text={rec.partial.text} />
+                ) : (
+                  <p className="py-10 text-center text-xs text-[var(--text-muted)]">
+                    O resumo parcial da reunião aparece aqui conforme as legendas chegam (aposentando a antiga janela Ao vivo separada).
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

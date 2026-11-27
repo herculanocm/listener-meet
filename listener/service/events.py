@@ -1,0 +1,95 @@
+"""Barramento de eventos em tempo real (SSE) para o serviço local (F6, D-126): seguro entre threads, com fila limitada
+por cliente e encerramento limpo."""
+from __future__ import annotations
+
+import json
+import queue
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import suppress
+from dataclasses import dataclass
+from typing import Any
+
+MAX_QUEUE = 128
+HEARTBEAT_S = 15.0
+
+
+@dataclass(frozen=True, slots=True)
+class EventMessage:
+    event: str
+    data: dict[str, Any]
+    seq: int
+    ts: float
+
+
+class EventBus:
+    """Publica eventos de estado (gravação, medidores, legendas, fila, avisos) para todos os clientes SSE conectados."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._clients: set[queue.Queue[EventMessage | None]] = set()
+        self._seq = 0
+        self._closed = False
+
+    def publish(self, event: str, data: dict[str, Any]) -> int:
+        with self._lock:
+            if self._closed:
+                return self._seq
+            self._seq += 1
+            msg = EventMessage(event=event, data=data, seq=self._seq, ts=time.time())
+            clients = list(self._clients)
+        for q in clients:
+            try:
+                q.put_nowait(msg)
+            except queue.Full:
+                with suppress(queue.Empty):
+                    q.get_nowait()
+                with suppress(queue.Full):
+                    q.put_nowait(msg)
+        return msg.seq
+
+    def subscribe(self) -> queue.Queue[EventMessage | None]:
+        q: queue.Queue[EventMessage | None] = queue.Queue(maxsize=MAX_QUEUE)
+        with self._lock:
+            if self._closed:
+                q.put_nowait(None)
+            else:
+                self._clients.add(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue[EventMessage | None]) -> None:
+        with self._lock:
+            self._clients.discard(q)
+
+    def stream(self, q: queue.Queue[EventMessage | None], *, heartbeat_s: float = HEARTBEAT_S) -> Iterator[bytes]:
+        """Itera linhas SSE (`event:`, `id:`, `data:`) até o cliente sair ou o barramento fechar."""
+        try:
+            while True:
+                try:
+                    msg = q.get(timeout=heartbeat_s)
+                except queue.Empty:
+                    yield b": heartbeat\n\n"
+                    continue
+                if msg is None:
+                    break
+                payload = json.dumps(msg.data, ensure_ascii=False, default=str)
+                yield f"id: {msg.seq}\nevent: {msg.event}\ndata: {payload}\n\n".encode()
+        finally:
+            self.unsubscribe(q)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            clients = list(self._clients)
+            self._clients.clear()
+        for q in clients:
+            while True:
+                try:
+                    q.put_nowait(None)
+                    break
+                except queue.Full:
+                    try:
+                        q.get_nowait()
+                    except queue.Empty:
+                        break

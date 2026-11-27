@@ -1,0 +1,280 @@
+"""Servidor HTTP JSON + SSE em `127.0.0.1` (F6, D-126): token efêmero por sessão, bloqueio de Origin externo,
+entrega opcional do bundle estático `ui/dist/` e CLI `--service`."""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hmac
+import json
+import mimetypes
+import os
+import re
+import secrets
+import signal
+import sys
+import threading
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, cast
+from urllib.parse import parse_qs, urlsplit
+
+from ..config import bootstrap
+from ..log import get_logger, setup
+from ..platform import get_platform
+from ..platform.base import AudioDevice, Monitor, Platform, PlayingApp
+from ..platform.common import paths
+from ..store import Store
+from .router import dispatch_api
+from .runtime import ServiceRuntime
+
+
+class _HeadlessPlatform:
+    """Fallback somente para sistemas sem adaptador de captura (Linux/macOS antes da F7): permite abrir o Workspace e a API."""
+
+    def config_dir(self) -> Path:
+        return paths.config_dir()
+
+    def data_dir_suggestion(self) -> Path:
+        return paths.data_dir_suggestion()
+
+    def list_input_devices(self) -> list[AudioDevice]:
+        return []
+
+    def default_input_device(self) -> AudioDevice | None:
+        return None
+
+    def audio_endpoints(self) -> Any:
+        return None
+
+    def default_output_id(self) -> str | None:
+        return None
+
+    def list_playing_apps(self) -> list[PlayingApp]:
+        return []
+
+    def monitors(self) -> tuple[Monitor, ...]:
+        return ()
+
+    def memory_rss(self) -> int | None:
+        return None
+
+
+def _resolve_platform() -> Platform:
+    try:
+        return get_platform()
+    except NotImplementedError:
+        log.info("serviço: plataforma nativa indisponível; rodando em modo workspace sem captura local")
+        return cast(Platform, _HeadlessPlatform())
+
+log = get_logger("service.server")
+
+LOCAL_ORIGIN_RE = re.compile(r"^(https?://(127\.0\.0\.1|localhost)(:\d+)?|tauri://localhost|https?://tauri\.localhost)$")
+MAX_BODY_BYTES = 2 * 1024 * 1024
+
+
+def allowed_origin(origin: str | None) -> bool:
+    return not origin or bool(LOCAL_ORIGIN_RE.match(origin.strip()))
+
+
+class ServiceServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, runtime: ServiceRuntime, *, host: str = "127.0.0.1", port: int = 0,
+                 token: str | None = None, ui_dir: Path | None = None) -> None:
+        self.runtime = runtime
+        self.token = token or secrets.token_urlsafe(32)
+        self.ui_dir = ui_dir.resolve() if ui_dir and ui_dir.exists() else None
+        super().__init__((host, int(port)), _RequestHandler)
+
+    @property
+    def base_url(self) -> str:
+        host, port = self.server_address[0], self.server_address[1]
+        host_str = host.decode("ascii") if isinstance(host, bytes) else str(host)
+        return f"http://{host_str}:{port}"
+
+
+class _RequestHandler(BaseHTTPRequestHandler):
+    server: ServiceServer
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, _format: str, *_args: object) -> None:
+        return
+
+    def do_OPTIONS(self) -> None:
+        origin = self.headers.get("Origin")
+        if not allowed_origin(origin):
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "origem não permitida"})
+            return
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self._cors_headers(origin)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        self._handle("GET")
+
+    def do_POST(self) -> None:
+        self._handle("POST")
+
+    def do_PATCH(self) -> None:
+        self._handle("PATCH")
+
+    def do_PUT(self) -> None:
+        self._handle("PUT")
+
+    def do_DELETE(self) -> None:
+        self._handle("DELETE")
+
+    def _cors_headers(self, origin: str | None) -> None:
+        if origin and allowed_origin(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
+
+    def _authorized(self, query: dict[str, str]) -> bool:
+        auth = self.headers.get("Authorization", "")
+        candidate = auth[7:].strip() if auth.startswith("Bearer ") else query.get("token", "")
+        return bool(candidate) and hmac.compare_digest(candidate, self.server.token)
+
+    def _read_json(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or "0")
+        if length <= 0:
+            return {}
+        if length > MAX_BODY_BYTES:
+            raise ValueError("corpo da requisição acima do limite")
+        data = json.loads(self.rfile.read(length).decode("utf-8"))
+        if not isinstance(data, dict):
+            raise TypeError("esperava um objeto JSON")
+        return data
+
+    def _send_json(self, status: int, payload: Any) -> None:
+        body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+        self.send_response(status)
+        self._cors_headers(self.headers.get("Origin"))
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_bytes(self, content_type: str, data: bytes) -> None:
+        self.send_response(HTTPStatus.OK)
+        self._cors_headers(self.headers.get("Origin"))
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _serve_sse(self) -> None:
+        self.send_response(HTTPStatus.OK)
+        self._cors_headers(self.headers.get("Origin"))
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        q = self.server.runtime.bus.subscribe()
+        try:
+            self.wfile.write(b"event: ready\ndata: {\"ok\": true}\n\n")
+            self.wfile.flush()
+            for chunk in self.server.runtime.bus.stream(q):
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            self.server.runtime.bus.unsubscribe(q)
+
+    def _serve_static(self, path: str) -> None:
+        ui_dir = self.server.ui_dir
+        if ui_dir is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "interface estática não encontrada"})
+            return
+        rel = path.lstrip("/") or "index.html"
+        target = (ui_dir / rel).resolve()
+        if not str(target).startswith(str(ui_dir)) or not target.is_file():
+            target = ui_dir / "index.html"
+        if not target.is_file():
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "index.html ausente"})
+            return
+        mime, _ = mimetypes.guess_type(str(target))
+        self._send_bytes(mime or "application/octet-stream", target.read_bytes())
+
+    def _handle(self, method: str) -> None:
+        origin = self.headers.get("Origin")
+        if not allowed_origin(origin):
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "origem não permitida"})
+            return
+        parsed = urlsplit(self.path)
+        path = parsed.path
+        query = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
+        if not path.startswith("/api/"):
+            if method == "GET":
+                self._serve_static(path)
+                return
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "rota não encontrada"})
+            return
+        if not self._authorized(query):
+            self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "token inválido ou ausente"})
+            return
+        if method == "GET" and path == "/api/events":
+            self._serve_sse()
+            return
+        try:
+            body = self._read_json() if method in ("POST", "PATCH", "PUT") else {}
+            result = dispatch_api(self.server.runtime, method, path, query, body)
+        except KeyError as e:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(e.args[0] if e.args else e)})
+        except (ValueError, TypeError) as e:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+        except Exception as e:
+            log.exception("serviço: falha em %s %s", method, path)
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(e).__name__}: {e}"})
+        else:
+            if isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], str) and isinstance(result[1], bytes):
+                self._send_bytes(result[0], result[1])
+            else:
+                self._send_json(HTTPStatus.OK, result)
+
+
+def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None = None,
+                ui_dir: Path | None = None, open_browser: bool = False) -> int:
+    setup("INFO")
+    plat = _resolve_platform()
+    resolved_dir = db_dir or bootstrap.read_db_dir(plat.config_dir()) or plat.data_dir_suggestion()
+    resolved_dir.mkdir(parents=True, exist_ok=True)
+    store = Store(resolved_dir)
+    rt = ServiceRuntime(store, plat)
+    default_ui = Path(__file__).resolve().parents[2] / "ui" / "dist"
+    server = ServiceServer(rt, port=port, token=token, ui_dir=ui_dir or default_ui)
+
+    def _stop(_sig: int, _frame: Any) -> None:
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(ValueError):
+            signal.signal(sig, _stop)
+    handshake = {"url": server.base_url, "token": server.token, "pid": os.getpid()}
+    sys.stdout.write(json.dumps(handshake, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+    if open_browser:
+        webbrowser.open(f"{server.base_url}/#token={server.token}")
+    try:
+        server.serve_forever(poll_interval=0.25)
+    finally:
+        server.server_close()
+        rt.shutdown()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="listener --service", description="Serviço local HTTP/SSE do listener-meet (F6)")
+    ap.add_argument("--db", help="Pasta do banco SQLite")
+    ap.add_argument("--port", type=int, default=0, help="Porta em 127.0.0.1 (0 = efêmera)")
+    ap.add_argument("--token", help="Token Bearer fixo (padrão: aleatório por sessão)")
+    ap.add_argument("--ui-dir", help="Pasta do build estático da interface")
+    ap.add_argument("--open-browser", action="store_true", help="Abre a interface no navegador padrão")
+    args = ap.parse_args(argv)
+    return run_service(Path(args.db) if args.db else None, port=args.port, token=args.token,
+                       ui_dir=Path(args.ui_dir) if args.ui_dir else None, open_browser=args.open_browser)

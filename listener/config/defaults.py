@@ -128,8 +128,9 @@ SPECS: dict[str, SettingSpec] = {s.key: s for s in (
     # F5.3 (U-048): quanto o aviso do app fica no canto da tela (o mouse em cima segura); 0 volta ao balão da bandeja. No grupo
     # "Idioma e avisos", montado à mão
     SettingSpec("ui.toast_seconds", 6, _NOW, "Aviso some em (s)", int, low=0, high=60, phase="F5.3"),
-    # F6 (U-014): tema manual (Sistema, Claro, Escuro); vale na hora ao salvar
+    # F6 (U-014, U-200): tema manual (Sistema, Claro, Escuro) e velocidade padrão do player; valem na hora
     SettingSpec("ui.theme", "system", _NOW, "Tema da interface", _text, choices=frozenset(THEME_MODES), phase="F6"),
+    SettingSpec("ui.playback_rate", 1.0, _NOW, "Velocidade do player", float, low=0.5, high=3.0, phase="F6"),
     # F5.7 (U-094): o aviso de reunião sem gravação, no cartão "Reunião sem gravação" da página "Idioma e avisos" (vale na
     # hora). `detect.apps`: os apps acrescentados (vazio = só a lista de fábrica da plataforma); `detect.off`: os que nunca
     # avisam (desmarcados ou "Não avisar para o X" da bandeja); executáveis separados por vírgula

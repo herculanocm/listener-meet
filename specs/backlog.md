@@ -3,9 +3,11 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-11-22)
-- Versão 0.20.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6, F6.1 e F6.2 implementadas (`CHANGELOG.md`); F7 é
-  futuro.
+## Estado (2026-11-27)
+- Versão 0.21.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
+  redesign Workspace moderno em React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2
+  `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`), F6.1 (`0.19.0`) e F6.2 (`0.20.0`) implementadas
+  (`CHANGELOG.md`); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
@@ -21,12 +23,24 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. Uso real no Windows: o dono confere o que está em "Verificar no Windows" (`F5.28`, `F6`, `F6.1`, `F6.2`).
-2. Próximo horizonte após validação real: planejar `F7` (`specs/roadmap.md`).
+1. No Windows 11, seguir o playbook [F6-playbook-windows.md](features/F6-playbook-windows.md) (`D-126`): **Lote W0**
+   (instalar Rust/Cargo, sonda Go/No-Go Tauri v2 e compilação), **Lote W1** (paridade do `listener/service/`, incluindo
+   exposição dos recursos de F6.1 e F6.2 já no core), **Lote W2** (overlays automáticos e atalhos) e **Lote W3** (Gate
+   G6 e empacotamento/aposentadoria do legado só após OK explícito do dono).
+2. Conferir no uso real os demais itens em "Verificar no Windows" (`F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e
+   anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6 (D-126, Workspace moderno + Tauri v2)**: rodar `python scripts/tauri_probe.py` e `cd ui && npx @tauri-apps/cli dev`
+  no Windows 11 (com Rust/Cargo instalado) ou `python -m listener --service --open-browser`; confirmar abertura a frio
+  ≤ 2,0 s, RAM parada ≤ 220 MB e efeito Mica (`DwmSetWindowAttribute`) na janela principal; compartilhar tela no Teams
+  e confirmar que `island`, `drawer` e `toast` somem da captura (`WDA_EXCLUDEFROMCAPTURE`) e que cliques neles não tiram
+  o foco do Teams (`WS_EX_NOACTIVATE`); medir CPU adicional dos overlays durante gravação com `--live` e `--screen`
+  (teto ≤ 3 % de um núcleo; acima disso, manter modo híbrido com overlays nativos); conferir Split View, revisão inline,
+  Pessoas & Vozes (U-007), backup com progresso (U-010), `Ctrl+K`, velocidade `1×..2×` e temas Claro/Escuro/Sistema em
+  4K a 150 % e notebook a 150 %.
 - **F6.2** (uso real após edições humanas e reunião com provedor de áudio): após 3 edições de ata/título/ação
   descartada, conferir atualização de `minutes.memo`, promoção em 1 clique em `Prompts -> Ata` (`U-195`) e segunda
   opinião por áudio em clusters pendentes (`CP11`) + bloco `identity` no `--check`.
@@ -34,11 +48,12 @@ só o Windows confirma.
   relevantes sem atrasar a 1ª opção; dossiê vivo atualizando ao reconhecer novos falantes; `"Me situar"` cobrindo o
   início sem parcial; cartão de briefing pré-reunião (`U-192`) com `"Sugerir objetivo"`; resumos de tela e propostas de
   reconciliação de ações (`U-193`) na ata/aba Ações; agente "Perguntar à base" com aviso lexical (`U-194`).
-- **F6** (uso diário sem terminal, G6): `MainWindow` com navegação Fluent (`Gravar`, `Histórico`, `Perfis`,
-  `Configurações`) e indicador vivo da fila; `WarmupPane` a 150 % DPI com `"Gravar"` sempre visível; tema claro/escuro
-  manual em tempo real (`U-014`); backup online e mover banco com progresso (`U-010`); `ProfilesPage` (cartão Você,
-  amostras tocáveis, `EMBED_RANGE`, mesclar, separar, apagar mantendo/removendo nomes e "Vozes desconhecidas" `U-007`);
-  reunião aberta com aba `Vozes`, scrubber clicável, velocidade `1x`–`2x` (qualidade do áudio WSOLA) e `Ctrl+F`.
+- **F6 (PySide6, 0.18.0 — uso diário sem terminal até a troca para Tauri v2, G6)**: `MainWindow` com navegação Fluent
+  (`Gravar`, `Histórico`, `Perfis`, `Configurações`) e indicador vivo da fila; `WarmupPane` a 150 % DPI com `"Gravar"`
+  sempre visível; tema claro/escuro manual em tempo real (`U-014`); backup online e mover banco com progresso
+  (`U-010`); `ProfilesPage` (cartão Você, amostras tocáveis, `EMBED_RANGE`, mesclar, separar, apagar mantendo/removendo
+  nomes e "Vozes desconhecidas" `U-007`); reunião aberta com aba `Vozes`, scrubber clicável, velocidade `1x`–`2x`
+  (qualidade do áudio WSOLA) e `Ctrl+F`.
 - **F5.28** (três reuniões reais): 1ª sugestão no Claude sem os 4,0 s de import frio após 5 s de gravação; `U-185`,
   `U-186` e `U-187` ("Legendas | Parcial" e "Direcionar" na bandeja fora da captura); `MarkerPopup` fora da captura e
   dentro do monitor; MP4 offline em máquina livre (>= 1,8x mais rápido que a base da F5.19/F5.27).
