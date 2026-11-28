@@ -3,17 +3,18 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-11-27)
+## Estado (2026-11-28)
 - Versão 0.21.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
   redesign Workspace moderno em React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2
-  `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`), F6.1 (`0.19.0`) e F6.2 (`0.20.0`) implementadas
-  (`CHANGELOG.md`); F7 é futuro.
+  `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`), F6.1 (`0.19.0`) e F6.2 (`0.20.0`)
+  implementadas (`CHANGELOG.md`); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
-- O `.exe` 0.14.0 e o zip foram gerados em 08/11; o 0.15.0 e o 0.16.0 não foram gerados. A sonda `--probe` e o push são
-  do dono.
+- Pacote integrado `0.21.0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
+  `listener-meet-0.21.0-win64.zip`) gerado e validado no Windows 11 em 2026-11-28 (`D-127`); `main` sincronizada com
+  `origin/main`.
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
 - Documentação reestruturada em 15/11 (D-108): specs implementadas condensadas, handoff e roteiro de teste apagados.
   A spec F5.22 (GPU), que estava suspensa, foi apagada (D-109); a CP14 vale como está.
@@ -23,18 +24,22 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. No Windows 11, seguir o playbook [F6-playbook-windows.md](features/F6-playbook-windows.md) (`D-126`):
-   - **Lote W0 (build + sonda automatizada)**, **Lote W1 (paridade completa do `listener/service/` e Workspace React com
-     F6.1/F6.2 — `W1.1` a `W1.5`)** e **Lote W2 (ciclo automático e posicionamento seguro de overlays no Tauri v2,
-     cartão pós-gravação `U-204`, atalhos da revisão inline/player, glossário automático no Pré-voo, separação de
-     perfil e cadastro por trecho livre — `W2.1` e `W2.2`) concluidos**, mantendo o legado PySide6 (`listener/ui/`)
-     intacto até a validação em uso real no W3 (`CP13`).
-   - Validar visualmente no uso real o que a sonda automatizada não cobre (Mica/DPI em 4K 150 % e notebook 150 %,
-     exclusão de captura em compartilhamento real no Teams, cliques em overlays sem perder o foco do Teams e CPU real
-     gravando com `--live` + `--screen`) para fechar a decisão **GO** (100 % Tauri v2) vs **Modo Híbrido**.
-   - Próxima etapa: **Lote W3** (empacotamento integrado `listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller
-     em `--onedir` e `.zip`, validação com uso contínuo / Gate G6 e aposentadoria de `listener/ui/` **somente após OK
-     explícito para remover o PySide6**, `CP13`).
+1. No Windows 11, estado da F6 (`D-126`, `D-127`, roteiro de retomada em
+   [F6-playbook-windows.md](features/F6-playbook-windows.md)):
+   - **Concluídos na F6 (`D-126`, `D-127`)**: Lotes **W0**, **W1** (`W1.1`–`W1.5`), **W2** (`W2.1`–`W2.2`), decisão
+     **GO 100 % Tauri v2**, correções pós-teste (fila de vozes `--worker --db` + `QueueWatcher` + `POST /api/queue/kick`,
+     transparência real `rgba(0,0,0,0)` + `ResizeObserver` + densidade de layout) e **Lote W3 — empacotamento
+     integrado** (`build/exe/dist/listener-meet/listener-meet.exe` + `listener-meet-core.exe` +
+     `listener-meet-0.21.0-win64.zip`).
+   - **Pendente na F6 (próximas sessões)**:
+     - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado sem terminal (Teams/Meet/Zoom, fila/ata,
+       revisão, busca, exportação, troca de tema, backup e configurações).
+     - **Lote W3 — limpeza final do PySide6 (só após OK explícito do dono, `CP13`)**: remover `listener/ui/` e
+       `PySide6` (`pyproject.toml`, `requirements/windows.txt`), migrar/limpar `121` arquivos de teste dependentes de Qt e
+       `17` scripts de sonda (`scripts/build_exe.py` trocar `ICON_PROBE` Qt por `ui/src-tauri/icons/icon.ico`; remover
+       bloco `qt()` de `scripts/exe_probe.py`), atualizar `ARCHITECTURE.md`/`CHANGELOG.md` e regerar o `--zip` (redução
+       estimada ~150–200 MB `[chute]`).
+     - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
 2. Conferir no uso real os demais itens em "Verificar no Windows" (`F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e
    anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
 
@@ -174,6 +179,8 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Acessibilidade: o medidor e a linha do tempo não têm leitor de tela.
 - Os textos são fixos em pt-BR (`specs/roadmap.md`).
 - No log, o "Windows fatal exception: code 0x8001010d" é o faulthandler registrando uma exceção COM já tratada: ruído.
+- Em `ui/src/pages/MeetingsPage.tsx`, os filtros de Pessoa e Período só atuam quando há texto digitado na busca
+  (`/api/search`), embora `GET /api/meetings` já aceite `person_id` e `period` no backend.
 
 **Testes**
 - Instáveis sob carga, passam sozinhos: dois testes de `test_call_watch.py`
@@ -185,6 +192,9 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Testes e sondas deixam pastas `listener-*` na pasta temporária: passar os testes para o `tmp_path`.
 - O `mypy` sobre `scripts/` (fora do gate do `pyproject`) acusa 54 erros; o `pyproject` não liga o `C901`, e o limite
   de complexidade 10 é só convenção.
+- `tests/test_service_queue_worker.py::test_end_to_end_real_worker_subprocess_processes_voices` tem corrida rara se o
+  worker gravar `DONE` entre `watcher.tick()` e `Store.open_readonly` (um `watcher.tick()` extra após o `break` fecha a
+  corrida).
 
 **Hipóteses por confirmar no uso [chute]**
 - O Teams pré-aquecendo o microfone dispararia o aviso de reunião ao abrir; o Teams no mudo, fechando o microfone,

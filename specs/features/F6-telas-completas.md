@@ -1,6 +1,6 @@
 # F6 — Telas completas, Workspace moderno e casca Tauri v2
 
-Status: implementada · Base PySide6: 0.18.0 (2026-11-22; D-120, D-121, mantida na transição) · Redesign Workspace + Tauri v2: 0.21.0 (2026-11-27; D-126, validação no Windows 11 pendente em [F6-playbook-windows.md](F6-playbook-windows.md))
+Status: implementada · Base PySide6: 0.18.0 (2026-11-22; D-120, D-121, preservada até Gate G6) · Workspace + Tauri v2 + pacote integrado Windows 11: 0.21.0 (2026-11-28; D-126, D-127)
 CPs: CP3, CP5, CP6, CP7, CP8, CP9, CP10, CP11, CP12, CP13, CP14, CP15, CP17
 Quando ler: ao trabalhar no serviço local (`listener/service/`), na nova interface Web (`ui/`), na casca Tauri v2 (`ui/src-tauri/`) ou na base PySide6 mantida durante a transição (`MainWindow`, perfis, configurações, player, manutenção do banco). Tamanho-alvo: 10 KB.
 
@@ -106,7 +106,7 @@ unificada + cartões discretos), sem terminal, com gestão completa de perfis de
 1. Suíte Python do serviço (`tests/test_service_*.py`) cobrindo auth, reuniões, revisão inline, busca, ações, pessoas/vozes
    desconhecidas, fila, configurações, armazenamento/backup e eventos SSE: 100 % verde, `ruff` e `mypy` limpos.
 2. Build de produção do frontend (`cd ui && npm run build` e `npx tsc --noEmit`) sem erros nem warnings de tipo.
-3. No Windows 11 (sonda `scripts/tauri_probe.py` e uso real, seguindo `F6-playbook-windows.md`):
+3. No Windows 11 (medido em `scripts/tauri_probe.py` e pacote integrado `scripts/build_exe.py --zip`, `D-127`):
    - Abertura do Workspace a frio ≤ 2,0 s; RAM parada ≤ 220 MB.
    - Overlays (`island`, `drawer`, `toast`) excluídos da captura no Teams (`WDA_EXCLUDEFROMCAPTURE`) e sem roubar foco (`WS_EX_NOACTIVATE`).
    - CPU adicional dos overlays durante gravação com `--live` + `--screen` ≤ 3 % de um núcleo (caso contrário, manter modo híbrido).

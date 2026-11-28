@@ -104,3 +104,11 @@ google.genai 0,8 s, openai 0,9 s, anthropic 4,0 s.
   bibliotecas Win32/UCRT presentes em `Visual Studio\18\Community\SDK\ScopeCppSDK\vc15` compilam Tauri v2 e `cargo test`
   passando `PATH` (`VC\bin`, `SDK\bin`), `LIB` (`VC\lib`, `SDK\lib`) e `INCLUDE` (`VC\include`, `SDK\include\{um,shared,ucrt}`)
   na sessão.
+- **Overlays WebView2 / Tauri v2 (2026-11-27/28)**: `backdrop-blur-xl` e animações CSS contínuas (`.rec-dot`) elevavam a
+  CPU dos overlays para ~104 % de 1 núcleo; sem blur/animação + `html.overlay-transparent` (`background: transparent !important`)
+  + `.shadow(false)` + `ResizeObserver` -> `resize_overlay`, ficam em `+0,78 %` parados e `0,0 %` de delta gravando.
+- **Empacotamento integrado com EDR (2026-11-28)**: `scripts/build_exe.py --zip` usa `scripts/build_tauri.py` (descobre
+  `~/.cargo/bin` e `ScopeCppSDK\vc15`, e cai para `--target-dir build\exe\tauri-target` se
+  `ui\src-tauri\target\release\listener-meet-ui.exe` estiver em uso), gerando `listener-meet.exe` (`9,7 MB`) +
+  `listener-meet-core.exe` (`72,7 MB`) em ~19 min (`12 min` PyInstaller + `6,5 min` Tauri frio; zip `352,3 MB`). O serviço
+  grava log rotativo em `<db_dir>\logs\listener.log`.
