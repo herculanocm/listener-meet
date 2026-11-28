@@ -166,7 +166,7 @@ def test_once_worker_never_launches_the_light_worker(store, monkeypatch):
         assert spawned == [] and store.jobs.has_pending(kinds=("index",))
         store.jobs.enqueue(_meeting(store))
         worker._serve(store, once=False, idle_exit_s=0.0, poll_s=0.0)
-        assert len(spawned) == 1 and spawned[0][-1] == "--light"
+        assert len(spawned) == 1 and "--light" in spawned[0] and spawned[0][-2:] == ["--db", str(store.base_dir)]
     finally:
         sys.modules.pop("listener.pipeline.models", None)                        # o app nunca importa models.py (F2)
 
