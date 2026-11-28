@@ -83,7 +83,7 @@ export function MeetingsPage({
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5 p-6">
+    <div className="w-full space-y-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">Reuniões</h1>

@@ -124,9 +124,9 @@ export function AskBasePage({
 
       {/* Área do chat */}
       <section className="flex min-h-0 flex-col md:col-span-8 lg:col-span-9">
-        <div className="min-h-0 flex-1 overflow-y-auto p-6 space-y-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
           {messages.length === 0 ? (
-            <div className="mx-auto max-w-2xl space-y-5 pt-10">
+            <div className="mx-auto max-w-4xl space-y-4 pt-4">
               <EmptyState
                 icon={<Sparkles className="h-5 w-5" />}
                 title="Pergunte à sua base de reuniões"
@@ -146,7 +146,7 @@ export function AskBasePage({
               </div>
             </div>
           ) : (
-            <div className="mx-auto max-w-3xl space-y-4">
+            <div className="mx-auto max-w-4xl space-y-4">
               {messages.map((m) => (
                 <div
                   key={m.id}
@@ -278,7 +278,7 @@ export function AskBasePage({
         </div>
 
         <div className="border-t border-[var(--border)] bg-[var(--bg-surface)] p-4">
-          <div className="mx-auto flex max-w-3xl gap-2">
+          <div className="mx-auto flex max-w-4xl gap-2">
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}

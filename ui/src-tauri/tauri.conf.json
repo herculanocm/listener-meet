@@ -14,8 +14,8 @@
       {
         "label": "main",
         "title": "listener-meet",
-        "width": 1240,
-        "height": 780,
+        "width": 1100,
+        "height": 680,
         "minWidth": 640,
         "minHeight": 480,
         "resizable": true,

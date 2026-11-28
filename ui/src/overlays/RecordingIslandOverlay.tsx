@@ -27,10 +27,13 @@ export function RecordingIslandOverlay() {
   const [panel, setPanel] = useState<"none" | "mark" | "screen" | "devices" | "discard">("none");
   const [note, setNote] = useState("");
   const lastTickRef = useRef(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const lastHRef = useRef(0);
 
   const refreshDevices = () => api.get<DeviceSnapshot>("/api/devices").then(setDevices).catch(() => {});
 
   useEffect(() => {
+    document.documentElement.classList.add("overlay-transparent");
     document.body.classList.add("overlay-transparent");
     api.get<RecordingState>("/api/recording/state").then(setRec).catch(() => {});
     refreshDevices();
@@ -65,9 +68,26 @@ export function RecordingIslandOverlay() {
       unsub = fn;
     });
     return () => {
+      document.documentElement.classList.remove("overlay-transparent");
       document.body.classList.remove("overlay-transparent");
       unsub?.();
     };
+  }, []);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const syncSize = () => {
+      const nextH = Math.ceil(el.getBoundingClientRect().height);
+      if (nextH > 0 && Math.abs(nextH - lastHRef.current) >= 4) {
+        lastHRef.current = nextH;
+        void invokeTauri("resize_overlay", { label: "island", width: 364, height: nextH }).catch(() => {});
+      }
+    };
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
   const submitMarker = async () => {
@@ -85,8 +105,8 @@ export function RecordingIslandOverlay() {
   const screenWarn = rec.screen_state === "lost" || rec.screen_state === "failing";
 
   return (
-    <div className="p-2 select-none">
-      <div className="w-[356px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-float)]">
+    <div ref={containerRef} className="p-1.5 select-none">
+      <div className="w-full rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-float)]">
         <div data-tauri-drag-region className="flex cursor-grab items-center justify-between gap-2 active:cursor-grabbing">
           <div className="flex items-center gap-2.5">
             <span

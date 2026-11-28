@@ -115,7 +115,7 @@ def spawn_light_worker(store: Store, spawn: Any) -> bool:
     if not store.jobs.active(kinds=LIGHT_JOB_KINDS) or store.jobs.held_fresh(kinds=LIGHT_JOB_KINDS):
         return False
     try:
-        pid = spawn(process.worker_command(light=True), process.worker_env(1))
+        pid = spawn(process.worker_command(light=True, db_dir=store.base_dir), process.worker_env(1))
     except Exception as e:
         log.warning("não consegui lançar o worker leve: %s", e)
         return False

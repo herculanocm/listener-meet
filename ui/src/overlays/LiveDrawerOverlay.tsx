@@ -50,6 +50,7 @@ export function LiveDrawerOverlay() {
   }, []);
 
   useEffect(() => {
+    document.documentElement.classList.add("overlay-transparent");
     document.body.classList.add("overlay-transparent");
     refresh();
     const onVisibility = () => {
@@ -78,11 +79,16 @@ export function LiveDrawerOverlay() {
       unsub = fn;
     });
     return () => {
+      document.documentElement.classList.remove("overlay-transparent");
       document.body.classList.remove("overlay-transparent");
       document.removeEventListener("visibilitychange", onVisibility);
       unsub?.();
     };
   }, [refresh]);
+
+  useEffect(() => {
+    void invokeTauri("resize_overlay", { label: "drawer", width: 384, height: collapsed ? 88 : 340 }).catch(() => {});
+  }, [collapsed]);
 
   const captions = rec.captions || [];
   const latest = captions[captions.length - 1];
@@ -99,8 +105,14 @@ export function LiveDrawerOverlay() {
   };
 
   return (
-    <div className="flex h-full flex-col p-2 select-none">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-float)]">
+    <div className={collapsed ? "p-1.5 select-none" : "flex h-full flex-col p-1.5 select-none"}>
+      <div
+        className={
+          collapsed
+            ? "flex flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-float)]"
+            : "flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-float)]"
+        }
+      >
         <header data-tauri-drag-region className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2">
           <div className="flex items-center gap-2">
             <Badge tone={badge.tone}>{badge.label}</Badge>
@@ -165,7 +177,7 @@ export function LiveDrawerOverlay() {
             {tab === "captions" && (
               <div className="space-y-2">
                 {captions.length === 0 ? (
-                  <p className="py-10 text-center text-xs text-[var(--text-muted)]">Aguardando a primeira legenda…</p>
+                  <p className="py-5 text-center text-xs text-[var(--text-muted)]">Aguardando a primeira legenda…</p>
                 ) : (
                   captions.map((c, idx) => {
                     const mine = c.channel === "L";
@@ -211,7 +223,7 @@ export function LiveDrawerOverlay() {
                 {rec.partial?.text ? (
                   <MarkdownView text={rec.partial.text} />
                 ) : (
-                  <p className="py-10 text-center text-xs text-[var(--text-muted)]">
+                  <p className="py-5 text-center text-xs text-[var(--text-muted)]">
                     O resumo parcial da reunião aparece aqui conforme as legendas chegam.
                   </p>
                 )}

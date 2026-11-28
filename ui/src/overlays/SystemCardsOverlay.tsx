@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Disc3, Info, X } from "lucide-react";
 import { api, invokeTauri, subscribeEvents } from "../api/client";
 import type { AppStatus, PendingCallInfo, RecordingState, RecordingSummary } from "../api/types";
@@ -16,8 +16,11 @@ export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [postSummary, setPostSummary] = useState<RecordingSummary | null>(null);
   const [callInfo, setCallInfo] = useState<PendingCallInfo | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const lastHRef = useRef(0);
 
   useEffect(() => {
+    document.documentElement.classList.add("overlay-transparent");
     document.body.classList.add("overlay-transparent");
     if (mode === "call-prompt") {
       api.get<AppStatus>("/api/status").then((st) => setCallInfo(st.pending_call ?? null)).catch(() => {});
@@ -58,9 +61,26 @@ export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) 
       unsub = fn;
     });
     return () => {
+      document.documentElement.classList.remove("overlay-transparent");
       document.body.classList.remove("overlay-transparent");
       unsub?.();
     };
+  }, [mode]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const syncSize = () => {
+      const nextH = Math.ceil(el.getBoundingClientRect().height);
+      if (nextH >= 48 && Math.abs(nextH - lastHRef.current) >= 4) {
+        lastHRef.current = nextH;
+        void invokeTauri("resize_overlay", { label: mode, width: 364, height: nextH }).catch(() => {});
+      }
+    };
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [mode]);
 
   if (mode === "call-prompt") {
@@ -82,8 +102,8 @@ export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) 
     };
 
     return (
-      <div className="p-2 select-none">
-        <div className="w-[356px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-[var(--shadow-float)]">
+      <div ref={containerRef} className="p-1.5 select-none">
+        <div className="w-full rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-[var(--shadow-float)]">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
@@ -136,7 +156,7 @@ export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) 
   };
 
   return (
-    <div className="flex flex-col justify-end gap-2 p-2 select-none">
+    <div ref={containerRef} className="flex flex-col justify-end gap-2 p-1.5 select-none">
       {postSummary && (
         <PostRecordingCard
           summary={postSummary}

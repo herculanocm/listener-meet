@@ -37,6 +37,11 @@ fn hide_overlay(app: AppHandle, label: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn resize_overlay(app: AppHandle, label: String, width: f64, height: f64) -> Result<(), String> {
+    overlays::resize_overlay_sync(&app, &label, width, height)
+}
+
+#[tauri::command]
 async fn sync_recording_overlays(
     app: AppHandle,
     active: bool,
@@ -194,6 +199,7 @@ pub fn run() {
             show_overlay,
             toggle_overlay,
             hide_overlay,
+            resize_overlay,
             sync_recording_overlays,
             focus_main,
             open_meeting_window,

@@ -64,7 +64,7 @@ export function ActiveRecordingView({
   const screenActive = ["starting", "recording", "paused", "lost", "failing"].includes(recording.screen_state || "");
 
   return (
-    <div className="mx-auto max-w-3xl space-y-4 p-6">
+    <div className="w-full max-w-5xl space-y-4 p-4">
       <Card
         title="Gravação em andamento"
         subtitle={recording.title || `Reunião #${recording.meeting_id}`}

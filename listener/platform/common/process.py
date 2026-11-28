@@ -19,10 +19,10 @@ SCREEN_FLAG = "--screen"         # F5.27: o filho da gravação da tela, preso �
 OPEN_FLAG = "--open"             # F5.13: a tela pedida ao app (o ícone fixado, o Jump List)
 
 
-def worker_command(light: bool = False) -> list[str]:
-    """`python -m listener --worker [--light]` no venv; `listener-meet.exe --worker [--light]` no executável empacotado
+def worker_command(light: bool = False, db_dir: str | Path | None = None) -> list[str]:
+    """`python -m listener --worker [--light] [--db DIR]` no venv; `listener-meet.exe --worker ...` no executável empacotado
     (PyInstaller, R-10; F5.8), que liga `sys.frozen` e tem o próprio `.exe` em `sys.executable`."""
-    flags = [WORKER_FLAG, LIGHT_FLAG] if light else [WORKER_FLAG]
+    flags = [WORKER_FLAG, *([LIGHT_FLAG] if light else []), *(("--db", str(db_dir)) if db_dir else ())]
     if getattr(sys, "frozen", False):
         return [sys.executable, *flags]
     return [sys.executable, "-m", "listener", *flags]

@@ -5,6 +5,7 @@ import json
 import threading
 from typing import TYPE_CHECKING, Any
 
+from ..config.defaults import SPECS
 from ..model import JOB_KIND_LABELS, JOB_STEP_LABELS, JobKind, JobStatus
 from ..store.meetings import effective_title
 
@@ -197,7 +198,7 @@ def _serialize_ask_msg(m: dict[str, Any]) -> dict[str, Any]:
 def get_queue(rt: ServiceRuntime) -> dict[str, Any]:
     jobs = rt.store.jobs.list_jobs(limit=60, exclude_kinds=INDEX_KINDS)
     titles = rt.store.meetings.titles_for(int(j["meeting_id"]) for j in jobs)
-    paused = bool(rt.store.get_setting("pipeline.paused_manual", "0") in ("1", "true", "True"))
+    paused = bool(rt.store.get(SPECS["pipeline.paused_manual"]))
     active_index = rt.store.jobs.active(kinds=INDEX_KINDS)
     items: list[dict[str, Any]] = []
     for j in jobs:
@@ -233,11 +234,21 @@ def get_queue(rt: ServiceRuntime) -> dict[str, Any]:
 def pause_queue(rt: ServiceRuntime, paused: bool) -> dict[str, Any]:
     rt.store.set_setting("pipeline.paused_manual", "1" if paused else "0")
     if not paused:
-        rt.launch_worker(light=False)
-        rt.launch_worker(light=True)
+        rt.launch_worker(light=False, force=True)
+        rt.launch_worker(light=True, force=True)
     snap = get_queue(rt)
     rt.bus.publish("queue.changed", {"paused_manual": paused, "active_count": snap["active_count"]})
     return snap
+
+
+def kick_queue(rt: ServiceRuntime) -> dict[str, Any]:
+    from . import queue_ops
+
+    queue_ops.enqueue_leftovers(rt)
+    launched = queue_ops.kick_workers(rt, force=True)
+    snap = get_queue(rt)
+    rt.bus.publish("queue.changed", {"active_count": snap["active_count"]})
+    return {"launched": launched, **snap}
 
 
 def cancel_job(rt: ServiceRuntime, job_id: int) -> dict[str, Any]:
@@ -250,7 +261,7 @@ def retry_job(rt: ServiceRuntime, job_id: int) -> dict[str, Any]:
     if job is None:
         raise KeyError(f"job {job_id} não encontrado")
     rt.store.jobs.retry(job_id)
-    rt.launch_worker(light=str(job.get("kind")) in (JobKind.LLM, JobKind.INDEX))
+    rt.launch_worker(light=str(job.get("kind")) in (JobKind.LLM, JobKind.INDEX), force=True)
     return get_queue(rt)
 
 
@@ -259,7 +270,7 @@ def reprocess_meeting(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
 
     res = request_reprocess(rt.store, meeting_id)
     if res.job_id is not None:
-        rt.launch_worker(light=False)
+        rt.launch_worker(light=False, force=True)
     return {"job_id": res.job_id, "message": res.message, "queue": get_queue(rt)}
 
 

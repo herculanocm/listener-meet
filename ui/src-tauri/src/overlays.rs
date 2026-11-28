@@ -1,7 +1,7 @@
 #[cfg(target_os = "windows")]
 use crate::win32;
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 const DEFAULT_PRIMARY_RECT: (i32, i32, i32, i32) = (0, 0, 1920, 1080);
@@ -56,10 +56,10 @@ pub(crate) fn default_overlay_pos(
 
 fn overlay_spec(label: &str) -> Result<(&'static str, f64, f64), String> {
     match label {
-        "island" => Ok(("index.html#/overlay/island", 376.0, 152.0)),
-        "drawer" => Ok(("index.html#/overlay/drawer", 392.0, 440.0)),
-        "toast" => Ok(("index.html#/overlay/toast", 376.0, 260.0)),
-        "call-prompt" => Ok(("index.html#/overlay/call-prompt", 376.0, 148.0)),
+        "island" => Ok(("index.html#/overlay/island", 364.0, 128.0)),
+        "drawer" => Ok(("index.html#/overlay/drawer", 384.0, 340.0)),
+        "toast" => Ok(("index.html#/overlay/toast", 364.0, 176.0)),
+        "call-prompt" => Ok(("index.html#/overlay/call-prompt", 364.0, 146.0)),
         _ => Err(format!("overlay desconhecido: {label}")),
     }
 }
@@ -125,6 +125,7 @@ pub(crate) fn spawn_overlay(app: &AppHandle, label: &str) -> Result<(), String> 
     let win = WebviewWindowBuilder::new(app, label, WebviewUrl::App(route.into()))
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
@@ -172,6 +173,19 @@ pub(crate) fn hide_overlay_sync(app: &AppHandle, label: &str) -> Result<(), Stri
     Ok(())
 }
 
+/// Ajusta dinamicamente o tamanho lógico de um overlay mantendo-o dentro dos monitores reais.
+pub(crate) fn resize_overlay_sync(app: &AppHandle, label: &str, width: f64, height: f64) -> Result<(), String> {
+    if !width.is_finite() || !height.is_finite() {
+        return Ok(());
+    }
+    if let Some(win) = app.get_webview_window(label) {
+        let size = LogicalSize::new(width.clamp(260.0, 720.0), height.clamp(64.0, 720.0));
+        let _ = win.set_size(size);
+        ensure_overlay_on_screen(app, &win);
+    }
+    Ok(())
+}
+
 /// Abre ou foca a janela avulsa de detalhes de uma reunião.
 pub(crate) fn open_meeting_window_sync(app: &AppHandle, meeting_id: u64) -> Result<(), String> {
     let label = format!("meeting-{meeting_id}");
@@ -182,8 +196,9 @@ pub(crate) fn open_meeting_window_sync(app: &AppHandle, meeting_id: u64) -> Resu
     let url = WebviewUrl::App(format!("index.html#/meeting/{meeting_id}").into());
     WebviewWindowBuilder::new(app, label, url)
         .title(format!("Reunião #{meeting_id} — listener-meet"))
-        .inner_size(1120.0, 740.0)
+        .inner_size(1040.0, 660.0)
         .min_inner_size(640.0, 460.0)
+        .center()
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())

@@ -294,6 +294,8 @@ def _dispatch_queue(rt: ServiceRuntime, method: str, rest: list[str]) -> Any:
         return search_queue_api.pause_queue(rt, True)
     if rest == ["resume"] and method == "POST":
         return search_queue_api.pause_queue(rt, False)
+    if rest == ["kick"] and method == "POST":
+        return search_queue_api.kick_queue(rt)
     if len(rest) == 2 and method == "POST":
         jid = _parse_int(rest[0])
         if rest[1] == "cancel":

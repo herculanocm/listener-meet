@@ -101,13 +101,15 @@ body,
   height: 100%;
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.45;
   color: var(--text);
   background: var(--bg-app);
   -webkit-font-smoothing: antialiased;
 }
 
+html.overlay-transparent,
+html:has(body.overlay-transparent),
 body.overlay-transparent,
 body.overlay-transparent #root {
   background: transparent !important;

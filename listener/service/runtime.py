@@ -63,6 +63,7 @@ class ServiceRuntime:
         self.calls = CallController(self)
         self.exports = ExportController(self)
         self.models = ModelsController(self)
+        self.queue_watcher = queue_ops.QueueWatcher(self)
         self._lock = threading.RLock()
         self._state = AppState.IDLE
         self._session: ActiveSession | None = None
@@ -98,6 +99,7 @@ class ServiceRuntime:
     def start_background(self) -> None:
         self.hotkeys.start()
         self.calls.start()
+        self.queue_watcher.start()
 
     def sync_system_mute(self, muted: bool) -> None:
         with self._lock:
@@ -279,7 +281,7 @@ class ServiceRuntime:
         stats = sess.recorder.stop()
         self.screen.wait_closed()
         self._release_controls(sess.recorder)
-        job_id = self._enqueue_processing(sess.meeting_id)
+        job_id = queue_ops.enqueue_processing(self, sess.meeting_id, launch=False)
         summary = {"meeting_id": sess.meeting_id, "title": sess.title, "duration_ms": int(sess.recorder.elapsed() * 1000),
                    "markers": int(sess.recorder.markers), "job_id": job_id, "warnings": list(stats.get("warnings") or []),
                    "has_llm_key": self.store.providers.active_with_key("llm") is not None}
@@ -288,6 +290,9 @@ class ServiceRuntime:
             self._state = AppState.IDLE
             self._last_summary = summary
         self.calls.on_busy_changed(False)
+        self.launch_worker(light=False)
+        self.launch_worker(light=True)
+        self.bus.publish("queue.changed", {"job_id": job_id, "meeting_id": sess.meeting_id})
         self.bus.publish("recording.stopped", summary)
         self.bus.publish("recording.state", self.recording_snapshot())
         log.info("serviço: gravação %s encerrada (job %s)", sess.meeting_id, job_id)
@@ -308,6 +313,7 @@ class ServiceRuntime:
             self._session = None
             self._state = AppState.IDLE
         self.calls.on_busy_changed(False)
+        queue_ops.kick_workers(self)
         self.bus.publish("recording.cancelled", {"meeting_id": sess.meeting_id})
         self.bus.publish("recording.state", self.recording_snapshot())
         log.info("serviço: gravação %s descartada", sess.meeting_id)
@@ -357,8 +363,8 @@ class ServiceRuntime:
     def _enqueue_processing(self, meeting_id: int) -> int | None:
         return queue_ops.enqueue_processing(self, meeting_id)
 
-    def launch_worker(self, light: bool = False) -> bool:
-        return queue_ops.launch_worker(self, light=light)
+    def launch_worker(self, light: bool = False, *, force: bool = False) -> bool:
+        return queue_ops.launch_worker(self, light=light, force=force)
 
     def enqueue_index(self, meeting_id: int, reason: str = "edit", *, now: bool = False) -> None:
         queue_ops.enqueue_index(self, meeting_id, reason, now=now)
@@ -380,6 +386,7 @@ class ServiceRuntime:
                 self.stop_recording()
         self.exports.shutdown()
         self.models.shutdown()
+        self.queue_watcher.stop()
         self.calls.shutdown()
         self.hotkeys.shutdown()
         self.live.shutdown()

@@ -42,8 +42,13 @@ export function ActivityPage({
     onRefresh();
   };
 
+  const kickQueue = async () => {
+    await api.post("/api/queue/kick");
+    onRefresh();
+  };
+
   return (
-    <div className="mx-auto max-w-6xl space-y-5 p-6">
+    <div className="w-full space-y-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">Atividade, Fila & Custos</h1>
@@ -52,6 +57,9 @@ export function ActivityPage({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="primary" onClick={kickQueue}>
+            <Play className="h-4 w-4" /> Processar fila agora
+          </Button>
           <Button onClick={togglePause}>
             {queue.paused_manual ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
             {queue.paused_manual ? "Retomar fila" : "Pausar fila"}
@@ -174,24 +182,31 @@ export function ActivityPage({
                       </td>
                       <td className="py-2.5 pr-3 text-[var(--text-muted)] tabular-nums">{formatDate(j.created_at)}</td>
                       <td className="py-2.5 text-right">
-                        {active && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => api.post(`/api/queue/${j.id}/cancel`).then(onRefresh)}
-                          >
-                            <XCircle className="h-3.5 w-3.5 text-[var(--danger)]" /> Cancelar
-                          </Button>
-                        )}
-                        {canRetry && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => api.post(`/api/queue/${j.id}/retry`).then(onRefresh)}
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" /> Tentar de novo
-                          </Button>
-                        )}
+                        <div className="flex items-center justify-end gap-1">
+                          {j.status === "pendente" && (
+                            <Button size="sm" variant="ghost" onClick={kickQueue}>
+                              <Play className="h-3.5 w-3.5 text-[var(--accent)]" /> Iniciar
+                            </Button>
+                          )}
+                          {active && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => api.post(`/api/queue/${j.id}/cancel`).then(onRefresh)}
+                            >
+                              <XCircle className="h-3.5 w-3.5 text-[var(--danger)]" /> Cancelar
+                            </Button>
+                          )}
+                          {canRetry && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => api.post(`/api/queue/${j.id}/retry`).then(onRefresh)}
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" /> Tentar de novo
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
