@@ -40,15 +40,21 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
-- **F6 (D-126, Workspace moderno + Tauri v2)**: sonda `scripts/tauri_probe.py --tauri` já confirmou no Windows 11
-  abertura a frio em `1.472 ms` (mediana de 5, meta ≤ 2,0 s), RAM parada em `128,8 MB` Private WS (`180,7 MB` com
-  `island` + `drawer`, meta ≤ 220 MB), flags Win32 `WDA_EXCLUDEFROMCAPTURE` + `WS_EX_NOACTIVATE` + `WS_EX_TOOLWINDOW`
-  ativos nos overlays e delta de CPU ocioso `+1,41 %` de 1 núcleo (meta ≤ 3,0 %). Falta confirmar no uso real:
+- **F6 (D-126, Workspace moderno + Tauri v2)**: com build release em `--features custom-protocol` (UI React real embutida
+  em `http://tauri.localhost/`) e otimizações de render/polling nos overlays, as medições automatizadas no Windows 11
+  passaram em todos os limites de Go/No-Go: abertura a frio em `795,3 ms` (mediana de 5, meta ≤ 2,0 s), RAM parada em
+  `159,5 MB` Private WS (`211,6 MB` com `island` + `drawer`, meta ≤ 220 MB), flags Win32 `WDA_EXCLUDEFROMCAPTURE` +
+  `WS_EX_NOACTIVATE` + `WS_EX_TOOLWINDOW` ativas em `island`/`drawer`/`toast`, delta de CPU dos overlays parados
+  `+0,94 %` de 1 núcleo (meta ≤ 3,0 %), e em gravação real (~34 s) com `--live` (`faster-whisper:small:int8`, 4 legendas)
+  e abertura/fechamento automáticos dos overlays + toast `U-204`, delta da árvore UI `+2,79 %` (delta isolado dos overlays
+  gravando `+1,25 %`, queda após eliminar polling 5 Hz e `backdrop-blur-xl`/`.rec-dot` que geravam `104,28 %`). Também
+  passou `--selftest --seconds 5` + `--check` com mic WASAPI + loopback reais (`0` pendências, FTS5 `3,1 ms`). Na sessão
+  não-interativa usada para os testes, `win_probe.py tela` e `--screen` retornaram `BitBlt` com Win32
+  `ERROR_ACCESS_DENIED (5)`. Falta confirmar no uso real em sessão interativa desbloqueada pelo dono:
   efeito Mica (`DwmSetWindowAttribute`) nos temas Claro/Escuro/Sistema em 4K a 150 % e notebook a 150 %; compartilhamento
-  de tela no Teams com `island`, `drawer` e `toast` invisíveis na captura e cliques sem roubar foco do Teams; CPU
-  adicional dos overlays durante gravação real com `--live` e `--screen` (teto ≤ 3 % de um núcleo; acima disso, adotar
-  modo híbrido com overlays nativos); Split View, revisão inline, Pessoas & Vozes (U-007), backup com progresso
-  (U-010), `Ctrl+K` e velocidade `1×..2×`.
+  de tela no Teams com `island`, `drawer` e `toast` invisíveis na captura e cliques sem roubar foco do Teams; `win_probe.py tela`
+  e gravação real com `--screen` sem bloqueio de `BitBlt`; Split View, revisão inline, Pessoas & Vozes (U-007), backup com
+  progresso (U-010), `Ctrl+K`, velocidade `1×..2×` e 1 semana de uso diário (Gate G6).
 - **F6.2** (uso real após edições humanas e reunião com provedor de áudio): após 3 edições de ata/título/ação
   descartada, conferir atualização de `minutes.memo`, promoção em 1 clique em `Prompts -> Ata` (`U-195`) e segunda
   opinião por áudio em clusters pendentes (`CP11`) + bloco `identity` no `--check`.
