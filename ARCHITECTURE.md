@@ -27,8 +27,8 @@ Princípios de produto:
 | Base | `listener/store/` | `listener.db`, um `listener-audio-AAAA-MM.db` e um `listener-screen-AAAA-MM.db` (F5.27) por mês, anexados sob demanda na mesma fila de até 8 por conexão (D-003, D-039), em WAL. Conexão por thread, migrações atômicas, `Store` como fachada dos repositórios com os papéis APP, WORKER e READONLY, fila de jobs com claim atômico e artefatos no banco. |
 | Busca | `listener/rag/` | Trechos de 60 a 120 s e itens da ata com nome e cargo; FTS5 obrigatório; vetores float32 com modelo e dimensão por vetor (D-009); busca por assinatura binária em numpy, sem sqlite-vec (D-048); híbrida por RRF com teto por reunião; chat com citações; "perguntar à base" numa sandbox SQL somente leitura (F5.10). |
 | Serviço local | `listener/service/` | F6 (D-126): servidor HTTP JSON + SSE em `127.0.0.1` com token efêmero por sessão (`python -m listener --service`), stdlib pura (sem Qt e sem `torch`), expondo captura, reuniões, revisão inline, busca híbrida, ações, perguntar à base, pessoas/vozes, fila, custos, armazenamento/backup e configurações totais (CP8). |
-| Interface moderna | `ui/`, `ui/src-tauri/` | F6 (D-126): Workspace único em React + TypeScript + Tailwind + Vite hospedado em Tauri v2 (WebView2, Mica no Windows 11, bandeja e overlays `WDA_EXCLUDEFROMCAPTURE` + `WS_EX_NOACTIVATE`: Ilha de gravação, Drawer ao vivo unificado e cartões discretos). |
-| Interface legada | `listener/ui/` | PySide6: mantida intacta durante a transição até a validação completa da F6 no Windows 11. |
+| Interface moderna | `ui/`, `ui/src-tauri/` | F6 (D-126): Workspace único em React + TypeScript + Tailwind + Vite hospedado em Tauri v2 (WebView2, Mica no Windows 11, bandeja e overlays `WDA_EXCLUDEFROMCAPTURE` + `WS_EX_NOACTIVATE`: Ilha de gravação, Drawer ao vivo unificado e cartões discretos). Empacotamento `--onedir`: `listener-meet.exe` (Tauri v2) + `listener-meet-core.exe` (sidecar PyInstaller). |
+| Interface legada | `listener/ui/` | PySide6: mantida intacta durante a transição até a validação do pacote em uso real (Gate G6). |
 | Config | `listener/config/` | Padrões e tipos das configurações (`SPECS`) e o ponteiro da pasta do banco (D-029). |
 | Log | `listener/log.py` | stderr sempre; arquivo rotativo escolhido pelo usuário, com nível configurável (D-033). |
 
@@ -114,8 +114,7 @@ Python 3.12 ou mais novo (CP17; teto `<3.14` enquanto o WhisperX e o torch o exi
 proc-tap · PyAudioWPatch e pycaw (só no Windows) · soundfile · scipy · faster-whisper (CTranslate2 int8) ·
 pyannote.audio 4 (community-1, com o token do Hugging Face) · SQLite com FTS5 · numpy · google-genai, openai e
 anthropic · onnxruntime e tokenizers (busca local) · python-docx · PyAV (exportação de vídeo; vem com o
-faster-whisper) · pynput (Linux e macOS) · PyInstaller em pasta para o `.exe` (D-069). As versões travadas estão em
-`requirements/windows.txt`.
+faster-whisper) · pynput (Linux e macOS) · Tauri v2 + WebView2 (`listener-meet.exe`) e PyInstaller `--onedir` para o sidecar (`listener-meet-core.exe`, D-069, D-126). As versões travadas estão em `requirements/windows.txt`.
 
 ## Riscos de desenho
 - Fala sobreposta no canal R reduz a precisão da diarização.

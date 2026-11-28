@@ -32,8 +32,9 @@ Tamanho-alvo: 12 KB.
    - Validar visualmente no uso real o que a sonda automatizada não cobre (Mica/DPI em 4K 150 % e notebook 150 %,
      exclusão de captura em compartilhamento real no Teams, cliques em overlays sem perder o foco do Teams e CPU real
      gravando com `--live` + `--screen`) para fechar a decisão **GO** (100 % Tauri v2) vs **Modo Híbrido**.
-   - Próxima etapa: **Lote W3** (Gate G6 com 1 semana de uso diário real sem terminal, empacotamento integrado
-     Tauri + sidecar PyInstaller e aposentadoria do legado PySide6 **somente após OK explícito do dono**, `CP13`).
+   - Próxima etapa: **Lote W3** (empacotamento integrado `listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller
+     em `--onedir` e `.zip`, validação com uso contínuo / Gate G6 e aposentadoria de `listener/ui/` **somente após OK
+     explícito para remover o PySide6**, `CP13`).
 2. Conferir no uso real os demais itens em "Verificar no Windows" (`F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e
    anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
 
@@ -49,10 +50,10 @@ só o Windows confirma.
   delta de CPU dos overlays parados `+0,78 %` de 1 núcleo, gravação real (~36,3 s) com `--live` e overlays automáticos
   a `0,0 %` de delta UI + spawn automático de `--worker --db`, `--selftest --seconds 5` limpo, e `win_probe.py tela` na
   sessão interativa do dono aprovado em `Monitor 1 · 1920 x 1200` (`estado: "enviada"`, `print_ms: 70,1`,
-  `preparo_ms: 209,3`, `71 kB`, exclusão `9216 -> 0` px, `dpi_thread: PMv2`). O dono já realizou os testes visuais,
-  de tela e de chamada no Windows 11; para fechar o Lote W3 restam confirmar o processamento completo de vozes na fila com
-  o novo binário, o uso diário contínuo (~1 semana, Gate G6), a suíte `--tudo`, e depois (só com OK explícito) empacotar e
-  aposentar `listener/ui/`.
+  `preparo_ms: 209,3`, `71 kB`, exclusão `9216 -> 0` px, `dpi_thread: PMv2`). O empacotamento integrado (`scripts/build_exe.py --zip`,
+  `listener-meet.exe` Tauri + `listener-meet-core.exe` PyInstaller) está em validação; para fechar o Gate G6 e
+  eventualmente aposentar `listener/ui/` resta confirmar o pacote no uso diário contínuo (~1 semana) com OK explícito
+  para remover o PySide6.
 - **F6.2** (uso real após edições humanas e reunião com provedor de áudio): após 3 edições de ata/título/ação
   descartada, conferir atualização de `minutes.memo`, promoção em 1 clique em `Prompts -> Ata` (`U-195`) e segunda
   opinião por áudio em clusters pendentes (`CP11`) + bloco `identity` no `--check`.

@@ -14,7 +14,9 @@ cada feature e a patch a cada correção (D-081). O contrato de cada feature est
   seletor de tema (Claro/Escuro/Sistema) e indicador de tamanho do banco + backup (`U-010`).
 - Ilha flutuante de gravação + Drawer ao vivo unificado (Legendas em chat, Sugestões ao vivo e Resumo parcial) e casca
   nativa Tauri v2 (`ui/src-tauri/`) com Mica, bandeja e overlays `WDA_EXCLUDEFROMCAPTURE` + `WS_EX_NOACTIVATE`, mais
-  sonda de go/no-go (`scripts/tauri_probe.py`). PySide6 mantido durante a transição até a verificação no Windows.
+  sonda de go/no-go (`scripts/tauri_probe.py`) e empacotamento integrado em pasta via `scripts/build_exe.py`
+  (`listener-meet.exe` Tauri v2 + sidecar `listener-meet-core.exe` em PyInstaller `--onedir` e `.zip`). PySide6
+  (`listener/ui/`) mantido intacto até a validação contínua do pacote (Gate G6).
 
 ## 0.20.0 (2026-11-22)
 

@@ -32,14 +32,16 @@ def _load(name: str) -> ModuleType:
 
 
 build_exe = _load("build_exe")
+build_tauri = _load("build_tauri")
 exe_probe = _load("exe_probe")
 
 
 def test_the_command_is_a_windowed_folder_without_the_fakes():
     cmd = build_exe.pyinstaller_command(Path("launcher.py"), Path("icone.ico"), Path("versao.txt"), ["numpy", "torch"])
     for flag in ("--onedir", "--windowed", "--clean", "--noconfirm", "--exclude-module=tests", "--collect-submodules=listener",
-                 "--name=listener-meet", "--icon=icone.ico", "--version-file=versao.txt", "--hidden-import=truststore",
-                 "--hidden-import=exe_probe", "--copy-metadata=numpy", "--copy-metadata=torch", "--python-option=X utf8"):
+                 "--name=listener-meet-core", f"--distpath={build_exe.OUT / 'work' / 'pyinstaller-dist'}", "--icon=icone.ico",
+                 "--version-file=versao.txt", "--hidden-import=truststore", "--hidden-import=exe_probe",
+                 "--copy-metadata=numpy", "--copy-metadata=torch", "--python-option=X utf8"):
         assert flag in cmd
     for package in ("av", "filelock", "pyannote.audio"):
         assert f"--collect-submodules={package}" in cmd
@@ -52,20 +54,40 @@ def test_the_refusal_when_the_old_exe_is_open(tmp_path):
     dist = tmp_path / "listener-meet"
     assert build_exe.check_not_running(dist) is None                          # primeiro build: nada a recusar
     dist.mkdir()
-    (dist / "listener-meet.exe").write_bytes(b"MZ")
 
     def busy(path: Path, mode: str) -> Any:
         raise PermissionError(13, "o arquivo está em uso por outro processo")
 
-    assert build_exe.check_not_running(dist, opener=busy) == build_exe.REFUSAL
-    assert build_exe.check_not_running(dist) is None                          # fechado: abre para escrita
+    for exe_name in ("listener-meet.exe", "listener-meet-core.exe"):
+        (dist / exe_name).write_bytes(b"MZ")
+        assert build_exe.check_not_running(dist, opener=busy) == build_exe.REFUSAL
+        assert build_exe.check_not_running(dist) is None                      # fechado: abre para escrita
+        (dist / exe_name).unlink()
     assert "Gerenciador de Tarefas" in build_exe.REFUSAL and "feche o listener-meet" in build_exe.REFUSAL
 
 
 def _folder(path: Path, marker: str) -> Path:
-    path.mkdir(parents=True)
+    path.mkdir(parents=True, exist_ok=True)
     (path / "listener-meet.exe").write_text(marker, encoding="utf-8")
+    (path / "listener-meet-core.exe").write_text(marker, encoding="utf-8")
     return path
+
+
+def _stage_core(out: Path, marker: str = "core") -> Path:
+    core = out / "work" / "pyinstaller-dist" / "listener-meet-core"
+    core.mkdir(parents=True, exist_ok=True)
+    (core / "listener-meet-core.exe").write_text(marker, encoding="utf-8")
+    return core
+
+
+def _fake_ui(tmp_path: Path, *, ok: bool = True) -> Callable[[Path, Path], tuple[Path, float]]:
+    def _build(_root: Path, _out: Path) -> tuple[Path, float]:
+        ui_exe = tmp_path / "tauri-release" / "listener-meet-ui.exe"
+        if ok:
+            ui_exe.parent.mkdir(parents=True, exist_ok=True)
+            ui_exe.write_text("tauri", encoding="utf-8")
+        return ui_exe, 1.5
+    return _build
 
 
 def test_the_old_folder_goes_aside_and_leaves_when_the_build_works(tmp_path):
@@ -144,11 +166,11 @@ def test_an_interrupted_pyinstaller_gives_the_old_folder_back(tmp_path, monkeypa
     monkeypatch.setattr(build_exe, "prepare", lambda *_: _prepared([]))
 
     def ctrl_c(_cmd: list[str]) -> int:
-        _folder(dist, "parcial")
+        _stage_core(tmp_path, "parcial")
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
-        build_exe.build("0.4.0", dist=dist, out=tmp_path, run=ctrl_c)
+        build_exe.build("0.4.0", dist=dist, out=tmp_path, run=ctrl_c, build_ui=_fake_ui(tmp_path))
     assert (dist / "listener-meet.exe").read_text(encoding="utf-8") == "antigo"
     assert sorted(p.name for p in dist.parent.iterdir()) == ["listener-meet"]
 
@@ -159,21 +181,32 @@ def test_a_build_that_works_leaves_one_folder_and_the_probe_failures(tmp_path, m
     monkeypatch.setattr(build_exe, "prepare", lambda *_: _prepared(["listener.algum"]))
 
     def works(_cmd: list[str]) -> int:
-        _folder(dist, "novo")
+        _stage_core(tmp_path, "novo")
         return 0
 
-    assert build_exe.build("0.4.0", dist=dist, out=tmp_path, run=works) == 0
-    assert (dist / "listener-meet.exe").read_text(encoding="utf-8") == "novo"
+    assert build_exe.build("0.4.0", dist=dist, out=tmp_path, run=works, build_ui=_fake_ui(tmp_path)) == 0
+    assert (dist / "listener-meet.exe").read_text(encoding="utf-8") == "tauri"
+    assert (dist / "listener-meet-core.exe").read_text(encoding="utf-8") == "novo"
     assert sorted(p.name for p in dist.parent.iterdir()) == ["listener-meet"]
     info = json.loads((tmp_path / "build-info.json").read_text(encoding="utf-8"))
-    assert info["exit"] == 0 and info["metadata_probe_failed"] == ["listener.algum"] and info["files"] == 1
+    assert info["exit"] == 0 and info["metadata_probe_failed"] == ["listener.algum"] and info["files"] == 2
+    assert "pyinstaller_seconds" in info and info["tauri_seconds"] == 1.5 and "tauri_mb" in info
 
 
 def test_a_build_without_the_exe_counts_as_failed(tmp_path, monkeypatch):
     dist = _folder(tmp_path / "dist" / "listener-meet", "antigo")
     monkeypatch.setattr(build_exe, "prepare", lambda *_: _prepared([]))
-    assert build_exe.build("0.4.0", dist=dist, out=tmp_path, run=lambda cmd: 0) == 1     # saiu 0 sem o .exe
+    assert build_exe.build("0.4.0", dist=dist, out=tmp_path, run=lambda cmd: 0, build_ui=_fake_ui(tmp_path)) == 1
     assert (dist / "listener-meet.exe").read_text(encoding="utf-8") == "antigo"
+
+
+def test_the_old_folder_comes_back_when_the_tauri_build_fails(tmp_path, monkeypatch):
+    dist = _folder(tmp_path / "dist" / "listener-meet", "antigo")
+    monkeypatch.setattr(build_exe, "prepare", lambda *_: _prepared([]))
+    assert build_exe.build("0.4.0", dist=dist, out=tmp_path, run=lambda _c: (_stage_core(tmp_path), 0)[1],
+                           build_ui=_fake_ui(tmp_path, ok=False)) == 1
+    assert (dist / "listener-meet.exe").read_text(encoding="utf-8") == "antigo"
+    assert sorted(p.name for p in dist.parent.iterdir()) == ["listener-meet"]
 
 
 def test_ico_bytes_writes_one_png_per_size():
@@ -249,11 +282,11 @@ def test_the_build_stamps_the_commit_in_the_package_and_the_product_version(tmp_
 
     def works(cmd: list[str]) -> int:
         seen["cmd"] = cmd
-        _folder(dist, "novo")
+        _stage_core(tmp_path, "novo")
         return 0
 
     monkeypatch.setattr(build_exe, "prepare", prepare)
-    assert build_exe.build("0.5.0", dist=dist, out=tmp_path, run=works, stamp="45fb4ad") == 0
+    assert build_exe.build("0.5.0", dist=dist, out=tmp_path, run=works, stamp="45fb4ad", build_ui=_fake_ui(tmp_path)) == 0
     assert seen["stamp"] == "45fb4ad" and f"--add-data={stamp_file}{os.pathsep}listener" in seen["cmd"]
     info = json.loads((tmp_path / "build-info.json").read_text(encoding="utf-8"))
     assert (info["version"], info["product_version"]) == ("0.5.0", "0.5.0+45fb4ad")
@@ -269,7 +302,11 @@ def test_the_zip_has_the_version_in_the_name_and_the_folder_at_the_root(tmp_path
     assert target == tmp_path / "listener-meet-0.5.0-win64.zip"
     with zipfile.ZipFile(target) as archive:
         names = sorted(n for n in archive.namelist() if not n.endswith("/"))
-    assert names == ["listener-meet/_internal/python312.dll", "listener-meet/listener-meet.exe"]
+    assert names == [
+        "listener-meet/_internal/python312.dll",
+        "listener-meet/listener-meet-core.exe",
+        "listener-meet/listener-meet.exe",
+    ]
 
 
 def test_the_zip_needs_a_commit_and_refuses_before_building(monkeypatch, capsys):
@@ -310,3 +347,26 @@ def test_the_verdict_needs_the_jpeg_plugin_of_qt(qapp, platform, monkeypatch):
     assert exe_probe.qt()["jpeg"] is True
     monkeypatch.setattr(QImageWriter, "supportedImageFormats", staticmethod(list))
     assert exe_probe.qt()["jpeg"] is False
+
+
+def test_msvc_env_prepends_sdk_paths_and_is_file_writable(tmp_path):
+    sdk = tmp_path / "vc15"
+    for rel in ("VC/bin", "SDK/bin", "VC/lib", "SDK/lib", "VC/include", "SDK/include/um", "SDK/include/shared", "SDK/include/ucrt"):
+        (sdk / rel).mkdir(parents=True)
+    env = build_tauri.msvc_env(base={"PATH": r"C:\Windows\System32", "LIB": r"C:\oldlib"}, sdk_dir=sdk)
+    assert env["PATH"].startswith(f"{sdk / 'VC' / 'bin'}{os.pathsep}{sdk / 'SDK' / 'bin'}")
+    assert env["LIB"].startswith(f"{sdk / 'VC' / 'lib'}{os.pathsep}{sdk / 'SDK' / 'lib'}")
+    for sub in ("VC/include", "SDK/include/um", "SDK/include/shared", "SDK/include/ucrt"):
+        assert str(sdk / sub) in env["INCLUDE"]
+
+    target = tmp_path / "bin.exe"
+    assert build_tauri.is_file_writable(target)
+    target.write_bytes(b"MZ")
+    assert build_tauri.is_file_writable(target)
+
+    def locked_open(_self: Path, _mode: str) -> Any:
+        raise PermissionError(13, "travado")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, "open", locked_open)
+        assert not build_tauri.is_file_writable(target)

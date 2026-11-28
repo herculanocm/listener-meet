@@ -14,9 +14,9 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(target_os = "windows")]
-const FROZEN_NAME: &str = "listener-meet.exe";
+const FROZEN_NAMES: &[&str] = &["listener-meet-core.exe", "listener-meet.exe"];
 #[cfg(not(target_os = "windows"))]
-const FROZEN_NAME: &str = "listener-meet";
+const FROZEN_NAMES: &[&str] = &["listener-meet-core", "listener-meet"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ServiceInfo {
@@ -117,16 +117,26 @@ pub fn resolve_command_from(
         );
     }
 
-    if let Some(frozen) = exe_path
-        .and_then(|p| p.parent())
-        .map(|d| d.join(FROZEN_NAME))
-        .filter(|p| p.is_file())
-    {
-        return (
-            frozen,
-            vec!["--service".to_string(), "--port".to_string(), "0".to_string()],
-            None,
-        );
+    if let Some(exe_dir) = exe_path.and_then(|p| p.parent()) {
+        let own_name = exe_path
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str());
+        for candidate_name in FROZEN_NAMES {
+            if own_name
+                .map(|own| own.eq_ignore_ascii_case(candidate_name))
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let frozen = exe_dir.join(candidate_name);
+            if frozen.is_file() {
+                return (
+                    frozen,
+                    vec!["--service".to_string(), "--port".to_string(), "0".to_string()],
+                    None,
+                );
+            }
+        }
     }
 
     if let Some((venv_py, repo)) = find_venv_repo(cwd, exe_path) {
@@ -243,7 +253,7 @@ impl SidecarState {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_command_from, venv_python_in, FROZEN_NAME};
+    use super::{resolve_command_from, venv_python_in, FROZEN_NAMES};
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -271,12 +281,40 @@ mod tests {
     }
 
     #[test]
+    fn frozen_core_next_to_main_exe_is_preferred() {
+        let root = temp_dir("core");
+        let bin_dir = root.join("dist");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let main_exe = bin_dir.join(FROZEN_NAMES[1]);
+        let core_exe = bin_dir.join(FROZEN_NAMES[0]);
+        fs::write(&main_exe, b"").unwrap();
+        fs::write(&core_exe, b"").unwrap();
+        let (prog, args, workdir) = resolve_command_from(None, Some(&main_exe), Some(&root));
+        assert_eq!(prog, core_exe);
+        assert_eq!(args, vec!["--service", "--port", "0"]);
+        assert!(workdir.is_none());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn main_exe_never_spawns_itself() {
+        let root = temp_dir("no-self");
+        let bin_dir = root.join("dist");
+        fs::create_dir_all(&bin_dir).unwrap();
+        let main_exe = bin_dir.join(FROZEN_NAMES[1]);
+        fs::write(&main_exe, b"").unwrap();
+        let (prog, _args, _workdir) = resolve_command_from(None, Some(&main_exe), Some(&bin_dir));
+        assert_ne!(prog, main_exe);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn frozen_exe_next_to_binary_is_preferred_over_venv() {
         let root = temp_dir("frozen");
         let bin_dir = root.join("dist");
         fs::create_dir_all(&bin_dir).unwrap();
         let ui_exe = bin_dir.join("listener-meet-ui.exe");
-        let frozen = bin_dir.join(FROZEN_NAME);
+        let frozen = bin_dir.join(FROZEN_NAMES[1]);
         fs::write(&ui_exe, b"").unwrap();
         fs::write(&frozen, b"").unwrap();
         let (prog, args, workdir) = resolve_command_from(None, Some(&ui_exe), Some(&root));

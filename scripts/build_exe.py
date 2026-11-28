@@ -1,9 +1,9 @@
-"""Empacota o listener-meet num executável Windows em PASTA (F5.8, D-069): PyInstaller `--onedir --windowed`, sem console.
+"""Empacota o listener-meet em PASTA (F5.8/F6, D-069, D-126): `listener-meet.exe` (casca Tauri v2) +
+`listener-meet-core.exe` (PyInstaller `--onedir --windowed`), sem console.
 Nunca arquivo único: ele se descompacta a cada abertura e o app abre mais devagar.
 
-  .venv\\Scripts\\python.exe scripts\\build_exe.py         ~7 min, sem rede: build\\exe\\dist\\listener-meet\\listener-meet.exe
-  .venv\\Scripts\\python.exe scripts\\build_exe.py --zip   o mesmo e o build\\exe\\listener-meet-<versão>-win64.zip para
-                                                          compartilhar (D-081); recusa com mudança sem commit
+  .venv\\Scripts\\python.exe scripts\\build_exe.py         build\\exe\\dist\\listener-meet\\listener-meet.exe + listener-meet-core.exe
+  .venv\\Scripts\\python.exe scripts\\build_exe.py --zip   o mesmo e build\\exe\\listener-meet-<versão>-win64.zip (D-081)
 
 Versão (D-081): `listener.__version__` nas propriedades do arquivo, a de produto com o commit (`0.5.0+45fb4ad`, com
 `.dirty` havendo mudança sem commit); o commit vai também num `build-stamp.txt` dentro do pacote `listener`, que só existe
@@ -42,7 +42,6 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
-from importlib import metadata
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -51,6 +50,8 @@ sys.path.insert(0, str(ROOT))
 OUT = ROOT / "build" / "exe"
 NAME = "listener-meet"
 EXE = f"{NAME}.exe"
+CORE_NAME = "listener-meet-core"
+CORE_EXE = f"{CORE_NAME}.exe"
 DIST = OUT / "dist" / NAME
 STAMP = "build-stamp.txt"                          # D-081: o commit do build, dentro do pacote `listener` (lido pelo Sobre)
 UNSHAREABLE = ("o zip é para compartilhar e precisa de um commit: commite as mudanças e gere de novo (o carimbo deu {stamp})")
@@ -59,9 +60,9 @@ REFUSAL = ("feche o listener-meet; se já fechou, um processamento em segundo pl
 INTERRUPTED = ("sobrou listener-meet.old de um build anterior ao lado de listener-meet: se esse build terminou certo, a "
                "boa é listener-meet; se ele foi interrompido, a boa é a .old. Apague a que não vale e rode de novo")
 # as distribuições do log de versões (log.py, worker.py, live/proc.py), além das que a sondagem achar carregadas
-METADATA = ("numpy", "scipy", "soundfile", "sounddevice", "proc-tap", "PySide6", "PyAudioWPatch", "pycaw", "faster-whisper",
-            "ctranslate2", "onnxruntime", "torch", "torchaudio", "pyannote-audio", "huggingface_hub", "google-genai", "openai",
-            "anthropic", "truststore", "httpx", "tokenizers", "lightning", "torchmetrics")
+METADATA = ("numpy", "scipy", "soundfile", "sounddevice", "proc-tap", "PySide6", "PyAudioWPatch", "pycaw", "faster-whisper", "ctranslate2",
+            "onnxruntime", "torch", "torchaudio", "pyannote-audio", "huggingface_hub", "google-genai", "openai", "anthropic",
+            "truststore", "httpx", "tokenizers", "lightning", "torchmetrics")
 METADATA_SKIP = frozenset({"listener-meet"})       # a do próprio app (instalado editável) traria o caminho do repositório
 # dados lidos em tempo de execução: os ícones, o VAD (onnx) do faster-whisper, a configuração da telemetria do pyannote
 # (lida na importação) e o version.info do lightning
@@ -123,14 +124,11 @@ from listener.__main__ import main
 
 sys.exit(main())
 '''
-VERSION_INFO = """VSVersionInfo(
-  ffi=FixedFileInfo(filevers={v}, prodvers={v}),
-  kids=[StringFileInfo([StringTable('041604B0', [
-    StringStruct('FileDescription', '{name}'), StringStruct('ProductName', '{name}'),
-    StringStruct('FileVersion', '{s}'), StringStruct('ProductVersion', '{ps}'),
-    StringStruct('InternalName', '{name}'), StringStruct('OriginalFilename', '{exe}')])]),
-    VarFileInfo([VarStruct('Translation', [1046, 1200])])])
-"""
+VERSION_INFO = """VSVersionInfo(ffi=FixedFileInfo(filevers={v}, prodvers={v}), kids=[StringFileInfo([StringTable('041604B0', [
+  StringStruct('FileDescription', '{name}'), StringStruct('ProductName', '{name}'),
+  StringStruct('FileVersion', '{s}'), StringStruct('ProductVersion', '{ps}'),
+  StringStruct('InternalName', '{name}'), StringStruct('OriginalFilename', '{exe}')])]),
+  VarFileInfo([VarStruct('Translation', [1046, 1200])])])"""
 
 
 # ---------------------------------------------------------------- partes puras (testadas sem empacotar)
@@ -160,10 +158,11 @@ def ico_bytes(pngs: Mapping[int, bytes]) -> bytes:
 
 
 def pyinstaller_command(launcher: Path, icon: Path, version_file: Path, dists: Sequence[str],
-                        stamp_file: Path | None = None) -> list[str]:
+                        stamp_file: Path | None = None, distpath: Path | None = None) -> list[str]:
     """O comando do PyInstaller, em pasta e sem console; o carimbo do commit entra no pacote `listener` (D-081)."""
-    cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed", f"--name={NAME}",
-           f"--distpath={OUT / 'dist'}", f"--workpath={OUT / 'work'}", f"--specpath={OUT}", f"--paths={ROOT}",
+    target_dist = distpath or (OUT / "work" / "pyinstaller-dist")
+    cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed", f"--name={CORE_NAME}",
+           f"--distpath={target_dist}", f"--workpath={OUT / 'work'}", f"--specpath={OUT}", f"--paths={ROOT}",
            f"--paths={ROOT / 'scripts'}", f"--icon={icon}", f"--version-file={version_file}", "--collect-submodules=listener",
            "--exclude-module=tests", f"--python-option={UTF8_OPTION}", "--log-level=WARN"]
     cmd += [f"--collect-data={p}" for p in DATA_PACKAGES]
@@ -199,15 +198,16 @@ def make_zip(dist: Path, out: Path, version: str) -> Path:
 
 
 def check_not_running(dist: Path, opener: Callable[..., Any] = open) -> str | None:
-    """Camada 1: o `.exe` de um app ou worker vivo não abre para escrita (erro de compartilhamento). None = pode seguir."""
-    exe = dist / EXE
-    if not exe.exists():
-        return None
-    try:
-        with opener(exe, "r+b"):
-            pass
-    except OSError:
-        return REFUSAL
+    """Camada 1: um `.exe` vivo do app ou de um worker não abre para escrita (erro de compartilhamento). None = pode seguir."""
+    for name in (EXE, CORE_EXE):
+        exe = dist / name
+        if not exe.exists():
+            continue
+        try:
+            with opener(exe, "r+b"):
+                pass
+        except OSError:
+            return REFUSAL
     return None
 
 
@@ -267,8 +267,7 @@ def subprocess_env() -> dict[str, str]:
 
 
 def loaded_distributions() -> tuple[list[str], list[str]]:
-    """`METADATA` mais as distribuições que um processo que importa o app inteiro e a pilha pesada deixou carregadas, e os
-    módulos que ele não conseguiu importar (só os nomes: a metadata deles pode faltar no build)."""
+    """`METADATA` mais as distribuições que o processo pesado carrega, e os módulos que falharam na sondagem."""
     done = subprocess.run([sys.executable, "-c", CLOSURE_PROBE], env=subprocess_env(), capture_output=True,  # noqa: S603
                           text=True, encoding="utf-8", check=True)
     probe = json.loads(done.stdout.strip().splitlines()[-1])
@@ -278,8 +277,7 @@ def loaded_distributions() -> tuple[list[str], list[str]]:
 def write_icon(path: Path) -> None:
     """Os PNGs da marca desenhados num subprocesso Qt offscreen (o build não abre janela) e juntados num ICO."""
     with tempfile.TemporaryDirectory(prefix="listener-icon-") as tmp:
-        subprocess.run([sys.executable, "-c", ICON_PROBE, tmp, *map(str, ICON_SIZES)], env=subprocess_env(),  # noqa: S603
-                       check=True)
+        subprocess.run([sys.executable, "-c", ICON_PROBE, tmp, *map(str, ICON_SIZES)], env=subprocess_env(), check=True)  # noqa: S603
         pngs = {size: (Path(tmp) / f"{size}.png").read_bytes() for size in ICON_SIZES}
     path.write_bytes(ico_bytes(pngs))
 
@@ -295,15 +293,15 @@ class Prepared(NamedTuple):
 
 def prepare(version: str, stamp: str = "dev") -> Prepared:
     """O lançador, o ícone, o arquivo de versão, o carimbo do commit e a lista da metadata, todos em `build/exe/`."""
-    (OUT / "launcher").mkdir(parents=True, exist_ok=True)
+    for sub in ("launcher", "stamp"):
+        (OUT / sub).mkdir(parents=True, exist_ok=True)
     launcher = OUT / "launcher" / "listener_meet.py"
     launcher.write_text(LAUNCHER, encoding="utf-8")
     icon = OUT / f"{NAME}.ico"
     write_icon(icon)
     version_file = OUT / "version-info.txt"
-    version_file.write_text(VERSION_INFO.format(v=version_tuple(version), s=version, ps=f"{version}+{stamp}", name=NAME,
-                                                exe=EXE), encoding="utf-8")
-    (OUT / "stamp").mkdir(parents=True, exist_ok=True)
+    ver_txt = VERSION_INFO.format(v=version_tuple(version), s=version, ps=f"{version}+{stamp}", name=CORE_NAME, exe=CORE_EXE)
+    version_file.write_text(ver_txt, encoding="utf-8")
     stamp_file = OUT / "stamp" / STAMP
     stamp_file.write_text(stamp, encoding="utf-8")
     dists, failed = loaded_distributions()
@@ -313,18 +311,9 @@ def prepare(version: str, stamp: str = "dev") -> Prepared:
 
 
 def folder_stats(folder: Path) -> dict[str, float]:
-    files = [p for p in folder.rglob("*") if p.is_file()]
-    return {"files": len(files), "mb": round(sum(p.stat().st_size for p in files) / 1024 / 1024, 1)}
+    from scripts.build_tauri import folder_stats as _stats
 
-
-def write_build_info(out: Path, dist: Path, code: int, seconds: float, version: str, failed: list[str],
-                     stamp: str = "dev") -> dict[str, Any]:
-    info: dict[str, Any] = {"exit": code, "seconds": round(seconds, 1), "version": version, "product_version": f"{version}+{stamp}",
-                            "pyinstaller": metadata.version("pyinstaller"),
-                            "hooks_contrib": metadata.version("pyinstaller-hooks-contrib"), "python": sys.version.split()[0],
-                            "metadata_probe_failed": failed, **(folder_stats(dist) if code == 0 and dist.exists() else {})}
-    (out / "build-info.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
-    return info
+    return _stats(folder)
 
 
 def run_pyinstaller(cmd: list[str]) -> int:
@@ -337,32 +326,43 @@ def refuse(message: str) -> int:
 
 
 def build(version: str, dist: Path = DIST, out: Path = OUT, run: Callable[[list[str]], int] = run_pyinstaller,
-          stamp: str = "dev") -> int:
-    """Recusa antes de mexer, troca a pasta de lado, prepara e roda o PyInstaller; a pasta antiga se acerta no `finally`,
-    também se o build cair no meio (exceção, Ctrl+C)."""
-    refusal = check_not_running(dist)
-    if refusal:
+          stamp: str = "dev", build_ui: Callable[[Path, Path], tuple[Path, float]] | None = None) -> int:
+    """Recusa antes de mexer, troca `.old` de lado, gera o sidecar PyInstaller + casca Tauri v2; restaura `.old` no `finally`."""
+    if refusal := check_not_running(dist):
         return refuse(refusal)
     try:
         old = move_aside(dist)
-    except InterruptedBuildError as e:
-        return refuse(str(e))
-    except OSError:
-        return refuse(REFUSAL)
+    except (InterruptedBuildError, OSError) as e:
+        return refuse(str(e) if isinstance(e, InterruptedBuildError) else REFUSAL)
+    if build_ui is None:
+        from scripts.build_tauri import build_tauri_shell as build_ui
+    stage_core = out / "work" / "pyinstaller-dist" / CORE_NAME
+    shutil.rmtree(stage_core, ignore_errors=True)
     t0 = time.perf_counter()
-    code, ok, failed = 1, False, []
+    code, ok, failed, pyi_s, tauri_s = 1, False, [], 0.0, 0.0
     try:
         prepared = prepare(version, stamp)
         failed = prepared.failed
-        code = run(pyinstaller_command(prepared.launcher, prepared.icon, prepared.version_file, prepared.dists,
-                                       prepared.stamp_file))
-        ok = code == 0 and (dist / EXE).exists()
+        t_pyi = time.perf_counter()
+        cmd = pyinstaller_command(prepared.launcher, prepared.icon, prepared.version_file, prepared.dists,
+                                  prepared.stamp_file, distpath=stage_core.parent)
+        code = run(cmd)
+        pyi_s = time.perf_counter() - t_pyi
+        if code == 0 and (stage_core / CORE_EXE).is_file():
+            tauri_exe, tauri_s = build_ui(ROOT, out)
+            if tauri_exe.is_file():
+                shutil.copy2(tauri_exe, stage_core / EXE)
+                dist.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(stage_core), str(dist))
+        ok = code == 0 and (dist / EXE).is_file() and (dist / CORE_EXE).is_file()
     finally:
-        warning = settle(dist, old, ok)
-        if warning:
+        shutil.rmtree(stage_core, ignore_errors=True)
+        if warning := settle(dist, old, ok):
             print(f"build_exe: {warning}", file=sys.stderr)
     result = 0 if ok else (code or 1)
-    info = write_build_info(out, dist, result, time.perf_counter() - t0, version, failed, stamp)
+    from scripts.build_tauri import write_build_info
+
+    info = write_build_info(out, dist, EXE, result, time.perf_counter() - t0, version, failed, stamp, pyi_s, tauri_s)
     print(json.dumps(info, ensure_ascii=False))
     return result
 

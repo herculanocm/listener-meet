@@ -21,7 +21,7 @@ from typing import Any, cast
 from urllib.parse import parse_qs, quote, urlsplit
 
 from ..config import bootstrap
-from ..log import get_logger, setup
+from ..log import attach_file, detach_file, get_logger, log_versions, setup
 from ..platform import get_platform
 from ..platform.base import AudioDevice, Monitor, Platform, PlayingApp
 from ..platform.common import paths
@@ -277,12 +277,19 @@ def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None 
     sys.stdout.flush()
     if open_browser:
         webbrowser.open(f"{server.base_url}/#token={server.token}")
+    try:
+        attach_file(store.get_setting("log.path") or str(store.default_log_path()),
+                    store.get_setting("log.level") or "INFO")
+    except Exception as e:
+        log.warning("serviço: log em arquivo indisponível (%s)", type(e).__name__)
+    threading.Thread(target=log_versions, args=({"papel": "service"},), name="service-log-ver", daemon=True).start()
     rt.start_background()
     try:
         server.serve_forever(poll_interval=0.25)
     finally:
         server.server_close()
         rt.shutdown()
+        detach_file()
     return 0
 
 
