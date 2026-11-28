@@ -108,7 +108,7 @@ function WorkspaceShell() {
   const wasActiveRef = useRef(false);
 
   const syncOverlays = useCallback((rec: RecordingState) => {
-    void invokeTauri("set_tray_state", { state: rec.state || "idle" });
+    void invokeTauri("set_tray_state", { state: rec.state || "idle" }).catch(() => {});
     if (rec.active && !wasActiveRef.current) {
       wasActiveRef.current = true;
       setPostSummary(null);
@@ -116,10 +116,10 @@ function WorkspaceShell() {
         active: true,
         showDrawer: Boolean(rec.live_enabled && rec.caption_tray !== false),
         state: rec.state,
-      });
+      }).catch(() => {});
     } else if (!rec.active && wasActiveRef.current) {
       wasActiveRef.current = false;
-      void invokeTauri("sync_recording_overlays", { active: false, showDrawer: false, state: "idle" });
+      void invokeTauri("sync_recording_overlays", { active: false, showDrawer: false, state: "idle" }).catch(() => {});
     }
   }, []);
 
@@ -199,26 +199,38 @@ function WorkspaceShell() {
         syncOverlays(rec);
         setStatus((prev) => (prev ? { ...prev, recording: rec } : prev));
       } else if (name === "recording.tick") {
-        setStatus((prev) =>
-          prev ? { ...prev, recording: { ...prev.recording, ...(data as Partial<RecordingState>), active: true } } : prev,
-        );
+        const patch = data as Partial<RecordingState>;
+        setStatus((prev) => {
+          if (!prev) return prev;
+          const cur = prev.recording;
+          const nextSec = Math.floor(patch.elapsed_s ?? cur.elapsed_s ?? 0);
+          const prevSec = Math.floor(cur.elapsed_s ?? 0);
+          const changed =
+            !cur.active ||
+            nextSec !== prevSec ||
+            patch.paused !== cur.paused ||
+            patch.muted !== cur.muted ||
+            patch.markers !== cur.markers;
+          if (!changed) return prev;
+          return { ...prev, recording: { ...cur, ...patch, active: true } };
+        });
       } else if (name === "recording.stopped") {
         const summary = data as unknown as RecordingSummary;
         setPostSummary(summary);
-        void invokeTauri("show_overlay", { label: "toast" });
+        void invokeTauri("show_overlay", { label: "toast" }).catch(() => {});
         loadWorkspace();
       } else if (name === "meetings.changed" || name === "queue.changed") {
         loadWorkspace();
       } else if (name === "call.detected") {
         setStatus((prev) => (prev ? { ...prev, pending_call: data as unknown as PendingCallInfo } : prev));
-        void invokeTauri("show_overlay", { label: "call-prompt" });
+        void invokeTauri("show_overlay", { label: "call-prompt" }).catch(() => {});
       } else if (name === "call.dismissed") {
         setStatus((prev) => {
           if (!prev?.pending_call) return prev;
           if (data.exe && prev.pending_call.exe !== data.exe) return prev;
           return { ...prev, pending_call: null };
         });
-        void invokeTauri("hide_overlay", { label: "call-prompt" });
+        void invokeTauri("hide_overlay", { label: "call-prompt" }).catch(() => {});
       } else if (name === "hotkey.action") {
         const action = String(data.action || "");
         if (action === "start") {
@@ -227,13 +239,13 @@ function WorkspaceShell() {
           }
           setSelectedMeeting({ id: null, seekMs: null });
           setSection("preflight");
-          void invokeTauri("focus_main", { section: "preflight" });
+          void invokeTauri("focus_main", { section: "preflight" }).catch(() => {});
         } else if (action === "history") {
           setSelectedMeeting({ id: null, seekMs: null });
           setSection("meetings");
-          void invokeTauri("focus_main", { section: "meetings" });
+          void invokeTauri("focus_main", { section: "meetings" }).catch(() => {});
         } else if ((action === "suggest" || action === "suggest_screen") && data.open_drawer) {
-          void invokeTauri("show_overlay", { label: "drawer" });
+          void invokeTauri("show_overlay", { label: "drawer" }).catch(() => {});
         }
       }
     }).then((fn) => {

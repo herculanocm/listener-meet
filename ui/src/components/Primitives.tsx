@@ -138,8 +138,8 @@ export function LevelMeter({ value, height = 6 }: { value: number; height?: numb
       aria-valuemax={100}
     >
       <div
-        className="h-full rounded-full transition-[width] duration-100"
-        style={{ width: `${pct}%`, background: color }}
+        className="h-full w-full origin-left rounded-full"
+        style={{ transform: `scaleX(${pct / 100})`, background: color }}
       />
     </div>
   );

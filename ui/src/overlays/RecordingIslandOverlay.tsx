@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Flag,
   Headphones,
@@ -17,11 +17,16 @@ import type { DeviceSnapshot, RecordingState } from "../api/types";
 import { LevelMeter } from "../components/Primitives";
 import { formatSeconds } from "../lib/format";
 
+function quantLevel(v?: number): number {
+  return Math.round(Math.sqrt(Math.max(0, v || 0)) * 25);
+}
+
 export function RecordingIslandOverlay() {
   const [rec, setRec] = useState<RecordingState>({ state: "idle", active: false });
   const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
   const [panel, setPanel] = useState<"none" | "mark" | "screen" | "devices" | "discard">("none");
   const [note, setNote] = useState("");
+  const lastTickRef = useRef(0);
 
   const refreshDevices = () => api.get<DeviceSnapshot>("/api/devices").then(setDevices).catch(() => {});
 
@@ -31,9 +36,30 @@ export function RecordingIslandOverlay() {
     refreshDevices();
     let unsub: (() => void) | null = null;
     subscribeEvents((name, data) => {
-      if (name === "recording.state") setRec(data as unknown as RecordingState);
-      if (name === "recording.tick" || name === "screen.state") {
-        setRec((prev) => ({ ...prev, ...(data as Partial<RecordingState>), active: prev.active || name === "recording.tick" }));
+      if (name === "recording.state") {
+        lastTickRef.current = performance.now();
+        setRec(data as unknown as RecordingState);
+      } else if (name === "screen.state") {
+        setRec((prev) => ({ ...prev, ...(data as Partial<RecordingState>) }));
+      } else if (name === "recording.tick") {
+        const patch = data as Partial<RecordingState>;
+        const now = performance.now();
+        setRec((prev) => {
+          const statusChanged =
+            !prev.active ||
+            patch.paused !== prev.paused ||
+            patch.muted !== prev.muted ||
+            patch.markers !== prev.markers;
+          if (!statusChanged && now - lastTickRef.current < 250) return prev;
+          const nextSec = Math.floor(patch.elapsed_s ?? prev.elapsed_s ?? 0);
+          const prevSec = Math.floor(prev.elapsed_s ?? 0);
+          const levelChanged =
+            quantLevel(patch.levels?.L) !== quantLevel(prev.levels?.L) ||
+            quantLevel(patch.levels?.R) !== quantLevel(prev.levels?.R);
+          if (!statusChanged && nextSec === prevSec && !levelChanged) return prev;
+          lastTickRef.current = now;
+          return { ...prev, ...patch, active: true };
+        });
       }
     }).then((fn) => {
       unsub = fn;
@@ -60,12 +86,12 @@ export function RecordingIslandOverlay() {
 
   return (
     <div className="p-2 select-none">
-      <div className="w-[356px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 p-3 shadow-[var(--shadow-float)] backdrop-blur-xl">
+      <div className="w-[356px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-[var(--shadow-float)]">
         <div data-tauri-drag-region className="flex cursor-grab items-center justify-between gap-2 active:cursor-grabbing">
           <div className="flex items-center gap-2.5">
             <span
               className={`h-2.5 w-2.5 rounded-full ${
-                rec.paused ? "bg-[var(--warning)]" : rec.active ? "rec-dot bg-[var(--danger)]" : "bg-[var(--text-muted)]"
+                rec.paused ? "bg-[var(--warning)]" : rec.active ? "bg-[var(--danger)] ring-2 ring-[var(--danger)]/25" : "bg-[var(--text-muted)]"
               }`}
             />
             <span className="font-mono text-xl font-semibold tracking-tight text-[var(--text)] tabular-nums">
@@ -130,11 +156,11 @@ export function RecordingIslandOverlay() {
                   }`}>
             <Monitor className="h-4 w-4" />
           </button>
-          <button type="button" title="Abrir / recolher Drawer de Legendas" onClick={() => invokeTauri("toggle_overlay", { label: "drawer" })}
+          <button type="button" title="Abrir / recolher Drawer de Legendas" onClick={() => void invokeTauri("toggle_overlay", { label: "drawer" }).catch(() => {})}
                   className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text)] hover:bg-[var(--bg-hover)] cursor-pointer">
             <MessageSquareText className="h-4 w-4" />
           </button>
-          <button type="button" title="Sugerir o que falar" onClick={() => invokeTauri("toggle_overlay", { label: "drawer" })}
+          <button type="button" title="Sugerir o que falar" onClick={() => void invokeTauri("toggle_overlay", { label: "drawer" }).catch(() => {})}
                   className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer">
             <Lightbulb className="h-4 w-4" />
           </button>

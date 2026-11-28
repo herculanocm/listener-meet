@@ -141,17 +141,7 @@ body.overlay-transparent #root {
   background: var(--text-muted);
 }
 
-@keyframes pulse-dot {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.82); }
-}
-
-.rec-dot {
-  animation: pulse-dot 1.4s ease-in-out infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .rec-dot,
   * {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;

@@ -6,6 +6,19 @@ import { Badge, Button, MarkdownView } from "../components/Primitives";
 import { formatStamp, speakerColor } from "../lib/format";
 import { SuggestTabPanel, type ScreenPreviewState } from "./SuggestTabPanel";
 
+const REFRESH_EVENTS = new Set([
+  "recording.state",
+  "recording.stopped",
+  "recording.cancelled",
+  "recording.marker",
+  "live.state",
+  "partial.state",
+  "partial.updated",
+  "suggest.done",
+  "suggest.rated",
+  "suggest.state",
+]);
+
 function liveBadge(rec: RecordingState): { label: string; tone: "success" | "info" | "warning" | "danger" | "neutral" } {
   const st = rec.live_status || (rec.active ? "live" : "off");
   if (st === "live") return { label: "Ao vivo", tone: "success" };
@@ -39,7 +52,10 @@ export function LiveDrawerOverlay() {
   useEffect(() => {
     document.body.classList.add("overlay-transparent");
     refresh();
-    const poll = window.setInterval(refresh, 2500);
+    const onVisibility = () => {
+      if (!document.hidden) refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     let unsub: (() => void) | null = null;
     subscribeEvents((name, data) => {
       if (name === "live.caption") {
@@ -55,7 +71,7 @@ export function LiveDrawerOverlay() {
         setStreamScreen(data as unknown as ScreenPreviewState);
       } else if (name === "suggest.hint") {
         setNameHint(true);
-      } else if (name.startsWith("recording.") || name.startsWith("live.") || name.startsWith("partial.") || name.startsWith("suggest.")) {
+      } else if (REFRESH_EVENTS.has(name)) {
         refresh();
       }
     }).then((fn) => {
@@ -63,7 +79,7 @@ export function LiveDrawerOverlay() {
     });
     return () => {
       document.body.classList.remove("overlay-transparent");
-      window.clearInterval(poll);
+      document.removeEventListener("visibilitychange", onVisibility);
       unsub?.();
     };
   }, [refresh]);
@@ -84,7 +100,7 @@ export function LiveDrawerOverlay() {
 
   return (
     <div className="flex h-full flex-col p-2 select-none">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 shadow-[var(--shadow-float)] backdrop-blur-xl">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-float)]">
         <header data-tauri-drag-region className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2">
           <div className="flex items-center gap-2">
             <Badge tone={badge.tone}>{badge.label}</Badge>
@@ -127,7 +143,7 @@ export function LiveDrawerOverlay() {
             </button>
             <button
               type="button"
-              onClick={() => invokeTauri("hide_overlay", { label: "drawer" })}
+              onClick={() => void invokeTauri("hide_overlay", { label: "drawer" }).catch(() => {})}
               title="Esconder drawer"
               className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >

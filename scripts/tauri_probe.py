@@ -376,7 +376,13 @@ def _run_tauri_session(exe: Path, db_dir: Path, *, overlays: bool, measure_s: fl
 def probe_tauri(runs: int = 5) -> dict[str, object]:
     exe = _tauri_binary()
     if not exe.is_file():
-        return {"ok": False, "error": f"binário Tauri release não encontrado em {exe}"}
+        return {
+            "ok": False,
+            "error": (
+                f"binário Tauri release não encontrado em {exe} "
+                "(compile com: cargo build --release --features custom-protocol)"
+            ),
+        }
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from listener.store import Store

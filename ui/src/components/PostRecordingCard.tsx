@@ -51,7 +51,7 @@ export function PostRecordingCard({
 
   return (
     <div
-      className={`rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)]/95 shadow-[var(--shadow-float)] backdrop-blur-xl ${
+      className={`rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-float)] ${
         compact ? "p-3.5" : "p-4"
       }`}
     >

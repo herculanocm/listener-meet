@@ -52,7 +52,7 @@ export function Sidebar({
 }: SidebarProps) {
   return (
     <aside
-      className={`flex shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] backdrop-blur-xl transition-[width] duration-150 ${
+      className={`flex shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)] transition-[width] duration-150 ${
         collapsed ? "w-16" : "w-60"
       }`}
     >
@@ -93,7 +93,7 @@ export function Sidebar({
         >
           {recording.active ? (
             <>
-              <span className="rec-dot h-2 w-2 rounded-full bg-white" />
+              <span className="h-2 w-2 rounded-full bg-white" />
               {!collapsed && <span className="tabular-nums">Gravando · {formatSeconds(recording.elapsed_s)}</span>}
             </>
           ) : (
