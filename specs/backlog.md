@@ -50,10 +50,13 @@ só o Windows confirma.
   delta de CPU dos overlays parados `+0,78 %` de 1 núcleo, gravação real (~36,3 s) com `--live` e overlays automáticos
   a `0,0 %` de delta UI + spawn automático de `--worker --db`, `--selftest --seconds 5` limpo, e `win_probe.py tela` na
   sessão interativa do dono aprovado em `Monitor 1 · 1920 x 1200` (`estado: "enviada"`, `print_ms: 70,1`,
-  `preparo_ms: 209,3`, `71 kB`, exclusão `9216 -> 0` px, `dpi_thread: PMv2`). O empacotamento integrado (`scripts/build_exe.py --zip`,
-  `listener-meet.exe` Tauri + `listener-meet-core.exe` PyInstaller) está em validação; para fechar o Gate G6 e
-  eventualmente aposentar `listener/ui/` resta confirmar o pacote no uso diário contínuo (~1 semana) com OK explícito
-  para remover o PySide6.
+  `preparo_ms: 209,3`, `71 kB`, exclusão `9216 -> 0` px, `dpi_thread: PMv2`). **Empacotamento integrado `0.21.0+675e04c`
+  concluído** (`scripts/build_exe.py --zip`: `1.137,1 s`, `4.703` arquivos / `897,0 MB`, `listener-meet.exe` `9,7 MB` +
+  `listener-meet-core.exe` `72,7 MB` + `listener-meet-0.21.0-win64.zip` `352,3 MB`, `metadata_probe_failed: []`),
+  `listener-meet-core.exe --probe` aprovado (`ok: true`, `build: "675e04c"`, `tests_in_build: false`, `qt.jpeg: true`) e
+  subida isolada do `listener-meet.exe` empacotado aprovada (`1.159,7 ms` pós-aquecimento / `4.930,8 ms` 1º arranque,
+  HTTP `200` `/api/status`, sidecar `listener-meet-core.exe`, `logs/listener.log` `1.573 B`). Resta apenas validar este
+  pacote `.exe` no uso diário contínuo (~1 semana, Gate G6) antes do OK explícito para remover `listener/ui/` (PySide6).
 - **F6.2** (uso real após edições humanas e reunião com provedor de áudio): após 3 edições de ata/título/ação
   descartada, conferir atualização de `minutes.memo`, promoção em 1 clique em `Prompts -> Ata` (`U-195`) e segunda
   opinião por áudio em clusters pendentes (`CP11`) + bloco `identity` no `--check`.
