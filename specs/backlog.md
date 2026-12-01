@@ -54,7 +54,8 @@ Tamanho-alvo: 12 KB.
    - **F6.4, aprovada em 2026-12-01** ([F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md),
      `0.22.2`, `D-134`): prazo do cliente só para leitura, tela de conexão e legenda do Pré-voo, sondas medindo no
      Windows, regressão de abertura e RAM da casca e os testes instáveis. Em execução por etapas, com quem executa:
-     a etapa 1 (base de medida) foi entregue e validada em 2026-12-01 (`D-135`); segue a etapa 2.
+     as etapas 1 e 2 foram entregues e validadas em 2026-12-01 (`D-135`, `D-136`); segue a etapa 3, a medida da
+     casca, que pede o app do dono fechado.
    - **F6.5, em revisão** ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md),
      `0.23.0`): no Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço.
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
@@ -217,8 +218,7 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Acessibilidade: o medidor e a linha do tempo não têm leitor de tela.
 - Os textos são fixos em pt-BR (`specs/roadmap.md`).
 - No log, o "Windows fatal exception: code 0x8001010d" é o faulthandler registrando uma exceção COM já tratada: ruído.
-- Workspace (revisão da F6.3, D-132): a tela de conexão remonta a cada tentativa de 2 s e apaga o que foi digitado; o
-  `liveEnabled` do Pré-voo ignora `live.enabled` salvo; as listas de troca de aparelho congelam durante a gravação; o
+- Workspace (revisão da F6.3, D-132): as listas de troca de aparelho congelam durante a gravação; o
   `.catch(() => {})` de "Gravar agora", tema, velocidade e Split não mostra erro; excluir outra reunião recarrega a
   aberta; o `MeetingExportMenu` pode vazar um ouvinte no StrictMode; "Concluir revisão" e "É X" são dois primários.
 - Casca e serviço (D-132): o LRU do áudio conta janelas, não bytes (a 48 kHz passa dos 60 MB); o snapshot da gravação
@@ -236,8 +236,6 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Testes e sondas deixam pastas `listener-*` na pasta temporária: passar os testes para o `tmp_path`.
 - O `mypy` sobre `scripts/` (fora do gate do `pyproject`) acusa 54 erros; o `pyproject` não liga o `C901`, e o limite
   de complexidade 10 é só convenção.
-- Instável sob carga, achado na validação da etapa 1 da F6.4 (1 falha em 10 rodadas com `-n 4`):
-  `test_service_live.py::test_live_crash_retries_once_then_marks_crashed`. Entra na etapa 2 (`D-135`).
 - `npm run probe` (o `all`) aborta no bench `1f` quando a montagem de 3.000 falas passa de 150 ms (critério 13 da
   F6.3, previsto na F6.7) e não roda o resto: até lá, usar os subcomandos.
 - Serviço, só visto com filhos de teste, que caem na hora: se o ao vivo relançado cai antes de `_spawn_live`
