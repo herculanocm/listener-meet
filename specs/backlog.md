@@ -54,9 +54,10 @@ Tamanho-alvo: 12 KB.
    - **F6.4, aprovada em 2026-12-01** ([F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md),
      `0.22.2`, `D-134`): prazo do cliente só para leitura, tela de conexão e legenda do Pré-voo, sondas medindo no
      Windows, regressão de abertura e RAM da casca e os testes instáveis. Em execução por etapas, com quem executa:
-     as etapas 1, 2 e 3a foram entregues e validadas em 2026-12-01 (`D-135` a `D-137`). Na mesma sessão, a abertura
-     a frio não regrediu; a RAM parada subiu cerca de 45 MB entre a `0.21.0` e a `0.22.0`, e com ilha e drawer passa
-     de 220 MB até na `0.21.0` medida hoje. Segue a 3b-1, o diagnóstico da RAM, que pede o app do dono fechado.
+     as etapas 1, 2, 3a e 3b-1 foram entregues e validadas em 2026-12-01 (`D-135` a `D-138`). A abertura a frio não
+     regrediu. A RAM tem a causa nomeada: a transparência da janela principal (Mica) custa cerca de 14 MB parada e
+     29 MB com ilha e drawer num 4K a 150 % (233,5 MB, para a meta de 220). Seguem a 3b-2 (a sonda desliga o aviso
+     de reunião) e a etapa 4, o fechamento técnico.
    - **F6.5, em revisão** ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md),
      `0.23.0`): no Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço.
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
@@ -155,6 +156,9 @@ só o Windows confirma.
 - **`.exe` 0.14.0**: a sonda `--probe`.
 
 ## Perguntas abertas ao dono (o padrão entre parênteses só vale com a resposta dele)
+- F6.4, critério 10: manter o Mica da janela principal (U-206) e aceitar 233,5 MB com ilha e drawer num 4K a 150 %,
+  ou tirar a transparência e voltar a 209,4 MB, sem o Mica na barra lateral (`D-138`)? (padrão: manter, como na
+  pergunta 2 da F6.4)
 - F6.5 e F6.6 estão em revisão: a aprovação de cada uma é pedida quando a anterior fechar (padrão: aprovar com os
   padrões das perguntas delas).
 - F5.21: as miniaturas da aba "Sugestões" ficam na janela da reunião, que aparece na captura quando é compartilhada
