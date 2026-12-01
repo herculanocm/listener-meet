@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, Download, Film, FileText, Music, X } from "lucide-react";
 import { api, authMediaUrl, subscribeEvents } from "../api/client";
 import type { ExportOptions, ExportProgressState } from "../api/types";
-import { Button } from "./Primitives";
+import { plural } from "../lib/format";
+import { Button, InlineError } from "./Primitives";
 
 function triggerDownloadUrl(url: string, filename: string) {
   const a = document.createElement("a");
@@ -11,192 +12,176 @@ function triggerDownloadUrl(url: string, filename: string) {
   a.click();
 }
 
-export function MeetingExportMenu({
-  meetingId,
-  onOpenReview,
-  onFlash,
-}: {
-  meetingId: number;
-  onOpenReview: () => void;
-  onFlash: (msg: string) => void;
+function DocExportSection({ docxAvailable, onExportDoc }: {
+  docxAvailable: boolean; onExportDoc: (format: "md" | "minutes_md" | "transcript_txt" | "docx") => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [opts, setOpts] = useState<ExportOptions | null>(null);
-  const [job, setJob] = useState<ExportProgressState | null>(null);
-  const [preferLlm, setPreferLlm] = useState(true);
-  const [withTrack, setWithTrack] = useState(true);
-  const [withScreen, setWithScreen] = useState(true);
+  const itemCls = "flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 hover:bg-[var(--bg-hover)] cursor-pointer";
+  return (
+    <div className="space-y-0.5">
+      <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">Documentos</div>
+      <button type="button" onClick={() => onExportDoc("md")} className={itemCls}><FileText className="h-4 w-4" /> Reunião completa (.md)</button>
+      <button type="button" disabled={!docxAvailable} onClick={() => onExportDoc("docx")} className={`${itemCls} disabled:opacity-40`}><FileText className="h-4 w-4" /> Word (.docx)</button>
+      <button type="button" onClick={() => onExportDoc("minutes_md")} className={itemCls}><FileText className="h-4 w-4" /> Apenas ata (.md)</button>
+      <button type="button" onClick={() => onExportDoc("transcript_txt")} className={itemCls}><FileText className="h-4 w-4" /> Transcrição (.txt)</button>
+    </div>
+  );
+}
 
-  const loadOptions = () => {
+interface VideoSectionProps {
+  opts: ExportOptions; running: boolean; preferLlm: boolean; withTrack: boolean; withScreen: boolean;
+  onPreferLlmChange: (v: boolean) => void; onWithTrackChange: (v: boolean) => void; onWithScreenChange: (v: boolean) => void;
+  onStartVideo: () => void; onOpenReview: () => void;
+}
+
+function VideoExportSection(p: VideoSectionProps) {
+  return (
+    <div className="space-y-1.5 border-t border-[var(--border)] px-2 pt-1.5 pb-1">
+      <div className="py-0.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">Vídeo MP4</div>
+      {p.opts.blocking_voices > 0 ? (
+        <div className="space-y-1.5 rounded-[8px] bg-[var(--warning-bg)] p-2 text-[var(--warning)]">
+          <div className="flex items-start gap-1.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{plural(p.opts.blocking_voices, "voz sem nome", "vozes sem nome")} {p.opts.blocking_voices === 1 ? "fala" : "falam"} no vídeo. Revise antes de exportar.</span>
+          </div>
+          <Button size="sm" variant="primary" className="w-full justify-center" onClick={p.onOpenReview}>Revisar vozes</Button>
+        </div>
+      ) : (
+        <div className="space-y-1">
+          {p.opts.has_revised && (
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={p.preferLlm} onChange={(e) => p.onPreferLlmChange(e.target.checked)} />
+              <span>Usar legenda revisada pela IA</span>
+            </label>
+          )}
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={p.withTrack} onChange={(e) => p.onWithTrackChange(e.target.checked)} />
+            <span>Faixa de texto (mov_text)</span>
+          </label>
+          {p.opts.has_screen && (
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={p.withScreen} onChange={(e) => p.onWithScreenChange(e.target.checked)} />
+              <span>Incluir tela gravada (1920×1080)</span>
+            </label>
+          )}
+          <Button size="sm" variant="primary" className="mt-1 w-full justify-center"
+            disabled={!p.opts.video_available || !p.opts.has_audio || p.opts.reprocessing || p.running} onClick={p.onStartVideo}>
+            <Film className="h-4 w-4" /> Gerar vídeo (.mp4)
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function useExportState(meetingId: number, onFlash: (msg: string) => void) {
+  const [opts, setOpts] = useState<ExportOptions | null>(null);
+  const [optsErr, setOptsErr] = useState("");
+  const [job, setJob] = useState<ExportProgressState | null>(null);
+  const onFlashRef = useRef(onFlash);
+  onFlashRef.current = onFlash;
+
+  const loadOptions = useCallback(() => {
+    setOptsErr("");
     api.get<ExportOptions>(`/api/meetings/${meetingId}/export-options`).then((res) => {
       setOpts(res);
       setJob(res.active_export?.meeting_id === meetingId ? res.active_export : null);
-    }).catch(() => {});
-  };
+    }).catch((e) => setOptsErr(e instanceof Error ? e.message : "Falha ao carregar opções"));
+  }, [meetingId]);
 
   useEffect(() => {
     loadOptions();
     let unsub: (() => void) | null = null;
-    subscribeEvents((name, data) => {
+    void subscribeEvents((name, data) => {
       if (name !== "export.progress") return;
       const ev = data as unknown as ExportProgressState;
       if (ev.meeting_id !== meetingId) return;
       setJob(ev);
       if (ev.state === "done") {
-        authMediaUrl(ev.download_url).then((url) => triggerDownloadUrl(url, ev.filename)).catch(() => {});
-        onFlash(`Exportado: ${ev.filename}`);
+        authMediaUrl(ev.download_url).then((url) => triggerDownloadUrl(url, ev.filename))
+          .catch((e) => onFlashRef.current(e instanceof Error ? e.message : "Falha ao baixar exportação"));
+        onFlashRef.current(`Exportado: ${ev.filename}`);
       } else if (ev.state === "error" || ev.state === "cancelled") {
-        onFlash(ev.message || "Exportação encerrada");
+        onFlashRef.current(ev.message || "Exportação encerrada");
       }
-    }).then((fn) => {
-      unsub = fn;
-    });
+    }).then((fn) => { unsub = fn; });
     return () => unsub?.();
-  }, [meetingId]);
+  }, [loadOptions, meetingId]);
+
+  return { opts, optsErr, job, setJob, loadOptions };
+}
+
+function ExportRunningPill({ job, onCancel }: { job: ExportProgressState; onCancel: () => void }) {
+  return (
+    <div className="flex items-center gap-2 rounded-[4px] border border-[var(--stroke-card)] bg-[var(--bg-app)] px-2.5 py-1 text-xs">
+      <span className="tabular-nums text-[var(--text)]">{job.stage === "wait" ? "Aguardando gravação…" : `${job.kind === "video" ? "Vídeo" : "Áudio"} · ${job.percent}%`}</span>
+      <button type="button" title="Cancelar exportação" className="text-[var(--text-muted)] hover:text-[var(--danger-text)] cursor-pointer" onClick={onCancel}>
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
+async function runDocExport(meetingId: number, format: "md" | "minutes_md" | "transcript_txt" | "docx"): Promise<string> {
+  const res = await api.post<{ filename: string; mime: string; content?: string; content_b64?: string }>(`/api/meetings/${meetingId}/export`, { format });
+  const bytes = res.content_b64 ? Uint8Array.from(atob(res.content_b64), (c) => c.charCodeAt(0)) : (res.content ?? "");
+  const url = URL.createObjectURL(new Blob([bytes], { type: res.mime }));
+  triggerDownloadUrl(url, res.filename);
+  URL.revokeObjectURL(url);
+  return `Exportado: ${res.filename}`;
+}
+
+interface MeetingExportMenuProps {
+  meetingId: number;
+  onOpenReview: () => void;
+  onFlash: (msg: string) => void;
+}
+
+// Menu de exportação de documentos, áudio e vídeo (F6.3, 1G, U-214)
+export function MeetingExportMenu({ meetingId, onOpenReview, onFlash }: MeetingExportMenuProps) {
+  const [open, setOpen] = useState(false);
+  const [preferLlm, setPreferLlm] = useState(true);
+  const [withTrack, setWithTrack] = useState(true);
+  const [withScreen, setWithScreen] = useState(true);
+  const { opts, optsErr, job, setJob, loadOptions } = useExportState(meetingId, onFlash);
+  const running = job?.state === "running";
 
   const exportDoc = async (format: "md" | "minutes_md" | "transcript_txt" | "docx") => {
     setOpen(false);
-    try {
-      const res = await api.post<{ filename: string; mime: string; content?: string; content_b64?: string }>(
-        `/api/meetings/${meetingId}/export`,
-        { format },
-      );
-      const bytes = res.content_b64
-        ? Uint8Array.from(atob(res.content_b64), (c) => c.charCodeAt(0))
-        : (res.content ?? "");
-      const blob = new Blob([bytes], { type: res.mime });
-      const url = URL.createObjectURL(blob);
-      triggerDownloadUrl(url, res.filename);
-      URL.revokeObjectURL(url);
-      onFlash(`Exportado: ${res.filename}`);
-    } catch (e) {
-      onFlash(e instanceof Error ? e.message : "Falha ao exportar");
-    }
+    try { onFlash(await runDocExport(meetingId, format)); }
+    catch (e) { onFlash(e instanceof Error ? e.message : "Falha ao exportar"); }
   };
 
   const startMedia = async (kind: "audio" | "video", format?: string) => {
     setOpen(false);
     try {
-      const res = await api.post<{ ok: boolean; blocked?: string; message?: string } & Partial<ExportProgressState>>(
-        `/api/meetings/${meetingId}/export-media`,
-        kind === "audio"
-          ? { kind, format }
-          : { kind, format: "mp4", prefer_llm: preferLlm, with_text_track: withTrack, with_screen: withScreen },
-      );
-      if (!res.ok) {
-        onFlash(res.message || "Exportação bloqueada");
-        if (res.blocked === "pending_voices") onOpenReview();
-        return;
-      }
+      const body = kind === "audio" ? { kind, format } : { kind, format: "mp4", prefer_llm: preferLlm, with_text_track: withTrack, with_screen: withScreen };
+      const res = await api.post<{ ok: boolean; blocked?: string; message?: string } & Partial<ExportProgressState>>(`/api/meetings/${meetingId}/export-media`, body);
+      if (!res.ok) { onFlash(res.message || "Exportação bloqueada"); if (res.blocked === "pending_voices") onOpenReview(); return; }
       if (res.export_id) setJob(res as ExportProgressState);
-    } catch (e) {
-      onFlash(e instanceof Error ? e.message : "Falha ao iniciar exportação");
-    }
+    } catch (e) { onFlash(e instanceof Error ? e.message : "Falha ao iniciar exportação"); }
   };
-
-  const running = job?.state === "running";
 
   return (
     <div className="relative flex items-center gap-2">
-      {running && job && (
-        <div className="flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-2.5 py-1 text-xs">
-          <span className="tabular-nums text-[var(--text)]">
-            {job.stage === "wait" ? "Aguardando gravação…" : `${job.kind === "video" ? "Vídeo" : "Áudio"} · ${job.percent}%`}
-          </span>
-          <button
-            type="button"
-            onClick={() => api.post(`/api/exports/${job.export_id}/cancel`).catch(() => {})}
-            className="text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
-            title="Cancelar exportação"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
+      {running && job && <ExportRunningPill job={job} onCancel={() => api.post(`/api/exports/${job.export_id}/cancel`).catch((e) => onFlash(e instanceof Error ? e.message : "Falha ao cancelar"))} />}
       <Button size="sm" onClick={() => { if (!open) loadOptions(); setOpen((v) => !v); }}>
-        <Download className="h-3.5 w-3.5" /> Exportar <ChevronDown className="h-3.5 w-3.5" />
+        <Download className="h-4 w-4" /> Exportar <ChevronDown className="h-4 w-4" />
       </Button>
-
       {open && (
-        <div className="absolute right-0 top-10 z-40 w-72 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-2 shadow-[var(--shadow-md)] text-xs space-y-2">
-          <div className="space-y-0.5">
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Documentos</div>
-            <button type="button" onClick={() => exportDoc("md")}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--bg-hover)] cursor-pointer">
-              <FileText className="h-3.5 w-3.5" /> Reunião completa (.md)
-            </button>
-            <button type="button" disabled={opts ? !opts.docx_available : false} onClick={() => exportDoc("docx")}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer">
-              <FileText className="h-3.5 w-3.5" /> Word (.docx)
-            </button>
-            <button type="button" onClick={() => exportDoc("minutes_md")}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--bg-hover)] cursor-pointer">
-              <FileText className="h-3.5 w-3.5" /> Apenas ata (.md)
-            </button>
-            <button type="button" onClick={() => exportDoc("transcript_txt")}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-[var(--bg-hover)] cursor-pointer">
-              <FileText className="h-3.5 w-3.5" /> Transcrição (.txt)
-            </button>
-          </div>
-
+        <div className="absolute right-0 top-10 z-40 w-72 space-y-2 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-elevated)] p-2 text-xs shadow-[var(--shadow-md)]">
+          {optsErr && <InlineError message={optsErr} onRetry={loadOptions} />}
+          <DocExportSection docxAvailable={opts ? opts.docx_available : true} onExportDoc={exportDoc} />
           {opts && (
-            <div className="border-t border-[var(--border)] pt-1.5 space-y-1">
-              <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Áudio</div>
+            <div className="space-y-1 border-t border-[var(--border)] pt-1.5">
+              <div className="px-2 py-0.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">Áudio</div>
               <div className="flex flex-wrap gap-1 px-2">
-                {opts.audio_formats.map((f) => (
-                  <Button key={f.key} size="sm" disabled={!opts.has_audio || running} onClick={() => startMedia("audio", f.key)}>
-                    <Music className="h-3 w-3" /> {f.key.toUpperCase()}
-                  </Button>
-                ))}
+                {opts.audio_formats.map((f) => <Button key={f.key} size="sm" disabled={!opts.has_audio || running} onClick={() => void startMedia("audio", f.key)}><Music className="h-4 w-4" /> {f.key.toUpperCase()}</Button>)}
               </div>
             </div>
           )}
-
-          {opts && (
-            <div className="border-t border-[var(--border)] pt-1.5 space-y-1.5 px-2 pb-1">
-              <div className="py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Vídeo MP4</div>
-              {opts.blocking_voices > 0 ? (
-                <div className="rounded-lg bg-[var(--warning-bg)] p-2 text-[var(--warning)] space-y-1.5">
-                  <div className="flex items-start gap-1.5">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>{opts.blocking_voices} voz(es) sem nome falam no vídeo. Revise antes de exportar.</span>
-                  </div>
-                  <Button size="sm" variant="primary" className="w-full justify-center" onClick={() => { setOpen(false); onOpenReview(); }}>
-                    Revisar vozes
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  {opts.has_revised && (
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={preferLlm} onChange={(e) => setPreferLlm(e.target.checked)} />
-                      <span>Usar legenda revisada pela IA</span>
-                    </label>
-                  )}
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input type="checkbox" checked={withTrack} onChange={(e) => setWithTrack(e.target.checked)} />
-                    <span>Faixa de texto (mov_text)</span>
-                  </label>
-                  {opts.has_screen && (
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={withScreen} onChange={(e) => setWithScreen(e.target.checked)} />
-                      <span>Incluir tela gravada (1920×1080)</span>
-                    </label>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    className="mt-1 w-full justify-center"
-                    disabled={!opts.video_available || !opts.has_audio || opts.reprocessing || running}
-                    onClick={() => startMedia("video", "mp4")}
-                  >
-                    <Film className="h-3.5 w-3.5" /> Gerar vídeo (.mp4)
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
+          {opts && <VideoExportSection opts={opts} running={running} preferLlm={preferLlm} withTrack={withTrack} withScreen={withScreen}
+            onPreferLlmChange={setPreferLlm} onWithTrackChange={setWithTrack} onWithScreenChange={setWithScreen}
+            onStartVideo={() => void startMedia("video", "mp4")} onOpenReview={() => { setOpen(false); onOpenReview(); }} />}
         </div>
       )}
     </div>
