@@ -201,19 +201,20 @@ def _pick_audio_meeting(store: Store) -> tuple[int, int]:
 
 
 def _fetch_audio_and_waveform(host: str, port: int, mid: int) -> tuple[int, int]:
+    """Simula abertura do player (`<audio preload="metadata">` + `/waveform`) com Range inicial de 60 s."""
     sizes = [0, 0]
 
-    def _run(idx: int, path: str) -> None:
+    def _run(idx: int, path: str, headers: dict[str, str] | None = None) -> None:
         conn = http.client.HTTPConnection(host, port, timeout=30.0)
         try:
-            st, data = _get(conn, path)
+            st, data = _get(conn, path, headers=headers)
             if st not in (200, 206):
                 raise RuntimeError(f"{path} falhou com {st}")
             sizes[idx] = len(data)
         finally:
             conn.close()
 
-    t1 = threading.Thread(target=_run, args=(0, f"/api/meetings/{mid}/audio"))
+    t1 = threading.Thread(target=_run, args=(0, f"/api/meetings/{mid}/audio", {"Range": "bytes=0-1920043"}))
     t2 = threading.Thread(target=_run, args=(1, f"/api/meetings/{mid}/waveform?bars=160"))
     t1.start()
     t2.start()

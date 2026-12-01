@@ -11,8 +11,8 @@ const UI_DIR = path.resolve(SCRIPT_DIR, "..");
 const REPO_ROOT = path.resolve(UI_DIR, "..");
 
 const ROUTES = [
-  "#/preflight", "#/meetings", "#/meetings/1", "#/actions", "#/ask",
-  "#/people", "#/activity", "#/settings", "#/overlay/island",
+  "#/meetings", "#/meetings/1", "#/preflight", "#/actions", "#/ask",
+  "#/people", "#/activity", "#/settings", "#/meeting/1",
 ];
 
 function parseArgs(argv) {
@@ -238,6 +238,24 @@ async function launchBrowser(browserPath) {
   return new CdpClient(ws, proc, profileDir);
 }
 
+function collectOverlayDeps(distDir, entryFile) {
+  const assetsDir = path.join(distDir, "assets");
+  const seen = new Set();
+  const stack = [entryFile];
+  while (stack.length) {
+    const name = stack.pop();
+    if (!name || seen.has(name)) continue;
+    const p = path.join(assetsDir, name);
+    if (!fs.existsSync(p)) continue;
+    seen.add(name);
+    const code = fs.readFileSync(p, "utf-8");
+    for (const m of code.matchAll(/["']\.\/([A-Za-z0-9_.-]+\.js)["']/g)) {
+      stack.push(m[1]);
+    }
+  }
+  return seen;
+}
+
 async function runBudget(tmpBase) {
   const distDir = path.join(tmpBase, "dist");
   await buildUiTemp(distDir);
@@ -246,10 +264,24 @@ async function runBudget(tmpBase) {
     const bytes = fs.statSync(path.join(assetsDir, name)).size;
     return { name, bytes, kb: Number((bytes / 1024).toFixed(2)) };
   });
+  const byName = new Map(files.map((f) => [f.name, f.bytes]));
+  const overlayHtml = fs.readFileSync(path.join(distDir, "overlay.html"), "utf-8");
+  const baseEntries = [...overlayHtml.matchAll(/\/assets\/([A-Za-z0-9_.-]+\.js)/g)].map((m) => m[1]);
+  const overlayBase = new Set();
+  for (const e of baseEntries) for (const d of collectOverlayDeps(distDir, e)) overlayBase.add(d);
+  const sumKb = (set) => Number(([...set].reduce((s, n) => s + (byName.get(n) || 0), 0) / 1024).toFixed(2));
+  const overlayKb = {};
+  for (const [label, prefix] of [["island", "RecordingIslandOverlay-"], ["drawer", "LiveDrawerOverlay-"], ["system_cards", "SystemCardsOverlay-"]]) {
+    const chunk = files.find((f) => f.name.startsWith(prefix) && f.name.endsWith(".js"));
+    const deps = new Set(overlayBase);
+    if (chunk) for (const d of collectOverlayDeps(distDir, chunk.name)) deps.add(d);
+    overlayKb[label] = sumKb(deps);
+  }
   const jsFiles = files.filter((f) => f.name.endsWith(".js"));
   const totalJsKb = Number(jsFiles.reduce((s, f) => s + f.kb, 0).toFixed(2));
   const maxChunkKb = Math.max(0, ...jsFiles.map((f) => f.kb));
-  return { ok: true, files, total_js_kb: totalJsKb, max_chunk_kb: maxChunkKb };
+  const maxOverlayKb = Math.max(0, ...Object.values(overlayKb));
+  return { ok: maxOverlayKb <= 280, overlay_js_kb: overlayKb, max_overlay_kb: maxOverlayKb, total_js_kb: totalJsKb, max_chunk_kb: maxChunkKb, files };
 }
 
 const CONTRAST_EXPR = `(() => {
@@ -332,8 +364,8 @@ async function runEvents(tmpBase, browserPath) {
   try {
     const enc = encodeURIComponent(svc.token);
     const t1 = await cdp.openTab(`${svc.url}/#token=${enc}`, 1280, 800);
-    const t2 = await cdp.openTab(`${svc.url}/#/overlay/island?token=${enc}`, 380, 180);
-    const t3 = await cdp.openTab(`${svc.url}/#/overlay/drawer?token=${enc}`, 400, 340);
+    const t2 = await cdp.openTab(`${svc.url}/overlay.html#/overlay/island?token=${enc}`, 380, 180);
+    const t3 = await cdp.openTab(`${svc.url}/overlay.html#/overlay/drawer?token=${enc}`, 400, 340);
     await new Promise((r) => setTimeout(r, 900));
     const statsBefore = await fetchDebugStats(svc);
     if (statsBefore && statsBefore.sse_subscribers !== 1) throw new Error(`sse_subscribers esperado 1, obtido ${statsBefore.sse_subscribers}`);
@@ -375,7 +407,7 @@ async function runLayout(tmpBase, browserPath, sizeArg) {
     const reports = [];
     for (const route of ROUTES) {
       const tab = await cdp.openTab(`${svc.url}/${route}?token=${enc}`, w, h);
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 500));
       const rep = await cdp.evalJs(tab.sessionId, `(() => {
         const sizes = new Set();
         document.querySelectorAll("h1,h2,h3,p,span,button,a,label,input").forEach(el => {
@@ -428,7 +460,7 @@ async function runShots(tmpBase, browserPath) {
     }
     for (const overlay of ["island", "drawer", "toast", "call-prompt"]) {
       for (const bg of ["light", "dark", "checker"]) {
-        const tab = await cdp.openTab(`${svc.url}/#/overlay/${overlay}?token=${enc}`, 420, 380);
+        const tab = await cdp.openTab(`${svc.url}/overlay.html#/overlay/${overlay}?token=${enc}`, 420, 380);
         const cssBg = bg === "light" ? "#f8fafc" : bg === "dark" ? "#0f172a" : "repeating-conic-gradient(#cbd5e1 0% 25%,#94a3b8 0% 50%) 0/16px 16px";
         await cdp.evalJs(tab.sessionId, `document.documentElement.style.background = "${cssBg}"`);
         const { data } = await cdp.send("Page.captureScreenshot", { format: "png" }, tab.sessionId);
@@ -533,12 +565,18 @@ async function main() {
     else if (opts.cmd === "bench") out = await runBench(opts.arg, tmpBase, browserPath);
     else if (opts.cmd === "flows") out = await runFlows(opts.arg, tmpBase, browserPath);
     else if (opts.cmd === "all") {
+      const benches = {};
+      for (const l of ["0b", "1e", "1f", "1g", "1h", "1i", "1j", "1k"]) benches[l] = await runBench(l, tmpBase, browserPath);
+      const flows = {};
+      for (const l of ["1e", "1g", "1h", "1i"]) flows[l] = await runFlows(l, tmpBase, browserPath);
       out = {
         budget: await runBudget(tmpBase),
         contrast: await runContrast(tmpBase, browserPath),
         events: await runEvents(tmpBase, browserPath),
-        layout: await runLayout(tmpBase, browserPath, opts.size),
-        bench_0b: await runBench("0b", tmpBase, browserPath),
+        layout_1100: await runLayout(tmpBase, browserPath, "1100x680"),
+        layout_640: await runLayout(tmpBase, browserPath, "640x480"),
+        benches,
+        flows,
       };
     } else {
       throw new Error(`Subcomando desconhecido: ${opts.cmd}`);
