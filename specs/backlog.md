@@ -46,6 +46,9 @@ Tamanho-alvo: 12 KB.
        bloco `qt()` de `scripts/exe_probe.py`), atualizar `ARCHITECTURE.md`/`CHANGELOG.md` e regerar o `--zip` (redução
        estimada ~150–200 MB `[chute]`).
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
+   - **Spec F6.4 em revisão** ([F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md), `0.22.2`):
+     prazo do cliente só para leitura, tela de conexão e legenda do Pré-voo, sondas medindo no Windows, regressão de
+     abertura e RAM da casca e três testes instáveis. Espera a aprovação do dono (`CP13`).
 2. Conferir no uso real os demais itens em "Verificar no Windows" (`F6.3`, `F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6,
    `F5.28` e anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
 
