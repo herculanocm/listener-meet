@@ -33,6 +33,16 @@ function parseBoolSetting(raw: string | undefined, fallback: boolean): boolean {
   return fallback;
 }
 
+function extractPreflightDefaults(items: SettingsBundle["settings"] | undefined): PreflightDefaults | undefined {
+  if (!items) return undefined;
+  const byKey = new Map(items.map((item) => [item.key, item.value]));
+  return {
+    liveEnabled: parseBoolSetting(byKey.get("live.enabled"), false),
+    livePartial: parseBoolSetting(byKey.get("live.partial"), false),
+    suggestEnabled: parseBoolSetting(byKey.get("suggest.enabled"), true),
+  };
+}
+
 const COALESCE_MS = 500;
 const EMPTY_QUEUE: QueueSnapshot = { paused_manual: false, active_count: 0, index_active_count: 0, jobs: [] };
 
@@ -260,16 +270,7 @@ export function useWorkspaceData(onNavigateSection: (section: NavSection) => voi
 
   const pendingCall = pendingCallOverride !== undefined ? pendingCallOverride : (status?.pending_call ?? null);
   const queue = useMemo(() => mergeQueueProgress(queueRes.data ?? status?.queue ?? EMPTY_QUEUE, queueProgress), [queueRes.data, status?.queue, queueProgress]);
-  const preflightDefaults = useMemo<PreflightDefaults | undefined>(() => {
-    const items = settingsRes.data?.settings;
-    if (!items) return undefined;
-    const byKey = new Map(items.map((item) => [item.key, item.value]));
-    return {
-      liveEnabled: parseBoolSetting(byKey.get("live.enabled"), false),
-      livePartial: parseBoolSetting(byKey.get("live.partial"), false),
-      suggestEnabled: parseBoolSetting(byKey.get("suggest.enabled"), true),
-    };
-  }, [settingsRes.data?.settings]);
+  const preflightDefaults = useMemo(() => extractPreflightDefaults(settingsRes.data?.settings), [settingsRes.data?.settings]);
 
   return {
     status, statusError: statusRes.error, reloadStatus: statusRes.reload,
