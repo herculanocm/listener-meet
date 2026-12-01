@@ -144,7 +144,8 @@ def test_names_changed_without_a_click(qtbot, platform, store, fake):
     review_person.create_person(store, first, "Ana", "CFO")
     assert summary_gate.names_changed(store, mid)
     group = LlmTabsGroup(store, mid)
-    qtbot.addWidget(group.text_tabs[str(SummaryKind.MINUTES)])
+    for widget in (group.title_tab, *group.text_tabs.values(), group.actions_tab, group.cost):
+        qtbot.addWidget(widget)
     group.reload()
     assert group.text_tabs[str(SummaryKind.MINUTES)].btn_extra.text() == "Atualizar a ata com os nomes"
     assert llm_requests.release(store, mid, "revisão sem voz pendente") is None and _drain(store, fake) == 0
@@ -160,6 +161,7 @@ def test_live_without_the_partial_box_on_the_fake_clock(qtbot, qapp, store, plat
     from listener.ui import controller as ctl
 
     monkeypatch.setenv("LISTENER_LIVE", "fake")
+    monkeypatch.setenv("LISTENER_LLM", "fake")
     store.set_setting("live.enabled", True)
     _provider_ready(store)
     real = partial_task.run_partial

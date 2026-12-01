@@ -66,10 +66,24 @@ def restore_logging() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def collect_qt_garbage(request: pytest.FixtureRequest) -> Iterator[None]:
     """Testes de interface terminam com a coleta de lixo na thread principal: um diálogo preso num ciclo de referências,
-    coletado depois por uma thread do gravador, derruba o processo (segfault do Qt fora da thread da GUI, visto em 25/10
-    com `test_llm_review.py` seguido de `test_llm_settings_warmup.py`)."""
+    coletado depois por uma thread do gravador ou de pré-aquecimento, derruba o processo (segfault/abort do Qt fora da
+    thread da GUI, visto em 25/10 e na D-139). Drenar `DeferredDelete` antes do `gc.collect()` garante que widgets
+    fechados pelo `qtbot` sejam destruídos antes da coleta, soltando ciclos que eles seguravam."""
     yield
-    if "qtbot" in request.fixturenames:
+    if "qtbot" not in request.fixturenames and "qapp" not in request.fixturenames:
+        return
+    if "PySide6.QtCore" in sys.modules:
+        from PySide6.QtCore import QCoreApplication, QEvent
+
+        app = QCoreApplication.instance()
+        if app is not None:
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+        gc.collect()
+        if app is not None:
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
+    else:
         gc.collect()
 
 
