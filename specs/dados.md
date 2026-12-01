@@ -89,7 +89,7 @@ Os padrões e a lista completa estão em `listener/config/defaults.py`; o tipo, 
 | `screen_rec.*` | F5.27: `fps` (1, de 1 a 5) e `max_side` (1920, de 960 a 3840), que valem no próximo pedaço, mesmo gravando; interna: `monitor` (a chave do último monitor escolhido, gravada pelo controller ao começar) |
 | `rag.*` | `auto_index` (vetores automáticos), `top_k`, `max_per_meeting`; "perguntar à base": `sql_strong`, `sql_max_rows`, `sql_timeout_s` e as guardas `sql_max_cost_usd`, `sql_max_minutes`, `sql_max_rounds`; interna: `vector_version` (contador que o cache das assinaturas compara) |
 | `suggest.*` | `enabled`, `learn`, `options`, `window_min` e `name_hint` (valem em uso); `dossier` (na próxima gravação); `screen`, `screen_source` (`auto`, `cursor` ou `monitor:<chave>`) e `screen_keep`; internas: `memo`, `memo_at`, `memo_ratings` (o memorando) e `screen_consent` (provedores que já receberam a tela, com a data) |
-| `ui.*` | `widget_pos`, `widget_size`, `live_geometry`, `live_on_top`, `history_geometry`, `meeting_geometry`, `history_filters` |
+| `ui.*` | `widget_pos`, `widget_size`, `live_geometry`, `live_on_top`, `history_geometry`, `meeting_geometry`, `history_filters`, `theme`, `meeting_split` (0,58, faixa `0,35..0,75`, `NOW`), `sidebar_collapsed` (`false`, `NOW`) |
 
 ## Migrações do `main`
 | Versão | O que trouxe |

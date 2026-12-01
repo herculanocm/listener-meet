@@ -4,9 +4,10 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-11-30)
-- Versão 0.21.1, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
+- Versão 0.22.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
   redesign Workspace moderno em React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2
-  `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`), F6.1 (`0.19.0`) e F6.2 (`0.20.0`)
+  `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`), F6.1 (`0.19.0`), F6.2 (`0.20.0`) e
+  F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md))
   implementadas (`CHANGELOG.md`); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
@@ -24,41 +25,46 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. F6.3 aprovada (D-128, D-129, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md), seção "Lotes"):
-   - Teste de 2 min no pacote 0.21.0 (pergunta 8 da spec): não testado pelo dono — segue o padrão (SSE mínimo fica na
-     Onda 0). Pela D-129, a legenda ao vivo passa a nascer desligada por padrão (`live.enabled = False` e
-     `liveEnabled = false` no Pré-voo), mantendo o switch.
-   - Correção 0.21.1: conexão SQLite por conexão HTTP, Nagle, parada graciosa ao sair gravando (com prazo no
-     handshake), polling e monitor do Pré-voo, e legenda ao vivo desligada por padrão (`D-129`).
-   - Onda 0 (0A e 0B em paralelo) e o portão de saída no Windows (`tauri_probe.py --sse`); Onda 1 (11 frentes em
-     paralelo); Onda 2 (integração, sonda no Windows e fechamento em 0.22.0).
-2. No Windows 11, estado da F6 (`D-126`, `D-127`, roteiro de retomada em
+1. No Windows 11, fechar a F6.3 e a transição da F6 (`D-126`, `D-127`, `D-128`, roteiro de retomada em
    [F6-playbook-windows.md](features/F6-playbook-windows.md)):
    - **Concluídos na F6 (`D-126`, `D-127`)**: Lotes **W0**, **W1** (`W1.1`–`W1.5`), **W2** (`W2.1`–`W2.2`), decisão
      **GO 100 % Tauri v2**, correções pós-teste (fila de vozes `--worker --db` + `QueueWatcher` + `POST /api/queue/kick`,
      transparência real `rgba(0,0,0,0)` + `ResizeObserver` + densidade de layout) e **Lote W3 — empacotamento
      integrado** (`build/exe/dist/listener-meet/listener-meet.exe` + `listener-meet-core.exe` +
      `listener-meet-0.21.0-win64.zip`).
-   - **Pendente na F6 (próximas sessões)**:
-     - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado sem terminal (Teams/Meet/Zoom, fila/ata,
-       revisão, busca, exportação, troca de tema, backup e configurações), contada sobre o pacote 0.22.0 da F6.3
-       (D-128).
+   - **Pendente para a F6.3 e Gate G6 (`0.22.0`)**:
+     - Compilar a casca Tauri (`python scripts/build_tauri.py`), rodar `cargo test` em `ui/src-tauri/` e medir o portão
+       Windows via `python scripts/tauri_probe.py --tauri --sse --http --record 1800 --shots` (critérios 2, 11, 12, 24,
+       25 e 26).
+     - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado `0.22.0` sem terminal (Teams/Meet/Zoom,
+       fila/ata, revisão, busca, exportação, troca de tema, backup e configurações; gerar o pacote `--zip` só após OK
+       explícito do dono, `D-128`).
      - **Lote W3 — limpeza final do PySide6 (só após OK explícito do dono, `CP13`)**: remover `listener/ui/` e
        `PySide6` (`pyproject.toml`, `requirements/windows.txt`), migrar/limpar `121` arquivos de teste dependentes de Qt e
        `17` scripts de sonda (`scripts/build_exe.py` trocar `ICON_PROBE` Qt por `ui/src-tauri/icons/icon.ico`; remover
        bloco `qt()` de `scripts/exe_probe.py`), atualizar `ARCHITECTURE.md`/`CHANGELOG.md` e regerar o `--zip` (redução
        estimada ~150–200 MB `[chute]`).
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
-3. Conferir no uso real os demais itens em "Verificar no Windows" (`F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e
-   anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
+2. Conferir no uso real os demais itens em "Verificar no Windows" (`F6.3`, `F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6,
+   `F5.28` e anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
-- **F6.3 (0.21.1, D-128, D-129)**: compilar casca Tauri (`python scripts/build_tauri.py`) e rodar `cargo test` em
-  `ui/src-tauri/` (`sidecar.rs` e `lib.rs` revisados no código); sair gravando pela bandeja ("Sair") e pelo fechamento
-  da janela salva o pedaço aberto e enfileira a reunião (0 s perdidos, ≤ 10 s); `/api/status` em keep-alive cai para
-  poucos ms (≤ 10 ms no Windows).
+- **F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`)**:
+  - Compilar a casca Tauri (`python scripts/build_tauri.py`) e rodar `cargo test` em `ui/src-tauri/` (`lib.rs`,
+    `sidecar.rs`, `overlays.rs`, `win32.rs`, `tauri.conf.json` revisados no código no Linux).
+  - Rodar `python scripts/tauri_probe.py --tauri --sse --http --record 1800 --shots` validando critério 2
+    (`/api/status` <= 10 ms em keep-alive no Windows), critérios 11 e 12 (`sse_subscribers == 1` e `fetch` p95
+    <= 50 ms entre 5 janelas WebView2; se o `BroadcastChannel` não cruzar janelas no WebView2, trocar para o fallback
+    por janela do contrato 1), critério 24 (abertura a frio <= 2,0 s, RAM <= 220 MB, CPU overlays <= 3 %), critério
+    25 (CPU da casca <= 3 % numa gravação de 30 min com legenda e reunião aberta) e critério 26 (0 quadros > 50 %
+    luminância no 1º 1 s no tema escuro).
+  - Validar à mão: sair gravando pela bandeja ("Sair") e pelo fechamento da janela salvando o pedaço aberto e
+    enfileirando a reunião em <= 10 s (critério 23, `CP3`); Mica real + barra de título seguindo o tema (`U-206`,
+    `1D.5`); destruição limpa (`win.destroy()`) de `toast` e `call-prompt` em reaberturas rápidas (`1D.4`); áudio em
+    fluxo e seek no `<audio>` do WebView2 (`1B.1`); switch "Legenda ao vivo" nascendo desligado (`D-129`); e Gate G6
+    (~1 semana de uso real) sobre o pacote `0.22.0` (gerado só com OK do dono).
 - **F6 (D-126, Workspace moderno + Tauri v2)**: após habilitar `--features custom-protocol`, corrigir o lançamento dos
   workers na fila (`--worker --db`, `QueueWatcher` SSE, retomada pós-`AppState.IDLE` e `POST /api/queue/kick`), eliminar
   o fundo opaco/espaço vazio nas janelas (`main 1100×680`, overlays transparentes `rgba(0,0,0,0)` sem `.shadow` e
@@ -192,8 +198,6 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Acessibilidade: o medidor e a linha do tempo não têm leitor de tela.
 - Os textos são fixos em pt-BR (`specs/roadmap.md`).
 - No log, o "Windows fatal exception: code 0x8001010d" é o faulthandler registrando uma exceção COM já tratada: ruído.
-- Em `ui/src/pages/MeetingsPage.tsx`, os filtros de Pessoa e Período só atuam quando há texto digitado na busca
-  (`/api/search`), embora `GET /api/meetings` já aceite `person_id` e `period` no backend (F6.3, item 1G.3).
 
 **Testes**
 - Instáveis sob carga, passam sozinhos: dois testes de `test_call_watch.py`

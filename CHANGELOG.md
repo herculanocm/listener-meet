@@ -3,6 +3,19 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.22.0 (2026-11-30)
+- `F6.3` (`D-128`, `D-129`, `D-131`, `U-206` a `U-216`): fluidez de ponta a ponta e acabamento Fluent/Mica do Workspace moderno.
+- Serviço local (`listener/service/`):
+  - Inicialização assíncrona (`serve_forever` antes de `rt.start_background()`), cabeçalho `Access-Control-Max-Age: 7200` e rota de diagnóstico `GET /api/debug/stats`.
+  - Protocolo `StreamBody` (`Accept-Ranges`, `Range` 206/416, `If-Range`, `ETag`) em `/api/meetings/{id}/audio` com geração por janelas de 60 s + LRU em memória, e `/waveform` incremental em memória (adiado durante gravação ativa).
+  - Consultas agregadas em `/api/people` (<= 5 instruções) e `/api/meetings` (<= 20 instruções), import sob demanda de `scipy.optimize` em `pipeline/profiles.py`, snapshot da gravação com últimas 80 legendas e miniaturas de sugestão por URL (`/api/live/suggestions/{id}/thumb`).
+  - `queue.progress` separado de `queue.changed`, `people.changed` nas operações de pessoa, `meeting_id` em `meetings.changed`, detecção rápida de socket SSE morto e novas preferências `ui.meeting_split` (`0.58`) e `ui.sidebar_collapsed` (`false`).
+- Casca Tauri v2 (`ui/src-tauri/`): comandos async com cache de ícone na bandeja e cache de monitores, destruição ao ocultar `toast`/`call-prompt`, transparência Mica real com tema na barra de título (`set_window_theme`) e exibição após `main_ready` sem flash branco.
+- Frontend (`ui/`):
+  - SSE único entre janelas via Web Locks + `BroadcastChannel` (`resync` na reconexão e fallback por visibilidade), `apiRequest` com abort/15 s, `useResource` com cache stale-while-revalidate, store de gravação (`useSyncExternalStore`) isolando `recording.tick` e coalescência SSE em 500 ms.
+  - Overlays isolados em `overlay.html` (~268 KB max vs ~458 KB antes), tema nos overlays, relógio/medidores sem re-render e `U-212`.
+  - Grade de 4 px (`1 rem = 16 px`, `body 14 px`), escala Fluent de 6 degraus, contraste WCAG AA nos dois temas (`0` falhas em 252 pares), primitivos (`Skeleton`, `InlineError`, `ListRow`, `SplitPane`), URL em hash (`#/reunioes/<id>`), Split View arrastável, lista de reuniões agrupada com filtros sem texto, Pré-voo com rodapé fixo, revisão/configurações modulares sem jargão (`U-206` a `U-216`) e sondas `scripts/ui_seed.py`, `scripts/ui_probe.py` e `ui/scripts/probe.mjs`.
+
 ## 0.21.1 (2026-11-30)
 - Correções antecipadas da `F6.3` (`D-128`, `D-129`):
   - `listener/service/server.py`, `router.py`, `lifecycle.py`: fecha a conexão SQLite da thread HTTP ao encerrar cada
