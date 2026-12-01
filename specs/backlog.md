@@ -14,10 +14,10 @@ Tamanho-alvo: 12 KB.
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
-- Pacote integrado `0.22.1+2920d8a` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
-  `build/exe/listener-meet-0.22.1-win64.zip`) gerado e validado no Windows 11 em 2026-12-01 (`D-132`) e em uso para o
-  Gate G6. A `0.22.2` ainda não tem pacote: o dono autorizou gerá-lo em 2026-12-01 (`D-140`). A `origin/main`
-  recebeu tudo até o fechamento da F6.4 (o push é do dono). Antes: pacote `0.21.0` (`D-127`).
+- Pacote integrado `0.22.2+33991d0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
+  `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`): 750,6 s, 4.703 arquivos,
+  897,4 MB; o `--probe` passou (`build: 33991d0`, `tests_in_build: false`). É o pacote do Gate G6. A `origin/main`
+  recebeu tudo até o fechamento da F6.4 (o push é do dono). Antes: pacotes `0.22.1` (`D-132`) e `0.21.0` (`D-127`).
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
@@ -39,8 +39,8 @@ Tamanho-alvo: 12 KB.
    - **Pendente para a F6.3 e Gate G6**:
      - **Correção do teste que trava a suíte** (`D-139`, só em `tests/`), com quem executa: sem ela, o fechamento
        das próximas entregas não tem suíte confiável.
-     - **Pacote `0.22.2`**, autorizado pelo dono (`D-140`): gerar com `scripts/build_exe.py --zip`, com o app
-       fechado (~19 min), validar com o `--probe` e seguir o G6 nele.
+     - **Pacote `0.22.2`** gerado e com o `--probe` aprovado (`D-140`): seguir o G6 nele e conferir no uso os
+       itens da F6.4 em "Verificar no Windows".
      - Feitos em 2026-12-01 (`D-132`): `cargo test` (12 passam), `tauri_probe.py --tauri --http --sse --shots`
        (critérios 2, 11, 12 e 26 aprovados; o 24 fechou na F6.4, `D-139`), revisão independente e pacote `0.22.1`.
        Falta o `tauri_probe.py --record 1800` (critério 25: grava 30 min de microfone real; rodar com o dono ausente
