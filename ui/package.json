@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "probe": "node scripts/probe.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

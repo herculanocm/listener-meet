@@ -4,6 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>listener-meet</title>
+    <script>
+      // Aplica o tema antes da primeira pintura para evitar flash claro no tema escuro (F6.3, 1E.3)
+      (function () {
+        try {
+          var mode = localStorage.getItem("listener.theme") || "system";
+          var dark = mode === "dark" || (mode !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var effective = dark ? "dark" : "light";
+          document.documentElement.setAttribute("data-theme", effective);
+          document.documentElement.style.colorScheme = effective;
+        } catch (_) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
