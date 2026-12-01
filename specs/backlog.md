@@ -13,9 +13,9 @@ Tamanho-alvo: 12 KB.
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
-- Pacote integrado `0.22.1+c6491e7` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
+- Pacote integrado `0.22.1+2920d8a` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
   `build/exe/listener-meet-0.22.1-win64.zip`) gerado e validado no Windows 11 em 2026-12-01 (`D-132`) e em uso para o
-  Gate G6; os commits `3f372b7` e `c6491e7` (e o de fechamento) ainda não foram enviados à `origin` (o push é do dono).
+  Gate G6; os commits de `3f372b7` a `2920d8a` (e o de fechamento) ainda não foram enviados à `origin` (o push é do dono).
   Antes: pacote `0.21.0` (`D-127`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
 - Documentação reestruturada em 15/11 (D-108): specs implementadas condensadas, handoff e roteiro de teste apagados.
@@ -58,8 +58,8 @@ só o Windows confirma.
   (abertura a frio mediana `1.651` ms, era `839,8`; RAM parada `171,7` MB; **com ilha e drawer `231,7` MB, acima da
   meta de 220 MB** (era `217,1`); CPU dos overlays `+1,09 %`; flags Win32 ok) e 26 (0 quadros claros, luma máx.
   `10,7 %`). `ui_probe.py` no Windows: critérios 1, 3 a 5, 7, 9 e 10 dentro do alvo (8 dá `0,0` MB, sonda sem medida
-  no Windows); critério 13 entre 95 e 188 ms (mediana `161` ms, alvo 150). O `listener-meet-core.exe` ocupa ~917 MB
-  privados logo após abrir [fato, a comparar com a 0.21.0]. Falta no uso real: critério 25 (`--record 1800`), critério
+  no Windows); critério 13 entre 95 e 188 ms (mediana `161` ms, alvo 150). O `listener-meet-core.exe` parado: 916,5 MB
+  comprometidos e 110,7 MB residentes, sem `torch`, `ctranslate2` nem `onnxruntime` carregados [fato]. Falta no uso real: critério 25 (`--record 1800`), critério
   23 à mão (sair gravando pela bandeja e pelo X), Mica e barra de título seguindo o tema, o `toast` reaparecendo com o
   aviso certo (D-132), áudio e seek no `<audio>` do WebView2, legenda nascendo desligada e o Gate G6.
 - **F6 (D-126, Workspace moderno + Tauri v2)**: após habilitar `--features custom-protocol`, corrigir o lançamento dos
