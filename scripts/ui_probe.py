@@ -27,12 +27,16 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from listener.platform.base import Platform  # noqa: E402
 from listener.platform.common.process import memory_rss as os_memory_rss  # noqa: E402
 from listener.service.runtime import ServiceRuntime  # noqa: E402
 from listener.service.server import ServiceServer, _resolve_platform  # noqa: E402
 from listener.store import Store  # noqa: E402
 
 PROBE_TOKEN = "f63-probe-token"  # noqa: S105
+RSS_SAMPLE_INTERVAL_S = 0.02
+GIL_TARGET_SAMPLES = 1000
+GIL_MAX_SECONDS = 5.0
 
 
 class _SqlTracer:
@@ -72,17 +76,18 @@ class _SqlTracer:
 
 
 @contextlib.contextmanager
-def _service_harness(db_dir: Path) -> Iterator[tuple[str, int, Store, _SqlTracer]]:
+def _service_harness(db_dir: Path) -> Iterator[tuple[str, int, Store, _SqlTracer, Platform]]:
     store = Store(db_dir)
     tracer = _SqlTracer(store)
-    rt = ServiceRuntime(store, _resolve_platform())
+    plat = _resolve_platform()
+    rt = ServiceRuntime(store, plat)
     server = ServiceServer(rt, port=0, token=PROBE_TOKEN)
     t = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     t.start()
     raw_host, port = server.server_address[0], int(server.server_address[1])
     host = raw_host.decode("ascii") if isinstance(raw_host, bytes) else str(raw_host)
     try:
-        yield host, port, store, tracer
+        yield host, port, store, tracer, plat
     finally:
         server.shutdown()
         server.server_close()
@@ -105,19 +110,40 @@ def _percentile(values: list[float], pct: float) -> float:
     return ordered[idx]
 
 
-def _rss_mb() -> float:
-    rss = os_memory_rss()
-    return round((rss or 0) / (1024 * 1024), 2)
+def _rss_bytes(plat: Platform) -> int:
+    """Lê o RSS pela camada de plataforma (CP15, F6.4 C1), caindo para o fallback POSIX só se vier `None`."""
+    rss = plat.memory_rss()
+    if rss is None:
+        rss = os_memory_rss()
+    return int(rss or 0)
 
 
-def _peak_rss_mb() -> float:
-    if sys.platform == "win32":
-        return _rss_mb()
-    import resource
+@contextlib.contextmanager
+def _sample_peak_rss(plat: Platform, interval_s: float = RSS_SAMPLE_INTERVAL_S) -> Iterator[dict[str, int]]:
+    """Amostra o RSS a cada 20 ms durante a carga para medir o pico real no Windows e no Linux (F6.4, C1)."""
+    first = _rss_bytes(plat)
+    state = {"start": first, "peak": first, "end": first, "samples": 1}
+    stop = threading.Event()
 
-    peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-    bytes_val = peak if sys.platform == "darwin" else peak * 1024
-    return round(bytes_val / (1024 * 1024), 2)
+    def _sampler() -> None:
+        while not stop.wait(interval_s):
+            cur = _rss_bytes(plat)
+            state["samples"] += 1
+            if cur > state["peak"]:
+                state["peak"] = cur
+
+    thread = threading.Thread(target=_sampler, name="probe-rss-sampler", daemon=True)
+    thread.start()
+    try:
+        yield state
+    finally:
+        stop.set()
+        thread.join(timeout=2.0)
+        end = _rss_bytes(plat)
+        state["end"] = end
+        state["samples"] += 1
+        if end > state["peak"]:
+            state["peak"] = end
 
 
 def probe_http(host: str, port: int) -> dict[str, Any]:
@@ -200,7 +226,9 @@ def _pick_audio_meeting(store: Store) -> tuple[int, int]:
     raise RuntimeError("nenhuma reunião com pedaços de áudio para medir")
 
 
-def _fetch_audio_and_waveform(host: str, port: int, mid: int) -> tuple[int, int]:
+def _fetch_audio_and_waveform(
+    host: str, port: int, mid: int, *, byte_range: str = "bytes=0-1920043", bars: int = 160,
+) -> tuple[int, int]:
     """Simula abertura do player (`<audio preload="metadata">` + `/waveform`) com Range inicial de 60 s."""
     sizes = [0, 0]
 
@@ -214,8 +242,8 @@ def _fetch_audio_and_waveform(host: str, port: int, mid: int) -> tuple[int, int]
         finally:
             conn.close()
 
-    t1 = threading.Thread(target=_run, args=(0, f"/api/meetings/{mid}/audio", {"Range": "bytes=0-1920043"}))
-    t2 = threading.Thread(target=_run, args=(1, f"/api/meetings/{mid}/waveform?bars=160"))
+    t1 = threading.Thread(target=_run, args=(0, f"/api/meetings/{mid}/audio", {"Range": byte_range}))
+    t2 = threading.Thread(target=_run, args=(1, f"/api/meetings/{mid}/waveform?bars={bars}"))
     t1.start()
     t2.start()
     t1.join()
@@ -238,18 +266,23 @@ def _measure_first_byte(host: str, port: int, path: str, byte_range: str, read_n
         conn.close()
 
 
-def probe_audio(host: str, port: int, store: Store, *, twice: bool) -> dict[str, Any]:
-    """Critérios 7, 8 e 9: 1º byte `/audio`, seek a 45:00, pico de RSS e `--twice` CPU-s."""
+def probe_audio(host: str, port: int, store: Store, plat: Platform, *, twice: bool) -> dict[str, Any]:
+    """Critérios 7, 8 e 9: 1º byte `/audio`, seek a 45:00, pico de RSS (20 ms, F6.4 C1) e `--twice` CPU-s."""
     mid, dur_ms = _pick_audio_meeting(store)
     audio_path = f"/api/meetings/{mid}/audio"
+    rss0_bytes = _rss_bytes(plat)
     first_byte_ms = _measure_first_byte(host, port, audio_path, "bytes=0-", 1)
     seek_off = min(44 + 45 * 60 * 16000 * 2, max(44, 44 + round(dur_ms * 16) * 2 - 65536))
     seek_ms = _measure_first_byte(host, port, audio_path, f"bytes={seek_off}-{seek_off + 65535}", 65536)
+    pre_open_peak = max(rss0_bytes, _rss_bytes(plat))
 
-    rss0, peak0 = _rss_mb(), _peak_rss_mb()
     t0 = time.perf_counter()
-    audio_bytes, wf_bytes = _fetch_audio_and_waveform(host, port, mid)
+    with _sample_peak_rss(plat) as mem:
+        audio_bytes, wf_bytes = _fetch_audio_and_waveform(host, port, mid)
     open_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    peak_bytes = max(pre_open_peak, mem["peak"])
+    rss_end_bytes = mem["end"]
+    mb = 1024 * 1024
     out: dict[str, Any] = {
         "meeting_id": mid,
         "duration_ms": dur_ms,
@@ -258,8 +291,12 @@ def probe_audio(host: str, port: int, store: Store, *, twice: bool) -> dict[str,
         "open_audio_waveform_ms": open_ms,
         "audio_bytes": audio_bytes,
         "waveform_bytes": wf_bytes,
-        "rss_delta_mb": round(max(0.0, _rss_mb() - rss0), 2),
-        "peak_rss_delta_mb": round(max(0.0, _peak_rss_mb() - peak0), 2),
+        "rss_before_mb": round(rss0_bytes / mb, 2),
+        "rss_after_mb": round(rss_end_bytes / mb, 2),
+        "peak_rss_mb": round(peak_bytes / mb, 2),
+        "rss_delta_mb": round(max(0.0, (rss_end_bytes - rss0_bytes) / mb), 2),
+        "peak_rss_delta_mb": round(max(0.0, (peak_bytes - rss0_bytes) / mb), 2),
+        "rss_samples": mem["samples"],
     }
     if twice:
         c0, w0 = time.process_time(), time.perf_counter()
@@ -270,9 +307,13 @@ def probe_audio(host: str, port: int, store: Store, *, twice: bool) -> dict[str,
 
 
 def probe_gil(host: str, port: int, store: Store) -> dict[str, Any]:
-    """Critério 10: parada p99 de thread-sonda (sleep 1 ms) durante áudio + waveform."""
-    mid, _ = _pick_audio_meeting(store)
+    """Critério 10: parada p99 de thread-sonda (sleep 1 ms) durante áudio + waveform até 1.000 amostras ou 5 s (F6.4 C2)."""
+    mid, dur_ms = _pick_audio_meeting(store)
+    max_audio_off = max(44, 44 + round(dur_ms * 16) * 2 - 1)
+    win_bytes = 60 * 16000 * 2
+    n_wins = max(1, (dur_ms // 60_000) or 1)
     stop = threading.Event()
+    enough = threading.Event()
     stalls_ms: list[float] = []
 
     def _ticker() -> None:
@@ -280,16 +321,27 @@ def probe_gil(host: str, port: int, store: Store) -> dict[str, Any]:
             t0 = time.perf_counter()
             time.sleep(0.001)
             stalls_ms.append(max(0.0, (time.perf_counter() - t0 - 0.001) * 1000.0))
+            if len(stalls_ms) >= GIL_TARGET_SAMPLES:
+                enough.set()
 
     probe_thread = threading.Thread(target=_ticker, daemon=True)
     probe_thread.start()
+    rounds = 0
+    deadline = time.monotonic() + GIL_MAX_SECONDS
     try:
-        _fetch_audio_and_waveform(host, port, mid)
+        while True:
+            start_b = 0 if rounds == 0 else min(max_audio_off, 44 + (rounds % n_wins) * win_bytes)
+            end_b = min(max_audio_off, start_b + win_bytes + (43 if start_b == 0 else -1))
+            _fetch_audio_and_waveform(host, port, mid, byte_range=f"bytes={start_b}-{end_b}", bars=160 + (rounds % 200))
+            rounds += 1
+            if enough.is_set() or time.monotonic() >= deadline:
+                break
     finally:
         stop.set()
         probe_thread.join(timeout=2.0)
     return {
         "meeting_id": mid,
+        "rounds": rounds,
         "samples": len(stalls_ms),
         "p50_ms": round(statistics.median(stalls_ms), 2) if stalls_ms else 0.0,
         "p99_ms": round(_percentile(stalls_ms, 99), 2),
@@ -306,14 +358,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true", help="Imprime saída em JSON")
     args = ap.parse_args(argv)
 
-    with _service_harness(Path(args.db)) as (host, port, store, tracer):
+    with _service_harness(Path(args.db)) as (host, port, store, tracer, plat):
         report: dict[str, Any] = {"mode": args.mode}
         if args.mode in ("routes", "all"):
             report["routes"] = probe_routes(host, port, tracer, cold=args.cold)
         if args.mode in ("http", "all"):
             report["http"] = probe_http(host, port)
         if args.mode in ("audio", "all"):
-            report["audio"] = probe_audio(host, port, store, twice=args.twice)
+            report["audio"] = probe_audio(host, port, store, plat, twice=args.twice)
         if args.mode in ("gil", "all"):
             report["gil"] = probe_gil(host, port, store)
     print(json.dumps(report, ensure_ascii=False, indent=2 if not args.json else None))

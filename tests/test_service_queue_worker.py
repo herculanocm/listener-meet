@@ -160,27 +160,31 @@ def test_queue_watcher_publishes_terminal_events(store: Store, tmp_path: Path) -
         rt.shutdown()
 
 
+class _SubprocPlatform(FakePlatform):
+    def __init__(self, base: Path, spawned_procs: list[subprocess.Popen[bytes]]) -> None:
+        super().__init__(base)
+        self._spawned_procs = spawned_procs
+
+    def spawn_detached(self, argv: list[str], env: Any = None) -> int:
+        merged = {
+            **os.environ,
+            **dict(env or {}),
+            "LISTENER_PIPELINE": "fake",
+            "LISTENER_LLM": "fake",
+            "LISTENER_LIVE": "fake",
+        }
+        cmd = [*argv, "--idle-exit", "2"] if "--worker" in argv else list(argv)
+        p = subprocess.Popen(cmd, env=merged, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603
+        self._spawned_procs.append(p)
+        return int(p.pid)
+
+
 def test_end_to_end_real_worker_subprocess_processes_voices(tmp_path: Path) -> None:
     db_dir = tmp_path / "db"
     spawned_procs: list[subprocess.Popen[bytes]] = []
-
-    class _SubprocPlatform(FakePlatform):
-        def spawn_detached(self, argv: list[str], env: Any = None) -> int:
-            merged = {
-                **os.environ,
-                **dict(env or {}),
-                "LISTENER_PIPELINE": "fake",
-                "LISTENER_LLM": "fake",
-                "LISTENER_LIVE": "fake",
-            }
-            cmd = [*argv, "--idle-exit", "2"] if "--worker" in argv else list(argv)
-            p = subprocess.Popen(cmd, env=merged, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603
-            spawned_procs.append(p)
-            return int(p.pid)
-
     with Store(db_dir) as store:
         store.upsert_me("Ana")
-        plat = _SubprocPlatform(tmp_path / "plat")
+        plat = _SubprocPlatform(tmp_path / "plat", spawned_procs)
         rt = ServiceRuntime(store, plat)
         watcher = queue_ops.QueueWatcher(rt)
         watcher._seed_snapshot()
@@ -208,6 +212,8 @@ def test_end_to_end_real_worker_subprocess_processes_voices(tmp_path: Path) -> N
             else:
                 raise AssertionError(f"worker não concluiu job {jid} em 30 s")
 
+            # F6.4 (E): fecha corrida se o worker concluiu entre o último tick() e o open_readonly acima
+            watcher.tick()
             drain()
             assert any(e == "meetings.changed" and d.get("meeting_id") == mid for e, d in events)
             assert any(e == "toast" and d.get("kind") == "ready" for e, d in events)

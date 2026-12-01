@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { UI_DIR, buildUiTemp, findBrowser, launchBrowser, removeTempDir, serveStaticDir, startSeededService } from "./probe_cdp.mjs";
+import { UI_DIR, buildUiTemp, findBrowser, findStrayWorkers, launchBrowser, removeTempDir, serveStaticDir, startSeededService } from "./probe_cdp.mjs";
 
 const ROUTES = [
   "#/meetings", "#/meetings/1", "#/preflight", "#/actions", "#/ask",
@@ -354,6 +354,7 @@ async function main() {
   // F6.3: no Windows o `os.tmpdir()` pode vir no nome curto 8.3 (`HERCUL~1.CON`); o Vite resolve o nome longo e monta
   // um caminho relativo inválido para o HTML do bench. O `realpathSync.native` devolve o nome longo.
   const tmpBase = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "lm-probe-"));
+  let runErr = null;
   try {
     let out;
     if (opts.cmd === "budget") out = await runBudget(tmpBase);
@@ -366,9 +367,23 @@ async function main() {
     else if (opts.cmd === "all") out = await runAll(tmpBase, browserPath);
     else throw new Error(`Subcomando desconhecido: ${opts.cmd}`);
     console.log(JSON.stringify(out, null, 2));
+  } catch (err) {
+    runErr = err;
   } finally {
-    removeTempDir(tmpBase);
+    const stray = findStrayWorkers(tmpBase);
+    const removed = removeTempDir(tmpBase);
+    if (stray.length > 0) {
+      const pids = stray.map((p) => p.pid).join(", ");
+      const msg = `worker(s) --worker --db solto(s) apontando para ${tmpBase}: PID ${pids}`;
+      if (!runErr) runErr = new Error(msg);
+      else console.error(msg);
+    } else if (!removed) {
+      const msg = `pasta temporária não removida: ${tmpBase}`;
+      if (!runErr) runErr = new Error(msg);
+      else console.error(msg);
+    }
   }
+  if (runErr) throw runErr;
 }
 
 main().catch((err) => {

@@ -203,23 +203,26 @@ def test_screen_crash_retries_once_then_notifies_and_cancel_terminates(svc_scree
         return c
 
     monkeypatch.setattr(plat, "spawn_child", spawn)
-    sub = rt.bus.subscribe()
     assert _req(server, "POST", "/api/recording/start",
                 {"source_kind": "system", "live_enabled": False, "screen_monitor": "DISPLAY1"})[0] == 200
-    children[0].finish(-1)
-    deadline = time.monotonic() + 2.0
-    while len(children) < 2 and time.monotonic() < deadline:
-        time.sleep(0.02)
-    assert len(children) == 2
-    children[1].finish(-1)
-    assert _wait_event(sub, "toast")["kind"] == "error"
-    assert _req(server, "GET", "/api/recording/state")[1]["screen_state"] == "stopped"
+    sub = rt.bus.subscribe()
+    try:
+        children[0].finish(-1)
+        # F6.4 (E): espera o evento `screen.state=starting` da retentativa (só publicado após registrar a sessão nova)
+        restarted = _wait_event(sub, "screen.state", lambda d: d.get("screen_state") == "starting", timeout=10.0)
+        assert restarted["screen_monitor"] == "DISPLAY1"
+        assert len(children) == 2
 
-    assert _req(server, "POST", "/api/recording/screen", {"monitor_key": "DISPLAY1"})[0] == 200
-    assert len(children) == 3
-    assert _req(server, "POST", "/api/recording/cancel")[0] == 200
-    assert children[2].killed is True
-    rt.bus.unsubscribe(sub)
+        children[1].finish(-1)
+        assert _wait_event(sub, "toast", timeout=10.0)["kind"] == "error"
+        assert _req(server, "GET", "/api/recording/state")[1]["screen_state"] == "stopped"
+
+        assert _req(server, "POST", "/api/recording/screen", {"monitor_key": "DISPLAY1"})[0] == 200
+        assert len(children) == 3
+        assert _req(server, "POST", "/api/recording/cancel")[0] == 200
+        assert children[2].killed is True
+    finally:
+        rt.bus.unsubscribe(sub)
 
 
 def test_monitor_preview_endpoint_returns_jpeg_and_rejects_unknown(svc_screen: Any) -> None:

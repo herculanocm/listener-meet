@@ -115,8 +115,8 @@ def _http_json(url: str, method: str, path: str) -> tuple[int, dict[str, object]
 
 
 def test_first_request_does_not_wait_for_background_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """F6.3 (0A.3): `run_service` responde `/api/status` antes de `rt.start_background()` terminar."""
-    bg_started, bg_done = threading.Event(), threading.Event()
+    """F6.3 (0A.3) / F6.4 (E): `run_service` responde `/api/status` antes de `rt.start_background()` ser solto."""
+    bg_started, release_bg, bg_done = threading.Event(), threading.Event(), threading.Event()
     handshakes: queue.Queue[dict[str, object]] = queue.Queue()
 
     class _HandshakeCapture:
@@ -132,7 +132,7 @@ def test_first_request_does_not_wait_for_background_start(tmp_path: Path, monkey
     def _slow_bg(self: ServiceRuntime) -> None:
         del self
         bg_started.set()
-        time.sleep(1.5)
+        release_bg.wait(timeout=10.0)
         bg_done.set()
 
     monkeypatch.setattr(ServiceRuntime, "start_background", _slow_bg)
@@ -143,18 +143,17 @@ def test_first_request_does_not_wait_for_background_start(tmp_path: Path, monkey
     t.start()
     url = ""
     try:
-        hs = handshakes.get(timeout=3.0)
+        hs = handshakes.get(timeout=10.0)
         url = str(hs["url"])
-        assert bg_started.wait(timeout=1.0)
-        t0 = time.perf_counter()
+        assert bg_started.wait(timeout=5.0)
         status, body = _http_json(url, "GET", "/api/status")
         assert status == 200 and body["ok"] is True
-        assert time.perf_counter() - t0 < 0.3
         assert not bg_done.is_set()
     finally:
+        release_bg.set()
         if url:
             _http_json(url, "POST", "/api/app/shutdown")
-        t.join(timeout=5.0)
+        t.join(timeout=10.0)
         assert not t.is_alive()
 
 

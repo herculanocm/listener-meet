@@ -115,10 +115,19 @@ def _seed_artifacts(store: Store, mid: int, jid: int, p1: int, idx: int) -> None
         store.add_marker(mid, 30_000, f"Marco principal #{idx + 1}")
 
 
-def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, total_segments: int = 90_000) -> dict[str, Any]:
-    """Popula o banco em `db_dir` pelas APIs de `Store` (F6.3, Aceite)."""
+def seed_database(
+    db_dir: Path,
+    *,
+    meetings: int = 200,
+    audio_min: int = 60,
+    total_segments: int = 90_000,
+    pending_jobs: int = 0,
+    pause_queue: bool = False,
+) -> dict[str, Any]:
+    """Popula o banco em `db_dir` pelas APIs de `Store` (F6.3, Aceite; F6.4, C3)."""
     statuses = (MeetingStatus.PROCESSED, MeetingStatus.REVIEWED, MeetingStatus.PROCESSED, MeetingStatus.RECORDED,
                 MeetingStatus.INTERRUPTED)
+    pending_count = max(0, pending_jobs)
     with Store(db_dir) as store:
         me_id, others = _seed_people(store)
         base_segs = max(1, total_segments // max(1, meetings))
@@ -139,7 +148,7 @@ def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, tot
             st = MeetingStatus.PROCESSED if idx == 0 else statuses[idx % len(statuses)]
             store.finish_meeting(mid, dur_ms, st)
             jid = store.jobs.enqueue(mid)
-            if idx < meetings - 2:
+            if idx < meetings - pending_count:
                 store.jobs.finish(jid, JobStatus.DONE)
             pending_voice = (idx % 10 == 1)
             cids = _seed_clusters(store, mid, jid, p1, p2, pending_voice=pending_voice)
@@ -148,8 +157,11 @@ def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, tot
                 _build_segments(mid, jid, n_segs, me_id, p1, p2, cids, pending_voice=pending_voice),
             )
             _seed_artifacts(store, mid, jid, p1, idx)
+        if pause_queue:
+            store.set_setting("pipeline.paused_manual", "1")
     return {"db": str(db_dir), "people": 1 + len(others), "meetings": meetings, "segments": seeded_segs,
-            "audio_meeting_id": audio_meeting_id, "audio_min": audio_min}
+            "audio_meeting_id": audio_meeting_id, "audio_min": audio_min,
+            "pending_jobs": min(pending_count, meetings), "queue_paused": pause_queue}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -157,8 +169,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--db", required=True, help="Pasta do banco SQLite")
     ap.add_argument("--meetings", type=int, default=200, help="Número de reuniões (padrão: 200)")
     ap.add_argument("--audio-min", type=int, default=60, help="Duração em min da reunião com áudio (padrão: 60)")
+    ap.add_argument("--pending-jobs", type=int, default=0, help="Número de jobs deixados pendentes (padrão: 0)")
+    ap.add_argument("--pause-queue", action="store_true", help="Grava pipeline.paused_manual=1 para sondas sem worker")
     args = ap.parse_args(argv)
-    summary = seed_database(Path(args.db), meetings=args.meetings, audio_min=args.audio_min)
+    summary = seed_database(
+        Path(args.db),
+        meetings=args.meetings,
+        audio_min=args.audio_min,
+        pending_jobs=args.pending_jobs,
+        pause_queue=args.pause_queue,
+    )
     print(json.dumps(summary, ensure_ascii=False))
     return 0
 

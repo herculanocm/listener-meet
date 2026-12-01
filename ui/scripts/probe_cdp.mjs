@@ -9,14 +9,126 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const UI_DIR = path.resolve(SCRIPT_DIR, "..");
 export const REPO_ROOT = path.resolve(UI_DIR, "..");
 
-// F6.3: no Windows os filhos do Edge e o worker que o serviço solta seguram arquivos da pasta temporária depois de
-// sair (EPERM no rmSync); a sobra numa pasta temporária não pode derrubar a sonda depois das medidas.
-export function removeTempDir(dir) {
-  try {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
-  } catch (err) {
-    console.warn(`probe: pasta temporária não removida (${err.code ?? err.message})`);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function unlinkBenchJunctions(dir) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const nm = path.join(dir, entry.name, "node_modules");
+    try {
+      if (fs.lstatSync(nm).isSymbolicLink()) fs.unlinkSync(nm);
+    } catch {
+      // sem junção nesta subpasta
+    }
   }
+}
+
+export function removeTempDir(dir) {
+  if (!dir || !fs.existsSync(dir)) return true;
+  unlinkBenchJunctions(dir);
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 250 });
+  } catch {
+    // fallback específico no Windows abaixo
+  }
+  if (fs.existsSync(dir) && process.platform === "win32") {
+    spawnSync("cmd", ["/c", "rmdir", "/s", "/q", dir], { stdio: "ignore", timeout: 10_000 });
+  }
+  if (fs.existsSync(dir)) {
+    console.warn(`probe: pasta temporária não removida (${dir})`);
+    return false;
+  }
+  return true;
+}
+
+function isPidAlive(pid) {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err && err.code === "EPERM";
+  }
+}
+
+function terminateProcessTree(pid, signal = "SIGTERM") {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/F", "/T", "/PID", String(pid)], { stdio: "ignore", timeout: 5000 });
+    return;
+  }
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // processo já encerrou
+  }
+}
+
+async function waitProcessExit(proc, timeoutMs) {
+  if (proc.exitCode !== null || proc.signalCode !== null) return true;
+  return await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      proc.off("exit", onExit);
+      resolve(false);
+    }, timeoutMs);
+    const onExit = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    proc.once("exit", onExit);
+  });
+}
+
+async function waitPidDead(pid, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!isPidAlive(pid)) return true;
+    await sleep(50);
+  }
+  return !isPidAlive(pid);
+}
+
+function normalizeCmdPath(value) {
+  return String(value || "").replace(/\\/g, "/").toLowerCase();
+}
+
+function matchesProbeDir(cmdLine, targetDir) {
+  const normCmd = normalizeCmdPath(cmdLine);
+  if (!/(^|\s)--worker(\s|$)/.test(normCmd) || !/(^|\s)--db(\s|$)/.test(normCmd)) return false;
+  const normDir = normalizeCmdPath(targetDir).replace(/\/+$/, "");
+  if (normDir && normCmd.includes(normDir)) return true;
+  const base = path.basename(targetDir).toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return Boolean(base) && new RegExp(`/${base}(?:$|["'\\s/])`).test(normCmd);
+}
+
+// F6.4 (C3 / Comportamento 5): lista workers `--worker --db` apontando para `targetDir` sem encerrar nenhum processo.
+export function findStrayWorkers(targetDir) {
+  if (!targetDir) return [];
+  let rows = [];
+  if (process.platform === "win32") {
+    const ps =
+      "@(Get-CimInstance Win32_Process -Filter \"CommandLine LIKE '%--worker%' AND CommandLine LIKE '%--db%'\" " +
+      "| Where-Object { $_.ProcessId -ne $PID } | Select-Object ProcessId,CommandLine) | ConvertTo-Json -Compress";
+    const r = spawnSync("powershell", ["-NoProfile", "-Command", ps], { encoding: "utf-8", timeout: 15_000 });
+    if (r.status !== 0) throw new Error(`falha ao listar workers no Windows: ${(r.stderr || "").trim()}`);
+    const raw = (r.stdout || "").trim();
+    if (raw && raw !== "null") {
+      const parsed = JSON.parse(raw);
+      rows = (Array.isArray(parsed) ? parsed : [parsed]).map((p) => ({
+        pid: Number(p.ProcessId),
+        commandLine: String(p.CommandLine || ""),
+      }));
+    }
+  } else {
+    const r = spawnSync("ps", ["-eo", "pid=,args="], { encoding: "utf-8", timeout: 10_000 });
+    if (r.status !== 0) throw new Error(`falha ao listar processos: ${(r.stderr || "").trim()}`);
+    rows = (r.stdout || "").split(/\r?\n/).map((line) => {
+      const m = line.match(/^\s*(\d+)\s+(.*)$/);
+      return m ? { pid: Number(m[1]), commandLine: m[2] } : null;
+    }).filter(Boolean);
+  }
+  return rows.filter((p) => Number.isInteger(p.pid) && p.pid > 0 && matchesProbeDir(p.commandLine, targetDir));
 }
 
 export function findBrowser(override) {
@@ -95,13 +207,42 @@ export async function buildUiTemp(outDir) {
   await build({ configFile: path.join(UI_DIR, "vite.config.ts"), root: UI_DIR, logLevel: "silent", build: { outDir, emptyOutDir: true } });
 }
 
+async function stopSeededService(proc, handshake) {
+  const servicePid = Number.isInteger(handshake?.pid) ? handshake.pid : null;
+  try {
+    await fetch(`${handshake.url}/api/app/shutdown`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${handshake.token}` },
+      signal: AbortSignal.timeout(3000),
+    });
+  } catch {
+    // serviço pode já ter fechado
+  }
+  const exited = await waitProcessExit(proc, 4000);
+  if (!exited) {
+    terminateProcessTree(proc.pid, "SIGTERM");
+    await waitProcessExit(proc, 1500);
+    if (proc.exitCode === null && proc.signalCode === null) terminateProcessTree(proc.pid, "SIGKILL");
+  }
+  // No Windows, `.venv/Scripts/python.exe` é lançador e o serviço real tem `handshake.pid` diferente (`memory/maquina.md`).
+  if (servicePid && servicePid !== proc.pid && !(await waitPidDead(servicePid, 2000))) {
+    terminateProcessTree(servicePid, "SIGTERM");
+    if (!(await waitPidDead(servicePid, 1500))) terminateProcessTree(servicePid, "SIGKILL");
+  }
+  proc.stdout?.destroy();
+  proc.stderr?.destroy();
+}
+
 export async function startSeededService(uiDir, tmpBase) {
   const py = findPython();
-  const dbDir = path.join(tmpBase, "db");
-  fs.mkdirSync(dbDir, { recursive: true });
+  const dbDir = fs.mkdtempSync(path.join(tmpBase, "db-"));
   const seedScript = path.join(REPO_ROOT, "scripts", "ui_seed.py");
   const env = { ...process.env, PYTHONPATH: REPO_ROOT, LISTENER_PIPELINE: "fake", LISTENER_LLM: "fake", LISTENER_LIVE: "fake" };
-  const r = spawnSync(py, [seedScript, "--db", dbDir, "--meetings", "12", "--audio-min", "1"], { cwd: REPO_ROOT, env, encoding: "utf-8" });
+  const r = spawnSync(py, [seedScript, "--db", dbDir, "--meetings", "12", "--audio-min", "1", "--pause-queue"], {
+    cwd: REPO_ROOT,
+    env,
+    encoding: "utf-8",
+  });
   if (r.status !== 0) throw new Error(`ui_seed falhou: ${r.stderr}`);
 
   const proc = spawn(py, ["-m", "listener", "--service", "--db", dbDir, "--port", "0", "--ui-dir", uiDir], { cwd: REPO_ROOT, env });
@@ -120,10 +261,8 @@ export async function startSeededService(uiDir, tmpBase) {
   return {
     url: handshake.url,
     token: handshake.token,
-    stop: async () => {
-      proc.kill("SIGTERM");
-      await new Promise((r) => { proc.once("exit", r); setTimeout(() => { proc.kill("SIGKILL"); r(); }, 2000); });
-    },
+    dbDir,
+    stop: () => stopSeededService(proc, handshake),
   };
 }
 
@@ -189,9 +328,16 @@ export class CdpClient {
     await this.send("Target.closeTarget", { targetId });
   }
   async close() {
+    try {
+      await Promise.race([this.send("Browser.close").catch(() => {}), sleep(1000)]);
+    } catch {
+      // conexão pode já ter fechado
+    }
     this.ws.close();
-    this.proc.kill("SIGTERM");
-    await new Promise((r) => { this.proc.once("exit", r); setTimeout(() => { this.proc.kill("SIGKILL"); r(); }, 2000); });
+    if (!(await waitProcessExit(this.proc, 2500))) {
+      terminateProcessTree(this.proc.pid, "SIGTERM");
+      if (!(await waitProcessExit(this.proc, 1500))) terminateProcessTree(this.proc.pid, "SIGKILL");
+    }
     removeTempDir(this.profileDir);
   }
 }
