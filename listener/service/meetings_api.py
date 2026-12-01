@@ -12,7 +12,7 @@ from ..model import ActionStatus, JobStep, SummaryKind
 from ..pipeline import llm_requests, review
 from ..pipeline.reprocess import request_reprocess
 from ..store.meetings import effective_title
-from .runtime import ServiceRuntime, compute_waveform, pcm_to_wav_bytes
+from .runtime import ServiceRuntime
 
 PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
 
@@ -279,22 +279,6 @@ def post_meeting_chat(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any])
 
 def export_meeting(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> dict[str, Any]:
     return rt.exports.export_document(meeting_id, body)
-
-
-def get_audio_wav(rt: ServiceRuntime, meeting_id: int, params: dict[str, str]) -> bytes:
-    t0 = int(params["t0_ms"]) if params.get("t0_ms", "").isdigit() else 0
-    t1 = int(params["t1_ms"]) if params.get("t1_ms", "").isdigit() else None
-    raw_ch = params.get("channel", "").strip().upper()
-    channel = raw_ch if raw_ch in ("L", "R") else None
-    samples, sr = rt.mix_meeting_audio(meeting_id, t0, t1, channel=channel)
-    return pcm_to_wav_bytes(samples, sr)
-
-
-def get_waveform(rt: ServiceRuntime, meeting_id: int, params: dict[str, str]) -> dict[str, Any]:
-    bars = max(32, min(400, int(params.get("bars", "160")))) if params.get("bars", "160").isdigit() else 160
-    samples, sr = rt.mix_meeting_audio(meeting_id)
-    duration_ms = round(len(samples) * 1000 / sr) if sr else 0
-    return {"meeting_id": meeting_id, "duration_ms": duration_ms, "peaks": compute_waveform(samples, bars)}
 
 
 def update_action(rt: ServiceRuntime, action_id: int, body: dict[str, Any]) -> dict[str, Any]:
