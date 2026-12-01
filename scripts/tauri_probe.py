@@ -332,6 +332,7 @@ def _tauri_db(prefix: str, theme: str | None = None) -> Iterator[Path]:
     db_dir = Path(tempfile.mkdtemp(prefix=prefix))
     try:
         with Store(db_dir) as st:
+            st.set_setting("detect.enabled", "False")  # F6.4 (D-138): desliga aviso de reunião na medida
             if theme is not None:
                 st.set_setting("ui.theme", theme)
         yield db_dir
