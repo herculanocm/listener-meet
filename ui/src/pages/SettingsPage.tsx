@@ -108,7 +108,13 @@ function useSettingsActions(
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
-  const flash = (msg: string) => { setNotice(msg); window.setTimeout(() => setNotice(""), 3200); };
+  const noticeTimerRef = useRef<number | null>(null);
+  useEffect(() => () => { if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current); }, []);
+  const flash = (msg: string) => {
+    setNotice(msg);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => { noticeTimerRef.current = null; setNotice(""); }, 3200);
+  };
 
   const syncLearning = (next: LearningState) => {
     st.setBundle((prev) => (prev ? { ...prev, learning: next } : prev));

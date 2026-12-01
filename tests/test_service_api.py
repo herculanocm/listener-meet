@@ -124,47 +124,7 @@ def test_onboarding_and_about(svc: tuple[ServiceServer, ServiceRuntime, Store]) 
     assert code == 200 and ab["name"] == "listener-meet" and len(ab["credits"]) > 5
 
 
-def test_meetings_review_people_and_actions_end_to_end(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
-    server, _rt, store = svc
-    mid, cid, bruno_id = _seed_meeting(store)
-    code, listed = _req(server, "GET", "/api/meetings")
-    assert code == 200 and listed["total"] == 1 and listed["meetings"][0]["pending_voices"] == 1
-
-    code, detail = _req(server, "GET", f"/api/meetings/{mid}")
-    assert code == 200 and detail["title"] == "Alinhamento Q4" and len(detail["actions"]) == 1
-
-    code, tr = _req(server, "GET", f"/api/meetings/{mid}/transcript")
-    assert code == 200 and len(tr["rows"]) == 2
-
-    code, tl = _req(server, "GET", f"/api/meetings/{mid}/timeline")
-    assert code == 200 and len(tl["lanes"]) == 2 and len(tl["markers"]) == 1
-
-    code, wav = _req(server, "GET", f"/api/meetings/{mid}/audio")
-    assert code == 200 and wav[:4] == b"RIFF"
-
-    code, wf = _req(server, "GET", f"/api/meetings/{mid}/waveform?bars=40")
-    assert code == 200 and len(wf["peaks"]) > 0
-
-    code, exp = _req(server, "POST", f"/api/meetings/{mid}/export", {"format": "md"})
-    assert code == 200 and "Alinhamento Q4" in exp["content"]
-
-    # Revisão inline + caixa de vozes desconhecidas (U-007)
-    code, unk = _req(server, "GET", "/api/people/unknown")
-    assert code == 200 and unk["total_clusters"] == 1
-
-    code, rev = _req(server, "GET", f"/api/meetings/{mid}/review")
-    assert code == 200 and rev["pending_count"] == 1
-
-    code, clip = _req(server, "GET", f"/api/meetings/{mid}/review/sample/{cid}")
-    assert code == 200 and clip[:4] == b"RIFF"
-
-    code, confirmed = _req(server, "POST", f"/api/meetings/{mid}/review/confirm", {"cluster_id": cid, "person_id": bruno_id})
-    assert code == 200 and confirmed["review"]["pending_count"] == 0
-
-    code, _ = _req(server, "POST", f"/api/meetings/{mid}/review/finish")
-    assert code == 200
-
-    # Ações abertas
+def _check_actions_and_people(server: ServiceServer, bruno_id: int) -> None:
     code, acts = _req(server, "GET", "/api/actions")
     assert code == 200 and acts["total"] == 1 and acts["overdue_count"] == 1
     aid = acts["actions"][0]["id"]
@@ -173,12 +133,40 @@ def test_meetings_review_people_and_actions_end_to_end(svc: tuple[ServiceServer,
     code, acts_after = _req(server, "GET", "/api/actions")
     assert code == 200 and acts_after["total"] == 0
 
-    # Pessoas: criar e mesclar (F6)
     code, created = _req(server, "POST", "/api/people", {"name": "Bruno Duplicado", "role": "Gerente"})
     assert code == 200
-    dup_id = created["id"]
-    code, merged = _req(server, "POST", "/api/people/merge", {"source_id": dup_id, "target_id": bruno_id})
+    code, merged = _req(server, "POST", "/api/people/merge", {"source_id": created["id"], "target_id": bruno_id})
     assert code == 200 and merged["merged"] is True
+
+
+def test_meetings_review_people_and_actions_end_to_end(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
+    server, _rt, store = svc
+    mid, cid, bruno_id = _seed_meeting(store)
+    code, listed = _req(server, "GET", "/api/meetings")
+    assert code == 200 and listed["total"] == 1 and listed["meetings"][0]["pending_voices"] == 1
+    code, detail = _req(server, "GET", f"/api/meetings/{mid}")
+    assert code == 200 and detail["title"] == "Alinhamento Q4" and len(detail["actions"]) == 1
+    code, tr = _req(server, "GET", f"/api/meetings/{mid}/transcript")
+    assert code == 200 and len(tr["rows"]) == 2
+    code, tl = _req(server, "GET", f"/api/meetings/{mid}/timeline")
+    assert code == 200 and len(tl["lanes"]) == 2 and len(tl["markers"]) == 1
+    code, wav = _req(server, "GET", f"/api/meetings/{mid}/audio")
+    assert code == 200 and wav[:4] == b"RIFF"
+    code, wf = _req(server, "GET", f"/api/meetings/{mid}/waveform?bars=40")
+    assert code == 200 and len(wf["peaks"]) > 0
+    code, exp = _req(server, "POST", f"/api/meetings/{mid}/export", {"format": "md"})
+    assert code == 200 and "Alinhamento Q4" in exp["content"]
+    code, unk = _req(server, "GET", "/api/people/unknown")
+    assert code == 200 and unk["total_clusters"] == 1
+    code, rev = _req(server, "GET", f"/api/meetings/{mid}/review")
+    assert code == 200 and rev["pending_count"] == 1
+    code, clip = _req(server, "GET", f"/api/meetings/{mid}/review/sample/{cid}")
+    assert code == 200 and clip[:4] == b"RIFF"
+    code, confirmed = _req(server, "POST", f"/api/meetings/{mid}/review/confirm", {"cluster_id": cid, "person_id": bruno_id})
+    assert code == 200 and confirmed["review"]["pending_count"] == 0
+    code, _ = _req(server, "POST", f"/api/meetings/{mid}/review/finish")
+    assert code == 200
+    _check_actions_and_people(server, bruno_id)
 
 
 def test_settings_prompts_presets_queue_and_storage(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:

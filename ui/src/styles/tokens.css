@@ -248,6 +248,13 @@ body.overlay-transparent #root {
   overflow: hidden;
 }
 
+/* F6.3 (1D.5, U-206): casca Tauri transparente para o Mica do Windows 11 aparecer na sidebar */
+html[data-tauri="1"],
+html[data-tauri="1"] body,
+html[data-tauri="1"] #root {
+  background: transparent !important;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

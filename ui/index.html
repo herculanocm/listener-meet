@@ -13,6 +13,7 @@
           var effective = dark ? "dark" : "light";
           document.documentElement.setAttribute("data-theme", effective);
           document.documentElement.style.colorScheme = effective;
+          if (window.__TAURI_INTERNALS__) document.documentElement.setAttribute("data-tauri", "1");
         } catch (_) {}
       })();
     </script>

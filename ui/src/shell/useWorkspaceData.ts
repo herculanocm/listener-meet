@@ -130,6 +130,8 @@ function dispatchWorkspaceEvent(name: string, data: Record<string, unknown>, cb:
   } else if (name === "call.dismissed") {
     cb.setPendingCall((prev) => (prev && data.exe && prev.exe !== data.exe ? prev : null));
     void invokeTauri("hide_overlay", { label: "call-prompt" }).catch(() => {});
+  } else if (name === "toast") {
+    void invokeTauri("show_overlay", { label: "toast" }).catch(() => {});
   } else if (name === "hotkey.action") {
     handleHotkeyAction(data, cb);
   }

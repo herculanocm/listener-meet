@@ -245,11 +245,9 @@ function usePaintTime(totalMsRef: React.RefObject<number>, timeStore: PlayerTime
   return useMemo(() => ({ timeTextRef, progressPathRef, fallbackBarRef, sliderRef, paintTime }), [paintTime]);
 }
 
-function usePlayerPlayback(
+function useInitialSeekSync(
   audioRef: React.RefObject<HTMLAudioElement | null>,
-  totalMsRef: React.RefObject<number>,
   deletedError: boolean,
-  playbackRate: number,
   src: string,
   seekToMs: number | null,
   seekNonce: number,
@@ -259,7 +257,6 @@ function usePlayerPlayback(
   const srcRef = useRef(src);
   srcRef.current = src;
 
-  useEffect(() => { if (audioRef.current) audioRef.current.playbackRate = playbackRate; }, [audioRef, playbackRate, src]);
   useEffect(() => {
     if (seekToMs == null || !audioRef.current || deletedError) return;
     paintTime(seekToMs);
@@ -272,7 +269,7 @@ function usePlayerPlayback(
     audioRef.current.play().catch(() => {});
   }, [audioRef, deletedError, paintTime, seekNonce, seekToMs]);
 
-  const flushPendingSeek = useCallback(() => {
+  return useCallback(() => {
     const target = pendingSeekRef.current;
     if (target == null || !audioRef.current || deletedError) return;
     pendingSeekRef.current = null;
@@ -280,6 +277,20 @@ function usePlayerPlayback(
     paintTime(target);
     audioRef.current.play().catch(() => {});
   }, [audioRef, deletedError, paintTime]);
+}
+
+function usePlayerPlayback(
+  audioRef: React.RefObject<HTMLAudioElement | null>,
+  totalMsRef: React.RefObject<number>,
+  deletedError: boolean,
+  playbackRate: number,
+  src: string,
+  seekToMs: number | null,
+  seekNonce: number,
+  paintTime: (ms: number) => void,
+) {
+  useEffect(() => { if (audioRef.current) audioRef.current.playbackRate = playbackRate; }, [audioRef, playbackRate, src]);
+  const flushPendingSeek = useInitialSeekSync(audioRef, deletedError, src, seekToMs, seekNonce, paintTime);
 
   const seekAndApply = useCallback((ms: number) => {
     if (!audioRef.current || deletedError) return;

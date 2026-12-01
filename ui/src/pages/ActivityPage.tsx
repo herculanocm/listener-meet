@@ -48,7 +48,7 @@ function useActivityData(initialQueue: QueueSnapshot) {
   const queueRes = useResource<QueueSnapshot>("activity:queue", (signal) => api.get<QueueSnapshot>("/api/queue", { signal }));
   const costsRes = useResource<CostsSnapshot>("activity:costs", (signal) => api.get<CostsSnapshot>("/api/costs", { signal }));
 
-  useEffect(() => { setPatches({}); }, [queueRes.data, initialQueue]);
+  useEffect(() => { setPatches({}); }, [queueRes.data]);
 
   useEffect(() => {
     const offChanged = onEvent("queue.changed", () => invalidate("activity:"));
