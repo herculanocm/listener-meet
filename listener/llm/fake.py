@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
 import unicodedata
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -28,7 +29,21 @@ type Script = Callable[[Request], Any] | dict[str, Any] | list[Any] | str
 
 FAKE_FAST = "fake-fast"
 FAKE_STRONG = "fake-strong"
+FAKE_DELAY_ENV = "LISTENER_LLM_FAKE_DELAY_S"
 WORD_RE = re.compile(r"\w+")
+
+
+def _env_delay_s() -> float:
+    """Atraso opcional via variável de teste (F6.4, D-134, critério 1); só vale quando `LISTENER_LLM=fake`."""
+    if os.environ.get("LISTENER_LLM", "").lower() != "fake":
+        return 0.0
+    raw = os.environ.get(FAKE_DELAY_ENV, "").strip()
+    if not raw:
+        return 0.0
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return 0.0
 
 
 def fold(text: str) -> str:
@@ -54,7 +69,7 @@ def bag_of_words(text: str, dim: int) -> np.ndarray:
 class FakeProvider:
     def __init__(self, *, kind: ProviderKind = ProviderKind.GEMINI, provider_id: str = "fake",
                  capabilities: frozenset[Capability] | None = None, input_limit: int = 1_000_000, output_limit: int = 8192,
-                 scripts: dict[LlmTask, Script] | None = None, latency_ms: int = 3, delay_s: float = 0.0, embed_dim: int = 768):
+                 scripts: dict[LlmTask, Script] | None = None, latency_ms: int = 3, delay_s: float | None = None, embed_dim: int = 768):
         self.id = provider_id
         self.kind = kind
         self.capabilities: frozenset[Capability] = capabilities if capabilities is not None else PROVIDER_CAPABILITIES[kind]
@@ -65,7 +80,7 @@ class FakeProvider:
         self.requests: list[Request] = []
         self.embed_calls: list[tuple[int, str, int | None, str]] = []
         self.latency_ms = latency_ms
-        self.delay_s = delay_s
+        self.delay_s = _env_delay_s() if delay_s is None else float(delay_s)
         self.embed_dim = embed_dim
         self.in_flight = 0
         self.peak_parallel = 0

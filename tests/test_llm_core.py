@@ -284,3 +284,25 @@ def test_redaction_reaches_traceback_chain_and_proxy_password(tmp_path, store):
     registry.register_proxy_secret("usuario:outra-senha-123@proxy.local:3128")                           # sem esquema
     assert redact.GLOBAL.redact("outra-senha-123") == "«chave»"
     redact.GLOBAL.clear()
+
+
+def test_fake_provider_reads_env_delay_only_when_listener_llm_is_fake(monkeypatch: pytest.MonkeyPatch) -> None:
+    """F6.4 (D-134, critério 1): `LISTENER_LLM_FAKE_DELAY_S` só vale com `LISTENER_LLM=fake` e não vence `delay_s` explícito."""
+    import time
+
+    monkeypatch.delenv("LISTENER_LLM", raising=False)
+    monkeypatch.setenv("LISTENER_LLM_FAKE_DELAY_S", "0.25")
+    assert FakeProvider().delay_s == 0.0
+
+    monkeypatch.setenv("LISTENER_LLM", "fake")
+    monkeypatch.setenv("LISTENER_LLM_FAKE_DELAY_S", "0.05")
+    delayed = FakeProvider()
+    assert delayed.delay_s == pytest.approx(0.05)
+    assert FakeProvider(delay_s=0.0).delay_s == 0.0
+    t0 = time.perf_counter()
+    run(delayed.complete(_req(LlmTask.CHAT, None)))
+    assert time.perf_counter() - t0 >= 0.04
+
+    for bad in ("", "nao-numero", "-3"):
+        monkeypatch.setenv("LISTENER_LLM_FAKE_DELAY_S", bad)
+        assert FakeProvider().delay_s == 0.0

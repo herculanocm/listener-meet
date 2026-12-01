@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Play, Scissors, X } from "lucide-react";
-import { api, authMediaUrl, NO_TIMEOUT } from "../api/client";
+import { api, authMediaUrl } from "../api/client";
 import type { PersonItem, PersonSampleItem, PersonSamplePlay, PersonSamplesResponse } from "../api/types";
 import { plural } from "../lib/format";
 import { useResource } from "../lib/useResource";
@@ -138,7 +138,7 @@ async function submitSplitRequest(
     new_name: newName.trim(),
     role: role.trim(),
     company: company.trim(),
-  }, NO_TIMEOUT);
+  });
   return `${plural(selected.length, "amostra separada", "amostras separadas")} do perfil de ${person.name}`;
 }
 

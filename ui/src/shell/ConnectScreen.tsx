@@ -12,7 +12,7 @@ export function ConnectScreen({ error, onRetry }: { error: string; onRetry: () =
   usePolling(onRetry, 2000, { enabled: true });
 
   const handleConnect = () => {
-    setManualConnection(manualUrl, manualToken);
+    setManualConnection(manualUrl.trim(), manualToken.trim());
     onRetry();
   };
 

@@ -22,10 +22,9 @@ declare global {
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
-// `timeoutMs: null` (NO_TIMEOUT) tira o prazo: a rota que espera LLM, rede ou disco segue no serviço mesmo abortada, e
-// cortar aos 15 s só mostra erro e faz pagar de novo (F6.3, correção 0.22.1).
+const READ_METHODS = new Set(["GET", "HEAD"]);
+// F6.4 (A): prazo padrão de 15 s só em leitura (GET/HEAD); escritas nascem sem prazo (`timeoutMs` explícito sempre vence).
 export type ApiInit = RequestInit & { timeoutMs?: number | null };
-export const NO_TIMEOUT: ApiInit = { timeoutMs: null };
 const LOCK_NAME = "listener-sse";
 const CHANNEL_NAME = "listener-events";
 const BACKOFF_MS = [1000, 2000, 4000, 8000];
@@ -113,16 +112,18 @@ function abortError(signal: AbortSignal): Error {
   return new DOMException(typeof reason === "string" ? reason : "Requisição abortada", "AbortError");
 }
 
-// Requisição HTTP com timeout padrão de 15 s (ou `timeoutMs`), signal combinável e ApiError explícito (F6.3, contrato 2)
+// Requisição HTTP com timeout padrão de 15 s só em leitura (GET/HEAD) e sem prazo nas escritas (F6.4 A, F6.3 contrato 2)
 export async function apiRequest<T>(path: string, apiInit: ApiInit = {}): Promise<T> {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, ...init } = apiInit;
+  const { timeoutMs, ...init } = apiInit;
+  const method = (init.method ?? "GET").toUpperCase();
+  const effectiveTimeoutMs = timeoutMs !== undefined ? timeoutMs : (READ_METHODS.has(method) ? DEFAULT_TIMEOUT_MS : null);
   const controller = new AbortController();
   const external = init.signal;
   if (external?.aborted) throw abortError(external);
   const onExternalAbort = () => controller.abort(external?.reason);
   external?.addEventListener("abort", onExternalAbort, { once: true });
-  const timeoutError = () => new DOMException(`Tempo limite de ${Math.round((timeoutMs ?? 0) / 1000)} s excedido`, "TimeoutError");
-  const timer = timeoutMs === null ? null : window.setTimeout(() => controller.abort(timeoutError()), timeoutMs);
+  const timeoutError = () => new DOMException(`Tempo limite de ${Math.round((effectiveTimeoutMs ?? 0) / 1000)} s excedido`, "TimeoutError");
+  const timer = effectiveTimeoutMs === null ? null : window.setTimeout(() => controller.abort(timeoutError()), effectiveTimeoutMs);
 
   try {
     const conn = await resolveConnection();

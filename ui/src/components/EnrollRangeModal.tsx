@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AudioLines, Play, X } from "lucide-react";
-import { api, authMediaUrl, NO_TIMEOUT } from "../api/client";
+import { api, authMediaUrl } from "../api/client";
 import type { MeetingItem, PersonItem } from "../api/types";
 import { Button, InlineError } from "./Primitives";
 
@@ -92,7 +92,7 @@ async function submitEnrollRange(params: {
     channel: params.channel,
     t0_ms: Math.max(0, Math.round(params.startSec * 1000)),
     t1_ms: Math.round(params.endSec * 1000),
-  }, NO_TIMEOUT);
+  });
 }
 
 function EnrollModalHeader({ onClose }: { onClose: () => void }) {

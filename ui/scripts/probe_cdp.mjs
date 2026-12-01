@@ -238,11 +238,18 @@ async function stopSeededService(proc, handshake) {
   proc.stderr?.destroy();
 }
 
-export async function startSeededService(uiDir, tmpBase) {
+export async function startSeededService(uiDir, tmpBase, extraEnv = {}) {
   const py = findPython();
   const dbDir = fs.mkdtempSync(path.join(tmpBase, "db-"));
   const seedScript = path.join(REPO_ROOT, "scripts", "ui_seed.py");
-  const env = { ...process.env, PYTHONPATH: REPO_ROOT, LISTENER_PIPELINE: "fake", LISTENER_LLM: "fake", LISTENER_LIVE: "fake" };
+  const env = {
+    ...process.env,
+    PYTHONPATH: REPO_ROOT,
+    LISTENER_PIPELINE: "fake",
+    LISTENER_LLM: "fake",
+    LISTENER_LIVE: "fake",
+    ...extraEnv,
+  };
   const r = spawnSync(py, [seedScript, "--db", dbDir, "--meetings", "12", "--audio-min", "1", "--pause-queue"], {
     cwd: REPO_ROOT,
     env,

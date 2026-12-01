@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import type { PresetItem, RecordingState } from "../api/types";
+import type { PreflightDefaults } from "../shell/useWorkspaceData";
 import { InlineError } from "../components/Primitives";
 import { ActiveRecordingView } from "./ActiveRecordingView";
 import { ContextAndLiveColumn } from "./preflight/ContextAndLiveColumn";
@@ -57,6 +58,7 @@ function PreflightContent({
 export function PreflightPage({
   recording,
   presets,
+  savedDefaults,
   sourceHint,
   onConsumeHint,
   onRecordingChange,
@@ -64,6 +66,7 @@ export function PreflightPage({
 }: {
   recording: RecordingState;
   presets: PresetItem[];
+  savedDefaults?: PreflightDefaults;
   sourceHint?: { exe: string; label?: string } | null;
   onConsumeHint?: () => void;
   onRecordingChange: () => void;
@@ -81,7 +84,7 @@ export function PreflightPage({
   const form = usePreflightForm({
     micId: dev.micId, sourceKind: dev.sourceKind, sourcePid: dev.sourcePid,
     sourceExe: dev.sourceExe, sourceLabel: dev.sourceLabel, monitorKey: dev.monitorKey,
-    onRecordingChange, onApplyPresetDevices: applyPresetDevices,
+    savedDefaults, onRecordingChange, onApplyPresetDevices: applyPresetDevices,
   });
 
   if (recording.active) {

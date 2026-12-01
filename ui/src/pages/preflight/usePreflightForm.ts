@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from "react";
-import { api, NO_TIMEOUT } from "../../api/client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../../api/client";
 import type { MicTestResult, PresetItem } from "../../api/types";
+import type { PreflightDefaults } from "../../shell/useWorkspaceData";
 import { useBriefingPreview, useGlossarySuggest } from "./usePreflightBriefing";
 
 export interface PreflightActionError {
@@ -29,7 +30,7 @@ function usePreflightActions(params: {
       const res = await api.post<MicTestResult>("/api/recording/test-mic", {
         mic_device_id: params.micId, seconds: 3.0,
         source_kind: params.sourceKind, source_pid: params.sourcePid, check_echo: true,
-      }, NO_TIMEOUT);
+      });
       setMicTest(res);
     } catch (e) {
       setActionError({ message: e instanceof Error ? e.message : "Falha ao testar microfone e eco", retry: () => void latest.current?.runMicTest() });
@@ -42,7 +43,7 @@ function usePreflightActions(params: {
     setBusy(true);
     setActionError(null);
     try {
-      await api.post("/api/recording/start", params.startPayload, NO_TIMEOUT);
+      await api.post("/api/recording/start", params.startPayload);
       params.onRecordingChange();
     } catch (e) {
       setActionError({ message: e instanceof Error ? e.message : "Não foi possível iniciar a gravação", retry: () => void latest.current?.start() });
@@ -62,11 +63,12 @@ interface PreflightFormOpts {
   sourceExe: string;
   sourceLabel: string;
   monitorKey: string;
+  savedDefaults?: PreflightDefaults;
   onRecordingChange: () => void;
   onApplyPresetDevices: (p: PresetItem) => void;
 }
 
-// F6.3 (D-129, 1I.3): estado do formulário do Pré-voo; legenda ao vivo nasce false
+// F6.4 (B2, D-134) / F6.3 (D-129): legenda, parcial e sugestões nascem dos valores salvos sem sobrescrever edições locais
 export function usePreflightForm(opts: PreflightFormOpts) {
   const [title, setTitle] = useState("");
   const [participants, setParticipants] = useState("");
@@ -74,11 +76,23 @@ export function usePreflightForm(opts: PreflightFormOpts) {
   const [glossary, setGlossary] = useState("");
   const [language, setLanguage] = useState("pt-BR");
   const [inRoom, setInRoom] = useState(false);
-  // F6.3 (D-129): legenda ao vivo desativada por padrão no pré-voo
-  const [liveEnabled, setLiveEnabled] = useState(false);
-  const [livePartial, setLivePartial] = useState(false);
-  const [suggestEnabled, setSuggestEnabled] = useState(true);
+  const [liveEnabled, setLiveEnabledState] = useState(opts.savedDefaults?.liveEnabled ?? false);
+  const [livePartial, setLivePartialState] = useState(opts.savedDefaults?.livePartial ?? false);
+  const [suggestEnabled, setSuggestEnabledState] = useState(opts.savedDefaults?.suggestEnabled ?? true);
   const [recordScreen, setRecordScreen] = useState(false);
+  const touchedRef = useRef({ live: false, partial: false, suggest: false });
+
+  const setLiveEnabled = useCallback((v: boolean) => { touchedRef.current.live = true; setLiveEnabledState(v); }, []);
+  const setLivePartial = useCallback((v: boolean) => { touchedRef.current.partial = true; setLivePartialState(v); }, []);
+  const setSuggestEnabled = useCallback((v: boolean) => { touchedRef.current.suggest = true; setSuggestEnabledState(v); }, []);
+
+  useEffect(() => {
+    const saved = opts.savedDefaults;
+    if (!saved) return;
+    if (!touchedRef.current.live) setLiveEnabledState(saved.liveEnabled);
+    if (!touchedRef.current.partial) setLivePartialState(saved.livePartial);
+    if (!touchedRef.current.suggest) setSuggestEnabledState(saved.suggestEnabled);
+  }, [opts.savedDefaults]);
 
   const { briefing, setBriefing } = useBriefingPreview(participants);
   const glossaryState = useGlossarySuggest({ title, participants, language, glossary, setGlossary, setBriefing });
@@ -86,7 +100,10 @@ export function usePreflightForm(opts: PreflightFormOpts) {
   const applyPreset = useCallback((p: PresetItem) => {
     opts.onApplyPresetDevices(p);
     setInRoom(Boolean(p.is_in_room));
-    if (p.live_enabled != null) setLiveEnabled(Boolean(p.live_enabled));
+    if (p.live_enabled != null) {
+      touchedRef.current.live = true;
+      setLiveEnabledState(Boolean(p.live_enabled));
+    }
   }, [opts.onApplyPresetDevices]);
 
   const actions = usePreflightActions({

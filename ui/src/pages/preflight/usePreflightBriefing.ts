@@ -32,7 +32,7 @@ export function useBriefingPreview(participants: string) {
     const ctrl = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const res = await api.post<BriefingResponse>("/api/recording/briefing", { participants: raw }, { signal: ctrl.signal, timeoutMs: null });
+        const res = await api.post<BriefingResponse>("/api/recording/briefing", { participants: raw }, { signal: ctrl.signal });
         if (!ctrl.signal.aborted) setBriefing(res.briefing);
       } catch {
         if (!ctrl.signal.aborted) setBriefing(null);
@@ -84,7 +84,7 @@ async function fetchGlossarySuggestion(opts: {
   const res = await api.post<GlossarySuggestResponse>(
     "/api/recording/glossary",
     { title: opts.title, participants: opts.participants, language: opts.language, glossary: opts.glossary },
-    { signal: opts.signal, timeoutMs: null },
+    { signal: opts.signal },
   );
   if (opts.signal.aborted) return;
   if (res.terms.length > 0) opts.setGlossary((prev) => mergeTerms(res.terms, prev));

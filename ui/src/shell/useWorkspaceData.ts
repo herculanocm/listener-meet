@@ -19,6 +19,20 @@ import { recordingStore, startRecordingFeed, useRecording } from "../state/recor
 type ResourceKey = "status" | "meetings" | "people" | "actions" | "settings" | "queue";
 type QueueProgressPatch = Record<number, { step: string; progress: number }>;
 
+export interface PreflightDefaults {
+  liveEnabled: boolean;
+  livePartial: boolean;
+  suggestEnabled: boolean;
+}
+
+function parseBoolSetting(raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined) return fallback;
+  const low = raw.trim().toLowerCase();
+  if (low === "1" || low === "true" || low === "sim" || low === "yes" || low === "on") return true;
+  if (low === "0" || low === "false" || low === "não" || low === "nao" || low === "no" || low === "off" || low === "") return false;
+  return fallback;
+}
+
 const COALESCE_MS = 500;
 const EMPTY_QUEUE: QueueSnapshot = { paused_manual: false, active_count: 0, index_active_count: 0, jobs: [] };
 
@@ -246,11 +260,21 @@ export function useWorkspaceData(onNavigateSection: (section: NavSection) => voi
 
   const pendingCall = pendingCallOverride !== undefined ? pendingCallOverride : (status?.pending_call ?? null);
   const queue = useMemo(() => mergeQueueProgress(queueRes.data ?? status?.queue ?? EMPTY_QUEUE, queueProgress), [queueRes.data, status?.queue, queueProgress]);
+  const preflightDefaults = useMemo<PreflightDefaults | undefined>(() => {
+    const items = settingsRes.data?.settings;
+    if (!items) return undefined;
+    const byKey = new Map(items.map((item) => [item.key, item.value]));
+    return {
+      liveEnabled: parseBoolSetting(byKey.get("live.enabled"), false),
+      livePartial: parseBoolSetting(byKey.get("live.partial"), false),
+      suggestEnabled: parseBoolSetting(byKey.get("suggest.enabled"), true),
+    };
+  }, [settingsRes.data?.settings]);
 
   return {
     status, statusError: statusRes.error, reloadStatus: statusRes.reload,
     meetings: meetingsRes.data?.meetings ?? [], people: peopleRes.data?.people ?? [],
-    presets: settingsRes.data?.presets ?? [], overdueActions: actionsRes.data?.overdue_count ?? 0,
+    presets: settingsRes.data?.presets ?? [], preflightDefaults, overdueActions: actionsRes.data?.overdue_count ?? 0,
     queue, theme, playbackRate, pendingCall, preflightHint, postSummary,
     setPreflightHint, setPostSummary, setTheme, cycleTheme, changeRate,
     refreshQueue: queueRes.reload,

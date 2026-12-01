@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, authMediaUrl, NO_TIMEOUT, onEvent } from "../../api/client";
+import { api, authMediaUrl, onEvent } from "../../api/client";
 import type { PersonItem, UnknownVoiceGroup } from "../../api/types";
 import { plural } from "../../lib/format";
 import { invalidate, useResource } from "../../lib/useResource";
@@ -133,7 +133,7 @@ export async function runMergePerson(
   if (!targetId) return;
   onError("");
   try {
-    await api.post("/api/people/merge", { source_id: source.id, target_id: Number(targetId) }, NO_TIMEOUT);
+    await api.post("/api/people/merge", { source_id: source.id, target_id: Number(targetId) });
     onSuccess(`Perfil de ${source.name} mesclado.`);
   } catch (e) {
     onError(errMsg(e, "Erro ao mesclar perfis"));

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Plus, Save, Trash2 } from "lucide-react";
-import { api, NO_TIMEOUT } from "../api/client";
+import { api } from "../api/client";
 import type { CorrectedTermItem, LearningMemoState, LearningState } from "../api/types";
 import { formatDate, plural } from "../lib/format";
 import { Badge, Button, Card, InlineError, Switch } from "./Primitives";
@@ -133,7 +133,7 @@ export function CorrectedTermsCard({ terms, onPromoted, onFlash }: {
     setBusyTerm(term);
     setError("");
     try {
-      const next = await api.post<LearningState & { promoted: boolean }>("/api/learning/glossary/promote", { term }, NO_TIMEOUT);
+      const next = await api.post<LearningState & { promoted: boolean }>("/api/learning/glossary/promote", { term });
       onPromoted(next, term);
       onFlash(`“${term}” adicionado ao glossário`);
     } catch (e) {

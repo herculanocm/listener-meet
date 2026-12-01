@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowRight, CheckCircle2, Disc3, KeyRound, Moon, Sun, User } from "lucide-react";
-import { api, NO_TIMEOUT } from "../api/client";
+import { api } from "../api/client";
 import type { ThemeMode } from "../api/types";
 import { Button, InlineError } from "../components/Primitives";
 import { applyTheme } from "../lib/format";
@@ -191,7 +191,7 @@ export function OnboardingPage({ onDone }: { onDone: () => void }) {
     setSaving(true);
     setError("");
     try {
-      await api.post("/api/onboarding", { name: name.trim(), role: role.trim(), company: company.trim(), email: email.trim(), provider, api_key: apiKey.trim(), hf_token: hfToken.trim(), theme }, NO_TIMEOUT);
+      await api.post("/api/onboarding", { name: name.trim(), role: role.trim(), company: company.trim(), email: email.trim(), provider, api_key: apiKey.trim(), hf_token: hfToken.trim(), theme });
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erro ao salvar configuração inicial");

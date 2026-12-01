@@ -150,6 +150,7 @@ function PreflightSection({
     <PreflightPage
       recording={recording}
       presets={data.presets}
+      savedDefaults={data.preflightDefaults}
       sourceHint={data.preflightHint}
       onConsumeHint={() => data.setPreflightHint(null)}
       onRecordingChange={data.refreshRecording}
@@ -285,7 +286,15 @@ export function WorkspaceShell({
   const toggleCommand = useCallback(() => setCommandOpen((v) => !v), []);
   useShellEffects(data.theme, toggleCommand, handleNavigate);
 
-  if (data.statusError && !data.status) return <ConnectScreen error={data.statusError.message} onRetry={data.reloadStatus} />;
+  // F6.4 (B1): mantém ConnectScreen montada durante as recargas de 2 s enquanto não houver `status`
+  const [lastStatusError, setLastStatusError] = useState<string | null>(null);
+  useEffect(() => {
+    if (data.status) setLastStatusError(null);
+    else if (data.statusError) setLastStatusError(data.statusError.message);
+  }, [data.status, data.statusError]);
+
+  const connectError = data.statusError?.message ?? lastStatusError;
+  if (!data.status && connectError) return <ConnectScreen error={connectError} onRetry={data.reloadStatus} />;
   if (!data.status) {
     return (
       <div className="flex h-full items-center justify-center bg-[var(--bg-layer)] text-sm leading-5 text-[var(--text-muted)]">

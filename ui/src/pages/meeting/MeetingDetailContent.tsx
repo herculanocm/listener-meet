@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, NO_TIMEOUT } from "../../api/client";
+import { api } from "../../api/client";
 import type { ActionProposalItem, ChatMessageRow, MeetingDetail, PersonItem } from "../../api/types";
 import { EnrollRangeModal } from "../../components/EnrollRangeModal";
 import { InlineReviewPanel } from "../../components/InlineReviewPanel";
@@ -79,14 +79,14 @@ function useMeetingCrudActions(
   }, [flash, meetingId]);
 
   const deleteScreen = useCallback(async () => {
-    await api.del(`/api/meetings/${meetingId}/screen`, NO_TIMEOUT);
+    await api.del(`/api/meetings/${meetingId}/screen`);
     flash("Gravação de tela removida");
     reloadAll();
   }, [flash, meetingId, reloadAll]);
 
   const deleteMeeting = useCallback(async () => {
     if (!detail || !window.confirm(`Excluir permanentemente “${detail.title}”? Perfis de voz serão mantidos.`)) return;
-    await api.del(`/api/meetings/${meetingId}`, NO_TIMEOUT);
+    await api.del(`/api/meetings/${meetingId}`);
     onDeleted();
   }, [detail, meetingId, onDeleted]);
 
@@ -119,7 +119,7 @@ function useMeetingInteractionActions(
   const sendChat = useCallback(async (question: string): Promise<boolean> => {
     setChatBusy(true);
     try {
-      const res = await api.post<{ messages: ChatMessageRow[]; error?: string }>(`/api/meetings/${meetingId}/chat`, { question }, NO_TIMEOUT);
+      const res = await api.post<{ messages: ChatMessageRow[]; error?: string }>(`/api/meetings/${meetingId}/chat`, { question });
       setChatOverride(res.messages);
       if (res.error) flash(res.error);
       return true;

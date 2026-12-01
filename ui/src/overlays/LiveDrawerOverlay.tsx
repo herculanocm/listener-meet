@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Flag, RefreshCw, X } from "lucide-react";
-import { api, invokeTauri, NO_TIMEOUT, onEvent } from "../api/client";
+import { api, invokeTauri, onEvent } from "../api/client";
 import type { LiveCaptionRow, RecordingState, SuggestOptionItem } from "../api/types";
 import { Badge, Button, MarkdownView } from "../components/Primitives";
 import { formatStamp, speakerColor } from "../lib/format";
@@ -285,7 +285,7 @@ export function LiveDrawerOverlay() {
   const badge = liveBadge(rec);
   const triggerPartial = async () => {
     setPartialBusy(true);
-    try { await api.post("/api/recording/partial", undefined, NO_TIMEOUT); refresh(); } catch { setPartialBusy(false); }
+    try { await api.post("/api/recording/partial"); refresh(); } catch { setPartialBusy(false); }
   };
 
   return (

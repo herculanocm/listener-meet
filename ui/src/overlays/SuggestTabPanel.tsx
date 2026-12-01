@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, Lightbulb, ThumbsDown, ThumbsUp, X } from "lucide-react";
-import { api, authMediaUrl, NO_TIMEOUT } from "../api/client";
+import { api, authMediaUrl } from "../api/client";
 import type { LiveSuggestionItem, RecordingState, SuggestOptionItem } from "../api/types";
 import { Badge, Button } from "../components/Primitives";
 import { formatStamp } from "../lib/format";
@@ -202,7 +202,7 @@ export function SuggestTabPanel({ rec, streamOpts, streamScreen, onRefresh }: {
   const sendSuggest = async (confirmScreen = false, forceScreen?: boolean) => {
     setErr(""); setConsentProvider(null);
     try {
-      const res = await api.post<{ ok: boolean; needs_consent?: boolean; provider?: string }>("/api/recording/suggest", { mode, screen: forceScreen ?? withScreen, confirm_screen: confirmScreen, chips, nudge }, NO_TIMEOUT);
+      const res = await api.post<{ ok: boolean; needs_consent?: boolean; provider?: string }>("/api/recording/suggest", { mode, screen: forceScreen ?? withScreen, confirm_screen: confirmScreen, chips, nudge });
       if (res.needs_consent) setConsentProvider(res.provider || "provedor ativo");
       else onRefresh();
     } catch (e) { setErr(e instanceof Error ? e.message : "Não foi possível pedir sugestão"); }

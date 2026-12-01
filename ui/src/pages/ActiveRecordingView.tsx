@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Headphones, Mic, Monitor, Square } from "lucide-react";
-import { api, NO_TIMEOUT } from "../api/client";
+import { api } from "../api/client";
 import type { DeviceSnapshot, RecordingState } from "../api/types";
 import { Badge, Button, Card, InlineError, LevelMeter, type Tone } from "../components/Primitives";
 import { formatSeconds } from "../lib/format";
@@ -154,7 +154,7 @@ function RecordingActions({
         Criar marcador ({recording.markers || 0})
       </Button>
       <div className="flex-1" />
-      <Button variant="danger" onClick={() => onAction("Falha ao parar a gravação", () => api.post("/api/recording/stop", undefined, NO_TIMEOUT))}>
+      <Button variant="danger" onClick={() => onAction("Falha ao parar a gravação", () => api.post("/api/recording/stop"))}>
         <Square className="h-3.5 w-3.5 fill-current" /> Parar e salvar
       </Button>
     </div>
