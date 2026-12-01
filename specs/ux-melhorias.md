@@ -220,3 +220,5 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-214 | Texto sem jargão (CPs, "pyannote", "canal R" e chaves técnicas atrás de "Avançado"), plurais corretos e o mesmo nome de seção na barra e no título | Workspace | F6.3 (D-128) |
 | U-215 | Largura de leitura: prosa em até 72 caracteres por linha e listas em até 1.200 px, com os metadados junto do título | Workspace, Reunião | F6.3 (D-128) |
 | U-216 | Paleta de comandos (`Ctrl+K`) com cabeçalhos de grupo e sem a caixa de foco dupla no campo | Workspace | F6.3 (D-128) |
+| U-217 | Aviso na abertura quando uma gravação interrompida por uma queda foi recuperada e entrou na fila, com a contagem e o plural certo | Workspace | F6.5 (D-140), a implementar |
+| U-218 | Faixa "Reconectando ao serviço…" no topo do Workspace e na ilha enquanto o serviço não responde; depois de 3 relançamentos sem sucesso, a tela de conexão com o erro | Workspace, Overlays | F6.5 (D-140), a implementar |

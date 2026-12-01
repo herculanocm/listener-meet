@@ -16,9 +16,8 @@ Tamanho-alvo: 12 KB.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.1+2920d8a` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
   `build/exe/listener-meet-0.22.1-win64.zip`) gerado e validado no Windows 11 em 2026-12-01 (`D-132`) e em uso para o
-  Gate G6. A `0.22.2` ainda não tem pacote: gerar o executável pede o OK do dono. Os commits de `3f372b7` a
-  `d2e85af` estão no branch remoto `fix/f6.3-0.22.1`, não na `origin/main`; os de 2026-12-01 em diante (`D-133` e a
-  F6.4) estão só na `main` local (o push e o merge são do dono). Antes: pacote `0.21.0` (`D-127`).
+  Gate G6. A `0.22.2` ainda não tem pacote: o dono autorizou gerá-lo em 2026-12-01 (`D-140`). A `origin/main`
+  recebeu tudo até o fechamento da F6.4 (o push é do dono). Antes: pacote `0.21.0` (`D-127`).
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
@@ -40,8 +39,8 @@ Tamanho-alvo: 12 KB.
    - **Pendente para a F6.3 e Gate G6**:
      - **Correção do teste que trava a suíte** (`D-139`, só em `tests/`), com quem executa: sem ela, o fechamento
        das próximas entregas não tem suíte confiável.
-     - **Pacote `0.22.2`**: gerar com `scripts/build_exe.py --zip` depois do OK do dono (app fechado, ~19 min) e
-       seguir o G6 nele.
+     - **Pacote `0.22.2`**, autorizado pelo dono (`D-140`): gerar com `scripts/build_exe.py --zip`, com o app
+       fechado (~19 min), validar com o `--probe` e seguir o G6 nele.
      - Feitos em 2026-12-01 (`D-132`): `cargo test` (12 passam), `tauri_probe.py --tauri --http --sse --shots`
        (critérios 2, 11, 12 e 26 aprovados; o 24 fechou na F6.4, `D-139`), revisão independente e pacote `0.22.1`.
        Falta o `tauri_probe.py --record 1800` (critério 25: grava 30 min de microfone real; rodar com o dono ausente
@@ -57,8 +56,9 @@ Tamanho-alvo: 12 KB.
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
 2. Specs na ordem de execução aceita pelo dono (`D-134`); cada uma traz o briefing por etapas (`D-133`). As
    melhorias U-217 a U-221 estão reservadas nelas e entram no catálogo (`ux-melhorias.md`) com a aprovação de cada uma:
-   - **F6.5, em revisão** ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md),
-     `0.23.0`): no Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço.
+   - **F6.5, aprovada em 2026-12-01** ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md),
+     `0.23.0`, `D-140`): no Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o
+     serviço. Em execução por etapas, com quem executa; etapas entregues e validadas: nenhuma.
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
      serviço não chama a vida dos canais da F5.9; começa por uma sonda no Windows, com o dono.
    - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
@@ -159,9 +159,8 @@ só o Windows confirma.
 - **`.exe` 0.14.0**: a sonda `--probe`.
 
 ## Perguntas abertas ao dono (o padrão entre parênteses só vale com a resposta dele)
-- F6.5 está em revisão e é a próxima: falta a aprovação do dono (padrão: aprovar com os padrões das perguntas
-  dela). A F6.6 vem depois, do mesmo jeito.
-- Gerar o pacote `0.22.2` para o G6 agora, ou só depois da F6.5? (padrão: agora, para o uso diário pegar a F6.4)
+- F6.6 está em revisão: a aprovação é pedida quando a F6.5 fechar (padrão: aprovar com os padrões das perguntas
+  dela).
 - F5.21: as miniaturas da aba "Sugestões" ficam na janela da reunião, que aparece na captura quando é compartilhada
   (padrão: ficam, como o resto da reunião; a cópia maior abre fora da captura).
 - F5.19: o .docx loga o caminho inteiro do arquivo salvo, contra a regra de privacidade do log (D-053); o .md e a
