@@ -1,0 +1,179 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, api, subscribeEvents } from "../../api/client";
+import type {
+  AppStatus,
+  ChatMessageRow,
+  MeetingDetail,
+  ReviewVoiceItem,
+  TimelineData,
+  TranscriptRow,
+} from "../../api/types";
+import { speakerColorsByOrder } from "../../lib/format";
+import { useResource } from "../../lib/useResource";
+
+const DEFAULT_SPLIT = 0.58;
+const MIN_SPLIT = 0.35;
+const MAX_SPLIT = 0.75;
+const SPLIT_SAVE_DELAY_MS = 300;
+
+export function clampSplitRatio(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_SPLIT;
+  return Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, Number(value.toFixed(3))));
+}
+
+function useSplitPreference() {
+  const statusRes = useResource<AppStatus>("app:status:split", (signal) => api.get("/api/status", { signal }));
+  const [splitRatio, setSplitRatio] = useState(DEFAULT_SPLIT);
+  const userTouchedRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!userTouchedRef.current && statusRes.data?.meeting_split != null) {
+      setSplitRatio(clampSplitRatio(statusRes.data.meeting_split));
+    }
+  }, [statusRes.data?.meeting_split]);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
+  const onSplitChange = useCallback((next: number) => {
+    userTouchedRef.current = true;
+    const clamped = clampSplitRatio(next);
+    setSplitRatio(clamped);
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      api.patch("/api/settings", { settings: { "ui.meeting_split": String(clamped) } }).catch(() => {});
+    }, SPLIT_SAVE_DELAY_MS);
+  }, []);
+
+  const applyRemoteSplit = useCallback((raw: unknown) => {
+    if (timerRef.current !== null) return;
+    const num = Number(raw);
+    if (Number.isFinite(num)) setSplitRatio(clampSplitRatio(num));
+  }, []);
+
+  return { splitRatio, onSplitChange, applyRemoteSplit };
+}
+
+function useMeetingSseSync(
+  meetingId: number,
+  reloadAll: () => void,
+  reloadSpeakers: () => void,
+  onDeleted: () => void,
+  applyRemoteSplit: (raw: unknown) => void,
+): void {
+  useEffect(() => {
+    let alive = true;
+    let unsub: (() => void) | null = null;
+    subscribeEvents((name, data) => {
+      if (!alive) return;
+      if (name === "meetings.changed") {
+        if (Number(data.deleted_id) === meetingId) onDeleted();
+        else if (data.meeting_id == null || Number(data.meeting_id) === meetingId) reloadAll();
+      } else if (name === "people.changed") {
+        reloadSpeakers();
+      } else if (name === "resync") {
+        reloadAll();
+      } else if (name === "settings.changed" && data.key === "ui.meeting_split") {
+        applyRemoteSplit(data.value);
+      }
+    }).then((fn) => (alive ? (unsub = fn) : fn()));
+    return () => {
+      alive = false;
+      unsub?.();
+    };
+  }, [applyRemoteSplit, meetingId, onDeleted, reloadAll, reloadSpeakers]);
+}
+
+function useMeetingResources(meetingId: number, transcriptMode: "revised" | "original") {
+  const detailRes = useResource<MeetingDetail>(
+    `meeting:${meetingId}:detail`,
+    (signal) => api.get(`/api/meetings/${meetingId}`, { signal }),
+  );
+  const transcriptRes = useResource<{ has_revised: boolean; rows: TranscriptRow[] }>(
+    `meeting:${meetingId}:transcript:${transcriptMode}`,
+    (signal) => api.get(`/api/meetings/${meetingId}/transcript?mode=${transcriptMode}`, { signal }),
+  );
+  const timelineRes = useResource<TimelineData>(
+    `meeting:${meetingId}:timeline`,
+    (signal) => api.get(`/api/meetings/${meetingId}/timeline`, { signal }),
+  );
+  const reviewRes = useResource<{ items: ReviewVoiceItem[] }>(
+    `meeting:${meetingId}:review`,
+    (signal) => api.get(`/api/meetings/${meetingId}/review`, { signal }),
+  );
+  const chatRes = useResource<{ messages: ChatMessageRow[] }>(
+    `meeting:${meetingId}:chat`,
+    (signal) => api.get(`/api/meetings/${meetingId}/chat`, { signal }),
+  );
+  const suggestionsRes = useResource<{ suggestions: Record<string, unknown>[] }>(
+    `meeting:${meetingId}:suggestions`,
+    (signal) => api.get(`/api/meetings/${meetingId}/suggestions`, { signal }),
+  );
+  return { detailRes, transcriptRes, timelineRes, reviewRes, chatRes, suggestionsRes };
+}
+
+function useMeetingReloads(
+  res: ReturnType<typeof useMeetingResources>,
+  clearChat: () => void,
+) {
+  const { detailRes, transcriptRes, timelineRes, reviewRes, chatRes, suggestionsRes } = res;
+  const rDetail = detailRes.reload;
+  const rTranscript = transcriptRes.reload;
+  const rTimeline = timelineRes.reload;
+  const rReview = reviewRes.reload;
+  const rChat = chatRes.reload;
+  const rSuggestions = suggestionsRes.reload;
+
+  const reloadAll = useCallback(() => {
+    clearChat();
+    rDetail(); rTranscript(); rTimeline(); rReview(); rChat(); rSuggestions();
+  }, [clearChat, rChat, rDetail, rReview, rSuggestions, rTimeline, rTranscript]);
+
+  const reloadSpeakers = useCallback(() => {
+    rDetail(); rTranscript(); rReview(); rTimeline();
+  }, [rDetail, rReview, rTimeline, rTranscript]);
+
+  return { reloadAll, reloadSpeakers, reloadTranscript: rTranscript };
+}
+
+// Carga isolada por AbortController com cache, erro explícito e proteção de exclusão (F6.3, 1F.1, 1F.2)
+export function useMeetingData(meetingId: number, transcriptMode: "revised" | "original") {
+  const [deletedByEvent, setDeletedByEvent] = useState(false);
+  const [chatOverride, setChatOverride] = useState<ChatMessageRow[] | null>(null);
+  useEffect(() => { setDeletedByEvent(false); setChatOverride(null); }, [meetingId]);
+
+  const res = useMeetingResources(meetingId, transcriptMode);
+  const { splitRatio, onSplitChange, applyRemoteSplit } = useSplitPreference();
+  const clearChat = useCallback(() => setChatOverride(null), []);
+  const { reloadAll, reloadSpeakers, reloadTranscript } = useMeetingReloads(res, clearChat);
+  const markDeleted = useCallback(() => setDeletedByEvent(true), []);
+  useMeetingSseSync(meetingId, reloadAll, reloadSpeakers, markDeleted, applyRemoteSplit);
+
+  const transcript = res.transcriptRes.data?.rows ?? [];
+  const speakerColors = useMemo(() => speakerColorsByOrder(transcript.map((r) => r.name)), [transcript]);
+  const isDeleted = deletedByEvent || (res.detailRes.error instanceof ApiError && res.detailRes.error.status === 404);
+
+  return {
+    detail: res.detailRes.data ?? null,
+    detailLoading: res.detailRes.loading,
+    detailError: res.detailRes.error,
+    transcript,
+    hasRevised: res.transcriptRes.data?.has_revised ?? false,
+    transcriptLoading: res.transcriptRes.loading,
+    transcriptError: res.transcriptRes.error,
+    reloadTranscript,
+    timeline: res.timelineRes.data ?? null,
+    reviewItems: res.reviewRes.data?.items ?? [],
+    chat: chatOverride ?? res.chatRes.data?.messages ?? [],
+    setChatOverride,
+    suggestions: res.suggestionsRes.data?.suggestions ?? [],
+    speakerColors,
+    isDeleted,
+    splitRatio,
+    onSplitChange,
+    reloadAll,
+  };
+}

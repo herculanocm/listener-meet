@@ -1,0 +1,232 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AudioLines, Play, Search } from "lucide-react";
+import type { TranscriptRow } from "../../api/types";
+import { InlineError, Skeleton } from "../../components/Primitives";
+import { playerTimeStore, type PlayerTimeStore, useIsSegmentActive } from "./playerTimeStore";
+
+export interface EnrollDraft {
+  startSec: number;
+  endSec: number;
+  channel: "R" | "L";
+}
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  row: TranscriptRow;
+}
+
+function buildEnrollDraft(row: TranscriptRow): EnrollDraft {
+  const startSec = Math.max(0, Math.floor(row.t_start_ms / 1000));
+  const endSec = Math.max(startSec + 1, Math.ceil(row.t_end_ms / 1000));
+  return { startSec, endSec, channel: row.channel === "L" ? "L" : "R" };
+}
+
+const ROW_VISIBILITY_STYLE: React.CSSProperties = {
+  contentVisibility: "auto",
+  containIntrinsicSize: "auto 48px",
+  contain: "layout style",
+};
+
+// Linha compacta de transcrição em React.memo: mínimo de nós DOM e zero handlers por linha (F6.3, 1F.3, U-208)
+export const TranscriptRowItem = React.memo(function TranscriptRowItem({
+  row, color, timeStore,
+}: {
+  row: TranscriptRow; color: string; timeStore: PlayerTimeStore;
+}) {
+  const active = useIsSegmentActive(row.segment_id, timeStore);
+  return (
+    <div
+      role="button" tabIndex={0} data-segment-id={row.segment_id} data-active={active ? "true" : "false"} style={ROW_VISIBILITY_STYLE}
+      className={`block w-full rounded-[4px] border-l-2 px-2.5 py-1.5 text-left cursor-pointer ${
+        active ? "border-[var(--accent)] bg-[var(--bg-selected)]" : "border-transparent hover:bg-[var(--bg-hover)]"
+      }`}
+    >
+      <div className="flex items-center gap-1.5">
+        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
+        <span className="shrink-0 text-xs leading-4 font-semibold text-[var(--text)]">{row.name}</span>
+        {row.role && <span className="min-w-0 truncate text-xs leading-4 text-[var(--text-muted)]">· {row.role}</span>}
+        <span className="ml-auto shrink-0 font-mono text-xs leading-4 text-[var(--text-muted)] tabular-nums">{row.stamp}</span>
+      </div>
+      <p className="m-0 mt-0.5 text-sm leading-5 text-[var(--text-secondary)]">{row.text}</p>
+    </div>
+  );
+});
+
+function useContextDismiss(onClose: () => void): void {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("mousedown", onClose);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("mousedown", onClose); window.removeEventListener("keydown", onKey); };
+  }, [onClose]);
+}
+
+function TranscriptContextMenu({
+  menu, onClose, onSeek, onEnroll,
+}: {
+  menu: ContextMenuState; onClose: () => void; onSeek: (tMs: number) => void; onEnroll: (draft: EnrollDraft) => void;
+}) {
+  useContextDismiss(onClose);
+  const left = Math.min(menu.x, Math.max(8, window.innerWidth - 220));
+  const top = Math.min(menu.y, Math.max(8, window.innerHeight - 96));
+  return (
+    <div
+      role="menu" onMouseDown={(e) => e.stopPropagation()} style={{ left, top }}
+      className="fixed z-40 w-52 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-md)]"
+    >
+      <button
+        type="button" role="menuitem" onClick={() => { onEnroll(buildEnrollDraft(menu.row)); onClose(); }}
+        className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-xs leading-4 text-[var(--text)] hover:bg-[var(--bg-hover)] cursor-pointer"
+      >
+        <AudioLines className="h-3.5 w-3.5" /> Cadastrar voz deste trecho
+      </button>
+      <button
+        type="button" role="menuitem" onClick={() => { onSeek(menu.row.play_from_ms); onClose(); }}
+        className="flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-xs leading-4 text-[var(--text)] hover:bg-[var(--bg-hover)] cursor-pointer"
+      >
+        <Play className="h-3.5 w-3.5" /> Tocar a partir de [{menu.row.stamp}]
+      </button>
+    </div>
+  );
+}
+
+function TranscriptFilterBar({
+  query, speakerFilter, speakers, onQueryChange, onSpeakerChange,
+}: {
+  query: string; speakerFilter: string; speakers: string[];
+  onQueryChange: (q: string) => void; onSpeakerChange: (s: string) => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 border-b border-[var(--border)] px-4 py-2">
+      <div className="relative min-w-0 flex-1">
+        <Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-[var(--text-muted)]" />
+        <input
+          value={query} onChange={(e) => onQueryChange(e.target.value)} placeholder="Filtrar falas…"
+          className="h-8 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] pl-8 pr-2 text-xs leading-4 text-[var(--text)]"
+        />
+      </div>
+      <select
+        value={speakerFilter} onChange={(e) => onSpeakerChange(e.target.value)} aria-label="Filtrar por falante"
+        className="h-8 max-w-44 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2 text-xs leading-4 text-[var(--text)]"
+      >
+        <option value="">Todos os falantes</option>
+        {speakers.map((s) => <option key={s} value={s}>{s}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function findRowFromTarget(target: EventTarget | null, byId: Map<number, TranscriptRow>): TranscriptRow | undefined {
+  const el = (target as HTMLElement | null)?.closest<HTMLElement>("[data-segment-id]");
+  return el ? byId.get(Number(el.dataset.segmentId)) : undefined;
+}
+
+function useTranscriptDelegation(rows: TranscriptRow[], onSeek: (tMs: number) => void, onEnroll: (draft: EnrollDraft) => void) {
+  const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
+  const byId = useMemo(() => new Map(rows.map((r) => [r.segment_id, r])), [rows]);
+  const hoveredIdRef = useRef<number | null>(null);
+  const enrollBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const onMouseOver = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const rowEl = (e.target as HTMLElement).closest<HTMLElement>("[data-segment-id]");
+    const btn = enrollBtnRef.current;
+    if (!rowEl || !btn) return;
+    hoveredIdRef.current = Number(rowEl.dataset.segmentId);
+    btn.style.top = `${rowEl.offsetTop + 4}px`;
+    btn.style.display = "inline-flex";
+  }, []);
+  const onMouseLeave = useCallback(() => {
+    hoveredIdRef.current = null;
+    if (enrollBtnRef.current) enrollBtnRef.current.style.display = "none";
+  }, []);
+  const onClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const row = findRowFromTarget(e.target, byId);
+    if (row) onSeek(row.play_from_ms);
+  }, [byId, onSeek]);
+  const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Enter") return;
+    const row = findRowFromTarget(e.target, byId);
+    if (row) onSeek(row.play_from_ms);
+  }, [byId, onSeek]);
+  const onContextMenu = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const row = findRowFromTarget(e.target, byId);
+    if (!row) return;
+    e.preventDefault();
+    setCtxMenu({ x: e.clientX, y: e.clientY, row });
+  }, [byId]);
+  const triggerHoverEnroll = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    const row = hoveredIdRef.current != null ? byId.get(hoveredIdRef.current) : undefined;
+    if (row) onEnroll(buildEnrollDraft(row));
+  }, [byId, onEnroll]);
+
+  return {
+    enrollBtnRef, ctxMenu, closeContext: useCallback(() => setCtxMenu(null), []),
+    onMouseOver, onMouseLeave, onClick, onKeyDown, onContextMenu, triggerHoverEnroll,
+  };
+}
+
+// Lista de transcrição pura com botão único de hover e delegação de eventos (F6.3, 1F.3)
+export const TranscriptList = React.memo(function TranscriptList({
+  rows, speakerColors, timeStore = playerTimeStore, onSeek, onEnroll,
+}: {
+  rows: TranscriptRow[]; speakerColors: Map<string, string>; timeStore?: PlayerTimeStore;
+  onSeek: (tMs: number) => void; onEnroll: (draft: EnrollDraft) => void;
+}) {
+  const del = useTranscriptDelegation(rows, onSeek, onEnroll);
+  useEffect(() => { timeStore.setSegments(rows); }, [rows, timeStore]);
+
+  if (rows.length === 0) {
+    return <p className="p-4 text-center text-xs leading-4 text-[var(--text-muted)]">Nenhuma fala encontrada.</p>;
+  }
+  return (
+    <div
+      className="relative space-y-1"
+      onMouseOver={del.onMouseOver} onMouseLeave={del.onMouseLeave}
+      onClick={del.onClick} onKeyDown={del.onKeyDown} onContextMenu={del.onContextMenu}
+    >
+      {rows.map((row) => (
+        <TranscriptRowItem key={row.segment_id} row={row} color={speakerColors.get(row.name) ?? "var(--speaker-0)"} timeStore={timeStore} />
+      ))}
+      <button
+        ref={del.enrollBtnRef} type="button" onClick={del.triggerHoverEnroll} style={{ display: "none" }}
+        title="Cadastrar voz deste trecho livre"
+        className="absolute right-14 z-10 rounded-[4px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-xs leading-4 font-medium text-[var(--accent)] shadow-[var(--shadow-sm)] hover:bg-[var(--accent-soft)] cursor-pointer"
+      >
+        Cadastrar voz
+      </button>
+      {del.ctxMenu && <TranscriptContextMenu menu={del.ctxMenu} onClose={del.closeContext} onSeek={onSeek} onEnroll={onEnroll} />}
+    </div>
+  );
+});
+
+// Painel completo da aba Transcrição com filtro, skeleton e erro (F6.3, 1F.1, 1F.3, 1F.5)
+export function TranscriptPanel(props: {
+  transcript: TranscriptRow[]; speakerColors: Map<string, string>; loading: boolean; error: Error | null;
+  onRetry: () => void; onSeek: (tMs: number) => void; onEnroll: (draft: EnrollDraft) => void; timeStore?: PlayerTimeStore;
+}) {
+  const [trQuery, setTrQuery] = useState("");
+  const [speakerFilter, setSpeakerFilter] = useState("");
+  const speakers = useMemo(() => Array.from(new Set(props.transcript.map((r) => r.name))), [props.transcript]);
+  const filtered = useMemo(() => {
+    const q = trQuery.trim().toLowerCase();
+    if (!q && !speakerFilter) return props.transcript;
+    return props.transcript.filter((r) => (!speakerFilter || r.name === speakerFilter) && (!q || `${r.name} ${r.text}`.toLowerCase().includes(q)));
+  }, [speakerFilter, trQuery, props.transcript]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <TranscriptFilterBar query={trQuery} speakerFilter={speakerFilter} speakers={speakers} onQueryChange={setTrQuery} onSpeakerChange={setSpeakerFilter} />
+      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        {props.loading && props.transcript.length === 0 ? (
+          <Skeleton lines={6} />
+        ) : props.error && props.transcript.length === 0 ? (
+          <InlineError message={props.error.message || "Falha ao carregar transcrição."} onRetry={props.onRetry} />
+        ) : (
+          <TranscriptList rows={filtered} speakerColors={props.speakerColors} timeStore={props.timeStore ?? playerTimeStore} onSeek={props.onSeek} onEnroll={props.onEnroll} />
+        )}
+      </div>
+    </div>
+  );
+}
