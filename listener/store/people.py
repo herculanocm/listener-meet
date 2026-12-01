@@ -44,6 +44,37 @@ class PersonSummaryRow(PersonRow, total=False):
     has_profile: bool
 
 
+class PersonWithMeetingsRow(PersonRow, total=False):
+    meetings_count: int
+
+
+# F6.3 (1A.1): agrega os 6 ramos de `meetings_of` numa consulta única para `/api/people` (<= 5 instruções SQL).
+_MEETING_COUNTS_SQL = (
+    "WITH person_meetings AS ("
+    "  SELECT person_id, meeting_id FROM segments WHERE person_id IS NOT NULL "
+    "  UNION "
+    "  SELECT person_id, meeting_id FROM clusters WHERE person_id IS NOT NULL "
+    "  UNION "
+    "  SELECT llm_person_id AS person_id, meeting_id FROM clusters WHERE llm_person_id IS NOT NULL "
+    "  UNION "
+    "  SELECT person_id, meeting_id FROM captions WHERE person_id IS NOT NULL "
+    "  UNION "
+    "  SELECT owner_person_id AS person_id, meeting_id FROM action_items WHERE owner_person_id IS NOT NULL "
+    "  UNION "
+    "  SELECT CAST(e.value AS INTEGER) AS person_id, m.id AS meeting_id "
+    "  FROM meetings m, json_each(CASE WHEN json_valid(m.expected_people_json) "
+    "  THEN m.expected_people_json ELSE '[]' END) e "
+    "  WHERE typeof(e.value) IN ('integer', 'real') AND e.value = CAST(e.value AS INTEGER)"
+    "), meeting_counts AS ("
+    "  SELECT person_id, COUNT(*) AS meetings_count FROM person_meetings GROUP BY person_id"
+    ") "
+    "SELECT p.*, COALESCE(mc.meetings_count, 0) AS meetings_count "
+    "FROM people p "
+    "LEFT JOIN meeting_counts mc ON mc.person_id = p.id "
+    "ORDER BY p.is_me DESC, p.name COLLATE NOCASE"
+)
+
+
 _SUMMARY_SQL = (
     "WITH person_meetings AS ("
     "  SELECT person_id, meeting_id FROM segments WHERE person_id IS NOT NULL "
@@ -72,6 +103,15 @@ class PeopleRepo:
 
     def list_people(self) -> list[PersonRow]:
         return [cast(PersonRow, dict(r)) for r in self.core.q("SELECT * FROM people ORDER BY is_me DESC, name COLLATE NOCASE")]
+
+    def list_people_with_meetings_count(self) -> list[PersonWithMeetingsRow]:
+        """F6.3 (1A.1): lista pessoas com `meetings_count` agregado dos 6 ramos de `meetings_of` em 1 SQL."""
+        out: list[PersonWithMeetingsRow] = []
+        for r in self.core.q(_MEETING_COUNTS_SQL):
+            d = dict(r)
+            d["meetings_count"] = int(d.get("meetings_count") or 0)
+            out.append(cast(PersonWithMeetingsRow, d))
+        return out
 
     def list_people_summary(self) -> list[PersonSummaryRow]:
         """F6: pessoas com contagem de reuniões e amostras ativas em uma única consulta (sem N+1)."""

@@ -376,7 +376,10 @@ def test_suggest_with_screen_consent_capture_empty_and_covered(svc_live: Any, mo
     assert scr_ev["status"] == ScreenStatus.SENT and scr_ev["thumb_b64"]
     done = _wait_event(sub, "suggest.done")
     assert done["outcome"] == "done" and done["with_screen"] is True
-    assert _req(server, "GET", "/api/recording/state")[1]["suggest"]["items"][0]["screen"]["thumb_b64"]
+    # F6.3 (1A.4 / Contrato 14): snapshot entrega thumb_url sem thumb_b64 inline.
+    snap_item = _req(server, "GET", "/api/recording/state")[1]["suggest"]["items"][0]
+    assert snap_item["screen"]["thumb_url"] == f"/api/live/suggestions/{snap_item['id']}/thumb"
+    assert "thumb_b64" not in snap_item["screen"]
 
     # Preta / vazia e >= 80% coberta em `screen_capture.prepare`
     target = screen_capture.Target(ScreenRect(0, 0, 200, 100), ScreenSource.WINDOW, "janela do Teams")
