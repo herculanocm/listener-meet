@@ -55,6 +55,38 @@ function useInvalidationSync(keyRef: React.RefObject<string | null>, runFetch: (
   }, [keyRef, runFetch]);
 }
 
+function executeFetch<T>(
+  targetKey: string,
+  fetcher: (signal: AbortSignal) => Promise<T>,
+  abortRef: React.MutableRefObject<AbortController | null>,
+  seqRef: React.MutableRefObject<number>,
+  keyRef: React.RefObject<string | null>,
+  setState: React.Dispatch<React.SetStateAction<{ data: T | undefined; error: Error | null; loading: boolean }>>,
+): void {
+  abortRef.current?.abort();
+  const ac = new AbortController();
+  abortRef.current = ac;
+  const seq = ++seqRef.current;
+  const cached = resourceCache.get(targetKey) as CacheEntry<T> | undefined;
+  setState((prev) => ({
+    data: cached ? cached.data : (keyRef.current === targetKey ? prev.data : undefined),
+    error: null,
+    loading: true,
+  }));
+  fetcher(ac.signal).then(
+    (result) => {
+      if (ac.signal.aborted || seq !== seqRef.current || keyRef.current !== targetKey) return;
+      resourceCache.set(targetKey, { data: result, stale: false });
+      setState({ data: result, error: null, loading: false });
+    },
+    (err: unknown) => {
+      if (ac.signal.aborted || seq !== seqRef.current || keyRef.current !== targetKey) return;
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setState((prev) => ({ data: prev.data, error: err instanceof Error ? err : new Error(String(err)), loading: false }));
+    },
+  );
+}
+
 export function useResource<T>(
   key: string | null,
   fetcher: (signal: AbortSignal) => Promise<T>,
@@ -62,31 +94,12 @@ export function useResource<T>(
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
   const keyRef = useRef(key);
-  keyRef.current = key;
   const abortRef = useRef<AbortController | null>(null);
   const reqSeqRef = useRef(0);
   const [state, setState] = useState(() => initialResourceState<T>(key));
 
   const runFetch = useCallback((targetKey: string) => {
-    abortRef.current?.abort();
-    const ac = new AbortController();
-    abortRef.current = ac;
-    const seq = ++reqSeqRef.current;
-    const cached = resourceCache.get(targetKey) as CacheEntry<T> | undefined;
-    setState((prev) => ({ data: cached ? cached.data : prev.data, error: null, loading: true }));
-
-    fetcherRef.current(ac.signal).then(
-      (result) => {
-        if (ac.signal.aborted || seq !== reqSeqRef.current || keyRef.current !== targetKey) return;
-        resourceCache.set(targetKey, { data: result, stale: false });
-        setState({ data: result, error: null, loading: false });
-      },
-      (err: unknown) => {
-        if (ac.signal.aborted || seq !== reqSeqRef.current || keyRef.current !== targetKey) return;
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setState((prev) => ({ data: prev.data, error: err instanceof Error ? err : new Error(String(err)), loading: false }));
-      },
-    );
+    executeFetch(targetKey, fetcherRef.current, abortRef, reqSeqRef, keyRef, setState);
   }, []);
 
   const reload = useCallback(() => {
@@ -94,10 +107,15 @@ export function useResource<T>(
   }, [runFetch]);
 
   useEffect(() => {
+    const changed = keyRef.current !== key;
+    keyRef.current = key;
     if (!key) {
       abortRef.current?.abort();
-      setState((prev) => ({ data: prev.data, error: null, loading: false }));
+      setState((prev) => ({ data: changed ? undefined : prev.data, error: null, loading: false }));
       return;
+    }
+    if (changed && !resourceCache.has(key)) {
+      setState({ data: undefined, error: null, loading: true });
     }
     runFetch(key);
     return () => { abortRef.current?.abort(); };

@@ -6,7 +6,7 @@ import json
 import queue
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
@@ -68,15 +68,29 @@ class EventBus:
         with self._lock:
             self._clients.discard(q)
 
-    def stream(self, q: queue.Queue[EventMessage | None], *, heartbeat_s: float = HEARTBEAT_S) -> Iterator[bytes]:
+    def stream(
+        self,
+        q: queue.Queue[EventMessage | None],
+        *,
+        heartbeat_s: float = HEARTBEAT_S,
+        is_alive: Callable[[], bool] | None = None,
+    ) -> Iterator[bytes]:
         """Itera linhas SSE (`event:`, `id:`, `data:`) até o cliente sair ou o barramento fechar."""
+        step = min(heartbeat_s, 0.4) if is_alive is not None else heartbeat_s
+        idle = 0.0
         try:
             while True:
+                if is_alive is not None and not is_alive():
+                    break
                 try:
-                    msg = q.get(timeout=heartbeat_s)
+                    msg = q.get(timeout=step)
                 except queue.Empty:
-                    yield b": heartbeat\n\n"
+                    idle += step
+                    if idle >= heartbeat_s:
+                        idle = 0.0
+                        yield b": heartbeat\n\n"
                     continue
+                idle = 0.0
                 if msg is None:
                     break
                 payload = json.dumps(msg.data, ensure_ascii=False, default=str)

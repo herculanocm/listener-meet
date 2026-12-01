@@ -10,7 +10,9 @@ import mimetypes
 import os
 import re
 import secrets
+import select
 import signal
+import socket
 import sys
 import threading
 import webbrowser
@@ -37,40 +39,28 @@ class _HeadlessPlatform:
 
     def config_dir(self) -> Path:
         return paths.config_dir()
-
     def data_dir_suggestion(self) -> Path:
         return paths.data_dir_suggestion()
-
     def list_input_devices(self) -> list[AudioDevice]:
         return []
-
     def default_input_device(self) -> AudioDevice | None:
         return None
-
     def audio_endpoints(self) -> Any:
         return None
-
     def default_output_id(self) -> str | None:
         return None
-
     def list_playing_apps(self) -> list[PlayingApp]:
         return []
-
     def monitors(self) -> tuple[Monitor, ...]:
         return ()
-
     def watched_apps(self) -> tuple[Any, ...]:
         return ()
-
     def audio_activity(self, _titles_for: frozenset[str] = frozenset(), _degraded: bool = False) -> Any:
         return None
-
     def close_audio_activity(self) -> None:
         return None
-
     def mic_watch(self) -> Any:
         return None
-
     def memory_rss(self) -> int | None:
         return None
 
@@ -240,6 +230,20 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
             self.close_connection = True
+        except Exception as e:
+            log.warning("serviço: erro no fluxo de mídia (%s)", type(e).__name__)
+            self.close_connection = True
+
+    def _sse_peer_alive(self) -> bool:
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0.0)
+            if not readable:
+                return True
+            return self.connection.recv(1, socket.MSG_PEEK) != b""
+        except (BlockingIOError, InterruptedError):
+            return True
+        except OSError:
+            return False
 
     def _serve_sse(self) -> None:
         self.send_response(HTTPStatus.OK)
@@ -252,7 +256,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         try:
             self.wfile.write(b"event: ready\ndata: {\"ok\": true}\n\n")
             self.wfile.flush()
-            for chunk in self.server.runtime.bus.stream(q):
+            for chunk in self.server.runtime.bus.stream(q, is_alive=self._sse_peer_alive):
                 self.wfile.write(chunk)
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
@@ -316,10 +320,12 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.OK, result)
 
 
-def _start_background_worker(rt: ServiceRuntime) -> None:
+def _start_background_worker(rt: ServiceRuntime, bg_lock: threading.Lock, stop_bg: threading.Event) -> None:
     """Inicia hotkeys, sensor de chamadas e vigia da fila fora da thread principal (F6.3, 0A.3)."""
     try:
-        rt.start_background()
+        with bg_lock:
+            if not stop_bg.is_set():
+                rt.start_background()
     except Exception:
         log.exception("serviço: falha ao iniciar tarefas de fundo")
     finally:
@@ -358,15 +364,19 @@ def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None 
         log.warning("serviço: log em arquivo indisponível (%s)", type(e).__name__)
     threading.Thread(target=log_versions, args=({"papel": "service"},), name="service-log-ver", daemon=True).start()
     # F6.3 (0A.3): serve_forever entra no ar antes de start_background bloquear em hotkeys/calls/queue
-    bg_thread = threading.Thread(target=_start_background_worker, args=(rt,), name="service-bg-start", daemon=True)
+    bg_lock = threading.Lock()
+    stop_bg = threading.Event()
+    bg_thread = threading.Thread(target=_start_background_worker, args=(rt, bg_lock, stop_bg),
+                                 name="service-bg-start", daemon=True)
     bg_thread.start()
     try:
         server.serve_forever(poll_interval=0.25)
     finally:
+        stop_bg.set()
         server.server_close()
-        if bg_thread.is_alive():
-            bg_thread.join(timeout=1.0)
-        rt.shutdown()
+        bg_thread.join(timeout=5.0)
+        with bg_lock:
+            rt.shutdown()
         detach_file()
     return 0
 

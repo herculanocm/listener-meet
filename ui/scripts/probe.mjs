@@ -252,6 +252,43 @@ async function runBudget(tmpBase) {
   return { ok: true, files, total_js_kb: totalJsKb, max_chunk_kb: maxChunkKb };
 }
 
+const CONTRAST_EXPR = `(() => {
+  const ctx = document.createElement("canvas").getContext("2d");
+  const parseColor = (v) => {
+    ctx.clearRect(0,0,1,1); ctx.fillStyle = "#000000"; ctx.fillStyle = v.trim(); ctx.fillRect(0,0,1,1);
+    const [r,g,b] = ctx.getImageData(0,0,1,1).data; return [r,g,b];
+  };
+  const lum = ([r,g,b]) => {
+    const c = [r,g,b].map(x => { const s = x/255; return s <= 0.03928 ? s/12.92 : ((s+0.055)/1.055)**2.4; });
+    return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2];
+  };
+  const cr = (a, b) => { const la = lum(parseColor(a)), lb = lum(parseColor(b)); return (Math.max(la,lb)+0.05)/(Math.min(la,lb)+0.05); };
+  const textTokens = ["--text","--text-secondary","--text-muted","--text-placeholder","--accent","--danger-text","--danger","--success","--warning","--info","--status-recording","--status-paused","--status-processing","--status-done","--status-error","--channel-mic","--channel-meeting"];
+  const bgTokens = ["--bg-app","--bg-layer","--bg-layer-alt","--bg-surface","--bg-elevated","--bg-subtle"];
+  const failures = []; let checked = 0;
+  for (const theme of ["light","dark"]) {
+    document.documentElement.setAttribute("data-theme", theme);
+    const st = getComputedStyle(document.documentElement);
+    const get = (k) => st.getPropertyValue(k).trim();
+    for (const fg of textTokens) for (const bg of bgTokens) {
+      checked++; const ratio = cr(get(fg), get(bg));
+      if (ratio < 4.5) failures.push({ theme, pair: fg + " on " + bg, ratio: Number(ratio.toFixed(2)), min: 4.5 });
+    }
+    const extra = [
+      ["--accent","--accent-soft",4.5],["--danger-text","--danger-bg",4.5],["--success","--success-bg",4.5],
+      ["--warning","--warning-bg",4.5],["--info","--info-bg",4.5],["--on-accent","--accent",4.5],
+      ["--on-accent","--accent-hover",4.5],["--on-danger","--danger-fill",4.5],
+      ...Array.from({length:8}, (_,i) => ["--on-speaker","--speaker-"+i,4.5]),
+      ...["--stroke-control","--stroke-focus"].flatMap(s => ["--bg-app","--bg-layer","--bg-surface","--bg-subtle"].map(b => [s,b,3.0])),
+    ];
+    for (const [fg,bg,min] of extra) {
+      checked++; const ratio = cr(get(fg), get(bg));
+      if (ratio < min) failures.push({ theme, pair: fg + " on " + bg, ratio: Number(ratio.toFixed(2)), min });
+    }
+  }
+  return { ok: failures.length === 0, checked, failures };
+})()`;
+
 async function runContrast(tmpBase, browserPath) {
   const distDir = path.join(tmpBase, "dist");
   await buildUiTemp(distDir);
@@ -259,58 +296,26 @@ async function runContrast(tmpBase, browserPath) {
   const cdp = await launchBrowser(browserPath);
   try {
     const tab = await cdp.openTab(srv.url, 1280, 800);
-    const expr = `(() => {
-      const ctx = document.createElement("canvas").getContext("2d");
-      const parseColor = (v) => {
-        ctx.clearRect(0,0,1,1);
-        ctx.fillStyle = "#000000";
-        ctx.fillStyle = v.trim();
-        ctx.fillRect(0,0,1,1);
-        const [r,g,b] = ctx.getImageData(0,0,1,1).data;
-        return [r,g,b];
-      };
-      const lum = ([r,g,b]) => {
-        const c = [r,g,b].map(x => { const s = x/255; return s <= 0.03928 ? s/12.92 : ((s+0.055)/1.055)**2.4; });
-        return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2];
-      };
-      const cr = (a, b) => { const la = lum(parseColor(a)), lb = lum(parseColor(b)); return (Math.max(la,lb)+0.05)/(Math.min(la,lb)+0.05); };
-      const textTokens = ["--text","--text-secondary","--text-muted","--text-placeholder","--accent","--danger-text","--danger","--success","--warning","--info","--status-recording","--status-paused","--status-processing","--status-done","--status-error","--channel-mic","--channel-meeting"];
-      const bgTokens = ["--bg-app","--bg-layer","--bg-layer-alt","--bg-surface","--bg-elevated","--bg-subtle"];
-      const failures = [];
-      let checked = 0;
-      for (const theme of ["light","dark"]) {
-        document.documentElement.setAttribute("data-theme", theme);
-        const st = getComputedStyle(document.documentElement);
-        const get = (k) => st.getPropertyValue(k).trim();
-        for (const fg of textTokens) {
-          for (const bg of bgTokens) {
-            checked++;
-            const ratio = cr(get(fg), get(bg));
-            if (ratio < 4.5) failures.push({ theme, pair: fg + " on " + bg, ratio: Number(ratio.toFixed(2)), min: 4.5 });
-          }
-        }
-        const extra = [
-          ["--accent","--accent-soft",4.5],["--danger-text","--danger-bg",4.5],["--success","--success-bg",4.5],
-          ["--warning","--warning-bg",4.5],["--info","--info-bg",4.5],["--on-accent","--accent",4.5],
-          ["--on-accent","--accent-hover",4.5],["--on-danger","--danger-fill",4.5],
-          ...Array.from({length:8}, (_,i) => ["--on-speaker","--speaker-"+i,4.5]),
-          ...["--stroke-control","--stroke-focus"].flatMap(s => ["--bg-app","--bg-layer","--bg-surface","--bg-subtle"].map(b => [s,b,3.0])),
-        ];
-        for (const [fg,bg,min] of extra) {
-          checked++;
-          const ratio = cr(get(fg), get(bg));
-          if (ratio < min) failures.push({ theme, pair: fg + " on " + bg, ratio: Number(ratio.toFixed(2)), min });
-        }
-      }
-      return { ok: failures.length === 0, checked, failures };
-    })()`;
-    const result = await cdp.evalJs(tab.sessionId, expr);
+    const result = await cdp.evalJs(tab.sessionId, CONTRAST_EXPR);
     if (!result.ok) throw new Error(`Falhas de contraste: ${JSON.stringify(result.failures)}`);
     return result;
   } finally {
     await cdp.close();
     await srv.close();
   }
+}
+
+async function fetchDebugStats(svc) {
+  const res = await fetch(`${svc.url}/api/debug/stats`, { headers: { Authorization: `Bearer ${svc.token}` } });
+  return res.ok ? await res.json() : null;
+}
+
+async function patchTheme(svc, theme) {
+  await fetch(`${svc.url}/api/settings`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${svc.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ settings: { "ui.theme": theme } }),
+  });
 }
 
 async function runEvents(tmpBase, browserPath) {
@@ -330,58 +335,28 @@ async function runEvents(tmpBase, browserPath) {
     const t2 = await cdp.openTab(`${svc.url}/#/overlay/island?token=${enc}`, 380, 180);
     const t3 = await cdp.openTab(`${svc.url}/#/overlay/drawer?token=${enc}`, 400, 340);
     await new Promise((r) => setTimeout(r, 900));
-
-    const statsRes = await fetch(`${svc.url}/api/debug/stats`, { headers: { Authorization: `Bearer ${svc.token}` } });
-    const statsBefore = statsRes.ok ? await statsRes.json() : null;
-    if (statsBefore && statsBefore.sse_subscribers !== 1) {
-      throw new Error(`sse_subscribers esperado 1, obtido ${statsBefore.sse_subscribers}`);
-    }
+    const statsBefore = await fetchDebugStats(svc);
+    if (statsBefore && statsBefore.sse_subscribers !== 1) throw new Error(`sse_subscribers esperado 1, obtido ${statsBefore.sse_subscribers}`);
     if (sseReqs.length !== 1) throw new Error(`CDP viu ${sseReqs.length} pedidos /api/events (esperado 1)`);
-
-    const setupTap = `(() => {
-      window.__probeBc = [];
-      const bc = new BroadcastChannel("listener-events");
-      bc.onmessage = (e) => window.__probeBc.push(e.data);
-      return true;
-    })()`;
+    const setupTap = `(() => { window.__probeBc = []; new BroadcastChannel("listener-events").onmessage = (e) => window.__probeBc.push(e.data); return true; })()`;
     await cdp.evalJs(t2.sessionId, setupTap);
     await cdp.evalJs(t3.sessionId, setupTap);
-
-    await fetch(`${svc.url}/api/settings`, {
-      method: "PATCH",
-      headers: { Authorization: `Bearer ${svc.token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ settings: { "ui.theme": "dark" } }),
-    });
+    await patchTheme(svc, "dark");
     await new Promise((r) => setTimeout(r, 350));
-    const bc2 = await cdp.evalJs(t2.sessionId, "window.__probeBc");
-    const bc3 = await cdp.evalJs(t3.sessionId, "window.__probeBc");
-    if (!bc2.some((e) => e.name === "settings.changed") && !bc3.some((e) => e.name === "settings.changed")) {
-      throw new Error("BroadcastChannel não entregou settings.changed para as janelas seguidoras");
-    }
-
+    const bcAll = [...(await cdp.evalJs(t2.sessionId, "window.__probeBc")), ...(await cdp.evalJs(t3.sessionId, "window.__probeBc"))];
+    if (!bcAll.some((e) => e.name === "settings.changed")) throw new Error("BroadcastChannel não entregou settings.changed para seguidoras");
     const beforeFailover = sseReqs.length;
     await cdp.closeTab(t1.targetId);
     await new Promise((r) => setTimeout(r, 1200));
-
-    const statsAfterRes = await fetch(`${svc.url}/api/debug/stats`, { headers: { Authorization: `Bearer ${svc.token}` } });
-    const statsAfter = statsAfterRes.ok ? await statsAfterRes.json() : null;
-    const bc2After = await cdp.evalJs(t2.sessionId, "window.__probeBc");
-    const bc3After = await cdp.evalJs(t3.sessionId, "window.__probeBc");
-    const resyncSeen = [...bc2After, ...bc3After].some((e) => e.name === "resync");
+    await patchTheme(svc, "light");
+    await new Promise((r) => setTimeout(r, 250));
+    const statsAfter = await fetchDebugStats(svc);
+    const bcAfter = [...(await cdp.evalJs(t2.sessionId, "window.__probeBc")), ...(await cdp.evalJs(t3.sessionId, "window.__probeBc"))];
+    const resyncSeen = bcAfter.some((e) => e.name === "resync");
     const failoverReqs = sseReqs.length - beforeFailover;
-    if (failoverReqs !== 1 || !resyncSeen) {
-      throw new Error(`Failover falhou: novos /api/events=${failoverReqs}, resync=${resyncSeen}`);
-    }
-    if (statsAfter && statsAfter.sse_subscribers !== 1) {
-      throw new Error(`sse_subscribers após failover esperado 1, obtido ${statsAfter.sse_subscribers}`);
-    }
-    return {
-      ok: true,
-      sse_requests_before: beforeFailover,
-      sse_requests_after_failover: failoverReqs,
-      sse_subscribers_server: statsBefore?.sse_subscribers ?? null,
-      resync_broadcast: resyncSeen,
-    };
+    if (failoverReqs !== 1 || !resyncSeen) throw new Error(`Failover falhou: novos /api/events=${failoverReqs}, resync=${resyncSeen}`);
+    if (statsAfter && statsAfter.sse_subscribers !== 1) throw new Error(`sse_subscribers após failover esperado 1, obtido ${statsAfter.sse_subscribers}`);
+    return { ok: true, sse_requests_before: beforeFailover, sse_requests_after_failover: failoverReqs, sse_subscribers_server: statsBefore?.sse_subscribers ?? null, resync_broadcast: resyncSeen };
   } finally {
     offNet();
     await cdp.close();
@@ -469,14 +444,7 @@ async function runShots(tmpBase, browserPath) {
   }
 }
 
-async function runBench(lote, tmpBase, browserPath) {
-  if (!lote) throw new Error("Informe o lote: node scripts/probe.mjs bench <lote>");
-  const benchDir = path.join(UI_DIR, "bench", lote);
-  const files = fs.existsSync(benchDir) ? fs.readdirSync(benchDir).filter((f) => f.endsWith(".bench.tsx")).sort() : [];
-  if (!files.length) return { ok: true, lote, results: {} };
-
-  const benchSrc = path.join(tmpBase, "bench-src");
-  const benchOut = path.join(tmpBase, "bench-out");
+function prepareBenchEntry(benchSrc, benchDir, files) {
   fs.mkdirSync(benchSrc, { recursive: true });
   fs.symlinkSync(
     fs.realpathSync(path.join(UI_DIR, "node_modules")),
@@ -496,16 +464,23 @@ async function runBench(lote, tmpBase, browserPath) {
     `import { createBenchContext } from ${JSON.stringify(path.join(UI_DIR, "bench", "harness.ts"))};`,
     imports,
     `window.__RUN_BENCHES__ = async () => {`,
-    `  const host = document.getElementById("bench-root");`,
-    `  const out = {};`,
+    `  const host = document.getElementById("bench-root"); const out = {};`,
     `  for (const [name, fn] of [${list}]) {`,
-    `    const ctx = createBenchContext(host);`,
-    `    try { out[name] = await fn(ctx); } finally { ctx.cleanup(); }`,
-    `  }`,
-    `  return out;`,
+    `    const ctx = createBenchContext(host); try { out[name] = await fn(ctx); } finally { ctx.cleanup(); }`,
+    `  } return out;`,
     `};`,
   ].join("\n"));
+}
 
+async function runBench(lote, tmpBase, browserPath) {
+  if (!lote) throw new Error("Informe o lote: node scripts/probe.mjs bench <lote>");
+  const benchDir = path.join(UI_DIR, "bench", lote);
+  const files = fs.existsSync(benchDir) ? fs.readdirSync(benchDir).filter((f) => f.endsWith(".bench.tsx")).sort() : [];
+  if (!files.length) return { ok: true, lote, results: {} };
+
+  const benchSrc = path.join(tmpBase, "bench-src");
+  const benchOut = path.join(tmpBase, "bench-out");
+  prepareBenchEntry(benchSrc, benchDir, files);
   const { build } = await import("vite");
   await build({ configFile: path.join(UI_DIR, "vite.bench.config.ts"), root: benchSrc, logLevel: "silent", build: { outDir: benchOut, emptyOutDir: true } });
 

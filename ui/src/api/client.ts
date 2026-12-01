@@ -321,6 +321,9 @@ function startFallbackBus(epoch: number): () => void {
     }
   };
   document.addEventListener("visibilitychange", onVisibility);
+  if (window.location.hash.includes("/overlay/") && document.visibilityState === "hidden") {
+    onVisibility();
+  }
   return () => {
     document.removeEventListener("visibilitychange", onVisibility);
     clearHideTimer();

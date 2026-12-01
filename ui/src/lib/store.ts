@@ -51,19 +51,20 @@ export function useStore<T extends object, S = T>(
   selector?: (state: T) => S,
   isEqual: (a: S, b: S) => boolean = Object.is,
 ): S {
-  const cacheRef = useRef<{ has: boolean; state: T; slice: S } | null>(null);
+  const cacheRef = useRef<{ has: boolean; state: T; selector: ((state: T) => S) | undefined; slice: S } | null>(null);
 
   const getSnapshot = useCallback((): S => {
     const state = store.get();
-    if (cacheRef.current && Object.is(cacheRef.current.state, state)) {
+    if (cacheRef.current && Object.is(cacheRef.current.state, state) && Object.is(cacheRef.current.selector, selector)) {
       return cacheRef.current.slice;
     }
     const nextSlice = selector ? selector(state) : (state as unknown as S);
     if (cacheRef.current && cacheRef.current.has && isEqual(cacheRef.current.slice, nextSlice)) {
       cacheRef.current.state = state;
+      cacheRef.current.selector = selector;
       return cacheRef.current.slice;
     }
-    cacheRef.current = { has: true, state, slice: nextSlice };
+    cacheRef.current = { has: true, state, selector, slice: nextSlice };
     return nextSlice;
   }, [store, selector, isEqual]);
 

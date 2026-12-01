@@ -193,8 +193,11 @@ def _pick_audio_meeting(store: Store) -> tuple[int, int]:
     rows = store.list_meetings()
     if not rows:
         raise RuntimeError("banco sem reuniões para medir áudio")
-    best = max(rows, key=lambda r: int(r.get("duration_ms") or 0))
-    return int(best["id"]), int(best.get("duration_ms") or 0)
+    for row in sorted(rows, key=lambda r: int(r.get("duration_ms") or 0), reverse=True):
+        mid = int(row["id"])
+        if store.list_chunks(mid):
+            return mid, int(row.get("duration_ms") or 0)
+    raise RuntimeError("nenhuma reunião com pedaços de áudio para medir")
 
 
 def _fetch_audio_and_waveform(host: str, port: int, mid: int) -> tuple[int, int]:
