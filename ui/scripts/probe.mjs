@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { UI_DIR, buildUiTemp, findBrowser, launchBrowser, serveStaticDir, startSeededService } from "./probe_cdp.mjs";
+import { UI_DIR, buildUiTemp, findBrowser, launchBrowser, removeTempDir, serveStaticDir, startSeededService } from "./probe_cdp.mjs";
 
 const ROUTES = [
   "#/meetings", "#/meetings/1", "#/preflight", "#/actions", "#/ask",
@@ -351,7 +351,9 @@ async function runAll(tmpBase, browserPath) {
 async function main() {
   const opts = parseArgs(process.argv);
   const browserPath = opts.cmd === "budget" ? null : findBrowser(opts.browser);
-  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "lm-probe-"));
+  // F6.3: no Windows o `os.tmpdir()` pode vir no nome curto 8.3 (`HERCUL~1.CON`); o Vite resolve o nome longo e monta
+  // um caminho relativo inválido para o HTML do bench. O `realpathSync.native` devolve o nome longo.
+  const tmpBase = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "lm-probe-"));
   try {
     let out;
     if (opts.cmd === "budget") out = await runBudget(tmpBase);
@@ -365,7 +367,7 @@ async function main() {
     else throw new Error(`Subcomando desconhecido: ${opts.cmd}`);
     console.log(JSON.stringify(out, null, 2));
   } finally {
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    removeTempDir(tmpBase);
   }
 }
 

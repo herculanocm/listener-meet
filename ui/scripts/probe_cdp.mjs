@@ -9,6 +9,16 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const UI_DIR = path.resolve(SCRIPT_DIR, "..");
 export const REPO_ROOT = path.resolve(UI_DIR, "..");
 
+// F6.3: no Windows os filhos do Edge e o worker que o serviço solta seguram arquivos da pasta temporária depois de
+// sair (EPERM no rmSync); a sobra numa pasta temporária não pode derrubar a sonda depois das medidas.
+export function removeTempDir(dir) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  } catch (err) {
+    console.warn(`probe: pasta temporária não removida (${err.code ?? err.message})`);
+  }
+}
+
 export function findBrowser(override) {
   const candidates = [
     override,
@@ -182,7 +192,7 @@ export class CdpClient {
     this.ws.close();
     this.proc.kill("SIGTERM");
     await new Promise((r) => { this.proc.once("exit", r); setTimeout(() => { this.proc.kill("SIGKILL"); r(); }, 2000); });
-    fs.rmSync(this.profileDir, { recursive: true, force: true });
+    removeTempDir(this.profileDir);
   }
 }
 
