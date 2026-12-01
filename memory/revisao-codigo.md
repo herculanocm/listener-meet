@@ -94,6 +94,9 @@ as chamadas sem reunião.
   Aceitos: o `useEffect` que guarda o último erro da conexão no shell; e, só com filhos de teste que caem na hora, o
   `EXIT` da tela antes do registro da sessão e o `starting` do ao vivo gravado depois do `crashed` (dívida no
   `backlog.md`).
+- **Testes de interface e coleta de lixo (D-141):** o `collect_qt_garbage` do `tests/conftest.py` drena o
+  `DeferredDelete` antes e depois do `gc.collect()` e vale também para testes só com `qapp`; `LISTENER_LLM=fake` no
+  teste do ao vivo de `test_ata_a_pedido.py` não muda o que ele afirma (a parcial já usava o provedor falso).
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL

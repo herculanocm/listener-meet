@@ -37,8 +37,6 @@ Tamanho-alvo: 12 KB.
      integrado** (`build/exe/dist/listener-meet/listener-meet.exe` + `listener-meet-core.exe` +
      `listener-meet-0.21.0-win64.zip`).
    - **Pendente para a F6.3 e Gate G6**:
-     - **Correção do teste que trava a suíte** (`D-139`, só em `tests/`), com quem executa: sem ela, o fechamento
-       das próximas entregas não tem suíte confiável.
      - **Pacote `0.22.2`** gerado e com o `--probe` aprovado (`D-140`): seguir o G6 nele e conferir no uso os
        itens da F6.4 em "Verificar no Windows".
      - Feitos em 2026-12-01 (`D-132`): `cargo test` (12 passam), `tauri_probe.py --tauri --http --sse --shots`
@@ -59,7 +57,9 @@ Tamanho-alvo: 12 KB.
    - **F6.5, aprovada em 2026-12-01**
      ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md), `0.23.0`, `D-140`): no
      Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço. Em execução por
-     etapas, com quem executa; etapas entregues e validadas: nenhuma.
+     etapas, com quem executa. Validadas: a correção do teste que travava a suíte e a etapa 0, o inventário
+     (`D-141`). A seguir: um commit só em `tests/` para os dois testes instáveis por ordem (`test_theme.py` e
+     `test_summary_gate.py`) e a etapa 1 (a partida que recupera e a trava por pasta).
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
      serviço não chama a vida dos canais da F5.9; começa por uma sonda no Windows, com o dono.
    - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
@@ -160,6 +160,9 @@ só o Windows confirma.
 - **`.exe` 0.14.0**: a sonda `--probe`.
 
 ## Perguntas abertas ao dono (o padrão entre parênteses só vale com a resposta dele)
+- F6.5, antes da etapa 2: quando a casca morre à força, o serviço fica órfão, segue gravando sem interface e, com a
+  trava por pasta, impede o app de abrir ali. O serviço salva a gravação e sai sozinho quando a casca morre?
+  (padrão: sim)
 - F6.6 está em revisão: a aprovação é pedida quando a F6.5 fechar (padrão: aprovar com os padrões das perguntas
   dela).
 - F5.21: as miniaturas da aba "Sugestões" ficam na janela da reunião, que aparece na captura quando é compartilhada
@@ -242,11 +245,11 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Testes e sondas deixam pastas `listener-*` na pasta temporária: passar os testes para o `tmp_path`.
 - O `mypy` sobre `scripts/` (fora do gate do `pyproject`) acusa 54 erros; o `pyproject` não liga o `C901`, e o limite
   de complexidade 10 é só convenção.
-- **A suíte inteira trava em cerca de 1 de cada 3 rodadas** (`D-139`):
-  `test_ata_a_pedido.py::test_live_without_the_partial_box_on_the_fake_clock` derruba o processo do pytest dentro do
-  `wait_before_close` do PySide6 antigo (`listener/ui/tasks.py`), e o controlador do xdist fica preso até alguém
-  encerrar; o `tests/hang_guard.py` não cobre o controlador. Defeito antigo: 3 de 8 rodadas na cabeça e 3 de 8 no
-  código de antes da F6.4; sozinho, o teste passa. A correção do teste, só em `tests/`, está pedida a quem executa.
+- Testes do PySide6 antigo, a conferir só se voltarem a falhar (`D-141`): dez criam o `Controller` sem
+  `emergency_stop()` nem `quit()` (`test_about_ui`, `test_call_watch`, `test_devices_panel`, três do
+  `test_donate_ui`, `test_instance`, `test_rag_local_ui`, `test_screen_ui`, `test_suggest_ui`);
+  `test_llm_request_ui.py` grava com provedor pronto e sem `LISTENER_LLM=fake`, o que importaria o SDK real se o ao
+  vivo nascesse ligado. O `tests/hang_guard.py` não cobre o controlador do xdist: worker caído ainda trava a rodada.
 - `tauri_probe.py`: erro passageiro `0x800700AA` do WebView2 ao reusar a pasta `wv2` entre as duas sessões (1 vez em
   mais de 35 execuções); se voltar, uma pasta por sessão.
 - `npm run probe` (o `all`) aborta no bench `1f` quando a montagem de 3.000 falas passa de 150 ms (critério 13 da
@@ -254,6 +257,15 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Serviço, só visto com filhos de teste, que caem na hora: se o ao vivo relançado cai antes de `_spawn_live`
   terminar, o estado volta a `starting` depois do `crashed` (`listener/service/live_controller.py`); na tela, o
   `EXIT` que chega antes de a sessão ser registrada é ignorado (`listener/service/screen_controller.py`).
+
+**Partida do serviço e convivência com o app antigo (inventário da F6.5, `D-141`)**
+- A partida do serviço não faz o que `Controller.start` faz e a F6.5 não traz: adotar o idioma antigo, o relatório
+  de órfãos, o aviso de reuniões sem revisão, a limpeza de vínculos com pessoa apagada, `local_embed.configure`, a
+  varredura do índice e o espaço pendente de exclusão.
+- O app antigo, ao abrir, marca como interrompida a gravação que o serviço faz na mesma pasta: a correção pede
+  `listener/ui/` e some com a remoção do PySide6. Até lá, não abrir o app antigo com o Workspace gravando.
+- A soma dos prazos da parada do serviço (salvar, fechar a tela, encerrar os filhos) passa dos 12 s que a casca
+  espera [chute]: a F6.5 mede e ajusta na etapa 2.
 
 **Achados da leitura do código de 2026-12-01, a conferir antes de corrigir**
 - Serviço: `POST /api/ask/query` roda o SQL do corpo do pedido na sandbox sem os filtros da pergunta (a interface
