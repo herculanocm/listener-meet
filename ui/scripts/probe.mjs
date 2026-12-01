@@ -1,14 +1,9 @@
 #!/usr/bin/env node
-import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const UI_DIR = path.resolve(SCRIPT_DIR, "..");
-const REPO_ROOT = path.resolve(UI_DIR, "..");
+import { pathToFileURL } from "node:url";
+import { UI_DIR, buildUiTemp, findBrowser, launchBrowser, serveStaticDir, startSeededService } from "./probe_cdp.mjs";
 
 const ROUTES = [
   "#/meetings", "#/meetings/1", "#/preflight", "#/actions", "#/ask",
@@ -26,219 +21,7 @@ function parseArgs(argv) {
   return opts;
 }
 
-function findBrowser(override) {
-  const candidates = [
-    override,
-    process.env.LISTENER_PROBE_BROWSER,
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-  ].filter(Boolean);
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-  throw new Error("Navegador headless (Chrome/Edge) não encontrado; informe --browser");
-}
-
-function findMainRepoRoot() {
-  const gitPath = path.join(REPO_ROOT, ".git");
-  try {
-    if (fs.statSync(gitPath).isFile()) {
-      const content = fs.readFileSync(gitPath, "utf-8");
-      const m = content.match(/^gitdir:\s*(.+)$/m);
-      if (m) {
-        const idx = m[1].trim().lastIndexOf(`${path.sep}.git${path.sep}`);
-        if (idx > 0) return m[1].trim().slice(0, idx);
-      }
-    }
-  } catch {
-    // segue com REPO_ROOT
-  }
-  return REPO_ROOT;
-}
-
-function findPython() {
-  const mainRoot = findMainRepoRoot();
-  const candidates = [
-    process.env.LISTENER_PYTHON,
-    path.join(REPO_ROOT, ".venv", "bin", "python"),
-    path.join(REPO_ROOT, ".venv", "Scripts", "python.exe"),
-    path.join(mainRoot, ".venv", "bin", "python"),
-    path.join(mainRoot, ".venv", "Scripts", "python.exe"),
-    "python3",
-    "python",
-  ].filter(Boolean);
-  for (const c of candidates) {
-    if (!c.includes(path.sep) || fs.existsSync(c)) return c;
-  }
-  return "python3";
-}
-
-function serveStaticDir(dir) {
-  const mimeTypes = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
-  return new Promise((resolve) => {
-    const server = http.createServer((req, res) => {
-      const reqPath = (req.url || "/").split("?")[0];
-      const rel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
-      const target = path.resolve(dir, rel);
-      const file = target.startsWith(dir) && fs.existsSync(target) && fs.statSync(target).isFile()
-        ? target
-        : path.join(dir, "index.html");
-      const ext = path.extname(file);
-      res.writeHead(200, { "Content-Type": `${mimeTypes[ext] || "application/octet-stream"}; charset=utf-8` });
-      fs.createReadStream(file).pipe(res);
-    });
-    server.listen(0, "127.0.0.1", () => {
-      const addr = server.address();
-      resolve({ url: `http://127.0.0.1:${addr.port}`, close: () => new Promise((r) => server.close(r)) });
-    });
-  });
-}
-
-async function buildUiTemp(outDir) {
-  const { build } = await import("vite");
-  await build({ configFile: path.join(UI_DIR, "vite.config.ts"), root: UI_DIR, logLevel: "silent", build: { outDir, emptyOutDir: true } });
-}
-
-async function startSeededService(uiDir, tmpBase) {
-  const py = findPython();
-  const dbDir = path.join(tmpBase, "db");
-  fs.mkdirSync(dbDir, { recursive: true });
-  const seedScript = path.join(REPO_ROOT, "scripts", "ui_seed.py");
-  const env = { ...process.env, PYTHONPATH: REPO_ROOT, LISTENER_PIPELINE: "fake", LISTENER_LLM: "fake", LISTENER_LIVE: "fake" };
-
-  if (fs.existsSync(seedScript)) {
-    const r = spawnSync(py, [seedScript, "--db", dbDir, "--meetings", "12", "--audio-min", "1"], { cwd: REPO_ROOT, env, encoding: "utf-8" });
-    if (r.status !== 0) throw new Error(`ui_seed falhou: ${r.stderr}`);
-  } else {
-    const inline = [
-      "import sys; from pathlib import Path; from listener.store import Store",
-      "s = Store(Path(sys.argv[1])); s.upsert_me('Você')",
-      "s.people.create_person('Ana Silva', role='Produto')",
-      "m = s.create_meeting('Alinhamento semanal', 'sistema', None, None)",
-      "s.finish_meeting(m, 95000); s.close()",
-    ].join("; ");
-    const r = spawnSync(py, ["-c", inline, dbDir], { cwd: REPO_ROOT, env, encoding: "utf-8" });
-    if (r.status !== 0) throw new Error(`seed mínimo falhou: ${r.stderr}`);
-  }
-
-  const proc = spawn(py, ["-m", "listener", "--service", "--db", dbDir, "--port", "0", "--ui-dir", uiDir], { cwd: REPO_ROOT, env });
-  const handshake = await new Promise((resolve, reject) => {
-    let buf = "";
-    const timer = setTimeout(() => reject(new Error("timeout esperando handshake do serviço")), 15_000);
-    proc.stdout.on("data", (chunk) => {
-      buf += chunk.toString("utf-8");
-      const nl = buf.indexOf("\n");
-      if (nl >= 0) {
-        clearTimeout(timer);
-        resolve(JSON.parse(buf.slice(0, nl).trim()));
-      }
-    });
-    proc.stderr.on("data", () => {});
-    proc.on("exit", (code) => { clearTimeout(timer); reject(new Error(`serviço encerrou cedo (${code})`)); });
-  });
-
-  return {
-    url: handshake.url,
-    token: handshake.token,
-    stop: async () => {
-      proc.kill("SIGTERM");
-      await new Promise((r) => { proc.once("exit", r); setTimeout(() => { proc.kill("SIGKILL"); r(); }, 2000); });
-    },
-  };
-}
-
-class CdpClient {
-  constructor(ws, proc, profileDir) {
-    this.ws = ws;
-    this.proc = proc;
-    this.profileDir = profileDir;
-    this.seq = 0;
-    this.pending = new Map();
-    this.handlers = new Set();
-    ws.addEventListener("message", (ev) => {
-      const msg = JSON.parse(String(ev.data));
-      if (msg.id && this.pending.has(msg.id)) {
-        const { resolve, reject } = this.pending.get(msg.id);
-        this.pending.delete(msg.id);
-        if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
-        else resolve(msg.result);
-      } else if (msg.method) {
-        for (const h of this.handlers) h(msg);
-      }
-    });
-  }
-  send(method, params = {}, sessionId = undefined) {
-    const id = ++this.seq;
-    const payload = sessionId ? { id, method, params, sessionId } : { id, method, params };
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.ws.send(JSON.stringify(payload));
-    });
-  }
-  onEvent(fn) {
-    this.handlers.add(fn);
-    return () => this.handlers.delete(fn);
-  }
-  async openTab(url, width = 1280, height = 800) {
-    const { targetId } = await this.send("Target.createTarget", { url: "about:blank" });
-    const { sessionId } = await this.send("Target.attachToTarget", { targetId, flatten: true });
-    await this.send("Page.enable", {}, sessionId);
-    await this.send("Runtime.enable", {}, sessionId);
-    await this.send("Network.enable", {}, sessionId);
-    await this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
-    const loaded = new Promise((resolve) => {
-      const off = this.onEvent((m) => {
-        if (m.sessionId === sessionId && m.method === "Page.loadEventFired") { off(); resolve(); }
-      });
-      setTimeout(() => { off(); resolve(); }, 8000);
-    });
-    await this.send("Page.navigate", { url }, sessionId);
-    await loaded;
-    await new Promise((r) => setTimeout(r, 250));
-    return { targetId, sessionId };
-  }
-  async evalJs(sessionId, expression) {
-    const res = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId);
-    if (res.exceptionDetails) throw new Error(res.exceptionDetails.text || JSON.stringify(res.exceptionDetails.exception));
-    return res.result?.value;
-  }
-  async closeTab(targetId) {
-    await this.send("Target.closeTarget", { targetId });
-  }
-  async close() {
-    this.ws.close();
-    this.proc.kill("SIGTERM");
-    await new Promise((r) => { this.proc.once("exit", r); setTimeout(() => { this.proc.kill("SIGKILL"); r(); }, 2000); });
-    fs.rmSync(this.profileDir, { recursive: true, force: true });
-  }
-}
-
-async function launchBrowser(browserPath) {
-  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "lm-chrome-"));
-  const proc = spawn(browserPath, [
-    "--headless=new", "--remote-debugging-port=0", "--no-sandbox",
-    "--disable-gpu", "--disable-dev-shm-usage", `--user-data-dir=${profileDir}`, "about:blank",
-  ]);
-  const wsUrl = await new Promise((resolve, reject) => {
-    let err = "";
-    const timer = setTimeout(() => reject(new Error(`timeout abrindo navegador: ${err}`)), 12_000);
-    proc.stderr.on("data", (d) => {
-      err += d.toString("utf-8");
-      const m = err.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) { clearTimeout(timer); resolve(m[1]); }
-    });
-    proc.on("exit", (code) => { clearTimeout(timer); reject(new Error(`navegador saiu (${code}): ${err}`)); });
-  });
-  const ws = new WebSocket(wsUrl);
-  await new Promise((resolve, reject) => { ws.addEventListener("open", resolve, { once: true }); ws.addEventListener("error", reject, { once: true }); });
-  return new CdpClient(ws, proc, profileDir);
-}
-
-function collectOverlayDeps(distDir, entryFile) {
+function collectStaticJsDeps(distDir, entryFile) {
   const assetsDir = path.join(distDir, "assets");
   const seen = new Set();
   const stack = [entryFile];
@@ -249,7 +32,7 @@ function collectOverlayDeps(distDir, entryFile) {
     if (!fs.existsSync(p)) continue;
     seen.add(name);
     const code = fs.readFileSync(p, "utf-8");
-    for (const m of code.matchAll(/["']\.\/([A-Za-z0-9_.-]+\.js)["']/g)) {
+    for (const m of code.matchAll(/\bimport\s*(?:[^"']*from\s*)?["']\.\/([A-Za-z0-9_.-]+\.js)["']/g)) {
       stack.push(m[1]);
     }
   }
@@ -268,13 +51,13 @@ async function runBudget(tmpBase) {
   const overlayHtml = fs.readFileSync(path.join(distDir, "overlay.html"), "utf-8");
   const baseEntries = [...overlayHtml.matchAll(/\/assets\/([A-Za-z0-9_.-]+\.js)/g)].map((m) => m[1]);
   const overlayBase = new Set();
-  for (const e of baseEntries) for (const d of collectOverlayDeps(distDir, e)) overlayBase.add(d);
+  for (const e of baseEntries) for (const d of collectStaticJsDeps(distDir, e)) overlayBase.add(d);
   const sumKb = (set) => Number(([...set].reduce((s, n) => s + (byName.get(n) || 0), 0) / 1024).toFixed(2));
   const overlayKb = {};
   for (const [label, prefix] of [["island", "RecordingIslandOverlay-"], ["drawer", "LiveDrawerOverlay-"], ["system_cards", "SystemCardsOverlay-"]]) {
     const chunk = files.find((f) => f.name.startsWith(prefix) && f.name.endsWith(".js"));
     const deps = new Set(overlayBase);
-    if (chunk) for (const d of collectOverlayDeps(distDir, chunk.name)) deps.add(d);
+    if (chunk) for (const d of collectStaticJsDeps(distDir, chunk.name)) deps.add(d);
     overlayKb[label] = sumKb(deps);
   }
   const jsFiles = files.filter((f) => f.name.endsWith(".js"));
@@ -444,9 +227,8 @@ async function runShots(tmpBase, browserPath) {
   let count = 0;
   try {
     const enc = encodeURIComponent(svc.token);
-    const sizes = [[640, 480], [1100, 680], [1920, 1080]];
     for (const theme of ["light", "dark"]) {
-      for (const [w, h] of sizes) {
+      for (const [w, h] of [[640, 480], [1100, 680], [1920, 1080]]) {
         for (const route of ROUTES) {
           const tab = await cdp.openTab(`${svc.url}/${route}?token=${enc}`, w, h);
           await cdp.evalJs(tab.sessionId, `document.documentElement.setAttribute("data-theme", "${theme}")`);
@@ -478,11 +260,10 @@ async function runShots(tmpBase, browserPath) {
 
 function prepareBenchEntry(benchSrc, benchDir, files) {
   fs.mkdirSync(benchSrc, { recursive: true });
-  fs.symlinkSync(
-    fs.realpathSync(path.join(UI_DIR, "node_modules")),
-    path.join(benchSrc, "node_modules"),
-    process.platform === "win32" ? "junction" : "dir",
-  );
+  const nmLink = path.join(benchSrc, "node_modules");
+  if (!fs.existsSync(nmLink)) {
+    fs.symlinkSync(fs.realpathSync(path.join(UI_DIR, "node_modules")), nmLink, process.platform === "win32" ? "junction" : "dir");
+  }
   const imports = files.map((f, i) => `import b${i} from ${JSON.stringify(path.join(benchDir, f))};`).join("\n");
   const list = files.map((f, i) => `[${JSON.stringify(f)}, b${i}]`).join(", ");
   fs.writeFileSync(path.join(benchSrc, "index.html"), `<div id="bench-root"></div><script type="module" src="./entry.ts"></script>`);
@@ -510,8 +291,8 @@ async function runBench(lote, tmpBase, browserPath) {
   const files = fs.existsSync(benchDir) ? fs.readdirSync(benchDir).filter((f) => f.endsWith(".bench.tsx")).sort() : [];
   if (!files.length) return { ok: true, lote, results: {} };
 
-  const benchSrc = path.join(tmpBase, "bench-src");
-  const benchOut = path.join(tmpBase, "bench-out");
+  const benchSrc = path.join(tmpBase, `bench-${lote}-src`);
+  const benchOut = path.join(tmpBase, `bench-${lote}-out`);
   prepareBenchEntry(benchSrc, benchDir, files);
   const { build } = await import("vite");
   await build({ configFile: path.join(UI_DIR, "vite.bench.config.ts"), root: benchSrc, logLevel: "silent", build: { outDir: benchOut, emptyOutDir: true } });
@@ -551,6 +332,22 @@ async function runFlows(lote, tmpBase, browserPath) {
   }
 }
 
+async function runAll(tmpBase, browserPath) {
+  const benches = {};
+  for (const l of ["0b", "1e", "1f", "1g", "1h", "1i", "1j", "1k"]) benches[l] = await runBench(l, tmpBase, browserPath);
+  const flows = {};
+  for (const l of ["1e", "1g", "1h", "1i"]) flows[l] = await runFlows(l, tmpBase, browserPath);
+  return {
+    budget: await runBudget(tmpBase),
+    contrast: await runContrast(tmpBase, browserPath),
+    events: await runEvents(tmpBase, browserPath),
+    layout_1100: await runLayout(tmpBase, browserPath, "1100x680"),
+    layout_640: await runLayout(tmpBase, browserPath, "640x480"),
+    benches,
+    flows,
+  };
+}
+
 async function main() {
   const opts = parseArgs(process.argv);
   const browserPath = opts.cmd === "budget" ? null : findBrowser(opts.browser);
@@ -564,23 +361,8 @@ async function main() {
     else if (opts.cmd === "shots") out = await runShots(tmpBase, browserPath);
     else if (opts.cmd === "bench") out = await runBench(opts.arg, tmpBase, browserPath);
     else if (opts.cmd === "flows") out = await runFlows(opts.arg, tmpBase, browserPath);
-    else if (opts.cmd === "all") {
-      const benches = {};
-      for (const l of ["0b", "1e", "1f", "1g", "1h", "1i", "1j", "1k"]) benches[l] = await runBench(l, tmpBase, browserPath);
-      const flows = {};
-      for (const l of ["1e", "1g", "1h", "1i"]) flows[l] = await runFlows(l, tmpBase, browserPath);
-      out = {
-        budget: await runBudget(tmpBase),
-        contrast: await runContrast(tmpBase, browserPath),
-        events: await runEvents(tmpBase, browserPath),
-        layout_1100: await runLayout(tmpBase, browserPath, "1100x680"),
-        layout_640: await runLayout(tmpBase, browserPath, "640x480"),
-        benches,
-        flows,
-      };
-    } else {
-      throw new Error(`Subcomando desconhecido: ${opts.cmd}`);
-    }
+    else if (opts.cmd === "all") out = await runAll(tmpBase, browserPath);
+    else throw new Error(`Subcomando desconhecido: ${opts.cmd}`);
     console.log(JSON.stringify(out, null, 2));
   } finally {
     fs.rmSync(tmpBase, { recursive: true, force: true });

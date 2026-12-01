@@ -108,7 +108,7 @@ function dispatchWorkspaceEvent(name: string, data: Record<string, unknown>, cb:
     if ("person_id" in data || "source_id" in data || "dest_person_id" in data) keys.push("people");
     cb.schedule(...keys);
   } else if (name === "people.changed") {
-    cb.schedule("people");
+    cb.schedule("people", "meetings", "actions");
   } else if (name === "queue.changed") {
     cb.schedule("queue");
   } else if (name === "queue.progress") {

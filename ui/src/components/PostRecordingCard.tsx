@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ExternalLink, Sparkles, X } from "lucide-react";
 import { api } from "../api/client";
 import type { RecordingSummary } from "../api/types";
-import { formatSeconds } from "../lib/format";
+import { formatSeconds, plural } from "../lib/format";
 import { Badge, Button } from "./Primitives";
 
 function PostRecordingHeader({ summary, onDismiss }: { summary: RecordingSummary; onDismiss: () => void }) {
@@ -15,7 +15,7 @@ function PostRecordingHeader({ summary, onDismiss }: { summary: RecordingSummary
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <span className="text-xs leading-4 font-semibold uppercase tracking-wider text-[var(--success)]">Gravação salva</span>
-            {summary.markers > 0 && <Badge tone="warning">{summary.markers} marcador(es)</Badge>}
+            {summary.markers > 0 && <Badge tone="warning">{plural(summary.markers, "marcador", "marcadores")}</Badge>}
           </div>
           <div className="truncate text-sm leading-5 font-semibold text-[var(--text)]">{summary.title}</div>
           <div className="text-xs leading-4 text-[var(--text-muted)] tabular-nums">

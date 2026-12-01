@@ -255,13 +255,31 @@ function usePlayerPlayback(
   seekNonce: number,
   paintTime: (ms: number) => void,
 ) {
+  const pendingSeekRef = useRef<number | null>(null);
+  const srcRef = useRef(src);
+  srcRef.current = src;
+
   useEffect(() => { if (audioRef.current) audioRef.current.playbackRate = playbackRate; }, [audioRef, playbackRate, src]);
   useEffect(() => {
     if (seekToMs == null || !audioRef.current || deletedError) return;
-    audioRef.current.currentTime = Math.max(0, seekToMs / 1000);
     paintTime(seekToMs);
+    if (!srcRef.current || audioRef.current.readyState === 0) {
+      pendingSeekRef.current = seekToMs;
+      return;
+    }
+    pendingSeekRef.current = null;
+    audioRef.current.currentTime = Math.max(0, seekToMs / 1000);
     audioRef.current.play().catch(() => {});
   }, [audioRef, deletedError, paintTime, seekNonce, seekToMs]);
+
+  const flushPendingSeek = useCallback(() => {
+    const target = pendingSeekRef.current;
+    if (target == null || !audioRef.current || deletedError) return;
+    pendingSeekRef.current = null;
+    audioRef.current.currentTime = Math.max(0, target / 1000);
+    paintTime(target);
+    audioRef.current.play().catch(() => {});
+  }, [audioRef, deletedError, paintTime]);
 
   const seekAndApply = useCallback((ms: number) => {
     if (!audioRef.current || deletedError) return;
@@ -283,14 +301,15 @@ function usePlayerPlayback(
     seekAndApply(Math.round(Math.max(0, Math.min(limit, el.currentTime + deltaSec)) * 1000));
   }, [audioRef, deletedError, seekAndApply, totalMsRef]);
 
-  return { seekAndApply, togglePlay, jump };
+  return { seekAndApply, togglePlay, jump, flushPendingSeek };
 }
 
 function PlayerAudioElement({
-  audioRef, src, meetingId, onPlayingChange, onDeleted, onDuration, onPaintTime,
+  audioRef, src, meetingId, onPlayingChange, onDeleted, onDuration, onPaintTime, onReadySeek,
 }: {
   audioRef: React.RefObject<HTMLAudioElement | null>; src: string; meetingId: number;
-  onPlayingChange: (p: boolean) => void; onDeleted: () => void; onDuration: (ms: number) => void; onPaintTime: (ms: number) => void;
+  onPlayingChange: (p: boolean) => void; onDeleted: () => void; onDuration: (ms: number) => void;
+  onPaintTime: (ms: number) => void; onReadySeek: () => void;
 }) {
   return (
     <audio
@@ -302,7 +321,11 @@ function PlayerAudioElement({
           if (err instanceof ApiError && err.status === 404) { clearAudioElement(audioRef.current); onDeleted(); }
         });
       }}
-      onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (Number.isFinite(d) && d > 0) onDuration(Math.round(d * 1000)); }}
+      onLoadedMetadata={(e) => {
+        const d = e.currentTarget.duration;
+        if (Number.isFinite(d) && d > 0) onDuration(Math.round(d * 1000));
+        onReadySeek();
+      }}
       onTimeUpdate={(e) => onPaintTime(Math.round(e.currentTarget.currentTime * 1000))}
     />
   );
@@ -326,7 +349,7 @@ export function PlayerDock({
   const { src, wf, totalMs, setTotalMs, deletedError, setDeletedError } = usePlayerMediaLoader(meetingId, durationMs, audioRef, refs.paintTime, onMeetingDeleted);
   totalMsRef.current = totalMs;
   useEffect(() => setPlaying(false), [meetingId]);
-  const { seekAndApply, togglePlay, jump } = usePlayerPlayback(audioRef, totalMsRef, deletedError, playbackRate, src, seekToMs, seekNonce, refs.paintTime);
+  const { seekAndApply, togglePlay, jump, flushPendingSeek } = usePlayerPlayback(audioRef, totalMsRef, deletedError, playbackRate, src, seekToMs, seekNonce, refs.paintTime);
   usePlayerShortcuts(shortcutsEnabled, jump, togglePlay);
 
   if (deletedError) {
@@ -340,7 +363,8 @@ export function PlayerDock({
     <div ref={dockRef} className="flex min-w-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2">
       <PlayerAudioElement
         audioRef={audioRef} src={src} meetingId={meetingId} onPlayingChange={setPlaying}
-        onDeleted={() => { setDeletedError(true); onMeetingDeleted?.(); }} onDuration={setTotalMs} onPaintTime={refs.paintTime}
+        onDeleted={() => { setDeletedError(true); onMeetingDeleted?.(); }} onDuration={setTotalMs}
+        onPaintTime={refs.paintTime} onReadySeek={flushPendingSeek}
       />
       <PlayerTransport playing={playing} onJump={jump} onToggle={togglePlay} />
       <span className="shrink-0 whitespace-nowrap text-xs leading-4 text-[var(--text-muted)] tabular-nums">

@@ -217,7 +217,7 @@ pub(crate) fn hide_overlay_sync(app: &AppHandle, label: &str) -> Result<(), Stri
     if let Some(win) = app.get_webview_window(label) {
         if is_transient_overlay(label) {
             let _ = win.hide();
-            win.close().map_err(|e| e.to_string())?;
+            win.destroy().map_err(|e| e.to_string())?;
         } else {
             win.hide().map_err(|e| e.to_string())?;
         }

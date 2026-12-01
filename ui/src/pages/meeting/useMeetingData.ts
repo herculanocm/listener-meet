@@ -76,8 +76,13 @@ function useMeetingSseSync(
         reloadSpeakers();
       } else if (name === "resync") {
         reloadAll();
-      } else if (name === "settings.changed" && data.key === "ui.meeting_split") {
-        applyRemoteSplit(data.value);
+      } else if (name === "settings.changed") {
+        const keys = Array.isArray(data.keys) ? (data.keys as unknown[]) : [];
+        if (data.key === "ui.meeting_split") {
+          applyRemoteSplit(data.value);
+        } else if (keys.includes("ui.meeting_split")) {
+          api.get<AppStatus>("/api/status").then((st) => applyRemoteSplit(st.meeting_split)).catch(() => {});
+        }
       }
     }).then((fn) => (alive ? (unsub = fn) : fn()));
     return () => {

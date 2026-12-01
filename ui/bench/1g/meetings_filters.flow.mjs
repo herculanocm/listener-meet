@@ -20,6 +20,9 @@ async function testFiltersWithoutSearch(cdp, sessionId, requests) {
   if (periodReq.includes("/api/search")) throw new Error(`Esperava /api/meetings, obteve ${periodReq}`);
 
   const beforePerson = requests.length;
+  await waitUntil(() =>
+    cdp.evalJs(sessionId, `(document.querySelector("select[aria-label='Filtrar por pessoa']")?.options.length ?? 0) >= 2`),
+  );
   await cdp.evalJs(sessionId, `(() => {
     const sel = document.querySelector("select[aria-label='Filtrar por pessoa']");
     if (!sel || sel.options.length < 2) throw new Error("Select de pessoas vazio");
