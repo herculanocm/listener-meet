@@ -1,12 +1,183 @@
-import { useEffect, useRef, useState } from "react";
-import { AudioLines, GitMerge, Play, Scissors, Search, Trash2, UserPlus, Users, Volume2 } from "lucide-react";
-import { api, authMediaUrl } from "../api/client";
-import type { MeetingItem, PersonItem, UnknownVoiceGroup } from "../api/types";
+import { UserPlus } from "lucide-react";
+import type { MeetingItem, PersonItem } from "../api/types";
 import { EnrollRangeModal } from "../components/EnrollRangeModal";
-import { Badge, Button, Card, EmptyState } from "../components/Primitives";
+import { Button, InlineError } from "../components/Primitives";
 import { SplitProfileModal } from "../components/SplitProfileModal";
-import { formatDuration, initials, speakerColor } from "../lib/format";
+import { DeletePersonCard, MergePersonCard, PersonFormCard } from "./people/PeopleForms";
+import { PeopleList } from "./people/PeopleList";
+import { UnknownVoicesList } from "./people/UnknownVoicesList";
+import {
+  runAssignUnknownGroup,
+  runDeletePerson,
+  runMergePerson,
+  submitPersonForm,
+  usePeopleData,
+} from "./people/usePeopleData";
 
+interface PeopleHeaderProps {
+  tab: "profiles" | "unknown";
+  peopleCount: number;
+  unknownCount: number;
+  unknownLoaded: boolean;
+  onSelectTab: (next: "profiles" | "unknown") => void;
+  onNewPerson: () => void;
+}
+
+function PeopleHeader({ tab, peopleCount, unknownCount, unknownLoaded, onSelectTab, onNewPerson }: PeopleHeaderProps) {
+  const tabCls = (active: boolean) =>
+    `rounded-[4px] px-3 py-1 font-medium cursor-pointer ${active ? "bg-[var(--bg-selected)] text-[var(--accent)]" : "text-[var(--text-secondary)]"}`;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 className="type-title text-[var(--text)]">Pessoas &amp; Vozes</h1>
+        <p className="type-caption text-[var(--text-muted)]">
+          Cadastre participantes, ouça amostras de voz e identifique vozes desconhecidas.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex rounded-[4px] border border-[var(--border)] bg-[var(--bg-surface)] p-0.5 text-xs">
+          <button type="button" onClick={() => onSelectTab("profiles")} className={tabCls(tab === "profiles")}>
+            Perfis ({peopleCount})
+          </button>
+          <button type="button" onClick={() => onSelectTab("unknown")} className={tabCls(tab === "unknown")}>
+            {unknownLoaded ? `Vozes desconhecidas (${unknownCount})` : "Vozes desconhecidas"}
+          </button>
+        </div>
+        <Button variant="primary" onClick={onNewPerson}>
+          <UserPlus className="h-4 w-4" /> Nova pessoa
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function PeopleInlineForms({ st }: { st: ReturnType<typeof usePeopleData> }) {
+  return (
+    <>
+      {st.actionError && <InlineError message={st.actionError} />}
+      {st.notice && <div className="rounded-[8px] bg-[var(--info-bg)] px-3 py-2 text-xs text-[var(--info)]">{st.notice}</div>}
+      {st.deleteTarget && (
+        <DeletePersonCard
+          person={st.deleteTarget}
+          onCancel={() => st.setDeleteTarget(null)}
+          onConfirm={(keep) =>
+            void runDeletePerson(st.deleteTarget!, keep, (msg) => {
+              st.setDeleteTarget(null); st.setNotice(msg); st.notifyMutation();
+            }, st.setActionError)
+          }
+        />
+      )}
+      {(st.adding || st.editing) && (
+        <PersonFormCard
+          editing={st.editing}
+          form={st.form}
+          onChange={st.setForm}
+          onCancel={() => { st.setAdding(false); st.setEditing(null); }}
+          onSave={() =>
+            void submitPersonForm(st.form, st.editing, () => {
+              st.setAdding(false); st.setEditing(null);
+              st.setForm({ name: "", role: "", company: "", email: "" }); st.notifyMutation();
+            }, st.setActionError)
+          }
+        />
+      )}
+    </>
+  );
+}
+
+function PeopleMergeBanner({ st }: { st: ReturnType<typeof usePeopleData> }) {
+  if (!st.mergeSource) return null;
+  return (
+    <MergePersonCard
+      source={st.mergeSource}
+      people={st.people}
+      targetId={st.mergeTargetId}
+      onTargetChange={st.setMergeTargetId}
+      onCancel={() => st.setMergeSource(null)}
+      onConfirm={() =>
+        void runMergePerson(st.mergeSource!, st.mergeTargetId, (msg) => {
+          st.setMergeSource(null); st.setMergeTargetId("");
+          st.setNotice(msg); st.notifyMutation();
+        }, st.setActionError)
+      }
+    />
+  );
+}
+
+function PeopleTabContent({
+  st,
+  hasMeetings,
+  onOpenMeeting,
+}: {
+  st: ReturnType<typeof usePeopleData>;
+  hasMeetings: boolean;
+  onOpenMeeting: (id: number) => void;
+}) {
+  if (st.tab === "unknown") {
+    return (
+      <UnknownVoicesList
+        groups={st.unknownGroups}
+        people={st.people}
+        loading={st.unknownLoading}
+        error={st.unknownError}
+        onRetry={st.reloadUnknown}
+        onPlay={st.playClip}
+        onOpenMeeting={onOpenMeeting}
+        onAssign={(grp, pid) =>
+          void runAssignUnknownGroup(grp, pid, (msg) => {
+            st.setNotice(msg); st.notifyMutation();
+          }, st.setActionError)
+        }
+      />
+    );
+  }
+  return (
+    <PeopleList
+      people={st.people}
+      query={st.query}
+      onQueryChange={st.setQuery}
+      loading={st.peopleLoading}
+      error={st.peopleError}
+      onRetry={st.reloadPeople}
+      hasMeetings={hasMeetings}
+      onPlay={st.playClip}
+      onEnroll={st.setEnrollTarget}
+      onSplit={st.setSplitTarget}
+      onEdit={(p) => {
+        st.setEditing(p); st.setAdding(false);
+        st.setForm({ name: p.name, role: p.role, company: p.company, email: p.email });
+      }}
+      onMerge={st.setMergeSource}
+      onDelete={st.setDeleteTarget}
+    />
+  );
+}
+
+function PeopleModals({ st, meetings }: { st: ReturnType<typeof usePeopleData>; meetings?: MeetingItem[] }) {
+  return (
+    <>
+      {st.splitTarget && (
+        <SplitProfileModal
+          person={st.splitTarget}
+          people={st.people}
+          onClose={() => st.setSplitTarget(null)}
+          onDone={(msg) => { st.setSplitTarget(null); st.setNotice(msg); st.notifyMutation(); }}
+        />
+      )}
+      {st.enrollTarget && (
+        <EnrollRangeModal
+          people={st.people}
+          meetings={meetings || []}
+          fixedPerson={st.enrollTarget}
+          onClose={() => st.setEnrollTarget(null)}
+          onEnqueued={(msg) => { st.setEnrollTarget(null); st.setNotice(msg); st.notifyMutation(); }}
+        />
+      )}
+    </>
+  );
+}
+
+// Fachada fina de Pessoas & Vozes mantendo props originais (F6.3, 1J.1, 1J.2, U-207, U-213, U-214)
 export function PeoplePage({
   people,
   meetings,
@@ -18,388 +189,32 @@ export function PeoplePage({
   onChanged: () => void;
   onOpenMeeting: (meetingId: number) => void;
 }) {
-  const [tab, setTab] = useState<"profiles" | "unknown">("profiles");
-  const [query, setQuery] = useState("");
-  const [unknownGroups, setUnknownGroups] = useState<UnknownVoiceGroup[]>([]);
-  const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<PersonItem | null>(null);
-  const [mergeSource, setMergeSource] = useState<PersonItem | null>(null);
-  const [mergeTargetId, setMergeTargetId] = useState("");
-  const [splitTarget, setSplitTarget] = useState<PersonItem | null>(null);
-  const [enrollTarget, setEnrollTarget] = useState<PersonItem | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<PersonItem | null>(null);
-  const [notice, setNotice] = useState("");
-  const [form, setForm] = useState({ name: "", role: "", company: "", email: "" });
-  const [error, setError] = useState("");
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-
-  const loadUnknown = async () => {
-    const res = await api.get<{ groups: UnknownVoiceGroup[] }>("/api/people/unknown");
-    setUnknownGroups(res.groups);
-  };
-
-  useEffect(() => {
-    loadUnknown();
-  }, [people]);
-
-  const playClip = async (meetingId: number, clusterId: number) => {
-    const url = await authMediaUrl(`/api/meetings/${meetingId}/review/sample/${clusterId}`);
-    if (!audioRef.current) audioRef.current = new Audio();
-    audioRef.current.src = url;
-    audioRef.current.play().catch(() => {});
-  };
-
-  const savePerson = async () => {
-    if (!form.name.trim()) return;
-    setError("");
-    try {
-      if (editing) {
-        await api.patch(`/api/people/${editing.id}`, form);
-      } else {
-        await api.post("/api/people", form);
-      }
-      setAdding(false);
-      setEditing(null);
-      setForm({ name: "", role: "", company: "", email: "" });
-      onChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Erro ao salvar pessoa");
-    }
-  };
-
-  const confirmDelete = async (p: PersonItem, keepNames: boolean) => {
-    await api.del(`/api/people/${p.id}${keepNames ? "?keep_names=1" : ""}`);
-    setDeleteTarget(null);
-    setNotice(keepNames ? `Perfil de voz de ${p.name} removido (nomes mantidos).` : `${p.name} apagado(a) das reuniões.`);
-    onChanged();
-  };
-
-  const confirmMerge = async () => {
-    if (!mergeSource || !mergeTargetId) return;
-    await api.post("/api/people/merge", { source_id: mergeSource.id, target_id: Number(mergeTargetId) });
-    setMergeSource(null);
-    setMergeTargetId("");
-    onChanged();
-  };
-
-  const assignGroup = async (group: UnknownVoiceGroup, personId: number) => {
-    for (const c of group.clusters) {
-      await api.post(`/api/meetings/${c.meeting_id}/review/confirm`, { cluster_id: c.cluster_id, person_id: personId });
-    }
-    onChanged();
-    loadUnknown();
-  };
-
-  const filtered = people.filter((p) => {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return `${p.name} ${p.role} ${p.company} ${p.email}`.toLowerCase().includes(q);
-  });
+  const st = usePeopleData(people, onChanged);
 
   return (
-    <div className="w-full space-y-4 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">Pessoas & Perfis de voz</h1>
-          <p className="text-xs text-[var(--text-muted)]">
-            Perfis aprendidos pelo pyannote (CP5), amostras de áudio e caixa de vozes desconhecidas.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setTab("profiles")}
-              className={`rounded-lg px-3 py-1.5 font-medium cursor-pointer ${
-                tab === "profiles" ? "bg-[var(--bg-selected)] text-[var(--accent)]" : "text-[var(--text-secondary)]"
-              }`}
-            >
-              Perfis ({people.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("unknown")}
-              className={`rounded-lg px-3 py-1.5 font-medium cursor-pointer ${
-                tab === "unknown" ? "bg-[var(--bg-selected)] text-[var(--accent)]" : "text-[var(--text-secondary)]"
-              }`}
-            >
-              Vozes desconhecidas ({unknownGroups.length})
-            </button>
-          </div>
-          <Button
-            variant="primary"
-            onClick={() => {
-              setEditing(null);
-              setForm({ name: "", role: "", company: "", email: "" });
-              setAdding((v) => !v);
-            }}
-          >
-            <UserPlus className="h-4 w-4" /> Nova pessoa
-          </Button>
-        </div>
-      </div>
-
-      {error && <div className="rounded-xl bg-[var(--danger-bg)] px-4 py-2.5 text-xs text-[var(--danger)]">{error}</div>}
-      {notice && <div className="rounded-xl bg-[var(--info-bg)] px-4 py-2.5 text-xs text-[var(--info)]">{notice}</div>}
-
-      {deleteTarget && (
-        <Card title={`Apagar ${deleteTarget.name}?`} subtitle="Escolha conforme a política de retenção e privacidade (CP3)">
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
-              Cancelar
-            </Button>
-            <Button variant="secondary" onClick={() => confirmDelete(deleteTarget, true)}>
-              Manter nome nas reuniões (apagar só a voz)
-            </Button>
-            <Button
-              variant="primary"
-              className="!bg-[var(--danger)] !text-white"
-              onClick={() => confirmDelete(deleteTarget, false)}
-            >
-              Apagar tudo (LGPD)
-            </Button>
-          </div>
-        </Card>
-      )}
-
-      {(adding || editing) && (
-        <Card title={editing ? `Editar ${editing.name}` : "Cadastrar pessoa"}>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-            <input
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              placeholder="Nome *"
-              className="h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-3 text-sm"
-            />
-            <input
-              value={form.role}
-              onChange={(e) => setForm({ ...form, role: e.target.value })}
-              placeholder="Cargo"
-              className="h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-3 text-sm"
-            />
-            <input
-              value={form.company}
-              onChange={(e) => setForm({ ...form, company: e.target.value })}
-              placeholder="Empresa"
-              className="h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-3 text-sm"
-            />
-            <input
-              value={form.email}
-              onChange={(e) => setForm({ ...form, email: e.target.value })}
-              placeholder="E-mail (local)"
-              className="h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-3 text-sm"
-            />
-          </div>
-          <div className="mt-3 flex justify-end gap-2">
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setAdding(false);
-                setEditing(null);
-              }}
-            >
-              Cancelar
-            </Button>
-            <Button variant="primary" onClick={savePerson}>
-              Salvar
-            </Button>
-          </div>
-        </Card>
-      )}
-
-      {mergeSource && (
-        <Card title={`Mesclar “${mergeSource.name}” em outro perfil`}>
-          <div className="flex flex-wrap items-center gap-3">
-            <select
-              value={mergeTargetId}
-              onChange={(e) => setMergeTargetId(e.target.value)}
-              className="h-9 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-3 text-sm"
-            >
-              <option value="">Escolha a pessoa de destino…</option>
-              {people
-                .filter((p) => p.id !== mergeSource.id)
-                .map((p) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.name} {p.role ? `— ${p.role}` : ""}
-                  </option>
-                ))}
-            </select>
-            <Button variant="ghost" onClick={() => setMergeSource(null)}>
-              Cancelar
-            </Button>
-            <Button variant="primary" disabled={!mergeTargetId} onClick={confirmMerge}>
-              <GitMerge className="h-4 w-4" /> Confirmar mescla
-            </Button>
-          </div>
-        </Card>
-      )}
-
-      {tab === "profiles" ? (
-        <div className="space-y-4">
-          <div className="relative max-w-md">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[var(--text-muted)]" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filtrar pessoas por nome, cargo ou empresa…"
-              className="h-9 w-full rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] pl-9 pr-3 text-sm"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {filtered.map((p) => (
-              <div
-                key={p.id}
-                className="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-sm)]"
-              >
-                <div className="flex items-start gap-3">
-                  <div
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-                    style={{ background: speakerColor(p.name) }}
-                  >
-                    {initials(p.name)}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold text-[var(--text)]">{p.name}</span>
-                      {p.is_me && <Badge tone="accent">Você</Badge>}
-                    </div>
-                    <div className="truncate text-xs text-[var(--text-muted)]">
-                      {[p.role, p.company].filter(Boolean).join(" · ") || "Sem cargo cadastrado"}
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-[var(--text-secondary)]">
-                      <Badge tone="neutral">{p.meetings_count} reunião(ões)</Badge>
-                      <Badge tone={p.samples_count > 0 ? "success" : "neutral"}>{p.samples_count} amostra(s) de voz</Badge>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-4 flex items-center justify-between border-t border-[var(--border)] pt-3">
-                  {p.sample_meeting_id && p.sample_cluster_id ? (
-                    <Button size="sm" variant="ghost" onClick={() => playClip(p.sample_meeting_id!, p.sample_cluster_id!)}>
-                      <Play className="h-3.5 w-3.5" /> Ouvir voz
-                    </Button>
-                  ) : (
-                    <span className="text-[11px] text-[var(--text-muted)]">Sem amostra</span>
-                  )}
-
-                  <div className="flex items-center gap-1">
-                    {(meetings || []).length > 0 && (
-                      <Button size="icon" variant="ghost" title="Cadastrar voz de trecho livre" onClick={() => setEnrollTarget(p)}>
-                        <AudioLines className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
-                    {p.samples_count >= 2 && (
-                      <Button size="icon" variant="ghost" title="Separar perfil de voz" onClick={() => setSplitTarget(p)}>
-                        <Scissors className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setEditing(p);
-                        setAdding(false);
-                        setForm({ name: p.name, role: p.role, company: p.company, email: p.email });
-                      }}
-                    >
-                      Editar
-                    </Button>
-                    {!p.is_me && (
-                      <>
-                        <Button size="icon" variant="ghost" title="Mesclar com outra pessoa" onClick={() => setMergeSource(p)}>
-                          <GitMerge className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button size="icon" variant="ghost" title="Apagar pessoa" onClick={() => setDeleteTarget(p)}>
-                          <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : unknownGroups.length === 0 ? (
-        <EmptyState
-          icon={<Users className="h-5 w-5" />}
-          title="Nenhuma voz desconhecida pendente"
-          description="Todas as vozes detectadas nas reuniões já foram identificadas ou revisadas."
-        />
-      ) : (
-        <div className="space-y-3">
-          {unknownGroups.map((grp) => {
-            const first = grp.clusters[0];
-            return (
-              <Card
-                key={grp.group_id}
-                title={`Grupo de voz #${grp.group_id}`}
-                subtitle={`${grp.clusters.length} ocorrência(s) · ${formatDuration(grp.total_speech_ms)} de fala`}
-                action={
-                  <Button size="sm" onClick={() => playClip(first.meeting_id, first.cluster_id)}>
-                    <Volume2 className="h-3.5 w-3.5" /> Ouvir amostra
-                  </Button>
-                }
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap gap-2">
-                    {grp.clusters.map((c) => (
-                      <button
-                        key={c.cluster_id}
-                        type="button"
-                        onClick={() => onOpenMeeting(c.meeting_id)}
-                        className="rounded-lg border border-[var(--border)] bg-[var(--bg-app)] px-2.5 py-1 text-xs hover:border-[var(--accent)] cursor-pointer"
-                      >
-                        {c.meeting_title} ({formatDuration(c.speech_ms)})
-                      </button>
-                    ))}
-                  </div>
-                  <select
-                    defaultValue=""
-                    onChange={(e) => e.target.value && assignGroup(grp, Number(e.target.value))}
-                    className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-2.5 text-xs"
-                  >
-                    <option value="">Atribuir grupo inteiro para…</option>
-                    {people.map((p) => (
-                      <option key={p.id} value={String(p.id)}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      )}
-
-      {splitTarget && (
-        <SplitProfileModal
-          person={splitTarget}
-          people={people}
-          onClose={() => setSplitTarget(null)}
-          onDone={(msg) => {
-            setSplitTarget(null);
-            setNotice(msg);
-            onChanged();
-          }}
-        />
-      )}
-
-      {enrollTarget && (
-        <EnrollRangeModal
-          people={people}
-          meetings={meetings || []}
-          fixedPerson={enrollTarget}
-          onClose={() => setEnrollTarget(null)}
-          onEnqueued={(msg) => {
-            setEnrollTarget(null);
-            setNotice(msg);
-            onChanged();
-          }}
-        />
-      )}
+    <div className="mx-auto w-full max-w-[1200px] space-y-4 p-4">
+      <PeopleHeader
+        tab={st.tab}
+        peopleCount={st.people.length}
+        unknownCount={st.unknownGroups.length}
+        unknownLoaded={st.unknownLoaded}
+        onSelectTab={st.setTab}
+        onNewPerson={() => {
+          st.setEditing(null);
+          st.setForm({ name: "", role: "", company: "", email: "" });
+          st.setAdding((v) => !v);
+        }}
+      />
+      <PeopleInlineForms st={st} />
+      <PeopleMergeBanner st={st} />
+      <PeopleTabContent st={st} hasMeetings={(meetings || []).length > 0} onOpenMeeting={onOpenMeeting} />
+      <details className="rounded-[8px] border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-xs text-[var(--text-muted)]">
+        <summary className="cursor-pointer font-medium text-[var(--text-secondary)]">Avançado</summary>
+        <p className="mt-1.5 mb-0 leading-4">
+          Os perfis de voz usam embeddings locais do motor pyannote (CP5), armazenados apenas no SQLite do aplicativo e refinados a cada confirmação.
+        </p>
+      </details>
+      <PeopleModals st={st} meetings={meetings} />
     </div>
   );
 }
