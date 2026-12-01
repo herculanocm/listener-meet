@@ -2,215 +2,226 @@ import { useEffect, useRef, useState } from "react";
 import { Play, Scissors, X } from "lucide-react";
 import { api, authMediaUrl } from "../api/client";
 import type { PersonItem, PersonSampleItem, PersonSamplePlay, PersonSamplesResponse } from "../api/types";
-import { Badge, Button } from "./Primitives";
+import { plural } from "../lib/format";
+import { useResource } from "../lib/useResource";
+import { Badge, Button, InlineError, Skeleton } from "./Primitives";
 
-export function SplitProfileModal({
-  person,
-  people,
-  onDone,
-  onClose,
-}: {
-  person: PersonItem;
-  people: PersonItem[];
-  onDone: (msg: string) => void;
-  onClose: () => void;
-}) {
-  const [samples, setSamples] = useState<PersonSampleItem[]>([]);
-  const [groups, setGroups] = useState<number[][]>([]);
+const CONTROL_CLS = "h-8 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-2.5 text-xs text-[var(--text)]";
+
+interface SampleListProps {
+  loading: boolean;
+  samples: PersonSampleItem[];
+  selected: number[];
+  onToggle: (id: number) => void;
+  onPlay: (play: PersonSamplePlay) => void;
+}
+
+function SampleList({ loading, samples, selected, onToggle, onPlay }: SampleListProps) {
+  if (loading) return <Skeleton lines={4} className="p-2" />;
+  if (samples.length === 0) return <p className="p-3 text-xs text-[var(--text-muted)]">Nenhuma amostra ativa encontrada.</p>;
+
+  return (
+    <>
+      {samples.map((s) => (
+        <div key={s.id} className="flex items-center justify-between gap-2 rounded-[4px] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]">
+          <label className="flex min-w-0 flex-1 items-center gap-2.5 text-xs cursor-pointer">
+            <input type="checkbox" checked={selected.includes(s.id)} onChange={() => onToggle(s.id)} className="h-4 w-4 accent-[var(--accent)]" />
+            <span className="truncate text-[var(--text)]"><strong>#{s.id}</strong> · {s.meeting_title}</span>
+            <Badge tone="neutral">{s.source}</Badge>
+          </label>
+          {s.play && (
+            <Button size="sm" variant="ghost" onClick={() => onPlay(s.play!)}>
+              <Play className="h-4 w-4" /> Ouvir
+            </Button>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
+interface SplitDestinationProps {
+  others: PersonItem[];
+  destId: string;
+  newName: string;
+  role: string;
+  company: string;
+  onDestChange: (v: string) => void;
+  onNewNameChange: (v: string) => void;
+  onRoleChange: (v: string) => void;
+  onCompanyChange: (v: string) => void;
+}
+
+function SplitDestination({ others, destId, newName, role, company, onDestChange, onNewNameChange, onRoleChange, onCompanyChange }: SplitDestinationProps) {
+  return (
+    <div className="space-y-3 border-t border-[var(--border)] pt-3">
+      <label className="block">
+        <span className="text-xs font-medium text-[var(--text-secondary)]">Destino das amostras</span>
+        <select value={destId} onChange={(e) => onDestChange(e.target.value)} className={`mt-1 w-full ${CONTROL_CLS}`}>
+          <option value="">Criar nova pessoa</option>
+          {others.map((o) => <option key={o.id} value={String(o.id)}>{o.name} {o.role ? `— ${o.role}` : ""}</option>)}
+        </select>
+      </label>
+      {!destId && (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <input value={newName} onChange={(e) => onNewNameChange(e.target.value)} placeholder="Nome da nova pessoa *" className={CONTROL_CLS} />
+          <input value={role} onChange={(e) => onRoleChange(e.target.value)} placeholder="Cargo (opcional)" className={CONTROL_CLS} />
+          <input value={company} onChange={(e) => onCompanyChange(e.target.value)} placeholder="Empresa (opcional)" className={CONTROL_CLS} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SplitModalHeader({ personName, onClose }: { personName: string; onClose: () => void }) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div>
+        <h2 className="type-subtitle m-0 flex items-center gap-2 text-[var(--text)]">
+          <Scissors className="h-4 w-4 text-[var(--accent)]" /> Separar perfil de {personName}
+        </h2>
+        <p className="type-caption mt-0.5 mb-0 text-[var(--text-muted)]">
+          Escolha as amostras que pertencem a outra voz e para qual perfil elas devem ir.
+        </p>
+      </div>
+      <Button size="icon" variant="ghost" onClick={onClose} title="Fechar" aria-label="Fechar">
+        <X className="h-4 w-4" />
+      </Button>
+    </div>
+  );
+}
+
+function SubgroupSelector({ groups, groupIdx, onSelect }: { groups: number[][]; groupIdx: string; onSelect: (idx: string) => void }) {
+  if (groups.length < 2) return null;
+  return (
+    <label className="block">
+      <span className="text-xs font-medium text-[var(--text-secondary)]">Subgrupos sugeridos automaticamente</span>
+      <select value={groupIdx} onChange={(e) => onSelect(e.target.value)} className={`mt-1 w-full ${CONTROL_CLS}`}>
+        <option value="-1">Selecionar amostras manualmente</option>
+        {groups.map((grp, i) => (
+          <option key={i} value={String(i)}>Subgrupo sugerido {i + 1} ({plural(grp.length, "amostra", "amostras")})</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function useSplitAudio(onError: (msg: string) => void) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => audioRef.current?.pause(), []);
+
+  return async (play: PersonSamplePlay) => {
+    const ch = play.channel ? `&channel=${encodeURIComponent(play.channel)}` : "";
+    try {
+      const url = await authMediaUrl(`/api/meetings/${play.meeting_id}/audio?t0_ms=${play.t0_ms}&t1_ms=${play.t1_ms}${ch}`);
+      if (!audioRef.current) audioRef.current = new Audio();
+      audioRef.current.pause();
+      audioRef.current.src = url;
+      await audioRef.current.play();
+    } catch {
+      onError("Não foi possível reproduzir o trecho de áudio.");
+    }
+  };
+}
+
+async function submitSplitRequest(
+  person: PersonItem,
+  selected: number[],
+  destId: string,
+  newName: string,
+  role: string,
+  company: string,
+): Promise<string> {
+  await api.post(`/api/people/${person.id}/split`, {
+    sample_ids: selected,
+    target_person_id: destId ? Number(destId) : null,
+    new_name: newName.trim(),
+    role: role.trim(),
+    company: company.trim(),
+  });
+  return `${plural(selected.length, "amostra separada", "amostras separadas")} do perfil de ${person.name}`;
+}
+
+function useSplitState(person: PersonItem, onDone: (msg: string) => void) {
   const [selected, setSelected] = useState<number[]>([]);
   const [groupIdx, setGroupIdx] = useState("-1");
   const [destId, setDestId] = useState("");
   const [newName, setNewName] = useState("");
   const [role, setRole] = useState("");
   const [company, setCompany] = useState("");
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-
-  useEffect(() => {
-    setLoading(true);
-    api
-      .get<PersonSamplesResponse>(`/api/people/${person.id}/samples`)
-      .then((res) => {
-        setSamples(res.samples);
-        setGroups(res.suggested_groups);
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : "Erro ao carregar amostras"))
-      .finally(() => setLoading(false));
-    return () => audioRef.current?.pause();
-  }, [person.id]);
-
-  const applyGroup = (idxStr: string) => {
-    setGroupIdx(idxStr);
-    const idx = Number(idxStr);
-    if (idx >= 0 && groups[idx]) {
-      setSelected(groups[idx]);
-    }
-  };
-
-  const toggleSample = (id: number) => {
-    setGroupIdx("-1");
-    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
-
-  const playSample = async (play: PersonSamplePlay) => {
-    const ch = play.channel ? `&channel=${encodeURIComponent(play.channel)}` : "";
-    const url = await authMediaUrl(
-      `/api/meetings/${play.meeting_id}/audio?t0_ms=${play.t0_ms}&t1_ms=${play.t1_ms}${ch}`,
-    );
-    if (!audioRef.current) audioRef.current = new Audio();
-    audioRef.current.pause();
-    audioRef.current.src = url;
-    audioRef.current.play().catch(() => {});
-  };
+  const [submitErr, setSubmitErr] = useState("");
+  const samplesRes = useResource<PersonSamplesResponse>(`people:samples:${person.id}`, (signal) =>
+    api.get<PersonSamplesResponse>(`/api/people/${person.id}/samples`, { signal }),
+  );
+  const playSample = useSplitAudio(setSubmitErr);
 
   const submit = async () => {
-    if (selected.length === 0) {
-      setError("Selecione ao menos uma amostra para separar.");
-      return;
-    }
-    if (!destId && !newName.trim()) {
-      setError("Informe o nome da nova pessoa ou escolha um perfil existente.");
-      return;
-    }
-    setBusy(true);
-    setError("");
+    if (selected.length === 0) return setSubmitErr("Selecione ao menos uma amostra para separar.");
+    if (!destId && !newName.trim()) return setSubmitErr("Informe o nome da nova pessoa ou escolha um perfil existente.");
+    setBusy(true); setSubmitErr("");
     try {
-      await api.post(`/api/people/${person.id}/split`, {
-        sample_ids: selected,
-        target_person_id: destId ? Number(destId) : null,
-        new_name: newName.trim(),
-        role: role.trim(),
-        company: company.trim(),
-      });
-      onDone(`${selected.length} amostra(s) separada(s) do perfil de ${person.name}`);
+      onDone(await submitSplitRequest(person, selected, destId, newName, role, company));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Não foi possível separar o perfil");
-    } finally {
-      setBusy(false);
-    }
+      setSubmitErr(e instanceof Error ? e.message : "Não foi possível separar o perfil");
+    } finally { setBusy(false); }
   };
 
-  const others = people.filter((p) => p.id !== person.id);
+  return {
+    selected, setSelected, groupIdx, setGroupIdx, destId, setDestId,
+    newName, setNewName, role, setRole, company, setCompany,
+    busy, submitErr, samplesRes, playSample, submit,
+  };
+}
+
+interface SplitProfileModalProps {
+  person: PersonItem;
+  people: PersonItem[];
+  onDone: (msg: string) => void;
+  onClose: () => void;
+}
+
+// Modal de separação de amostras de voz com scrim, skeleton e texto sem jargão (F6.3, 1J.2, U-213, U-214)
+export function SplitProfileModal({ person, people, onDone, onClose }: SplitProfileModalProps) {
+  const st = useSplitState(person, onDone);
+  const groups = st.samplesRes.data?.suggested_groups ?? [];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-xl rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-float)] space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="m-0 flex items-center gap-2 text-base font-semibold text-[var(--text)]">
-              <Scissors className="h-4 w-4 text-[var(--accent)]" /> Separar perfil de {person.name}
-            </h2>
-            <p className="mt-0.5 mb-0 text-xs text-[var(--text-muted)]">
-              Escolha as amostras que pertencem a outra voz e para qual perfil elas devem ir.
-            </p>
-          </div>
-          <Button size="icon" variant="ghost" onClick={onClose} title="Fechar">
-            <X className="h-4 w-4" />
-          </Button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-xs">
+      <div className="w-full max-w-xl space-y-4 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-float)]">
+        <SplitModalHeader personName={person.name} onClose={onClose} />
+        {st.samplesRes.error && <InlineError message={st.samplesRes.error.message} onRetry={st.samplesRes.reload} />}
+        {st.submitErr && <InlineError message={st.submitErr} />}
+        <SubgroupSelector
+          groups={groups}
+          groupIdx={st.groupIdx}
+          onSelect={(val) => {
+            st.setGroupIdx(val);
+            const idx = Number(val);
+            if (idx >= 0 && groups[idx]) st.setSelected(groups[idx]);
+          }}
+        />
+        <div className="max-h-52 space-y-1 overflow-y-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-app)] p-2">
+          <SampleList
+            loading={st.samplesRes.loading && !st.samplesRes.data}
+            samples={st.samplesRes.data?.samples ?? []}
+            selected={st.selected}
+            onToggle={(id) => {
+              st.setGroupIdx("-1");
+              st.setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+            }}
+            onPlay={st.playSample}
+          />
         </div>
-
-        {error && <div className="rounded-lg bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger)]">{error}</div>}
-
-        {groups.length >= 2 && (
-          <label className="block">
-            <span className="text-xs font-medium text-[var(--text-secondary)]">Subgrupos sugeridos pelo pyannote</span>
-            <select
-              value={groupIdx}
-              onChange={(e) => applyGroup(e.target.value)}
-              className="mt-1 h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-2.5 text-xs"
-            >
-              <option value="-1">Selecionar amostras manualmente</option>
-              {groups.map((grp, i) => (
-                <option key={i} value={String(i)}>
-                  Subgrupo sugerido {i + 1} ({grp.length} amostra{grp.length === 1 ? "" : "s"})
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-
-        <div className="max-h-52 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--bg-app)] p-2 space-y-1">
-          {loading ? (
-            <p className="p-3 text-xs text-[var(--text-muted)]">Carregando amostras de voz…</p>
-          ) : samples.length === 0 ? (
-            <p className="p-3 text-xs text-[var(--text-muted)]">Nenhuma amostra ativa encontrada.</p>
-          ) : (
-            samples.map((s) => (
-              <div
-                key={s.id}
-                className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 hover:bg-[var(--bg-hover)]"
-              >
-                <label className="flex min-w-0 flex-1 items-center gap-2.5 text-xs cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(s.id)}
-                    onChange={() => toggleSample(s.id)}
-                    className="h-4 w-4 accent-[var(--accent)]"
-                  />
-                  <span className="truncate text-[var(--text)]">
-                    <strong>#{s.id}</strong> · {s.meeting_title}
-                  </span>
-                  <Badge tone="neutral">{s.source}</Badge>
-                </label>
-                {s.play && (
-                  <Button size="sm" variant="ghost" onClick={() => playSample(s.play!)}>
-                    <Play className="h-3 w-3" /> Ouvir
-                  </Button>
-                )}
-              </div>
-            ))
-          )}
-        </div>
-
-        <div className="space-y-3 border-t border-[var(--border)] pt-3">
-          <label className="block">
-            <span className="text-xs font-medium text-[var(--text-secondary)]">Destino das amostras</span>
-            <select
-              value={destId}
-              onChange={(e) => setDestId(e.target.value)}
-              className="mt-1 h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-2.5 text-xs"
-            >
-              <option value="">Criar nova pessoa</option>
-              {others.map((o) => (
-                <option key={o.id} value={String(o.id)}>
-                  {o.name} {o.role ? `— ${o.role}` : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {!destId && (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <input
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Nome da nova pessoa *"
-                className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-2.5 text-xs"
-              />
-              <input
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                placeholder="Cargo (opcional)"
-                className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-2.5 text-xs"
-              />
-              <input
-                value={company}
-                onChange={(e) => setCompany(e.target.value)}
-                placeholder="Empresa (opcional)"
-                className="h-8 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-app)] px-2.5 text-xs"
-              />
-            </div>
-          )}
-        </div>
-
+        <SplitDestination
+          others={people.filter((p) => p.id !== person.id)}
+          destId={st.destId} newName={st.newName} role={st.role} company={st.company}
+          onDestChange={st.setDestId} onNewNameChange={st.setNewName} onRoleChange={st.setRole} onCompanyChange={st.setCompany}
+        />
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button variant="primary" disabled={busy || selected.length === 0} onClick={submit}>
-            {busy ? "Separando…" : `Separar (${selected.length})`}
+          <Button variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button variant="primary" disabled={st.busy || st.selected.length === 0} onClick={() => void st.submit()}>
+            {st.busy ? "Separando…" : `Separar (${st.selected.length})`}
           </Button>
         </div>
       </div>

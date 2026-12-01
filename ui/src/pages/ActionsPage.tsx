@@ -1,10 +1,111 @@
 import { useEffect, useState } from "react";
 import { CheckSquare, ExternalLink } from "lucide-react";
-import { api } from "../api/client";
+import { api, onEvent } from "../api/client";
 import type { ActionItemRow, PersonItem } from "../api/types";
-import { Badge, Button, EmptyState } from "../components/Primitives";
-import { formatShortDate, formatStamp } from "../lib/format";
+import { Badge, Button, EmptyState, InlineError, ListRow, Skeleton } from "../components/Primitives";
+import { formatShortDate, formatStamp, relativeDue } from "../lib/format";
+import { invalidate, useResource } from "../lib/useResource";
 
+function useActionsEventSync(): void {
+  useEffect(() => {
+    const offMeetings = onEvent("meetings.changed", () => invalidate("actions:"));
+    const offPeople = onEvent("people.changed", () => invalidate("actions:"));
+    const offResync = onEvent("resync", () => invalidate("actions:"));
+    return () => { offMeetings(); offPeople(); offResync(); };
+  }, []);
+}
+
+function ActionRow({
+  action,
+  onDone,
+  onOpen,
+}: {
+  action: ActionItemRow;
+  onDone: (id: number) => void;
+  onOpen: (meetingId: number, seekMs?: number | null) => void;
+}) {
+  const owner = action.owner || action.owner_text || "Sem dono";
+  const stamp = action.t_ms != null ? ` · [${formatStamp(action.t_ms)}]` : "";
+
+  return (
+    <ListRow
+      className="last:border-b-0"
+      leading={
+        <input
+          type="checkbox"
+          checked={false}
+          aria-label={`Concluir ação: ${action.text}`}
+          onChange={() => onDone(action.id)}
+          className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+        />
+      }
+      title={action.text}
+      subtitle={`${owner} · ${action.meeting_title}${stamp}`}
+      meta={
+        action.overdue ? (
+          <span className="text-xs font-medium text-[var(--danger-text)] tabular-nums" title={formatShortDate(action.due)}>
+            {relativeDue(action.due)}
+          </span>
+        ) : (
+          <span className="text-xs text-[var(--text-muted)] tabular-nums">{formatShortDate(action.due)}</span>
+        )
+      }
+      trailing={
+        <Button size="sm" variant="ghost" onClick={() => onOpen(action.meeting_id, action.t_ms)}>
+          <ExternalLink className="h-4 w-4" /> Abrir
+        </Button>
+      }
+    />
+  );
+}
+
+interface ActionGroupProps {
+  title: string;
+  items: ActionItemRow[];
+  tone: "danger" | "neutral";
+  onDone: (id: number) => void;
+  onOpen: (meetingId: number, seekMs?: number | null) => void;
+}
+
+function ActionGroup({ title, items, tone, onDone, onOpen }: ActionGroupProps) {
+  if (items.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">{title}</h2>
+        <Badge tone={tone}>{items.length}</Badge>
+      </div>
+      <div className="overflow-hidden rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)]">
+        {items.map((a) => <ActionRow key={a.id} action={a} onDone={onDone} onOpen={onOpen} />)}
+      </div>
+    </div>
+  );
+}
+
+function ActionsHeader({ people, personId, onChange }: { people: PersonItem[]; personId: string; onChange: (id: string) => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 className="type-title text-[var(--text)]">Ações abertas</h1>
+        <p className="type-caption text-[var(--text-muted)]">
+          Todas as ações pendentes extraídas das atas vigentes, com atalho direto para a evidência em áudio.
+        </p>
+      </div>
+      <select
+        value={personId}
+        onChange={(e) => onChange(e.target.value)}
+        className="h-8 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text)]"
+      >
+        <option value="">Todos os responsáveis</option>
+        {people.map((p) => (
+          <option key={p.id} value={String(p.id)}>{p.name} {p.is_me ? "(você)" : ""}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+// Ações abertas com ListRow, prazo relativo em --danger-text (U-211), Skeleton e InlineError (F6.3, 1J.2, U-207, U-213)
 export function ActionsPage({
   people,
   onOpenMeeting,
@@ -14,112 +115,39 @@ export function ActionsPage({
   onOpenMeeting: (meetingId: number, seekMs?: number | null) => void;
   onChanged: () => void;
 }) {
-  const [actions, setActions] = useState<ActionItemRow[]>([]);
   const [personId, setPersonId] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [actionError, setActionError] = useState("");
+  useActionsEventSync();
 
-  const load = async () => {
-    setLoading(true);
+  const actionsRes = useResource<{ actions: ActionItemRow[] }>(`actions:open:${personId || "all"}`, (signal) =>
+    api.get<{ actions: ActionItemRow[] }>(`/api/actions${personId ? `?person_id=${personId}` : ""}`, { signal }),
+  );
+
+  const markDone = async (id: number) => {
+    setActionError("");
     try {
-      const qs = personId ? `?person_id=${personId}` : "";
-      const res = await api.get<{ actions: ActionItemRow[] }>(`/api/actions${qs}`);
-      setActions(res.actions);
-    } finally {
-      setLoading(false);
+      await api.patch(`/api/actions/${id}`, { status: "feita" });
+      invalidate("actions:");
+      onChanged();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Erro ao concluir ação");
     }
   };
 
-  useEffect(() => {
-    load();
-  }, [personId]);
-
-  const markDone = async (id: number) => {
-    await api.patch(`/api/actions/${id}`, { status: "feita" });
-    await load();
-    onChanged();
-  };
-
-  const overdue = actions.filter((a) => a.overdue);
-  const upcoming = actions.filter((a) => !a.overdue);
-
-  const renderGroup = (title: string, items: ActionItemRow[], tone: "danger" | "neutral") =>
-    items.length > 0 && (
-      <div className="space-y-2">
-        <div className="flex items-center gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">{title}</h2>
-          <Badge tone={tone}>{items.length}</Badge>
-        </div>
-        <div className="space-y-1.5">
-          {items.map((a) => (
-            <div
-              key={a.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3 shadow-[var(--shadow-sm)]"
-            >
-              <label className="flex min-w-0 flex-1 items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={false}
-                  onChange={() => markDone(a.id)}
-                  className="mt-1 h-4 w-4 accent-[var(--accent)]"
-                />
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-[var(--text)]">{a.text}</div>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-                    <span>{a.owner || a.owner_text || "Sem dono"}</span>
-                    <span>·</span>
-                    <span>{a.meeting_title}</span>
-                    {a.t_ms != null && <span className="font-mono tabular-nums">[{formatStamp(a.t_ms)}]</span>}
-                  </div>
-                </div>
-              </label>
-
-              <div className="flex items-center gap-2">
-                <Badge tone={a.overdue ? "danger" : "neutral"}>{formatShortDate(a.due)}</Badge>
-                <Button size="sm" variant="ghost" onClick={() => onOpenMeeting(a.meeting_id, a.t_ms)}>
-                  <ExternalLink className="h-3.5 w-3.5" /> Abrir
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-
+  const actions = actionsRes.data?.actions ?? [];
   return (
-    <div className="w-full space-y-4 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text)]">Ações abertas</h1>
-          <p className="text-xs text-[var(--text-muted)]">
-            Todas as ações pendentes extraídas das atas vigentes, com atalho direto para a evidência em áudio.
-          </p>
-        </div>
-        <select
-          value={personId}
-          onChange={(e) => setPersonId(e.target.value)}
-          className="h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 text-xs"
-        >
-          <option value="">Todos os responsáveis</option>
-          {people.map((p) => (
-            <option key={p.id} value={String(p.id)}>
-              {p.name} {p.is_me ? "(você)" : ""}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {loading ? (
-        <p className="text-xs text-[var(--text-muted)]">Carregando ações…</p>
+    <div className="mx-auto w-full max-w-[1200px] space-y-4 p-4">
+      <ActionsHeader people={people} personId={personId} onChange={setPersonId} />
+      {actionsRes.error && <InlineError message={actionsRes.error.message} onRetry={actionsRes.reload} />}
+      {actionError && <InlineError message={actionError} />}
+      {actionsRes.loading && !actionsRes.data ? (
+        <Skeleton lines={5} />
       ) : actions.length === 0 ? (
-        <EmptyState
-          icon={<CheckSquare className="h-5 w-5" />}
-          title="Nenhuma ação aberta"
-          description="As ações criadas nas atas das reuniões aparecem aqui para acompanhamento."
-        />
+        <EmptyState icon={<CheckSquare className="h-4 w-4" />} title="Nenhuma ação aberta" description="As ações criadas nas atas das reuniões aparecem aqui para acompanhamento." />
       ) : (
         <div className="space-y-6">
-          {renderGroup("Atrasadas", overdue, "danger")}
-          {renderGroup("Em aberto", upcoming, "neutral")}
+          <ActionGroup title="Atrasadas" items={actions.filter((a) => a.overdue)} tone="danger" onDone={(id) => void markDone(id)} onOpen={onOpenMeeting} />
+          <ActionGroup title="Em aberto" items={actions.filter((a) => !a.overdue)} tone="neutral" onDone={(id) => void markDone(id)} onOpen={onOpenMeeting} />
         </div>
       )}
     </div>
