@@ -24,11 +24,12 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. F6.3 aprovada (D-128, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md), seção "Lotes"):
-   - Teste de 2 min no pacote 0.21.0 (pergunta 8 da spec): se travar em "Carregando reunião…", o SSE mínimo entra
-     na correção 0.21.1.
+1. F6.3 aprovada (D-128, D-129, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md), seção "Lotes"):
+   - Teste de 2 min no pacote 0.21.0 (pergunta 8 da spec): não testado pelo dono — segue o padrão (SSE mínimo fica na
+     Onda 0). Pela D-129, a legenda ao vivo passa a nascer desligada por padrão (`live.enabled = False` e
+     `liveEnabled = false` no Pré-voo), mantendo o switch.
    - Correção 0.21.1: conexão SQLite por conexão HTTP, Nagle, parada graciosa ao sair gravando (com prazo no
-     handshake) e polling e monitor do Pré-voo.
+     handshake), polling e monitor do Pré-voo, e legenda ao vivo desligada por padrão (`D-129`).
    - Onda 0 (0A e 0B em paralelo) e o portão de saída no Windows (`tauri_probe.py --sse`); Onda 1 (11 frentes em
      paralelo); Onda 2 (integração, sonda no Windows e fechamento em 0.22.0).
 2. No Windows 11, estado da F6 (`D-126`, `D-127`, roteiro de retomada em
