@@ -84,10 +84,16 @@ as chamadas sem reunião.
   `MSG_PEEK` do SSE não consome bytes; o token na URL do `<audio>` não vai ao log (`log_message` vazio, só `path`); o
   `/api/debug/stats` só conta; as sondas Python exigem `--db`. Corrigidos na 0.22.1: prazo de 15 s nas chamadas longas,
   toast destruído perdendo o aviso, `_USER_CLUSTER`, seek vazando de reunião, `no-store` nas miniaturas, reset sem
-  chaves, "Tentar de novo" velho. Aceitos (dívida no `backlog.md`): a tela de conexão que remonta a cada 2 s, o LRU de
-  áudio por janelas e não por bytes (48 kHz), o `screens_for_meeting` lendo BLOBs no snapshot, o processo do lançador do
-  venv que sobra se o handshake estoura, a parada forçada sem rastro na casca, o toast destruído fechando o app quando é
-  a última janela, os `.catch(() => {})` de ações sem retorno, o `liveEnabled` que ignora `live.enabled`.
+  chaves, "Tentar de novo" velho. Aceitos (dívida no `backlog.md`): o LRU de áudio por janelas e não por bytes
+  (48 kHz), o `screens_for_meeting` lendo BLOBs no snapshot, o processo do lançador do venv que sobra se o handshake
+  estoura, a parada forçada sem rastro na casca, o toast destruído fechando o app quando é a última janela, os
+  `.catch(() => {})` de ações sem retorno. A tela de conexão que remontava e o `liveEnabled` fixo saíram na 0.22.2.
+- **Sondas e Workspace F6.4 (validação de 2026-12-01, D-135 a D-139):** a guarda de worker solto do `probe.mjs` só
+  lista e só casa com a pasta da sonda (provado com um processo de teste); a parada do serviço de sonda só encerra o
+  que ela lançou; a regra do prazo por método em `client.ts`; a chave do aviso de reunião é `detect.enabled`.
+  Aceitos: o `useEffect` que guarda o último erro da conexão no shell; e, só com filhos de teste que caem na hora, o
+  `EXIT` da tela antes do registro da sessão e o `starting` do ao vivo gravado depois do `crashed` (dívida no
+  `backlog.md`).
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL

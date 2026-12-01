@@ -4,19 +4,21 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-01)
-- Versão 0.22.1, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
+- Versão 0.22.2, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
   redesign Workspace moderno em React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2
   `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`), F6.1 (`0.19.0`), F6.2 (`0.20.0`) e
   F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md);
-  correção `0.22.1` da revisão independente no Windows, `D-132`) implementadas (`CHANGELOG.md`); F7 é futuro.
+  correção `0.22.1` da revisão independente no Windows, `D-132`) e F6.4 (`0.22.2`, `D-134` a `D-139`,
+  [F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md)) implementadas (`CHANGELOG.md`); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.1+2920d8a` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
   `build/exe/listener-meet-0.22.1-win64.zip`) gerado e validado no Windows 11 em 2026-12-01 (`D-132`) e em uso para o
-  Gate G6; os commits de `3f372b7` em diante estão no branch remoto `fix/f6.3-0.22.1`, não na `origin/main` (o push
-  e o merge são do dono). Antes: pacote `0.21.0` (`D-127`).
+  Gate G6. A `0.22.2` ainda não tem pacote: gerar o executável pede o OK do dono. Os commits de `3f372b7` a
+  `d2e85af` estão no branch remoto `fix/f6.3-0.22.1`, não na `origin/main`; os de 2026-12-01 em diante (`D-133` e a
+  F6.4) estão só na `main` local (o push e o merge são do dono). Antes: pacote `0.21.0` (`D-127`).
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
@@ -35,12 +37,16 @@ Tamanho-alvo: 12 KB.
      transparência real `rgba(0,0,0,0)` + `ResizeObserver` + densidade de layout) e **Lote W3 — empacotamento
      integrado** (`build/exe/dist/listener-meet/listener-meet.exe` + `listener-meet-core.exe` +
      `listener-meet-0.21.0-win64.zip`).
-   - **Pendente para a F6.3 e Gate G6 (`0.22.1`)**:
+   - **Pendente para a F6.3 e Gate G6**:
+     - **Correção do teste que trava a suíte** (`D-139`, só em `tests/`), com quem executa: sem ela, o fechamento
+       das próximas entregas não tem suíte confiável.
+     - **Pacote `0.22.2`**: gerar com `scripts/build_exe.py --zip` depois do OK do dono (app fechado, ~19 min) e
+       seguir o G6 nele.
      - Feitos em 2026-12-01 (`D-132`): `cargo test` (12 passam), `tauri_probe.py --tauri --http --sse --shots`
-       (critérios 2, 11, 12 e 26 aprovados; 24 com a RAM acima, ver "Verificar no Windows"), revisão independente e
-       pacote `0.22.1`. Falta o `tauri_probe.py --record 1800` (critério 25: grava 30 min de microfone real; rodar
-       com o dono ausente da chamada) e o teste à mão do critério 23.
-     - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado `0.22.1` sem terminal (Teams/Meet/Zoom,
+       (critérios 2, 11, 12 e 26 aprovados; o 24 fechou na F6.4, `D-139`), revisão independente e pacote `0.22.1`.
+       Falta o `tauri_probe.py --record 1800` (critério 25: grava 30 min de microfone real; rodar com o dono ausente
+       da chamada) e o teste à mão do critério 23.
+     - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado sem terminal (Teams/Meet/Zoom,
        fila/ata, revisão, busca, exportação, troca de tema, backup e configurações).
      - **Lote W3 — limpeza final do PySide6 (só após a F6.5, a F6.6 e o OK explícito do dono, `CP13`,
        `D-134`)**: remover `listener/ui/` e
@@ -51,13 +57,6 @@ Tamanho-alvo: 12 KB.
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
 2. Specs na ordem de execução aceita pelo dono (`D-134`); cada uma traz o briefing por etapas (`D-133`). As
    melhorias U-217 a U-221 estão reservadas nelas e entram no catálogo (`ux-melhorias.md`) com a aprovação de cada uma:
-   - **F6.4, aprovada em 2026-12-01** ([F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md),
-     `0.22.2`, `D-134`): prazo do cliente só para leitura, tela de conexão e legenda do Pré-voo, sondas medindo no
-     Windows, regressão de abertura e RAM da casca e os testes instáveis. Em execução por etapas, com quem executa:
-     as etapas 1, 2, 3a e 3b-1 foram entregues e validadas em 2026-12-01 (`D-135` a `D-138`). A abertura a frio não
-     regrediu. A RAM tem a causa nomeada: a transparência da janela principal (Mica) custa cerca de 15 MB parada e
-     de 15 a 33 MB com ilha e drawer num 4K a 150 % (228 a 234 MB, para a meta de 220). Seguem a 3b-2 (a sonda
-     desliga o aviso de reunião e mede a cabeça de novo) e a etapa 4, o fechamento técnico.
    - **F6.5, em revisão** ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md),
      `0.23.0`): no Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço.
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
@@ -75,15 +74,18 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.4 (`0.22.2`, `D-134` a `D-139`)**: os doze critérios foram medidos pelas sondas em 2026-12-01, no código da
+  `main`. Falta no uso real, no pacote `0.22.2`: uma ata, um chat ou uma exportação longa terminando sem erro de
+  prazo; a tela de conexão guardando o que foi digitado quando o serviço demora; o Pré-voo abrindo com a legenda, o
+  resumo parcial e as sugestões como estão salvos nas Configurações.
 - **F6.3 (`0.22.1`, `D-128`, `D-129`, `D-131`, `D-132`)**: medido em 2026-12-01 com `tauri_probe.py` no binário
   `0.22.1`: critério 2 (`/api/status` 2ª e 10ª em `2,33`/`2,0` ms), 11 e 12 (`sse_subscribers: 1` com principal, ilha
   e drawer; `fetch` p95 `0,64` ms: o `BroadcastChannel` cruza as janelas no WebView2, o portão da Onda 0 passa), 24
-  (abertura a frio mediana `1.651` ms, era `839,8`; RAM parada `171,7` MB; **com ilha e drawer `231,7` MB, acima da
-  meta de 220 MB** (era `217,1`); CPU dos overlays `+1,09 %`; flags Win32 ok) e 26 (0 quadros claros, luma máx.
-  `10,7 %`). `ui_probe.py` no Windows: critérios 1, 3 a 5, 7, 9 e 10 dentro do alvo (8 dá `0,0` MB, sonda sem medida
-  no Windows); critério 13 entre 95 e 188 ms (mediana `161` ms, alvo 150). O `listener-meet-core.exe` parado: 916,5 MB
-  comprometidos e 110,7 MB residentes, sem `torch`, `ctranslate2` nem `onnxruntime` carregados [fato]. Falta no uso real: critério 25 (`--record 1800`), critério
-  23 à mão (sair gravando pela bandeja e pelo X), Mica e barra de título seguindo o tema, o `toast` reaparecendo com o
+  (fechado na F6.4: abertura sem regressão e RAM com a causa nomeada, `D-139`; CPU dos overlays `+1,09 %`; flags
+  Win32 ok) e 26 (0 quadros claros, luma máx. `10,7 %`). `ui_probe.py` no Windows: critérios 1, 3 a 5 e 7 a 10
+  dentro do alvo (o 8 e o 10 medidos na F6.4); critério 13 entre 95 e 188 ms (mediana `161` ms, alvo 150). O
+  `listener-meet-core.exe` parado: 916,5 MB comprometidos e 110,7 MB residentes, sem `torch`, `ctranslate2` nem
+  `onnxruntime` carregados [fato]. Falta no uso real: critério 25 (`--record 1800`), critério 23 à mão (sair gravando pela bandeja e pelo X), Mica e barra de título seguindo o tema, o `toast` reaparecendo com o
   aviso certo (D-132), áudio e seek no `<audio>` do WebView2, legenda nascendo desligada e o Gate G6.
 - **F6 (D-126, Workspace moderno + Tauri v2)**: após habilitar `--features custom-protocol`, corrigir o lançamento dos
   workers na fila (`--worker --db`, `QueueWatcher` SSE, retomada pós-`AppState.IDLE` e `POST /api/queue/kick`), eliminar
@@ -156,11 +158,9 @@ só o Windows confirma.
 - **`.exe` 0.14.0**: a sonda `--probe`.
 
 ## Perguntas abertas ao dono (o padrão entre parênteses só vale com a resposta dele)
-- F6.4, critério 10: manter o Mica da janela principal (U-206) e aceitar de 228 a 234 MB com ilha e drawer num 4K a
-  150 % (4 rodadas), ou tirar a transparência e ficar entre 201 e 218 MB (2 rodadas), sem o Mica na barra lateral
-  (`D-138`)? (padrão: manter, como na pergunta 2 da F6.4)
-- F6.5 e F6.6 estão em revisão: a aprovação de cada uma é pedida quando a anterior fechar (padrão: aprovar com os
-  padrões das perguntas delas).
+- F6.5 está em revisão e é a próxima: falta a aprovação do dono (padrão: aprovar com os padrões das perguntas
+  dela). A F6.6 vem depois, do mesmo jeito.
+- Gerar o pacote `0.22.2` para o G6 agora, ou só depois da F6.5? (padrão: agora, para o uso diário pegar a F6.4)
 - F5.21: as miniaturas da aba "Sugestões" ficam na janela da reunião, que aparece na captura quando é compartilhada
   (padrão: ficam, como o resto da reunião; a cópia maior abre fora da captura).
 - F5.19: o .docx loga o caminho inteiro do arquivo salvo, contra a regra de privacidade do log (D-053); o .md e a
@@ -241,6 +241,13 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Testes e sondas deixam pastas `listener-*` na pasta temporária: passar os testes para o `tmp_path`.
 - O `mypy` sobre `scripts/` (fora do gate do `pyproject`) acusa 54 erros; o `pyproject` não liga o `C901`, e o limite
   de complexidade 10 é só convenção.
+- **A suíte inteira trava em cerca de 1 de cada 3 rodadas** (`D-139`):
+  `test_ata_a_pedido.py::test_live_without_the_partial_box_on_the_fake_clock` derruba o processo do pytest dentro do
+  `wait_before_close` do PySide6 antigo (`listener/ui/tasks.py`), e o controlador do xdist fica preso até alguém
+  encerrar; o `tests/hang_guard.py` não cobre o controlador. Defeito antigo: 3 de 8 rodadas na cabeça e 3 de 8 no
+  código de antes da F6.4; sozinho, o teste passa. A correção do teste, só em `tests/`, está pedida a quem executa.
+- `tauri_probe.py`: erro passageiro `0x800700AA` do WebView2 ao reusar a pasta `wv2` entre as duas sessões (1 vez em
+  mais de 35 execuções); se voltar, uma pasta por sessão.
 - `npm run probe` (o `all`) aborta no bench `1f` quando a montagem de 3.000 falas passa de 150 ms (critério 13 da
   F6.3, previsto na F6.7) e não roda o resto: até lá, usar os subcomandos.
 - Serviço, só visto com filhos de teste, que caem na hora: se o ao vivo relançado cai antes de `_spawn_live`

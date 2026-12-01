@@ -3,6 +3,21 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.22.2 (2026-12-01)
+- `F6.4` (`D-134` a `D-139`): acabamento para o Gate G6.
+  - Workspace: o prazo de 15 s do cliente vale só para leitura (`GET`, `HEAD`); as escritas (chat, ata, exportação,
+    backup, exclusão, gravação) não têm prazo do cliente e terminam pela resposta do serviço. Saem as 22 marcas de
+    prazo nulo espalhadas pelas telas.
+  - Tela de conexão: o endereço e o token digitados sobrevivem às tentativas automáticas de 2 s.
+  - Pré-voo: "Legenda ao vivo", "Resumo parcial" e "Sugestões ao vivo" nascem dos valores salvos nas Configurações,
+    sem desfazer o que o usuário já mexeu na tela.
+  - Sondas: `ui_probe.py` mede memória e GIL no Windows; `probe.mjs` sobe o serviço com a fila parada, encerra só o
+    que lançou e falha se sobrar worker ou pasta; fluxos novos (`ui/bench/f64/`) para o prazo, a tela de conexão e o
+    Pré-voo; `tauri_probe.py` desliga o aviso de reunião no banco temporário, que inflava a RAM medida.
+  - Testes: quatro testes de serviço instáveis sob carga passam a esperar por evento, não por tempo.
+  - Casca medida na mesma sessão contra a `0.21.0`: abertura a frio sem regressão; a transparência da janela
+    principal (Mica) custa cerca de 15 MB parada e fica (`D-139`).
+
 ## 0.22.1 (2026-12-01)
 - Correções da revisão independente da `F6.3` no Windows 11 (`D-132`):
   - `ui/src/api/client.ts`: `apiRequest` aceita `timeoutMs` (`NO_TIMEOUT`); as chamadas que esperam LLM, rede ou disco
