@@ -53,8 +53,8 @@ Tamanho-alvo: 12 KB.
    melhorias U-217 a U-221 estão reservadas nelas e entram no catálogo (`ux-melhorias.md`) com a aprovação de cada uma:
    - **F6.4, aprovada em 2026-12-01** ([F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md),
      `0.22.2`, `D-134`): prazo do cliente só para leitura, tela de conexão e legenda do Pré-voo, sondas medindo no
-     Windows, regressão de abertura e RAM da casca e três testes instáveis. Em execução por etapas, com quem
-     executa; etapas entregues e validadas: nenhuma.
+     Windows, regressão de abertura e RAM da casca e os testes instáveis. Em execução por etapas, com quem executa:
+     a etapa 1 (base de medida) foi entregue e validada em 2026-12-01 (`D-135`); segue a etapa 2.
    - **F6.5, em revisão** ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md),
      `0.23.0`): no Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço.
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
@@ -236,14 +236,13 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Testes e sondas deixam pastas `listener-*` na pasta temporária: passar os testes para o `tmp_path`.
 - O `mypy` sobre `scripts/` (fora do gate do `pyproject`) acusa 54 erros; o `pyproject` não liga o `C901`, e o limite
   de complexidade 10 é só convenção.
-- Também instáveis sob carga no Windows (passam sozinhos): `test_service_http.py::test_first_request_does_not_wait_for_background_start`
-  (limite de 0,3 s) e `test_service_screen.py::test_screen_crash_retries_once_then_notifies_and_cancel_terminates`.
-- As sondas do front deixam workers `--worker --db` vivos na pasta temporária (o seed deixa jobs pendentes e o
-  `QueueWatcher` os lança): a rajada do critério 6 pode contar GETs a mais; o critério 8 dá 0,0 MB e o 10 só tem ~27
-  amostras no Windows (resolução do `sleep`).
-- `tests/test_service_queue_worker.py::test_end_to_end_real_worker_subprocess_processes_voices` tem corrida rara se o
-  worker gravar `DONE` entre `watcher.tick()` e `Store.open_readonly` (um `watcher.tick()` extra após o `break` fecha a
-  corrida).
+- Instável sob carga, achado na validação da etapa 1 da F6.4 (1 falha em 10 rodadas com `-n 4`):
+  `test_service_live.py::test_live_crash_retries_once_then_marks_crashed`. Entra na etapa 2 (`D-135`).
+- `npm run probe` (o `all`) aborta no bench `1f` quando a montagem de 3.000 falas passa de 150 ms (critério 13 da
+  F6.3, previsto na F6.7) e não roda o resto: até lá, usar os subcomandos.
+- Serviço, só visto com filhos de teste, que caem na hora: se o ao vivo relançado cai antes de `_spawn_live`
+  terminar, o estado volta a `starting` depois do `crashed` (`listener/service/live_controller.py`); na tela, o
+  `EXIT` que chega antes de a sessão ser registrada é ignorado (`listener/service/screen_controller.py`).
 
 **Achados da leitura do código de 2026-12-01, a conferir antes de corrigir**
 - Serviço: `POST /api/ask/query` roda o SQL do corpo do pedido na sandbox sem os filtros da pergunta (a interface
