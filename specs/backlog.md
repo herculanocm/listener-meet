@@ -48,7 +48,8 @@ Tamanho-alvo: 12 KB.
        bloco `qt()` de `scripts/exe_probe.py`), atualizar `ARCHITECTURE.md`/`CHANGELOG.md` e regerar o `--zip` (redução
        estimada ~150–200 MB `[chute]`).
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
-2. Specs à espera do dono (`CP13`), na ordem recomendada de execução; cada uma traz o briefing por etapas (`D-133`):
+2. Specs à espera do dono (`CP13`), na ordem recomendada de execução; cada uma traz o briefing por etapas (`D-133`).
+   As melhorias U-217 a U-221 estão reservadas nelas e entram no catálogo (`ux-melhorias.md`) com a aprovação:
    - **F6.4, em revisão** ([F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md), `0.22.2`): prazo do
      cliente só para leitura, tela de conexão e legenda do Pré-voo, sondas medindo no Windows, regressão de abertura
      e RAM da casca e três testes instáveis. Revista em 2026-12-01 contra o código (B2 toca mais dois arquivos; a
