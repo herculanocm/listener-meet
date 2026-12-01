@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, Download, Film, FileText, Music, X } from "lucide-react";
-import { api, authMediaUrl, subscribeEvents } from "../api/client";
+import { api, authMediaUrl, NO_TIMEOUT, subscribeEvents } from "../api/client";
 import type { ExportOptions, ExportProgressState } from "../api/types";
 import { plural } from "../lib/format";
 import { Button, InlineError } from "./Primitives";
@@ -122,7 +122,7 @@ function ExportRunningPill({ job, onCancel }: { job: ExportProgressState; onCanc
 }
 
 async function runDocExport(meetingId: number, format: "md" | "minutes_md" | "transcript_txt" | "docx"): Promise<string> {
-  const res = await api.post<{ filename: string; mime: string; content?: string; content_b64?: string }>(`/api/meetings/${meetingId}/export`, { format });
+  const res = await api.post<{ filename: string; mime: string; content?: string; content_b64?: string }>(`/api/meetings/${meetingId}/export`, { format }, NO_TIMEOUT);
   const bytes = res.content_b64 ? Uint8Array.from(atob(res.content_b64), (c) => c.charCodeAt(0)) : (res.content ?? "");
   const url = URL.createObjectURL(new Blob([bytes], { type: res.mime }));
   triggerDownloadUrl(url, res.filename);

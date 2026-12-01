@@ -186,6 +186,8 @@ class _RequestHandler(BaseHTTPRequestHandler):
         if filename:
             ascii_name = filename.encode("ascii", "ignore").decode("ascii").replace('"', "_") or "export"
             self.send_header("Content-Disposition", f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}")
+        # Miniaturas e prévias são capturas de tela: nada no cache em disco do WebView2, fora do SQLite (CP9, 0.22.1)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

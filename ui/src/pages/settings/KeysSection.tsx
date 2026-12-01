@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "../../api/client";
+import { api, NO_TIMEOUT } from "../../api/client";
 import type { HfTestResult, ProviderItem } from "../../api/types";
 import { Badge, Button, Card, InlineError } from "../../components/Primitives";
 import { providerDisplayName } from "./constants";
@@ -14,7 +14,7 @@ function HuggingFaceCard({ hfToken, onHfTokenChange }: { hfToken: string; onHfTo
     setTesting(true);
     setError("");
     try {
-      setHfTest(await api.post<HfTestResult>("/api/providers/huggingface/test", { token: hfToken }));
+      setHfTest(await api.post<HfTestResult>("/api/providers/huggingface/test", { token: hfToken }, NO_TIMEOUT));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Não foi possível testar o token Hugging Face");
     } finally {
@@ -95,7 +95,7 @@ function useProviderActions(providerId: string, onReload: () => Promise<void>) {
     setError("");
     setTestMsg("Testando…");
     try {
-      const res = await api.post<{ ok: boolean; latency_ms?: number; message: string }>(`/api/providers/${providerId}/test`);
+      const res = await api.post<{ ok: boolean; latency_ms?: number; message: string }>(`/api/providers/${providerId}/test`, undefined, NO_TIMEOUT);
       setTestMsg(res.ok ? `Conectado (${res.latency_ms} ms)` : res.message);
     } catch (e) {
       setTestMsg("");

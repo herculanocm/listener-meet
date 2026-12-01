@@ -255,6 +255,27 @@ def test_person_ops_emit_people_changed(svc: tuple[ServiceServer, ServiceRuntime
         rt.bus.unsubscribe(sub)
 
 
+def test_pending_voices_ignores_the_user_channel_cluster(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:  # noqa: F811
+    """0.22.1: sem "Você" cadastrado, o runner grava o cluster L/L como `UNNAMED`; a lista não o conta como voz
+    pendente, como a revisão (`review.review_items` o exclui), e o rótulo do serviço é o do runner."""
+    from listener.pipeline.runner import USER_CLUSTER
+
+    assert meetings_api._USER_CLUSTER == USER_CLUSTER
+    _server, rt, store = svc
+    vec = np.ones(4, dtype=np.float32)
+    mid = store.create_meeting("Sem você", "ms-teams.exe", None, None, language="pt-BR")
+    jid = store.jobs.enqueue(mid)
+    store.jobs.finish(jid, JobStatus.DONE)
+    store.segments.insert_clusters([
+        ClusterInsert(mid, jid, "L", USER_CLUSTER, 20_000, vec, "emb", ClusterStatus.UNNAMED, None),
+        ClusterInsert(mid, jid, "R", "S0", 9_000, vec, "emb", ClusterStatus.UNNAMED, None),
+    ])
+    store.finish_meeting(mid, 2000, MeetingStatus.PROCESSED)
+
+    row = next(m for m in meetings_api.list_meetings(rt, {})["meetings"] if m["id"] == mid)
+    assert row["pending_voices"] == len(review.pending(review.review_items(store, mid))) == 1
+
+
 def test_profiles_lazy_scipy_import_and_matcher_works() -> None:
     """1A.3: `listener/pipeline/profiles.py` não importa `scipy` no nível do módulo e continua casando perfis."""
     path = Path(__file__).resolve().parent.parent / "listener" / "pipeline" / "profiles.py"

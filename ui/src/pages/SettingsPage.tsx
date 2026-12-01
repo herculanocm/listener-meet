@@ -136,6 +136,8 @@ function useSettingsActions(
   };
 
   const resetSection = async () => {
+    // Lista vazia no serviço restaura TODAS as configurações: seção sem itens (Chaves, Prompts, busca vazia) não pede nada (0.22.1)
+    if (filteredSettings.length === 0) { flash("Nada a restaurar nesta seção"); return; }
     if (!window.confirm("Restaurar valores padrão das configurações desta seção?")) return;
     setActionError("");
     try {

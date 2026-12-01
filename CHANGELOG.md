@@ -3,6 +3,24 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.22.1 (2026-12-01)
+- Correções da revisão independente da `F6.3` no Windows 11 (`D-132`):
+  - `ui/src/api/client.ts`: `apiRequest` aceita `timeoutMs` (`NO_TIMEOUT`); as chamadas que esperam LLM, rede ou disco
+    (chat da reunião, perguntar à base, testar conexão, backup, iniciar/parar gravação, sugestões, exportação .docx,
+    cadastro e separação de voz) voltam a não ter prazo no cliente, como antes da 0.22.0. O corte aos 15 s mostrava
+    erro enquanto o serviço terminava, gravava e cobrava a resposta.
+  - Janela `toast` (destruída ao esconder desde a 0.22.0): o serviço guarda os avisos dos últimos 6 s com `id`
+    (`GET /api/toasts/recent`), e o overlay os busca ao nascer, sem repetir os do SSE; o cartão pós-gravação fechado não
+    volta a cada aviso novo.
+  - `/api/meetings`: `pending_voices` não conta o cluster do canal L do usuário (rótulo `L`, como o runner e a revisão).
+  - Reunião aberta remonta por reunião (`key`): um seek da reunião anterior não toca sozinho na seguinte.
+  - SSE entre janelas: a líder repassa o evento às outras antes do despacho local, e cada handler roda isolado
+    (`console.error`), sem sumir com o evento.
+  - Miniaturas, prévias e downloads saem com `Cache-Control: no-store` (nada no cache em disco do WebView2, CP9).
+  - Configurações: "Restaurar padrão" numa seção sem itens não restaura mais todas as configurações.
+  - Pré-voo: "Tentar de novo" usa os campos atuais, não os do momento do erro.
+  - Sondas do front (`probe.mjs`) rodam no Windows (nome longo da pasta temporária, limpeza tolerante a EPERM).
+
 ## 0.22.0 (2026-11-30)
 - `F6.3` (`D-128`, `D-129`, `D-131`, `U-206` a `U-216`): fluidez de ponta a ponta e acabamento Fluent/Mica do Workspace moderno.
 - Serviço local (`listener/service/`):

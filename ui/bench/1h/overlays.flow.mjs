@@ -53,8 +53,26 @@ export default async function flow(cdp, ctx) {
     throw new Error(`settings.changed não atualizou tema: island=${islandLight}, drawer=${drawerLight}`);
   }
 
+  const toastReplay = await checkToastReplay(cdp, ctx, enc);
+
   await cdp.closeTab(island.tab.targetId);
   await cdp.closeTab(drawer.tab.targetId);
   await cdp.closeTab(prompt.tab.targetId);
-  return { overlay_html_ok: 1, theme_live_sync_ok: 1 };
+  return { overlay_html_ok: 1, theme_live_sync_ok: 1, toast_replay_ok: toastReplay };
+}
+
+// 0.22.1 (D-132): o aviso publicado ANTES de a janela `toast` existir aparece quando ela nasce (`/api/toasts/recent`)
+async function checkToastReplay(cdp, ctx, enc) {
+  const res = await fetch(`${ctx.url}/api/calls/ignore-app`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${ctx.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ exe: "zoom.exe" }),
+  });
+  const label = (await res.json()).off_label;
+  const tab = await cdp.openTab(`${ctx.url}/overlay.html#/overlay/toast?token=${enc}`, 384, 200);
+  await new Promise((r) => setTimeout(r, 800));
+  const text = await cdp.evalJs(tab.sessionId, `document.body.innerText`);
+  await cdp.closeTab(tab.targetId);
+  if (!label || !String(text).includes(label)) throw new Error(`toast publicado antes da janela não apareceu: "${text}"`);
+  return 1;
 }

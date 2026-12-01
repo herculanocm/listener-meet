@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Database, MessageSquarePlus, Send, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
-import { api } from "../api/client";
+import { api, NO_TIMEOUT } from "../api/client";
 import type { ChatMessageRow } from "../api/types";
 import { Badge, Button, EmptyState, InlineError, MarkdownView, Skeleton } from "../components/Primitives";
 import { formatDate, formatUsd, plural } from "../lib/format";
@@ -272,7 +272,7 @@ function useAskConversation(activeId: number | null, createThread: (title?: stri
     setPendingAsk({ question: q, error: null });
     try {
       const tid = activeId ?? (await createThread(q.slice(0, 70)));
-      const res = await api.post<{ thread: { messages: ChatMessageRow[] } }>(`/api/ask/threads/${tid}/messages`, { question: q });
+      const res = await api.post<{ thread: { messages: ChatMessageRow[] } }>(`/api/ask/threads/${tid}/messages`, { question: q }, NO_TIMEOUT);
       setMessages(res.thread.messages);
       setPendingAsk(null);
       if (questionText === undefined || input.trim() === q) setInput("");
@@ -304,7 +304,7 @@ function useAskExtras(activeId: number | null, loadMessages: (tid: number) => Pr
   const handleInspectSql = async (key: string, sql: string, params?: unknown[]) => {
     if (sqlResult?.key === key) { setSqlResult(null); return; }
     try {
-      const res = await api.post<{ columns: string[]; rows: unknown[][]; error?: string | null }>("/api/ask/query", { sql, params: params || [] });
+      const res = await api.post<{ columns: string[]; rows: unknown[][]; error?: string | null }>("/api/ask/query", { sql, params: params || [] }, NO_TIMEOUT);
       setSqlResult({ key, ...res });
     } catch (e) { setSqlResult({ key, columns: [], rows: [], error: e instanceof Error ? e.message : "Erro ao consultar dados SQL" }); }
   };

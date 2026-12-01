@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Flag, Headphones, MessageSquareText, Mic, MicOff, Monitor, Pause, Play, Square, Trash2 } from "lucide-react";
-import { api, invokeTauri } from "../api/client";
+import { api, invokeTauri, NO_TIMEOUT } from "../api/client";
 import type { DeviceSnapshot, RecordingState } from "../api/types";
 import { LevelMeter } from "../components/Primitives";
 import { formatSeconds } from "../lib/format";
@@ -135,7 +135,7 @@ function IslandControls({ rec, panel, screenActive, onTogglePanel }: {
       <button
         type="button"
         title="Parar e salvar"
-        onClick={() => api.post("/api/recording/stop")}
+        onClick={() => api.post("/api/recording/stop", undefined, NO_TIMEOUT)}
         className="ml-0.5 flex h-8 shrink-0 items-center gap-1 rounded-[4px] bg-[var(--danger-fill)] px-2.5 text-xs leading-4 font-medium text-[var(--on-danger)] hover:opacity-90 cursor-pointer"
       >
         <Square className="h-3 w-3 fill-current" /> Parar

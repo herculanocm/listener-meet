@@ -32,7 +32,7 @@ export function useBriefingPreview(participants: string) {
     const ctrl = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const res = await api.post<BriefingResponse>("/api/recording/briefing", { participants: raw }, { signal: ctrl.signal });
+        const res = await api.post<BriefingResponse>("/api/recording/briefing", { participants: raw }, { signal: ctrl.signal, timeoutMs: null });
         if (!ctrl.signal.aborted) setBriefing(res.briefing);
       } catch {
         if (!ctrl.signal.aborted) setBriefing(null);

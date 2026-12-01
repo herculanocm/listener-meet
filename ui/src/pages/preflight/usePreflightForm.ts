@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { api } from "../../api/client";
+import { useCallback, useRef, useState } from "react";
+import { api, NO_TIMEOUT } from "../../api/client";
 import type { MicTestResult, PresetItem } from "../../api/types";
 import { useBriefingPreview, useGlossarySuggest } from "./usePreflightBriefing";
 
@@ -19,6 +19,8 @@ function usePreflightActions(params: {
   const [testing, setTesting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<PreflightActionError | null>(null);
+  // "Tentar de novo" chama a versão atual da ação, com os campos de agora, não os do momento do erro (F6.3, 0.22.1)
+  const latest = useRef<{ runMicTest: () => Promise<void>; start: () => Promise<void> } | null>(null);
 
   const runMicTest = useCallback(async () => {
     setTesting(true);
@@ -27,10 +29,10 @@ function usePreflightActions(params: {
       const res = await api.post<MicTestResult>("/api/recording/test-mic", {
         mic_device_id: params.micId, seconds: 3.0,
         source_kind: params.sourceKind, source_pid: params.sourcePid, check_echo: true,
-      });
+      }, NO_TIMEOUT);
       setMicTest(res);
     } catch (e) {
-      setActionError({ message: e instanceof Error ? e.message : "Falha ao testar microfone e eco", retry: () => void runMicTest() });
+      setActionError({ message: e instanceof Error ? e.message : "Falha ao testar microfone e eco", retry: () => void latest.current?.runMicTest() });
     } finally {
       setTesting(false);
     }
@@ -40,15 +42,16 @@ function usePreflightActions(params: {
     setBusy(true);
     setActionError(null);
     try {
-      await api.post("/api/recording/start", params.startPayload);
+      await api.post("/api/recording/start", params.startPayload, NO_TIMEOUT);
       params.onRecordingChange();
     } catch (e) {
-      setActionError({ message: e instanceof Error ? e.message : "Não foi possível iniciar a gravação", retry: () => void start() });
+      setActionError({ message: e instanceof Error ? e.message : "Não foi possível iniciar a gravação", retry: () => void latest.current?.start() });
     } finally {
       setBusy(false);
     }
   }, [params.onRecordingChange, params.startPayload]);
 
+  latest.current = { runMicTest, start };
   return { micTest, testing, busy, actionError, runMicTest, start };
 }
 

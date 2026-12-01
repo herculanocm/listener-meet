@@ -16,7 +16,9 @@ from ..store.segments import ClusterRow, resolve_person, role_of
 from .runtime import ServiceRuntime
 
 PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
-_USER_CLUSTER = "ME"
+# Rótulo do cluster do canal L do usuário: o mesmo `pipeline.runner.USER_CLUSTER`, copiado para o serviço não importar
+# o runner (que traz o scipy) ao subir; `test_user_cluster_label_matches_runner` prende os dois (0.22.1)
+_USER_CLUSTER = "L"
 _PENDING_STATUSES = frozenset({str(ClusterStatus.AMBIGUOUS), str(ClusterStatus.UNNAMED)})
 _PROCESSED_STATUSES = frozenset({str(MeetingStatus.PROCESSED), str(MeetingStatus.REVIEWED)})
 

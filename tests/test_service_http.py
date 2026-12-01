@@ -225,3 +225,24 @@ def test_debug_stats_has_only_counts(svc: tuple[ServiceServer, Store]) -> None:
     assert all(isinstance(v, int) and not isinstance(v, bool) for v in stats.values())
     assert stats["devices_requests"] >= 1 and stats["threads"] >= 1 and stats["sqlite_conns"] >= 1
     assert stats["rss_bytes"] > 0
+
+
+def test_recent_toasts_route_returns_new_toasts_with_ids(svc: tuple[ServiceServer, Store]) -> None:
+    """0.22.1 (D-132): a janela `toast` nasce depois do evento; `/api/toasts/recent` devolve os avisos recentes com o `id`
+    que também vai no SSE, e só os `toast` (nunca outros eventos)."""
+    server, _store = svc
+    bus = server.runtime.bus
+    bus.publish("queue.changed", {"jobs": 1})
+    first = bus.publish("toast", {"kind": "info", "text": "um"})
+    second = bus.publish("toast", {"kind": "error", "text": "dois"})
+    host, port = _host_port(server)
+    conn = http.client.HTTPConnection(host, port, timeout=5.0)
+    try:
+        conn.request("GET", "/api/toasts/recent", headers={"Authorization": f"Bearer {TEST_AUTH}"})
+        resp = conn.getresponse()
+        body = json.loads(resp.read().decode("utf-8"))
+    finally:
+        conn.close()
+    assert resp.status == 200
+    assert body["toasts"] == [{"kind": "info", "text": "um", "id": first}, {"kind": "error", "text": "dois", "id": second}]
+    assert bus.recent_toasts(max_age_s=-1.0) == []

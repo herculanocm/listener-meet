@@ -6,6 +6,7 @@ import json
 import queue
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
@@ -13,6 +14,10 @@ from typing import Any
 
 MAX_QUEUE = 128
 HEARTBEAT_S = 15.0
+# A janela `toast` nasce depois do evento que a abriu (F6.3, 1D.4 a destrói ao esconder): ela puxa os avisos recentes ao
+# montar, e o `id` deduplica contra os que chegarem pelo SSE (0.22.1, D-132)
+TOAST_TTL_S = 6.0
+TOAST_KEEP = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +36,7 @@ class EventBus:
         self._clients: set[queue.Queue[EventMessage | None]] = set()
         self._seq = 0
         self._closed = False
+        self._toasts: deque[EventMessage] = deque(maxlen=TOAST_KEEP)
 
     @property
     def subscriber_count(self) -> int:
@@ -43,7 +49,11 @@ class EventBus:
             if self._closed:
                 return self._seq
             self._seq += 1
+            if event == "toast":
+                data = {**data, "id": self._seq}
             msg = EventMessage(event=event, data=data, seq=self._seq, ts=time.time())
+            if event == "toast":
+                self._toasts.append(msg)
             clients = list(self._clients)
         for q in clients:
             try:
@@ -54,6 +64,12 @@ class EventBus:
                 with suppress(queue.Full):
                     q.put_nowait(msg)
         return msg.seq
+
+    def recent_toasts(self, max_age_s: float = TOAST_TTL_S) -> list[dict[str, Any]]:
+        """Avisos `toast` dos últimos `max_age_s` segundos, do mais antigo ao mais novo, cada um com o seu `id`."""
+        now = time.time()
+        with self._lock:
+            return [dict(m.data) for m in self._toasts if now - m.ts <= max_age_s]
 
     def subscribe(self) -> queue.Queue[EventMessage | None]:
         q: queue.Queue[EventMessage | None] = queue.Queue(maxsize=MAX_QUEUE)

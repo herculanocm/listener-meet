@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CheckCircle2, HardDrive } from "lucide-react";
-import { api } from "../../api/client";
+import { api, NO_TIMEOUT } from "../../api/client";
 import type { AboutInfo, StorageStats } from "../../api/types";
 import { Button, Card, InlineError } from "../../components/Primitives";
 import { formatBytes, plural } from "../../lib/format";
@@ -15,7 +15,7 @@ export function StorageSection({ storage }: { storage: StorageStats }) {
     setBusy(true);
     setError("");
     try {
-      const res = await api.post<{ files: unknown[]; total_bytes: number; folder_name: string }>("/api/storage/backup", {});
+      const res = await api.post<{ files: unknown[]; total_bytes: number; folder_name: string }>("/api/storage/backup", {}, NO_TIMEOUT);
       setBackupMsg(`Backup criado em ${res.folder_name} (${formatBytes(res.total_bytes)})`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Não foi possível criar o backup");

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../../api/client";
+import { api, NO_TIMEOUT } from "../../api/client";
 import type { ActionProposalItem, ChatMessageRow, MeetingDetail, PersonItem } from "../../api/types";
 import { EnrollRangeModal } from "../../components/EnrollRangeModal";
 import { InlineReviewPanel } from "../../components/InlineReviewPanel";
@@ -119,7 +119,7 @@ function useMeetingInteractionActions(
   const sendChat = useCallback(async (question: string): Promise<boolean> => {
     setChatBusy(true);
     try {
-      const res = await api.post<{ messages: ChatMessageRow[]; error?: string }>(`/api/meetings/${meetingId}/chat`, { question });
+      const res = await api.post<{ messages: ChatMessageRow[]; error?: string }>(`/api/meetings/${meetingId}/chat`, { question }, NO_TIMEOUT);
       setChatOverride(res.messages);
       if (res.error) flash(res.error);
       return true;

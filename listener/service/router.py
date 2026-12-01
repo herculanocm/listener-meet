@@ -63,6 +63,8 @@ def _dispatch_root(rt: ServiceRuntime, method: str, path: str, head: str, parts:
         return _status_payload(rt)
     if head == "debug" and method == "GET" and parts[1:] == ["stats"]:
         return _debug_stats(rt)
+    if head == "toasts" and method == "GET" and parts[1:] == ["recent"]:  # 0.22.1, D-132: a janela `toast` nasce depois
+        return {"toasts": rt.bus.recent_toasts()}
     if head == "about" and method == "GET":
         from . import settings_api
         return settings_api.get_about()

@@ -22,6 +22,10 @@ declare global {
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+// `timeoutMs: null` (NO_TIMEOUT) tira o prazo: a rota que espera LLM, rede ou disco segue no serviço mesmo abortada, e
+// cortar aos 15 s só mostra erro e faz pagar de novo (F6.3, correção 0.22.1).
+export type ApiInit = RequestInit & { timeoutMs?: number | null };
+export const NO_TIMEOUT: ApiInit = { timeoutMs: null };
 const LOCK_NAME = "listener-sse";
 const CHANNEL_NAME = "listener-events";
 const BACKOFF_MS = [1000, 2000, 4000, 8000];
@@ -109,14 +113,16 @@ function abortError(signal: AbortSignal): Error {
   return new DOMException(typeof reason === "string" ? reason : "Requisição abortada", "AbortError");
 }
 
-// Requisição HTTP com timeout padrão de 15 s, signal combinável e ApiError explícito (F6.3, contrato 2)
-export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+// Requisição HTTP com timeout padrão de 15 s (ou `timeoutMs`), signal combinável e ApiError explícito (F6.3, contrato 2)
+export async function apiRequest<T>(path: string, apiInit: ApiInit = {}): Promise<T> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, ...init } = apiInit;
   const controller = new AbortController();
   const external = init.signal;
   if (external?.aborted) throw abortError(external);
   const onExternalAbort = () => controller.abort(external?.reason);
   external?.addEventListener("abort", onExternalAbort, { once: true });
-  const timer = window.setTimeout(() => controller.abort(new DOMException("Tempo limite de 15 s excedido", "TimeoutError")), DEFAULT_TIMEOUT_MS);
+  const timeoutError = () => new DOMException(`Tempo limite de ${Math.round((timeoutMs ?? 0) / 1000)} s excedido`, "TimeoutError");
+  const timer = timeoutMs === null ? null : window.setTimeout(() => controller.abort(timeoutError()), timeoutMs);
 
   try {
     const conn = await resolveConnection();
@@ -131,20 +137,20 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     if (!res.ok) throw new ApiError(res.status, typeof data.error === "string" && data.error ? data.error : `Erro HTTP ${res.status}`);
     return (text ? data : {}) as T;
   } finally {
-    window.clearTimeout(timer);
+    if (timer !== null) window.clearTimeout(timer);
     external?.removeEventListener("abort", onExternalAbort);
   }
 }
 
 export const api = {
-  get: <T>(path: string, init?: RequestInit) => apiRequest<T>(path, { ...init, method: "GET" }),
-  post: <T>(path: string, body?: unknown, init?: RequestInit) =>
+  get: <T>(path: string, init?: ApiInit) => apiRequest<T>(path, { ...init, method: "GET" }),
+  post: <T>(path: string, body?: unknown, init?: ApiInit) =>
     apiRequest<T>(path, { ...init, method: "POST", body: body !== undefined ? JSON.stringify(body) : "{}" }),
-  patch: <T>(path: string, body: unknown, init?: RequestInit) =>
+  patch: <T>(path: string, body: unknown, init?: ApiInit) =>
     apiRequest<T>(path, { ...init, method: "PATCH", body: JSON.stringify(body) }),
-  put: <T>(path: string, body: unknown, init?: RequestInit) =>
+  put: <T>(path: string, body: unknown, init?: ApiInit) =>
     apiRequest<T>(path, { ...init, method: "PUT", body: JSON.stringify(body) }),
-  del: <T>(path: string, init?: RequestInit) => apiRequest<T>(path, { ...init, method: "DELETE" }),
+  del: <T>(path: string, init?: ApiInit) => apiRequest<T>(path, { ...init, method: "DELETE" }),
 };
 
 export async function authMediaUrl(path: string): Promise<string> {
@@ -171,21 +177,23 @@ function totalSubscribers(): number {
   return count;
 }
 
+// Um handler com erro não pode tirar o evento dos outros nem das outras janelas (F6.3, correção 0.22.1)
+function safeCall(fn: () => void, name: string): void {
+  try { fn(); } catch (err) { console.error(`listener: handler de "${name}" falhou`, err); }
+}
+
 function dispatchLocal(name: string, data: Record<string, unknown>): void {
-  for (const cb of [...wildcardListeners]) cb(name, data);
-  const set = namedListeners.get(name);
-  if (set) {
-    for (const cb of [...set]) cb(data);
-  }
+  for (const cb of [...wildcardListeners]) safeCall(() => cb(name, data), name);
+  for (const cb of [...(namedListeners.get(name) ?? [])]) safeCall(() => cb(data), name);
 }
 
 function publishEvent(name: string, data: Record<string, unknown>): void {
-  dispatchLocal(name, data);
   try {
     activeChannel?.postMessage({ name, data });
   } catch {
-    // canal já fechado durante encerramento
+    // canal já fechado durante encerramento: as outras janelas reconectam e recebem `resync`
   }
+  dispatchLocal(name, data);
 }
 
 function attachEventSource(
@@ -268,19 +276,14 @@ function startLockLeaderBus(epoch: number): () => void {
 
   const holdLock = (tookOver: boolean) =>
     new Promise<void>((resolve) => {
-      if (stopped || epoch !== busEpoch) {
-        resolve();
-        return;
-      }
+      if (stopped || epoch !== busEpoch) { resolve(); return; }
       releaseLock = resolve;
       stopLeader = openManagedEventSource(epoch, tookOver, publishEvent);
     });
 
   const onUnload = () => {
-    stopLeader?.();
-    stopLeader = null;
-    releaseLock?.();
-    releaseLock = null;
+    stopLeader?.(); stopLeader = null;
+    releaseLock?.(); releaseLock = null;
   };
   window.addEventListener("pagehide", onUnload);
 

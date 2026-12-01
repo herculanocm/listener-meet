@@ -13,19 +13,42 @@ interface ToastItem {
   actionLabel?: string;
 }
 
+// 0.22.1 (D-132): a janela `toast` é destruída ao esconder (1D.4) e nasce depois do evento que a abriu. Ao montar, ela
+// puxa os avisos recentes do serviço (com `id`, para não repetir o que chegar pelo SSE) e não reabre o cartão
+// pós-gravação que o usuário já fechou (o id da reunião fica no localStorage, comum às janelas do app).
+const DISMISSED_POST_KEY = "listener.postcard.dismissed";
+
+function readDismissedPost(): string | null {
+  try { return window.localStorage.getItem(DISMISSED_POST_KEY); } catch { return null; }
+}
+
+function rememberDismissedPost(meetingId: number | undefined): void {
+  if (meetingId == null) return;
+  try { window.localStorage.setItem(DISMISSED_POST_KEY, String(meetingId)); } catch { /* sem storage: o cartão pode voltar */ }
+}
+
 function fetchInitialCardState(
   mode: "toast" | "call-prompt",
   signal: AbortSignal,
   onCall: (c: PendingCallInfo | null) => void,
   onSummary: (s: RecordingSummary | null) => void,
+  onToast: (data: Record<string, unknown>) => void,
   onReady: () => void,
 ) {
   const req = mode === "call-prompt"
     ? api.get<AppStatus>("/api/status", { signal }).then((st) => { if (!signal.aborted) onCall(st.pending_call ?? null); })
-    : api.get<RecordingState>("/api/recording/state", { signal }).then((st) => {
-        if (!signal.aborted && !st.active && st.last_summary) onSummary(st.last_summary);
-      });
-  void req.catch(() => {}).finally(() => { if (!signal.aborted) onReady(); });
+    : Promise.all([
+        api.get<RecordingState>("/api/recording/state", { signal }).then((st) => {
+          const s = st.last_summary;
+          if (!signal.aborted && !st.active && s && String(s.meeting_id) !== readDismissedPost()) onSummary(s);
+        }),
+        api.get<{ toasts: Record<string, unknown>[] }>("/api/toasts/recent", { signal }).then((r) => {
+          if (!signal.aborted) r.toasts.forEach(onToast);
+        }),
+      ]);
+  void req.catch((err: unknown) => {
+    if (!signal.aborted) console.error("listener: estado inicial dos cartões falhou", err);
+  }).finally(() => { if (!signal.aborted) onReady(); });
 }
 
 function useSystemCardsState(mode: "toast" | "call-prompt") {
@@ -37,15 +60,19 @@ function useSystemCardsState(mode: "toast" | "call-prompt") {
   useEffect(() => {
     const timers = new Set<number>();
     const ctrl = new AbortController();
-    fetchInitialCardState(mode, ctrl.signal, setCallInfo, setPostSummary, () => setReady(true));
+    const seen = new Set<string>();
+    const addToast = (data: Record<string, unknown>) => {
+      const id = data.id != null ? `t${String(data.id)}` : `${Date.now()}-${Math.random()}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      const item: ToastItem = { id, kind: (data.kind as ToastItem["kind"]) || "info", text: String(data.text || ""), actionLabel: data.actionLabel ? String(data.actionLabel) : undefined };
+      setToasts((prev) => [item, ...prev].slice(0, 3));
+      const tid = window.setTimeout(() => { timers.delete(tid); setToasts((prev) => prev.filter((t) => t.id !== item.id)); }, 6000);
+      timers.add(tid);
+    };
+    fetchInitialCardState(mode, ctrl.signal, setCallInfo, setPostSummary, addToast, () => setReady(true));
     const offs = [
-      onEvent("toast", (data) => {
-        if (mode !== "toast") return;
-        const item: ToastItem = { id: `${Date.now()}-${Math.random()}`, kind: (data.kind as ToastItem["kind"]) || "info", text: String(data.text || ""), actionLabel: data.actionLabel ? String(data.actionLabel) : undefined };
-        setToasts((prev) => [item, ...prev].slice(0, 3));
-        const tid = window.setTimeout(() => { timers.delete(tid); setToasts((prev) => prev.filter((t) => t.id !== item.id)); }, 6000);
-        timers.add(tid);
-      }),
+      onEvent("toast", (data) => { if (mode === "toast") addToast(data); }),
       onEvent("recording.stopped", (d) => { if (mode === "toast") setPostSummary(d as unknown as RecordingSummary); }),
       onEvent("recording.state", (d) => { if (mode === "toast" && Boolean(d.active)) setPostSummary(null); }),
       onEvent("call.detected", (d) => setCallInfo(d as unknown as PendingCallInfo)),
@@ -176,9 +203,9 @@ export function SystemCardsOverlay({ mode }: { mode: "toast" | "call-prompt" }) 
       toasts={toasts}
       postSummary={postSummary}
       containerRef={containerRef}
-      onDismissPost={() => setPostSummary(null)}
+      onDismissPost={() => { rememberDismissedPost(postSummary?.meeting_id); setPostSummary(null); }}
       onDismissToast={(id) => setToasts((prev) => prev.filter((x) => x.id !== id))}
-      onOpenMeeting={(mid) => { void invokeTauri("focus_main", { section: "meetings", meetingId: mid }).catch(() => {}); setPostSummary(null); }}
+      onOpenMeeting={(mid) => { void invokeTauri("focus_main", { section: "meetings", meetingId: mid }).catch(() => {}); rememberDismissedPost(mid); setPostSummary(null); }}
     />
   );
 }
