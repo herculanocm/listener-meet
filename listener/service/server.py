@@ -27,6 +27,7 @@ from ..platform.base import AudioDevice, Monitor, Platform, PlayingApp
 from ..platform.common import paths
 from ..store import Store
 from . import lifecycle
+from .media_stream import RangeNotSatisfiableError, StreamBody, parse_byte_range
 from .router import dispatch_api
 from .runtime import ServiceRuntime
 
@@ -133,7 +134,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.FORBIDDEN, {"error": "origem não permitida"})
             return
         self.send_response(HTTPStatus.NO_CONTENT)
-        self._cors_headers(origin)
+        self._cors_headers(origin, preflight=True)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -152,12 +153,15 @@ class _RequestHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         self._handle("DELETE")
 
-    def _cors_headers(self, origin: str | None) -> None:
+    def _cors_headers(self, origin: str | None, *, preflight: bool = False) -> None:
         if origin and allowed_origin(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
+            if preflight:
+                # F6.3 (0A.5): evita preflight OPTIONS repetido por 2 horas no WebView2
+                self.send_header("Access-Control-Max-Age", "7200")
 
     def _authorized(self, query: dict[str, str]) -> bool:
         auth = self.headers.get("Authorization", "")
@@ -195,6 +199,47 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _send_stream(self, body: StreamBody) -> None:
+        """Entrega resposta em fluxo com `Range`, `If-Range`, 206/416 e parada limpa em aborto (F6.3, 0A.6)."""
+        if_range = self.headers.get("If-Range")
+        range_hdr = None if (if_range is not None and if_range.strip() != body.etag) else self.headers.get("Range")
+        try:
+            byte_range = parse_byte_range(range_hdr, body.total)
+        except RangeNotSatisfiableError:
+            self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+            self._cors_headers(self.headers.get("Origin"))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Range", f"bytes */{body.total}")
+            self.send_header("ETag", body.etag)
+            self.send_header("Cache-Control", "private, no-cache")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if byte_range is None:
+            status, start, end, length = HTTPStatus.OK, 0, max(0, body.total - 1), body.total
+        else:
+            start, end = byte_range
+            status, length = HTTPStatus.PARTIAL_CONTENT, end - start + 1
+        self.send_response(status)
+        self._cors_headers(self.headers.get("Origin"))
+        self.send_header("Content-Type", body.content_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("ETag", body.etag)
+        self.send_header("Cache-Control", "private, no-cache")
+        if status == HTTPStatus.PARTIAL_CONTENT:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{body.total}")
+        self.send_header("Content-Length", str(length))
+        self.end_headers()
+        if length <= 0:
+            return
+        try:
+            for chunk in body.iter_range(start, end):
+                if chunk:
+                    self.wfile.write(chunk)
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            self.close_connection = True
 
     def _serve_sse(self) -> None:
         self.send_response(HTTPStatus.OK)
@@ -259,7 +304,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
             log.exception("serviço: falha em %s %s", method, path)
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(e).__name__}: {e}"})
         else:
-            if isinstance(result, lifecycle.JsonReply):
+            if isinstance(result, StreamBody):
+                self._send_stream(result)
+            elif isinstance(result, lifecycle.JsonReply):
                 self._send_json(result.status, result.payload)
             elif isinstance(result, tuple) and len(result) == 3 and isinstance(result[0], str) and isinstance(result[1], bytes):
                 self._send_bytes(result[0], result[1], str(result[2]) if result[2] else None)
@@ -267,6 +314,18 @@ class _RequestHandler(BaseHTTPRequestHandler):
                 self._send_bytes(result[0], result[1])
             else:
                 self._send_json(HTTPStatus.OK, result)
+
+
+def _start_background_worker(rt: ServiceRuntime) -> None:
+    """Inicia hotkeys, sensor de chamadas e vigia da fila fora da thread principal (F6.3, 0A.3)."""
+    try:
+        rt.start_background()
+    except Exception:
+        log.exception("serviço: falha ao iniciar tarefas de fundo")
+    finally:
+        # F6.3 (0A.1): fecha eventual conexão SQLite aberta na thread de inicialização
+        with contextlib.suppress(Exception):
+            rt.store.close_thread()
 
 
 def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None = None,
@@ -298,11 +357,15 @@ def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None 
     except Exception as e:
         log.warning("serviço: log em arquivo indisponível (%s)", type(e).__name__)
     threading.Thread(target=log_versions, args=({"papel": "service"},), name="service-log-ver", daemon=True).start()
-    rt.start_background()
+    # F6.3 (0A.3): serve_forever entra no ar antes de start_background bloquear em hotkeys/calls/queue
+    bg_thread = threading.Thread(target=_start_background_worker, args=(rt,), name="service-bg-start", daemon=True)
+    bg_thread.start()
     try:
         server.serve_forever(poll_interval=0.25)
     finally:
         server.server_close()
+        if bg_thread.is_alive():
+            bg_thread.join(timeout=1.0)
         rt.shutdown()
         detach_file()
     return 0

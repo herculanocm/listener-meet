@@ -1,0 +1,167 @@
+"""Semeia um banco fictício realista para as sondas de performance e interface (F6.3, Onda 0).
+
+Uso:
+  python scripts/ui_seed.py --db /tmp/f63_seed [--meetings 200] [--audio-min 60]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from listener.capture.audio import encode_flac  # noqa: E402
+from listener.model import (ActionStatus, Attribution, ClusterStatus, JobStatus, MeetingStatus,  # noqa: E402
+                            SegmentSource, SummaryKind)
+from listener.store import Store  # noqa: E402
+from listener.store.actions import ActionInsert  # noqa: E402
+from listener.store.segments import ClusterInsert, SegmentInsert  # noqa: E402
+from listener.store.summaries import SummaryInsert  # noqa: E402
+
+_FIRST = ("Ana", "Bruno", "Carla", "Diego", "Elena", "Fábio", "Gisele", "Heitor", "Iris", "Jorge")
+_LAST = ("Silva", "Souza", "Lima", "Costa")
+_ROLES = ("Engenharia", "Produto", "Design", "Dados", "Operações")
+_COMPANIES = ("Empresa Alfa", "Empresa Beta", "Empresa Gama")
+_TOPICS = ("Alinhamento Semanal", "Revisão de Arquitetura", "Planejamento Trimestral", "Acompanhamento de Entregas", "Retrospectiva")
+_LINES = (
+    "Precisamos fechar os marcos desta entrega até sexta-feira.",
+    "Os testes de regressão rodaram sem falhas após o ajuste de ontem.",
+    "Vou revisar o documento de requisitos e atualizar a lista de ações.",
+    "Alguém tem pendências de ambiente para o próximo ciclo?",
+)
+
+
+def _seed_people(store: Store) -> tuple[int, list[int]]:
+    me_id = store.upsert_me("Usuário Teste", "usuario@empresa.invalid", "Gerente de Produto", "Empresa Alfa")
+    others: list[int] = []
+    for idx in range(40):
+        name = f"{_FIRST[idx % len(_FIRST)]} {_LAST[idx // len(_FIRST)]} {idx + 1:02d}"
+        role = _ROLES[idx % len(_ROLES)]
+        company = _COMPANIES[idx % len(_COMPANIES)]
+        others.append(store.people.create_person(name, f"pessoa{idx + 1:02d}@exemplo.invalid", role, company))
+    return me_id, others
+
+
+def _seed_audio(store: Store, meeting_id: int, audio_min: int) -> None:
+    sr = 16000
+    frames = 60 * sr
+    t = np.linspace(0.0, 60.0, frames, endpoint=False, dtype=np.float32)
+    flac_l = encode_flac((np.sin(2.0 * np.pi * 220.0 * t) * 0.15).astype(np.float32), sr)
+    flac_r = encode_flac((np.sin(2.0 * np.pi * 330.0 * t) * 0.15).astype(np.float32), sr)
+    for idx in range(max(0, audio_min)):
+        t_start_ms = idx * 60_000
+        store.insert_chunk(meeting_id, "L", idx, t_start_ms, frames, sr, 0, flac_l)
+        store.insert_chunk(meeting_id, "R", idx, t_start_ms, frames, sr, 0, flac_r)
+
+
+def _seed_clusters(store: Store, mid: int, jid: int, p1: int, p2: int, *, pending_voice: bool) -> dict[str, int]:
+    vec = np.ones(8, dtype=np.float32)
+    c1 = ClusterInsert(mid, jid, "R", "SPEAKER_00", 120_000, vec, "fake-emb", ClusterStatus.CONFIRMED, p1, 0.88, 0.14)
+    st2 = ClusterStatus.UNNAMED if pending_voice else ClusterStatus.AUTO
+    c2 = ClusterInsert(mid, jid, "R", "SPEAKER_01", 90_000, vec, "fake-emb", st2, None if pending_voice else p2,
+                       None if pending_voice else 0.72, None if pending_voice else 0.08)
+    return store.segments.insert_clusters([c1, c2])
+
+
+def _build_segments(mid: int, jid: int, count: int, me_id: int, p1: int, p2: int,
+                    cids: dict[str, int], *, pending_voice: bool) -> list[SegmentInsert]:
+    rows: list[SegmentInsert] = []
+    for k in range(count):
+        t0 = k * 5_000
+        t1 = t0 + 4_200
+        mod = k % 3
+        text = _LINES[k % len(_LINES)]
+        if mod == 0:
+            rows.append(SegmentInsert(mid, jid, "L", t0, t1, text, str(Attribution.CHANNEL),
+                                      str(SegmentSource.FINAL), None, None, me_id, "Gerente de Produto", None, None))
+        elif mod == 1:
+            rows.append(SegmentInsert(mid, jid, "R", t0, t1, text, str(Attribution.PYANNOTE),
+                                      str(SegmentSource.FINAL), "SPEAKER_00", cids["SPEAKER_00"], p1, "Engenharia", 0.88, None))
+        else:
+            pid = None if pending_voice else p2
+            rows.append(SegmentInsert(mid, jid, "R", t0, t1, text, str(Attribution.PYANNOTE),
+                                      str(SegmentSource.FINAL), "SPEAKER_01", cids["SPEAKER_01"], pid,
+                                      None if pid is None else "Produto", None if pid is None else 0.72, None))
+    return rows
+
+
+def _seed_artifacts(store: Store, mid: int, jid: int, p1: int, idx: int) -> None:
+    store.summaries.insert(SummaryInsert(
+        meeting_id=mid, kind=SummaryKind.PRE_SUMMARY, data_json="{}",
+        text_llm=f"Resumo curto da reunião #{idx + 1} com próximos passos definidos.",
+        provider="gemini", model="gemini-fake", prompt_version="pre_summary/1.0", job_id=jid, call_id=None, language="pt-BR",
+    ))
+    if idx % 2 == 0:
+        sid = store.summaries.insert(SummaryInsert(
+            meeting_id=mid, kind=SummaryKind.MINUTES, data_json="{}",
+            text_llm=f"## Decisões\n- Escopo da entrega #{idx + 1} aprovado [00:15]\n\n## Ações\n- Revisar pendências.",
+            provider="gemini", model="gemini-fake", prompt_version="minutes/1.0", job_id=jid, call_id=None, language="pt-BR",
+        ))
+        due = "2025-01-10" if idx % 6 == 0 else "2027-04-30"
+        status = ActionStatus.DONE if idx % 10 == 0 else ActionStatus.OPEN
+        store.actions.insert_many([ActionInsert(
+            meeting_id=mid, summary_id=sid, text=f"Entregar revisão #{idx + 1}",
+            owner_text="Responsável", owner_person_id=p1, due=due, t_ms=15_000,
+            segment_id=None, job_id=jid, status=status,
+        )])
+    if idx % 5 == 0:
+        store.add_marker(mid, 30_000, f"Marco principal #{idx + 1}")
+
+
+def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, total_segments: int = 90_000) -> dict[str, Any]:
+    """Popula o banco em `db_dir` pelas APIs de `Store` (F6.3, Aceite)."""
+    statuses = (MeetingStatus.PROCESSED, MeetingStatus.REVIEWED, MeetingStatus.PROCESSED, MeetingStatus.RECORDED,
+                MeetingStatus.INTERRUPTED)
+    with Store(db_dir) as store:
+        me_id, others = _seed_people(store)
+        base_segs = max(1, total_segments // max(1, meetings))
+        extra_segs = max(0, total_segments - base_segs * max(1, meetings))
+        seeded_segs = 0
+        audio_meeting_id: int | None = None
+        for idx in range(meetings):
+            p1 = others[idx % len(others)]
+            p2 = others[(idx + 7) % len(others)]
+            title = f"{_TOPICS[idx % len(_TOPICS)]} #{idx + 1}"
+            expected_json = json.dumps([me_id, p1, p2])
+            mid = store.create_meeting(title, "ms-teams.exe", None, f"Pessoa {idx % 40 + 1}",
+                                       expected_people_json=expected_json, language="pt-BR", goal="Alinhar entregas")
+            dur_ms = audio_min * 60_000 if idx == 0 else 1_800_000
+            if idx == 0:
+                audio_meeting_id = mid
+                _seed_audio(store, mid, audio_min)
+            st = MeetingStatus.PROCESSED if idx == 0 else statuses[idx % len(statuses)]
+            store.finish_meeting(mid, dur_ms, st)
+            jid = store.jobs.enqueue(mid)
+            if idx < meetings - 2:
+                store.jobs.finish(jid, JobStatus.DONE)
+            pending_voice = (idx % 10 == 1)
+            cids = _seed_clusters(store, mid, jid, p1, p2, pending_voice=pending_voice)
+            n_segs = base_segs + (extra_segs if idx == 0 else 0)
+            seeded_segs += store.segments.insert_segments(
+                _build_segments(mid, jid, n_segs, me_id, p1, p2, cids, pending_voice=pending_voice),
+            )
+            _seed_artifacts(store, mid, jid, p1, idx)
+    return {"db": str(db_dir), "people": 1 + len(others), "meetings": meetings, "segments": seeded_segs,
+            "audio_meeting_id": audio_meeting_id, "audio_min": audio_min}
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Gera banco fictício para sondas da F6.3")
+    ap.add_argument("--db", required=True, help="Pasta do banco SQLite")
+    ap.add_argument("--meetings", type=int, default=200, help="Número de reuniões (padrão: 200)")
+    ap.add_argument("--audio-min", type=int, default=60, help="Duração em min da reunião com áudio (padrão: 60)")
+    args = ap.parse_args(argv)
+    summary = seed_database(Path(args.db), meetings=args.meetings, audio_min=args.audio_min)
+    print(json.dumps(summary, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
