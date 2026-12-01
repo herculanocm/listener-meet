@@ -1,229 +1,357 @@
-import { useEffect, useRef, useState } from "react";
-import { Pause, Play, RotateCcw, RotateCw, Volume2 } from "lucide-react";
-import { api, authMediaUrl } from "../api/client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, Pause, Play, RotateCcw, RotateCw, Volume2 } from "lucide-react";
+import { ApiError, api, authMediaUrl, subscribeEvents } from "../api/client";
 import { formatDuration } from "../lib/format";
 import { isInteractiveControl, isTypingTarget } from "../lib/keyboard";
+import { playerTimeStore, type PlayerTimeStore } from "../pages/meeting/playerTimeStore";
 
 const RATES = [1, 1.25, 1.5, 2];
 
-export function PlayerDock({
-  meetingId,
-  durationMs,
-  seekToMs,
-  seekNonce,
-  playbackRate,
-  onChangeRate,
-  onTimeUpdate,
-  shortcutsEnabled = true,
-}: {
-  meetingId: number;
-  durationMs: number;
-  seekToMs: number | null;
-  seekNonce: number;
-  playbackRate: number;
-  onChangeRate: (rate: number) => void;
-  onTimeUpdate: (tMs: number) => void;
-  shortcutsEnabled?: boolean;
-}) {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [src, setSrc] = useState("");
-  const [peaks, setPeaks] = useState<number[]>([]);
-  const [playing, setPlaying] = useState(false);
-  const [currentMs, setCurrentMs] = useState(0);
-  const [totalMs, setTotalMs] = useState(durationMs || 0);
+function clearAudioElement(el: HTMLAudioElement | null): void {
+  if (!el) return;
+  el.pause();
+  el.removeAttribute("src");
+  el.src = "";
+  el.load();
+}
+
+// Constrói um único path SVG com todas as barras para evitar N nós no DOM (F6.3, 1F.4)
+function buildWaveformPath(peaks: number[]): string {
+  if (peaks.length === 0) return "";
+  const w = 140;
+  const h = 32;
+  const step = w / peaks.length;
+  const barW = Math.max(0.45, step * 0.62);
+  let d = "";
+  for (let i = 0; i < peaks.length; i++) {
+    const barH = Math.max(4, Math.round(Math.min(1, Math.max(0, peaks[i])) * (h - 4)));
+    const x = (i * step).toFixed(2);
+    const y = ((h - barH) / 2).toFixed(2);
+    d += `M${x} ${y}h${barW.toFixed(2)}v${barH}h-${barW.toFixed(2)}Z`;
+  }
+  return d;
+}
+
+function SpeedMenu({ playbackRate, onChangeRate }: { playbackRate: number; onChangeRate: (rate: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    let alive = true;
-    setPlaying(false);
-    setCurrentMs(0);
-    setTotalMs(durationMs || 0);
-    authMediaUrl(`/api/meetings/${meetingId}/audio`).then((url) => {
-      if (alive) setSrc(url);
-    });
-    api
-      .get<{ duration_ms: number; peaks: number[] }>(`/api/meetings/${meetingId}/waveform?bars=140`)
-      .then((wf) => {
-        if (!alive) return;
-        setPeaks(wf.peaks || []);
-        if (wf.duration_ms > 0) setTotalMs(wf.duration_ms);
-      })
-      .catch(() => {
-        if (alive) setPeaks([]);
-      });
-    return () => {
-      alive = false;
+    if (!open) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
     };
-  }, [durationMs, meetingId]);
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
 
-  useEffect(() => {
-    if (audioRef.current) {
-      audioRef.current.playbackRate = playbackRate;
-    }
-  }, [playbackRate, src]);
+  return (
+    <div ref={boxRef} className="relative shrink-0">
+      <button
+        type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}
+        className="inline-flex h-8 items-center gap-1 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2 text-xs leading-4 font-medium text-[var(--text)] tabular-nums hover:bg-[var(--bg-hover)] cursor-pointer"
+      >
+        {String(playbackRate).replace(".", ",")}× <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 bottom-10 z-30 w-24 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-md)]">
+          {RATES.map((r) => (
+            <button
+              key={r} type="button" role="menuitemradio" aria-checked={Math.abs(playbackRate - r) < 0.01}
+              onClick={() => { onChangeRate(r); setOpen(false); }}
+              className={`flex w-full items-center rounded-[4px] px-2 py-1.5 text-xs leading-4 font-medium tabular-nums cursor-pointer ${
+                Math.abs(playbackRate - r) < 0.01 ? "bg-[var(--bg-selected)] text-[var(--accent)]" : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+              }`}
+            >
+              {String(r).replace(".", ",")}×
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
-  useEffect(() => {
-    if (seekToMs == null || !audioRef.current) return;
-    audioRef.current.currentTime = Math.max(0, seekToMs / 1000);
-    setCurrentMs(seekToMs);
-    onTimeUpdate(seekToMs);
-    audioRef.current.play().catch(() => {});
-  }, [seekNonce, seekToMs]);
+function SpeedSelector({ compact, playbackRate, onChangeRate }: { compact: boolean; playbackRate: number; onChangeRate: (rate: number) => void }) {
+  if (compact) return <SpeedMenu playbackRate={playbackRate} onChangeRate={onChangeRate} />;
+  return (
+    <div className="flex shrink-0 items-center gap-1 rounded-[4px] border border-[var(--border)] bg-[var(--bg-app)] p-0.5">
+      {RATES.map((r) => (
+        <button
+          key={r} type="button" onClick={() => onChangeRate(r)}
+          className={`h-6 rounded-[4px] px-2 text-xs leading-4 font-medium tabular-nums transition-colors cursor-pointer ${
+            Math.abs(playbackRate - r) < 0.01 ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"
+          }`}
+        >
+          {String(r).replace(".", ",")}×
+        </button>
+      ))}
+    </div>
+  );
+}
 
-  const togglePlay = () => {
-    const el = audioRef.current;
-    if (!el) return;
-    if (el.paused) {
-      el.play().catch(() => {});
-    } else {
-      el.pause();
-    }
+function PlayerTransport({ playing, onJump, onToggle }: { playing: boolean; onJump: (deltaSec: number) => void; onToggle: () => void }) {
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <button type="button" onClick={() => onJump(-10)} title="Voltar 10 s (←)" className="flex h-8 w-8 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] cursor-pointer">
+        <RotateCcw className="h-4 w-4" />
+      </button>
+      <button type="button" onClick={onToggle} title={playing ? "Pausar (Espaço)" : "Tocar (Espaço)"} className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)] hover:bg-[var(--accent-hover)] shadow-[var(--shadow-sm)] cursor-pointer">
+        {playing ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 translate-x-0.5 fill-current" />}
+      </button>
+      <button type="button" onClick={() => onJump(10)} title="Avançar 10 s (→)" className="flex h-8 w-8 items-center justify-center rounded-[4px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] cursor-pointer">
+        <RotateCw className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
+function WaveformScrubber({
+  peaks, pending, totalMs, onSeekTo, progressPathRef, fallbackBarRef, sliderRef,
+}: {
+  peaks: number[];
+  pending: boolean;
+  totalMs: number;
+  onSeekTo: (ms: number) => void;
+  progressPathRef: React.RefObject<SVGPathElement | null>;
+  fallbackBarRef: React.RefObject<HTMLDivElement | null>;
+  sliderRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const wavePath = useMemo(() => buildWaveformPath(peaks), [peaks]);
+  const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!totalMs) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width > 0) onSeekTo(Math.round(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * totalMs));
   };
+  return (
+    <div
+      ref={sliderRef} role="slider" tabIndex={0} aria-label="Posição da reprodução"
+      aria-valuemin={0} aria-valuemax={totalMs} aria-valuenow={0}
+      title={pending ? "Forma de onda disponível após encerrar a gravação" : undefined}
+      onClick={handleClick}
+      className="relative flex h-8 min-w-16 flex-1 cursor-pointer items-center rounded-[4px] px-1 hover:bg-[var(--bg-hover)]"
+    >
+      {wavePath ? (
+        <svg viewBox="0 0 140 32" preserveAspectRatio="none" className="h-7 w-full overflow-visible">
+          <path d={wavePath} fill="var(--meter-track)" />
+          <path ref={progressPathRef} d={wavePath} fill="var(--accent)" style={{ clipPath: "inset(0 100% 0 0)" }} />
+        </svg>
+      ) : (
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--meter-track)]">
+          <div ref={fallbackBarRef} className="h-full w-full origin-left rounded-full bg-[var(--accent)]" style={{ transform: "scaleX(0)" }} />
+        </div>
+      )}
+    </div>
+  );
+}
 
-  const jump = (deltaSec: number) => {
-    const el = audioRef.current;
-    if (!el) return;
-    const next = Math.max(0, Math.min((el.duration || totalMs / 1000), el.currentTime + deltaSec));
-    el.currentTime = next;
-    const ms = Math.round(next * 1000);
-    setCurrentMs(ms);
-    onTimeUpdate(ms);
-  };
+function usePlayerMediaLoader(
+  meetingId: number, durationMs: number, audioRef: React.RefObject<HTMLAudioElement | null>,
+  paintTime: (ms: number) => void, onMeetingDeleted?: () => void,
+) {
+  const [src, setSrc] = useState("");
+  const [wf, setWf] = useState<{ peaks: number[]; pending: boolean }>({ peaks: [], pending: false });
+  const [totalMs, setTotalMs] = useState(durationMs || 0);
+  const [deletedError, setDeletedError] = useState(false);
 
   useEffect(() => {
-    if (!shortcutsEnabled) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (isTypingTarget(e.target)) return;
-      if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        jump(-10);
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        jump(10);
-      } else if (e.key === " " && !isInteractiveControl(e.target)) {
-        e.preventDefault();
-        togglePlay();
+    const ac = new AbortController();
+    let alive = true;
+    setDeletedError(false); setSrc(""); setWf({ peaks: [], pending: false });
+    setTotalMs(durationMs || 0);
+    paintTime(0);
+
+    const fetchWaveform = () => {
+      api.get<{ duration_ms: number; peaks: number[]; pending?: boolean }>(`/api/meetings/${meetingId}/waveform?bars=140`, { signal: ac.signal })
+        .then((res) => {
+          if (!alive || ac.signal.aborted) return;
+          setWf({ peaks: res.peaks || [], pending: Boolean(res.pending) });
+          if (res.duration_ms > 0) setTotalMs(res.duration_ms);
+        })
+        .catch(() => { if (alive && !ac.signal.aborted) setWf({ peaks: [], pending: false }); });
+    };
+
+    authMediaUrl(`/api/meetings/${meetingId}/audio`).then((url) => { if (alive && !ac.signal.aborted) setSrc(url); });
+    fetchWaveform();
+
+    let unsub: (() => void) | null = null;
+    subscribeEvents((name, data) => {
+      if (!alive) return;
+      if (name === "recording.stopped") fetchWaveform();
+      if (name === "meetings.changed" && Number(data.deleted_id) === meetingId) {
+        setDeletedError(true);
+        clearAudioElement(audioRef.current);
+        onMeetingDeleted?.();
       }
+    }).then((fn) => (alive ? (unsub = fn) : fn()));
+
+    return () => { alive = false; ac.abort(); unsub?.(); clearAudioElement(audioRef.current); };
+  }, [audioRef, durationMs, meetingId, onMeetingDeleted, paintTime]);
+
+  return { src, wf, totalMs, setTotalMs, deletedError, setDeletedError };
+}
+
+function usePlayerShortcuts(enabled: boolean, jump: (deltaSec: number) => void, togglePlay: () => void): void {
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return;
+      if (e.key === "ArrowLeft") { e.preventDefault(); jump(-10); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); jump(10); }
+      else if (e.key === " " && !isInteractiveControl(e.target)) { e.preventDefault(); togglePlay(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [shortcutsEnabled, totalMs]);
+  }, [enabled, jump, togglePlay]);
+}
 
-  const pct = totalMs > 0 ? Math.min(100, (currentMs / totalMs) * 100) : 0;
+function useCompactWidth(ref: React.RefObject<HTMLDivElement | null>, thresholdPx: number): boolean {
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? 0;
+      if (w > 0) setCompact(w < thresholdPx);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, thresholdPx]);
+  return compact;
+}
 
+function usePaintTime(totalMsRef: React.RefObject<number>, timeStore: PlayerTimeStore, onTimeUpdate?: (ms: number) => void) {
+  const timeTextRef = useRef<HTMLElement | null>(null);
+  const progressPathRef = useRef<SVGPathElement | null>(null);
+  const fallbackBarRef = useRef<HTMLDivElement | null>(null);
+  const sliderRef = useRef<HTMLDivElement | null>(null);
+
+  const paintTime = useCallback((ms: number) => {
+    const clamped = Math.max(0, ms);
+    const ratio = totalMsRef.current > 0 ? Math.min(1, clamped / totalMsRef.current) : 0;
+    if (timeTextRef.current) timeTextRef.current.textContent = formatDuration(clamped);
+    if (sliderRef.current) sliderRef.current.setAttribute("aria-valuenow", String(clamped));
+    if (progressPathRef.current) progressPathRef.current.style.clipPath = `inset(0 ${((1 - ratio) * 100).toFixed(2)}% 0 0)`;
+    if (fallbackBarRef.current) fallbackBarRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    timeStore.setTime(clamped);
+    onTimeUpdate?.(clamped);
+  }, [onTimeUpdate, timeStore, totalMsRef]);
+
+  return useMemo(() => ({ timeTextRef, progressPathRef, fallbackBarRef, sliderRef, paintTime }), [paintTime]);
+}
+
+function usePlayerPlayback(
+  audioRef: React.RefObject<HTMLAudioElement | null>,
+  totalMsRef: React.RefObject<number>,
+  deletedError: boolean,
+  playbackRate: number,
+  src: string,
+  seekToMs: number | null,
+  seekNonce: number,
+  paintTime: (ms: number) => void,
+) {
+  useEffect(() => { if (audioRef.current) audioRef.current.playbackRate = playbackRate; }, [audioRef, playbackRate, src]);
+  useEffect(() => {
+    if (seekToMs == null || !audioRef.current || deletedError) return;
+    audioRef.current.currentTime = Math.max(0, seekToMs / 1000);
+    paintTime(seekToMs);
+    audioRef.current.play().catch(() => {});
+  }, [audioRef, deletedError, paintTime, seekNonce, seekToMs]);
+
+  const seekAndApply = useCallback((ms: number) => {
+    if (!audioRef.current || deletedError) return;
+    audioRef.current.currentTime = Math.max(0, ms / 1000);
+    paintTime(ms);
+  }, [audioRef, deletedError, paintTime]);
+
+  const togglePlay = useCallback(() => {
+    const el = audioRef.current;
+    if (!el || deletedError) return;
+    if (el.paused) el.play().catch(() => {});
+    else el.pause();
+  }, [audioRef, deletedError]);
+
+  const jump = useCallback((deltaSec: number) => {
+    const el = audioRef.current;
+    if (!el || deletedError) return;
+    const limit = el.duration && Number.isFinite(el.duration) ? el.duration : totalMsRef.current / 1000;
+    seekAndApply(Math.round(Math.max(0, Math.min(limit, el.currentTime + deltaSec)) * 1000));
+  }, [audioRef, deletedError, seekAndApply, totalMsRef]);
+
+  return { seekAndApply, togglePlay, jump };
+}
+
+function PlayerAudioElement({
+  audioRef, src, meetingId, onPlayingChange, onDeleted, onDuration, onPaintTime,
+}: {
+  audioRef: React.RefObject<HTMLAudioElement | null>; src: string; meetingId: number;
+  onPlayingChange: (p: boolean) => void; onDeleted: () => void; onDuration: (ms: number) => void; onPaintTime: (ms: number) => void;
+}) {
   return (
-    <div className="flex items-center gap-3 border-t border-[var(--border)] bg-[var(--bg-surface)]/95 px-4 py-2.5 backdrop-blur-md">
-      <audio
-        ref={audioRef}
-        src={src || undefined}
-        preload="metadata"
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
-        onLoadedMetadata={(e) => {
-          const d = e.currentTarget.duration;
-          if (Number.isFinite(d) && d > 0) setTotalMs(Math.round(d * 1000));
-        }}
-        onTimeUpdate={(e) => {
-          const ms = Math.round(e.currentTarget.currentTime * 1000);
-          setCurrentMs(ms);
-          onTimeUpdate(ms);
-        }}
+    <audio
+      ref={audioRef} src={src || undefined} preload="metadata"
+      onPlay={() => onPlayingChange(true)} onPause={() => onPlayingChange(false)} onEnded={() => onPlayingChange(false)}
+      onError={() => {
+        if (!src) return;
+        api.get(`/api/meetings/${meetingId}`).catch((err) => {
+          if (err instanceof ApiError && err.status === 404) { clearAudioElement(audioRef.current); onDeleted(); }
+        });
+      }}
+      onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (Number.isFinite(d) && d > 0) onDuration(Math.round(d * 1000)); }}
+      onTimeUpdate={(e) => onPaintTime(Math.round(e.currentTarget.currentTime * 1000))}
+    />
+  );
+}
+
+// Player inferior com preload="metadata", waveform numa camada e limpeza de src (F6.3, 1F.4, U-209)
+export function PlayerDock({
+  meetingId, durationMs, seekToMs, seekNonce, playbackRate, onChangeRate, onTimeUpdate,
+  shortcutsEnabled = true, timeStore = playerTimeStore, onMeetingDeleted,
+}: {
+  meetingId: number; durationMs: number; seekToMs: number | null; seekNonce: number;
+  playbackRate: number; onChangeRate: (rate: number) => void; onTimeUpdate?: (tMs: number) => void;
+  shortcutsEnabled?: boolean; timeStore?: PlayerTimeStore; onMeetingDeleted?: () => void;
+}) {
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const totalMsRef = useRef(durationMs || 0);
+  const [playing, setPlaying] = useState(false);
+  const compact = useCompactWidth(dockRef, 640);
+  const refs = usePaintTime(totalMsRef, timeStore, onTimeUpdate);
+  const { src, wf, totalMs, setTotalMs, deletedError, setDeletedError } = usePlayerMediaLoader(meetingId, durationMs, audioRef, refs.paintTime, onMeetingDeleted);
+  totalMsRef.current = totalMs;
+  useEffect(() => setPlaying(false), [meetingId]);
+  const { seekAndApply, togglePlay, jump } = usePlayerPlayback(audioRef, totalMsRef, deletedError, playbackRate, src, seekToMs, seekNonce, refs.paintTime);
+  usePlayerShortcuts(shortcutsEnabled, jump, togglePlay);
+
+  if (deletedError) {
+    return (
+      <div ref={dockRef} className="flex items-center border-t border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs leading-4 text-[var(--danger-text)]">
+        Reunião apagada — reprodução indisponível.
+      </div>
+    );
+  }
+  return (
+    <div ref={dockRef} className="flex min-w-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2">
+      <PlayerAudioElement
+        audioRef={audioRef} src={src} meetingId={meetingId} onPlayingChange={setPlaying}
+        onDeleted={() => { setDeletedError(true); onMeetingDeleted?.(); }} onDuration={setTotalMs} onPaintTime={refs.paintTime}
       />
-
-      {/* Controles */}
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
-          onClick={() => jump(-10)}
-          title="Voltar 10 s (←)"
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] cursor-pointer"
-        >
-          <RotateCcw className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={togglePlay}
-          title={playing ? "Pausar (Espaço)" : "Tocar (Espaço)"}
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--on-accent)] hover:bg-[var(--accent-hover)] shadow-xs cursor-pointer"
-        >
-          {playing ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 translate-x-0.5 fill-current" />}
-        </button>
-        <button
-          type="button"
-          onClick={() => jump(10)}
-          title="Avançar 10 s (→)"
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text)] cursor-pointer"
-        >
-          <RotateCw className="h-4 w-4" />
-        </button>
-      </div>
-
-      {/* Tempo */}
-      <span className="w-24 text-xs text-[var(--text-muted)] tabular-nums">
-        <strong className="font-medium text-[var(--text)]">{formatDuration(currentMs)}</strong> / {formatDuration(totalMs)}
+      <PlayerTransport playing={playing} onJump={jump} onToggle={togglePlay} />
+      <span className="shrink-0 whitespace-nowrap text-xs leading-4 text-[var(--text-muted)] tabular-nums">
+        <strong ref={refs.timeTextRef} className="font-medium text-[var(--text)]">0:00</strong> / {formatDuration(totalMs)}
       </span>
-
-      {/* Waveform / Scrubber */}
-      <div
-        role="slider"
-        tabIndex={0}
-        aria-label="Posição da reprodução"
-        aria-valuemin={0}
-        aria-valuemax={totalMs}
-        aria-valuenow={currentMs}
-        onClick={(e) => {
-          if (!totalMs || !audioRef.current) return;
-          const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-          const ms = Math.round(ratio * totalMs);
-          audioRef.current.currentTime = ms / 1000;
-          setCurrentMs(ms);
-          onTimeUpdate(ms);
-        }}
-        className="relative flex h-9 flex-1 cursor-pointer items-center gap-[2px] rounded-lg px-1 hover:bg-[var(--bg-hover)]"
-      >
-        {peaks.length > 0 ? (
-          peaks.map((p, i) => {
-            const barPct = (i / peaks.length) * 100;
-            const passed = barPct <= pct;
-            return (
-              <span
-                key={i}
-                className="flex-1 rounded-full transition-colors"
-                style={{
-                  height: `${Math.max(18, Math.round(p * 100))}%`,
-                  background: passed ? "var(--accent)" : "var(--border-strong)",
-                }}
-              />
-            );
-          })
-        ) : (
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
-            <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
-          </div>
-        )}
-      </div>
-
-      {/* Velocidade (U-200) */}
-      <div className="flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg-app)] p-0.5">
-        {RATES.map((r) => (
-          <button
-            key={r}
-            type="button"
-            onClick={() => onChangeRate(r)}
-            className={`rounded-md px-2 py-1 text-xs font-medium tabular-nums transition-colors cursor-pointer ${
-              Math.abs(playbackRate - r) < 0.01
-                ? "bg-[var(--accent)] text-[var(--on-accent)]"
-                : "text-[var(--text-secondary)] hover:text-[var(--text)]"
-            }`}
-          >
-            {String(r).replace(".", ",")}×
-          </button>
-        ))}
-      </div>
-
-      <Volume2 className="hidden h-4 w-4 text-[var(--text-muted)] sm:block" />
+      <WaveformScrubber
+        peaks={wf.peaks} pending={wf.pending} totalMs={totalMs} onSeekTo={seekAndApply}
+        progressPathRef={refs.progressPathRef} fallbackBarRef={refs.fallbackBarRef} sliderRef={refs.sliderRef}
+      />
+      <SpeedSelector compact={compact} playbackRate={playbackRate} onChangeRate={onChangeRate} />
+      {!compact && <Volume2 className="hidden h-4 w-4 shrink-0 text-[var(--text-muted)] sm:block" />}
     </div>
   );
 }
