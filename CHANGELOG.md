@@ -3,6 +3,17 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.21.1 (2026-11-30)
+- Correções antecipadas da `F6.3` (`D-128`, `D-129`):
+  - `listener/service/server.py`, `router.py`, `lifecycle.py`: fecha a conexão SQLite da thread HTTP ao encerrar cada
+    conexão TCP (`0A.1`), desliga algoritmo de Nagle via `disable_nagle_algorithm = True` (`0A.2`) e adiciona rota
+    `POST /api/app/shutdown` para encerrar gravação ativa salvando o pedaço aberto e enfileirando a reunião (`0A.4`, `CP3`).
+  - `ui/src-tauri/src/sidecar.rs`, `lib.rs`: parada graciosa via `POST /api/app/shutdown` com espera de até 12 s antes
+    de matar o sidecar e prazo de 15 s no handshake (`1D.1`, `1D.2`).
+  - `ui/src/pages/PreflightPage.tsx`: polling de `/api/devices` apenas fora de gravação e com janela visível,
+    correção da closure stale de `monitorKey` (`1I.1`), e legenda ao vivo desligada por padrão (`D-129`, também em
+    `listener/config/defaults.py`).
+
 ## 0.21.0 (2026-11-27)
 - F6 (`D-126`, `U-196` a `U-205`): redesenho completo da interface e telas completas sobre serviço local Python
   (`listener/service/`, HTTP JSON + SSE em `127.0.0.1` com token efêmero por sessão, entrada

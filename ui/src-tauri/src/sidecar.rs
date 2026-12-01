@@ -1,17 +1,21 @@
 //! Gerencia o processo filho `python -m listener --service` (ou `listener-meet.exe --service`), lê o handshake JSON
-//! em thread própria em paralelo à abertura da janela WebView2, e encerra o filho de forma limpa na saída.
+//! em thread própria em paralelo à abertura da janela WebView2, e encerra o filho de forma limpa na saída (F6.3: 1D.1, 1D.2).
 
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[cfg(target_os = "windows")]
 const FROZEN_NAMES: &[&str] = &["listener-meet-core.exe", "listener-meet.exe"];
@@ -30,6 +34,38 @@ struct SidecarInner {
     child: Option<Child>,
 }
 
+/// Envia `POST /api/app/shutdown` com token na loopback para parada graciosa do serviço (F6.3: 1D.1).
+fn post_shutdown(url: &str, token: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else { return false };
+    let host_port = rest.split('/').next().unwrap_or("");
+    let Ok(addr) = host_port.parse::<SocketAddr>() else { return false };
+    let timeout = Duration::from_secs(2);
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, timeout) else { return false };
+    let _ = stream.set_write_timeout(Some(timeout));
+    let _ = stream.set_read_timeout(Some(timeout));
+    let req = format!(
+        "POST /api/app/shutdown HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(req.as_bytes()).is_err() || stream.flush().is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 64];
+    let _ = stream.read(&mut buf);
+    true
+}
+
+fn wait_child_exit(child: &mut Child, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 impl SidecarInner {
     fn terminate(&mut self) {
         if let Some(mut child) = self.child.take() {
@@ -40,16 +76,33 @@ impl SidecarInner {
             let _ = child.wait();
         }
     }
+
+    fn graceful_shutdown(&mut self) {
+        if self.child.is_none() {
+            return;
+        }
+        let _ = post_shutdown(&self.info.url, &self.info.token);
+        let exited = match self.child.as_mut() {
+            Some(child) => wait_child_exit(child, SHUTDOWN_WAIT_TIMEOUT),
+            None => return,
+        };
+        if exited {
+            self.child = None;
+            return;
+        }
+        self.terminate();
+    }
 }
 
 impl Drop for SidecarInner {
     fn drop(&mut self) {
-        self.terminate();
+        self.graceful_shutdown();
     }
 }
 
 struct SidecarShared {
     state: Mutex<Option<Result<SidecarInner, String>>>,
+    early_pid: Mutex<Option<u32>>,
     ready: Condvar,
 }
 
@@ -58,15 +111,15 @@ pub struct SidecarState {
     shared: Arc<SidecarShared>,
 }
 
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 fn venv_python_in(root: &Path) -> PathBuf {
     #[cfg(target_os = "windows")]
-    {
-        root.join(".venv").join("Scripts").join("python.exe")
-    }
+    { root.join(".venv").join("Scripts").join("python.exe") }
     #[cfg(not(target_os = "windows"))]
-    {
-        root.join(".venv").join("bin").join("python")
-    }
+    { root.join(".venv").join("bin").join("python") }
 }
 
 fn find_repo_root(cwd: Option<&Path>, exe_path: Option<&Path>) -> Option<PathBuf> {
@@ -100,41 +153,26 @@ pub fn resolve_command_from(
     cwd: Option<&Path>,
 ) -> (PathBuf, Vec<String>, Option<PathBuf>) {
     let module_args = || {
-        vec![
-            "-m".to_string(),
-            "listener".to_string(),
-            "--service".to_string(),
-            "--port".to_string(),
-            "0".to_string(),
-        ]
+        ["-m", "listener", "--service", "--port", "0"]
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
     };
 
     if let Some(py) = env_python.filter(|s| !s.trim().is_empty()) {
-        return (
-            PathBuf::from(py.trim()),
-            module_args(),
-            find_repo_root(cwd, exe_path),
-        );
+        return (PathBuf::from(py.trim()), module_args(), find_repo_root(cwd, exe_path));
     }
 
     if let Some(exe_dir) = exe_path.and_then(|p| p.parent()) {
-        let own_name = exe_path
-            .and_then(|p| p.file_name())
-            .and_then(|s| s.to_str());
+        let own_name = exe_path.and_then(|p| p.file_name()).and_then(|s| s.to_str());
         for candidate_name in FROZEN_NAMES {
-            if own_name
-                .map(|own| own.eq_ignore_ascii_case(candidate_name))
-                .unwrap_or(false)
-            {
+            if own_name.map(|own| own.eq_ignore_ascii_case(candidate_name)).unwrap_or(false) {
                 continue;
             }
             let frozen = exe_dir.join(candidate_name);
             if frozen.is_file() {
-                return (
-                    frozen,
-                    vec!["--service".to_string(), "--port".to_string(), "0".to_string()],
-                    None,
-                );
+                let args = ["--service", "--port", "0"].into_iter().map(str::to_string).collect();
+                return (frozen, args, None);
             }
         }
     }
@@ -146,12 +184,24 @@ pub fn resolve_command_from(
     (PathBuf::from("python"), module_args(), None)
 }
 
-fn spawn_inner() -> Result<SidecarInner, String> {
+fn read_handshake(child: &mut Child) -> Result<ServiceInfo, String> {
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "stdout do core Python indisponível".to_string())?;
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .map_err(|e| format!("falha ao ler handshake do core Python: {e}"))?;
+    serde_json::from_str(line.trim()).map_err(|e| format!("handshake inválido do core Python: {e}"))
+}
+
+fn spawn_inner(early_pid: &Mutex<Option<u32>>) -> Result<SidecarInner, String> {
     let env_python = std::env::var("LISTENER_PYTHON").ok();
     let exe_path = std::env::current_exe().ok();
     let cwd = std::env::current_dir().ok();
-    let (program, mut args, workdir) =
-        resolve_command_from(env_python, exe_path.as_deref(), cwd.as_deref());
+    let (program, mut args, workdir) = resolve_command_from(env_python, exe_path.as_deref(), cwd.as_deref());
 
     if let Ok(db_dir) = std::env::var("LISTENER_DB_DIR") {
         let trimmed = db_dir.trim();
@@ -162,91 +212,79 @@ fn spawn_inner() -> Result<SidecarInner, String> {
     }
 
     let mut cmd = Command::new(&program);
-    cmd.args(&args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
+    cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::inherit());
     if let Some(dir) = workdir {
         cmd.current_dir(dir);
     }
-
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("falha ao iniciar o core Python (--service): {e}"))?;
+    *lock_unpoisoned(early_pid) = Some(child.id());
 
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "stdout do core Python indisponível".to_string())?;
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .map_err(|e| format!("falha ao ler handshake do core Python: {e}"))?;
-
-    let info: ServiceInfo = serde_json::from_str(line.trim())
-        .map_err(|e| format!("handshake inválido do core Python: {e}"))?;
-
-    Ok(SidecarInner {
-        info,
-        child: Some(child),
-    })
+    match read_handshake(&mut child) {
+        Ok(info) => Ok(SidecarInner { info, child: Some(child) }),
+        Err(err) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err(err)
+        }
+    }
 }
 
 impl SidecarState {
     pub fn spawn_background() -> Self {
         let shared = Arc::new(SidecarShared {
             state: Mutex::new(None),
+            early_pid: Mutex::new(None),
             ready: Condvar::new(),
         });
         let bg = Arc::clone(&shared);
         std::thread::spawn(move || {
-            let res = spawn_inner();
-            let mut guard = match bg.state.lock() {
-                Ok(g) => g,
-                Err(poisoned) => poisoned.into_inner(),
-            };
+            let res = spawn_inner(&bg.early_pid);
+            let mut guard = lock_unpoisoned(&bg.state);
             *guard = Some(res);
+            *lock_unpoisoned(&bg.early_pid) = None;
+            drop(guard);
             bg.ready.notify_all();
         });
         Self { shared }
     }
 
+    /// Aguarda o handshake do serviço por até 15 s (F6.3: 1D.2 / Contrato 8).
     pub fn wait_info(&self) -> Result<ServiceInfo, String> {
-        let mut guard = self
+        let guard = self.shared.state.lock().map_err(|_| "estado do sidecar corrompido".to_string())?;
+        let (guard, _) = self
             .shared
-            .state
-            .lock()
+            .ready
+            .wait_timeout_while(guard, HANDSHAKE_TIMEOUT, |s| s.is_none())
             .map_err(|_| "estado do sidecar corrompido".to_string())?;
-        while guard.is_none() {
-            guard = self
-                .shared
-                .ready
-                .wait(guard)
-                .map_err(|_| "estado do sidecar corrompido".to_string())?;
-        }
         match guard.as_ref() {
             Some(Ok(inner)) => Ok(inner.info.clone()),
             Some(Err(err)) => Err(err.clone()),
-            None => Err("sidecar indisponível".to_string()),
+            None => Err("tempo esgotado aguardando handshake do core Python (15 s)".to_string()),
         }
     }
 
+    /// Encerra o serviço de forma graciosa (HTTP + espera até 12 s) ou mata pelo PID se o handshake travar (F6.3: 1D.1, 1D.2).
     pub fn shutdown(&self) {
-        let mut guard = match self.shared.state.lock() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        while guard.is_none() {
-            guard = match self.shared.ready.wait(guard) {
-                Ok(g) => g,
-                Err(poisoned) => poisoned.into_inner(),
-            };
+        let guard = lock_unpoisoned(&self.shared.state);
+        let (mut guard, _) = self
+            .shared
+            .ready
+            .wait_timeout_while(guard, HANDSHAKE_TIMEOUT, |s| s.is_none())
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(res) = guard.as_mut() {
+            if let Ok(inner) = res {
+                inner.graceful_shutdown();
+            }
+            return;
         }
-        if let Some(Ok(inner)) = guard.as_mut() {
-            inner.terminate();
+        let early = lock_unpoisoned(&self.shared.early_pid).take();
+        if let Some(pid) = early {
+            crate::win32::terminate_pid(pid);
         }
     }
 }
@@ -259,10 +297,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("listener-sidecar-{label}-{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir

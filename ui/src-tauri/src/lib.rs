@@ -151,10 +151,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 });
             }
             "quit" => {
-                if let Some(st) = app.try_state::<SidecarState>() {
-                    st.shutdown();
-                }
-                app.exit(0);
+                // F6.3 (1D.1): shutdown gracioso pode esperar até 12 s; não travar a fila da bandeja.
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    if let Some(st) = handle.try_state::<SidecarState>() {
+                        st.shutdown();
+                    }
+                    handle.exit(0);
+                });
             }
             _ => {}
         })
@@ -173,6 +177,30 @@ fn window_hwnd(app: &AppHandle, label: &str) -> Option<isize> {
     {
         let _ = (app, label);
         None
+    }
+}
+
+fn maybe_run_probe(app: &AppHandle) {
+    if std::env::var("LISTENER_PROBE_OVERLAYS").ok().as_deref() == Some("1") {
+        let _ = overlays::spawn_overlay(app, "island");
+        let _ = overlays::spawn_overlay(app, "drawer");
+    }
+    if std::env::var("LISTENER_PROBE_PRINT_HANDSHAKE").ok().as_deref() == Some("1") {
+        let info = app
+            .state::<SidecarState>()
+            .wait_info()
+            .expect("não foi possível iniciar o serviço Python do listener-meet");
+        let payload = serde_json::json!({
+            "probe_ready": true, "url": info.url, "token": info.token,
+            "service_pid": info.pid, "tauri_pid": std::process::id(),
+            "hwnds": {
+                "main": window_hwnd(app, "main"),
+                "island": window_hwnd(app, "island"),
+                "drawer": window_hwnd(app, "drawer"),
+            }
+        });
+        println!("{payload}");
+        let _ = std::io::stdout().flush();
     }
 }
 
@@ -195,15 +223,8 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(sidecar)
         .invoke_handler(tauri::generate_handler![
-            get_service_info,
-            show_overlay,
-            toggle_overlay,
-            hide_overlay,
-            resize_overlay,
-            sync_recording_overlays,
-            focus_main,
-            open_meeting_window,
-            set_tray_state
+            get_service_info, show_overlay, toggle_overlay, hide_overlay, resize_overlay,
+            sync_recording_overlays, focus_main, open_meeting_window, set_tray_state
         ])
         .setup(|app| {
             #[cfg(target_os = "windows")]
@@ -213,31 +234,7 @@ pub fn run() {
                 }
             }
             let _ = build_tray(app.handle());
-
-            if std::env::var("LISTENER_PROBE_OVERLAYS").ok().as_deref() == Some("1") {
-                let _ = overlays::spawn_overlay(app.handle(), "island");
-                let _ = overlays::spawn_overlay(app.handle(), "drawer");
-            }
-            if std::env::var("LISTENER_PROBE_PRINT_HANDSHAKE").ok().as_deref() == Some("1") {
-                let info = app
-                    .state::<SidecarState>()
-                    .wait_info()
-                    .expect("não foi possível iniciar o serviço Python do listener-meet");
-                let payload = serde_json::json!({
-                    "probe_ready": true,
-                    "url": info.url,
-                    "token": info.token,
-                    "service_pid": info.pid,
-                    "tauri_pid": std::process::id(),
-                    "hwnds": {
-                        "main": window_hwnd(app.handle(), "main"),
-                        "island": window_hwnd(app.handle(), "island"),
-                        "drawer": window_hwnd(app.handle(), "drawer"),
-                    }
-                });
-                println!("{payload}");
-                let _ = std::io::stdout().flush();
-            }
+            maybe_run_probe(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())

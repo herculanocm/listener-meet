@@ -55,6 +55,10 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.3 (0.21.1, D-128, D-129)**: compilar casca Tauri (`python scripts/build_tauri.py`) e rodar `cargo test` em
+  `ui/src-tauri/` (`sidecar.rs` e `lib.rs` revisados no código); sair gravando pela bandeja ("Sair") e pelo fechamento
+  da janela salva o pedaço aberto e enfileira a reunião (0 s perdidos, ≤ 10 s); `/api/status` em keep-alive cai para
+  poucos ms (≤ 10 ms no Windows).
 - **F6 (D-126, Workspace moderno + Tauri v2)**: após habilitar `--features custom-protocol`, corrigir o lançamento dos
   workers na fila (`--worker --db`, `QueueWatcher` SSE, retomada pós-`AppState.IDLE` e `POST /api/queue/kick`), eliminar
   o fundo opaco/espaço vazio nas janelas (`main 1100×680`, overlays transparentes `rgba(0,0,0,0)` sem `.shadow` e

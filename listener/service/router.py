@@ -1,11 +1,14 @@
 """Roteador da API REST local (`/api/*`, F6 / D-126): despacha chamadas HTTP para os módulos de domínio."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 if TYPE_CHECKING:
     from .runtime import ServiceRuntime
+
+_UNHANDLED = object()
 
 
 def _parse_int(value: str) -> int:
@@ -14,18 +17,19 @@ def _parse_int(value: str) -> int:
     return int(value)
 
 
-def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, str], body: dict[str, Any]) -> Any:
-    parts = [p for p in path.removeprefix("/api/").split("/") if p]
-    if not parts:
-        raise KeyError("rota inválida")
-    head = parts[0]
-    if head == "status" and method == "GET":
-        from . import search_queue_api
+def _status_payload(rt: ServiceRuntime) -> dict[str, Any]:
+    from . import search_queue_api
 
-        return {"ok": True, "first_run": rt.is_first_run(), "recording": rt.recording_snapshot(),
-                "queue": search_queue_api.get_queue(rt), "theme": rt.store.get_setting("ui.theme", "system"),
-                "playback_rate": rt.store.get_float("ui.playback_rate") or 1.0,
-                "pending_call": rt.calls.snapshot(), "hotkey_errors": rt.hotkeys.errors}
+    return {"ok": True, "first_run": rt.is_first_run(), "recording": rt.recording_snapshot(),
+            "queue": search_queue_api.get_queue(rt), "theme": rt.store.get_setting("ui.theme", "system"),
+            "playback_rate": rt.store.get_float("ui.playback_rate") or 1.0,
+            "pending_call": rt.calls.snapshot(), "hotkey_errors": rt.hotkeys.errors}
+
+
+def _dispatch_root(rt: ServiceRuntime, method: str, path: str, head: str, parts: list[str],
+                   query: dict[str, str], body: dict[str, Any]) -> Any:
+    if head == "status" and method == "GET":
+        return _status_payload(rt)
     if head == "about" and method == "GET":
         from . import settings_api
 
@@ -40,41 +44,49 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         if len(parts) == 1:
             return devices_api.list_devices(rt)
         if len(parts) >= 2 and parts[1] == "monitor-preview":
-            key = query.get("key") or unquote("/".join(parts[2:]))
-            return ("image/jpeg", devices_api.monitor_preview_jpeg(rt, key))
+            return ("image/jpeg", devices_api.monitor_preview_jpeg(rt, query.get("key") or unquote("/".join(parts[2:]))))
         raise KeyError(f"rota não encontrada: {path}")
-    if head == "recording":
-        return _dispatch_recording(rt, method, parts[1:], body)
-    if head == "calls":
-        return _dispatch_calls(rt, method, parts[1:], body)
-    if head == "exports":
-        return _dispatch_exports(rt, method, parts[1:])
-    if head == "models":
-        return _dispatch_models(rt, method, parts[1:], body)
-    if head == "meetings":
-        return _dispatch_meetings(rt, method, parts[1:], query, body)
-    if head == "actions":
-        return _dispatch_actions(rt, method, parts[1:], query, body)
     if head == "search" and method == "GET":
         from . import search_queue_api
 
         return search_queue_api.search_meetings(rt, query)
-    if head == "ask":
-        return _dispatch_ask(rt, method, parts[1:], body)
-    if head == "people":
-        return _dispatch_people(rt, method, parts[1:], query, body)
-    if head == "queue":
-        return _dispatch_queue(rt, method, parts[1:])
     if head == "costs" and method == "GET":
         from . import search_queue_api
 
         return search_queue_api.get_costs(rt)
     if head == "storage":
         return rt.storage_stats() if method == "GET" else rt.create_backup(body.get("target_dir"))
+    return _UNHANDLED
+
+
+def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, str], body: dict[str, Any]) -> Any:
+    parts = [p for p in path.removeprefix("/api/").split("/") if p]
+    if not parts:
+        raise KeyError("rota inválida")
+    head, rest = parts[0], parts[1:]
+    if head == "app" and method == "POST" and parts[1:] == ["shutdown"]:
+        from . import lifecycle
+
+        return lifecycle.request_shutdown(rt)
+    root = _dispatch_root(rt, method, path, head, parts, query, body)
+    if root is not _UNHANDLED:
+        return root
     if head in ("settings", "providers", "prompts", "presets"):
-        return _dispatch_config(rt, method, head, parts[1:], body)
-    if head == "learning":
-        return _dispatch_learning(rt, method, parts[1:], body)
+        return _dispatch_config(rt, method, head, rest, body)
+    routes: dict[str, Callable[[], Any]] = {
+        "recording": lambda: _dispatch_recording(rt, method, rest, body),
+        "calls": lambda: _dispatch_calls(rt, method, rest, body),
+        "exports": lambda: _dispatch_exports(rt, method, rest),
+        "models": lambda: _dispatch_models(rt, method, rest, body),
+        "meetings": lambda: _dispatch_meetings(rt, method, rest, query, body),
+        "actions": lambda: _dispatch_actions(rt, method, rest, query, body),
+        "ask": lambda: _dispatch_ask(rt, method, rest, body),
+        "people": lambda: _dispatch_people(rt, method, rest, query, body),
+        "queue": lambda: _dispatch_queue(rt, method, rest),
+        "learning": lambda: _dispatch_learning(rt, method, rest, body),
+    }
+    if handler := routes.get(head):
+        return handler()
     raise KeyError(f"rota não encontrada: {path}")
 
 

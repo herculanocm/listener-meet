@@ -52,9 +52,9 @@ def test_the_settings_log_hides_secrets_names_and_url_credentials(store, caplog)
     assert safe_url("http://proxy:3128") == "http://proxy:3128" and safe_url("sem@url") == "sem@url"
 
 
-def test_live_settings_follow_the_spec(monkeypatch):
-    """F4 item 10: grupo "Ao vivo" na tabela; vale na próxima gravação, salvo o intervalo do resumo (em uso); Q1: ligado por
-    padrão só com 8 núcleos lógicos ou mais."""
+def test_live_settings_follow_the_spec():
+    """F4 item 10: grupo "Ao vivo" na tabela; vale na próxima gravação, salvo o intervalo do resumo (em uso); D-129: desligada
+    por padrão."""
     from listener.config import defaults
 
     assert defaults.LIVE_KEYS == ("live.enabled", "live.names", "live.model", "live.threads", "live.summary_interval_min",
@@ -69,9 +69,4 @@ def test_live_settings_follow_the_spec(monkeypatch):
     assert validate_setting("live.summary_interval_min", "-1") and validate_setting("live.summary_interval_min", "61")
     assert validate_setting("live.summary_interval_min", "0") is None and validate_setting("live.summary_interval_min", "60") is None
     assert SPECS["live.names"].default is True and SPECS["live.in_widget"].default is True
-    monkeypatch.setattr(defaults.os, "cpu_count", lambda: 8)
-    assert defaults._default_live() is True
-    monkeypatch.setattr(defaults.os, "cpu_count", lambda: 4)
-    assert defaults._default_live() is False
-    monkeypatch.setattr(defaults.os, "cpu_count", lambda: None)
-    assert defaults._default_live() is False
+    assert SPECS["live.enabled"].default is False  # D-129: desligada por padrão

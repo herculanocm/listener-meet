@@ -26,6 +26,7 @@ from ..platform import get_platform
 from ..platform.base import AudioDevice, Monitor, Platform, PlayingApp
 from ..platform.common import paths
 from ..store import Store
+from . import lifecycle
 from .router import dispatch_api
 from .runtime import ServiceRuntime
 
@@ -99,6 +100,7 @@ class ServiceServer(ThreadingHTTPServer):
         self.runtime = runtime
         self.token = token or secrets.token_urlsafe(32)
         self.ui_dir = ui_dir.resolve() if ui_dir and ui_dir.exists() else None
+        self.lifecycle = lifecycle.attach(runtime, self)
         super().__init__((host, int(port)), _RequestHandler)
 
     @property
@@ -111,6 +113,16 @@ class ServiceServer(ThreadingHTTPServer):
 class _RequestHandler(BaseHTTPRequestHandler):
     server: ServiceServer
     protocol_version = "HTTP/1.1"
+    # F6.3 (0A.2): desliga Nagle (TCP_NODELAY) para respostas JSON curtas em keep-alive
+    disable_nagle_algorithm = True
+
+    def finish(self) -> None:
+        try:
+            super().finish()
+        finally:
+            # F6.3 (0A.1): fecha a conexão SQLite da thread HTTP ao encerrar a conexão TCP
+            with contextlib.suppress(Exception):
+                self.server.runtime.store.close_thread()
 
     def log_message(self, _format: str, *_args: object) -> None:
         return
@@ -247,7 +259,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
             log.exception("serviço: falha em %s %s", method, path)
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(e).__name__}: {e}"})
         else:
-            if isinstance(result, tuple) and len(result) == 3 and isinstance(result[0], str) and isinstance(result[1], bytes):
+            if isinstance(result, lifecycle.JsonReply):
+                self._send_json(result.status, result.payload)
+            elif isinstance(result, tuple) and len(result) == 3 and isinstance(result[0], str) and isinstance(result[1], bytes):
                 self._send_bytes(result[0], result[1], str(result[2]) if result[2] else None)
             elif isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], str) and isinstance(result[1], bytes):
                 self._send_bytes(result[0], result[1])
@@ -267,7 +281,8 @@ def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None 
     server = ServiceServer(rt, port=port, token=token, ui_dir=ui_dir or default_ui)
 
     def _stop(_sig: int, _frame: Any) -> None:
-        threading.Thread(target=server.shutdown, daemon=True).start()
+        # F6.3 (0A.4): salva gravação ativa e fecha SSE também em SIGINT/SIGTERM
+        server.lifecycle.request_shutdown()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(ValueError):

@@ -16,7 +16,6 @@ WHISPER_MODELS = ("large-v3-turbo", "small", "medium")       # F2 Q4: turbo padr
 TRANSCRIBERS = ("whisper", "llm")                            # F3 item 9: "llm" habilitado quando o modelo rápido tem áudio
 HF_PROVIDER_ID = "huggingface"
 LIVE_MODELS = ("small", "base")                              # F4 Q4: `small` padrão, `base` na degradação
-LIVE_MIN_CORES = 8                                           # F4 Q1: ao vivo ligado por padrão só a partir daqui
 # F5.15: os padrões das referências de voz medidos no L0 (o corte, o teto e a variante do limiar), num lugar só. Moram aqui e
 # não em `store/profiles.py` (que os reexporta) porque o `store` importa o `config`: o contrário seria import circular
 REF_COS, MAX_REFS, THRESHOLD_VARIANT = 0.80, 5, "P"
@@ -81,11 +80,6 @@ def _bool(s: str) -> bool:
 
 def _default_threads() -> int:
     return max(1, (os.cpu_count() or 2) - 2)
-
-
-def _default_live() -> bool:
-    """F4 Q1: legenda ao vivo ligada por padrão com 8 núcleos lógicos ou mais; senão desligada."""
-    return (os.cpu_count() or 0) >= LIVE_MIN_CORES
 
 
 _NOW, _NEXT = SettingScope.NOW, SettingScope.NEXT_RECORDING
@@ -196,7 +190,7 @@ SPECS: dict[str, SettingSpec] = {s.key: s for s in (
     # idioma), fora do preset; espécies separadas por vírgula, vazio = nenhuma (o padrão da primeira vez)
     SettingSpec("llm.ask_last", "", _NOW, "Última escolha de ata e resumo ao parar a gravação", _text, phase="F5.6", internal=True),
     # F4 (item 10): grupo "Ao vivo"; vale na próxima gravação, salvo o intervalo do resumo parcial, que vale em uso (CP8)
-    SettingSpec("live.enabled", _default_live(), _NEXT, "Legenda ao vivo ligada (padrão do warm-up)", _bool, phase="F4"),
+    SettingSpec("live.enabled", False, _NEXT, "Legenda ao vivo ligada (padrão do warm-up)", _bool, phase="F4"),  # D-129
     SettingSpec("live.names", True, _NEXT, "Nomes ao vivo (padrão do warm-up)", _bool, phase="F4"),
     SettingSpec("live.model", "small", _NEXT, "Modelo da legenda ao vivo", _text, choices=frozenset(LIVE_MODELS), phase="F4"),
     SettingSpec("live.threads", 2, _NEXT, "Threads de CPU da legenda ao vivo", int, low=1, high=8, phase="F4"),

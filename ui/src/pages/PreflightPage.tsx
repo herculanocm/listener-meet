@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Disc3, Headphones, Mic, RefreshCw, Sliders, Sparkles, Volume2 } from "lucide-react";
 import { api } from "../api/client";
 import type {
@@ -68,7 +68,8 @@ export function PreflightPage({
   glossaryRef.current = glossary;
   const [language, setLanguage] = useState("pt-BR");
   const [inRoom, setInRoom] = useState(false);
-  const [liveEnabled, setLiveEnabled] = useState(true);
+  // F6.3 (D-129): legenda ao vivo desativada por padrão no pré-voo
+  const [liveEnabled, setLiveEnabled] = useState(false);
   const [livePartial, setLivePartial] = useState(false);
   const [suggestEnabled, setSuggestEnabled] = useState(true);
   const [recordScreen, setRecordScreen] = useState(false);
@@ -78,24 +79,37 @@ export function PreflightPage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const loadDevices = async () => {
+  // F6.3 (1I.1): sem closure stale de monitorKey; mantém escolha do usuário
+  const loadDevices = useCallback(async () => {
     try {
       const d = await api.get<DeviceSnapshot>("/api/devices");
       setDevices(d);
       setDevicesLoaded(true);
-      if (!monitorKey && d.monitors.length > 0) {
-        setMonitorKey((d.monitors.find((m) => m.primary) || d.monitors[0]).key);
+      if (d.monitors.length > 0) {
+        const fallback = (d.monitors.find((m) => m.primary) || d.monitors[0]).key;
+        setMonitorKey((prev) => prev || fallback);
       }
     } catch {
       setDevicesLoaded(true);
     }
-  };
-
-  useEffect(() => {
-    loadDevices();
-    const timer = window.setInterval(loadDevices, 2500);
-    return () => window.clearInterval(timer);
   }, []);
+
+  // F6.3 (1I.1): polling de dispositivos apenas fora da gravação e com janela visível
+  useEffect(() => {
+    if (recording.active) return;
+    if (!document.hidden) void loadDevices();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void loadDevices();
+    }, 2500);
+    const onVisibility = () => {
+      if (!document.hidden) void loadDevices();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [recording.active, loadDevices]);
 
   useEffect(() => {
     if (!sourceHint || !devicesLoaded) return;
