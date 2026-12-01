@@ -15,8 +15,10 @@ Tamanho-alvo: 12 KB.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.1+2920d8a` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
   `build/exe/listener-meet-0.22.1-win64.zip`) gerado e validado no Windows 11 em 2026-12-01 (`D-132`) e em uso para o
-  Gate G6; os commits de `3f372b7` a `2920d8a` (e o de fechamento) ainda não foram enviados à `origin` (o push é do dono).
-  Antes: pacote `0.21.0` (`D-127`).
+  Gate G6; os commits de `3f372b7` em diante estão no branch remoto `fix/f6.3-0.22.1`, não na `origin/main` (o push
+  e o merge são do dono). Antes: pacote `0.21.0` (`D-127`).
+- Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
+  executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
 - Documentação reestruturada em 15/11 (D-108): specs implementadas condensadas, handoff e roteiro de teste apagados.
   A spec F5.22 (GPU), que estava suspensa, foi apagada (D-109); a CP14 vale como está.
@@ -46,10 +48,23 @@ Tamanho-alvo: 12 KB.
        bloco `qt()` de `scripts/exe_probe.py`), atualizar `ARCHITECTURE.md`/`CHANGELOG.md` e regerar o `--zip` (redução
        estimada ~150–200 MB `[chute]`).
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
-   - **Spec F6.4 em revisão** ([F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md), `0.22.2`):
-     prazo do cliente só para leitura, tela de conexão e legenda do Pré-voo, sondas medindo no Windows, regressão de
-     abertura e RAM da casca e três testes instáveis. Espera a aprovação do dono (`CP13`).
-2. Conferir no uso real os demais itens em "Verificar no Windows" (`F6.3`, `F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6,
+2. Specs à espera do dono (`CP13`), na ordem recomendada de execução; cada uma traz o briefing por etapas (`D-133`):
+   - **F6.4, em revisão** ([F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md), `0.22.2`): prazo do
+     cliente só para leitura, tela de conexão e legenda do Pré-voo, sondas medindo no Windows, regressão de abertura
+     e RAM da casca e três testes instáveis. Revista em 2026-12-01 contra o código (B2 toca mais dois arquivos; a
+     tela de conexão não volta depois do primeiro `status`).
+   - **F6.5, em revisão** ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md),
+     `0.23.0`): no Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço.
+   - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
+     serviço não chama a vida dos canais da F5.9; começa por uma sonda no Windows, com o dono.
+   - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
+     aparece, edição que chega às outras janelas, rascunho que fica, modo estreito, teclado e transcrição longa.
+3. Documentos a ajustar ao código (`D-109`), por quem planeja: a tabela de processos e a linha "fila por polling" do
+   `ARCHITECTURE.md` (faltam o `--service` e a casca; o Workspace recebe a fila por SSE), o build do `README.md` (só
+   cita o PyInstaller), `specs/dados.md` (eventos `llm_*`, `device_change` e `echo_warning`; provedor `local`; chaves
+   `detect.*`, `minutes.*` e `donate.*`) e `specs/llm-contrato.md` (`minutes_memo`, `resolved_actions`, o fator do
+   áudio na evidência).
+4. Conferir no uso real os demais itens em "Verificar no Windows" (`F6.3`, `F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6,
    `F5.28` e anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
@@ -136,6 +151,10 @@ só o Windows confirma.
 - **`.exe` 0.14.0**: a sonda `--probe`.
 
 ## Perguntas abertas ao dono (o padrão entre parênteses só vale com a resposta dele)
+- G6 e remoção do PySide6: hoje só o gravador antigo recupera a reunião de uma queda e reabre os canais (F6.5 e
+  F6.6). A remoção de `listener/ui/` espera essas duas? (padrão: sim; o G6 segue no pacote em uso)
+- Quem executa trabalha direto na `main` local, como até aqui, ou num branch por entrega? (padrão: `main` local, sem
+  push)
 - F5.21: as miniaturas da aba "Sugestões" ficam na janela da reunião, que aparece na captura quando é compartilhada
   (padrão: ficam, como o resto da reunião; a cópia maior abre fora da captura).
 - F5.19: o .docx loga o caminho inteiro do arquivo salvo, contra a regra de privacidade do log (D-053); o .md e a
@@ -225,6 +244,21 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - `tests/test_service_queue_worker.py::test_end_to_end_real_worker_subprocess_processes_voices` tem corrida rara se o
   worker gravar `DONE` entre `watcher.tick()` e `Store.open_readonly` (um `watcher.tick()` extra após o `break` fecha a
   corrida).
+
+**Achados da leitura do código de 2026-12-01, a conferir antes de corrigir**
+- Serviço: `POST /api/ask/query` roda o SQL do corpo do pedido na sandbox sem os filtros da pergunta (a interface
+  antiga relia a consulta do traço); `target_dir` do backup e `target_path` da exportação não são validados; o corpo
+  do `DELETE` não é lido (`keep_names` não chega); campo obrigatório ausente responde 404.
+- Casca: fechar a janela principal pode deixar "Abrir Workspace" sem efeito [chute]; os comandos próprios valem para
+  todas as janelas.
+- Pipeline: no reprocessamento, a voz `ignorada` ou mesclada transportada para um cluster novo `auto` não limpa a
+  pessoa já gravada nos segmentos [chute]; o heartbeat bate sem olhar o progresso; sem chave ao fim do job, as
+  tarefas automáticas da LLM não rodam sozinhas depois.
+- Log: a pasta dos modelos e a do banco aparecem em `pipeline/whisper.py`, `live/proc.py`, `llm/local_embed.py` e
+  `llm/local_prepare.py`, contra a regra de privacidade.
+- CP15: `media/pil_frames.py` tem o caminho das fontes do Windows fora de `listener/platform/`.
+- A versão mora em quatro lugares sem sincronia (`listener/__init__.py`, `ui/package.json`, `tauri.conf.json`,
+  `Cargo.toml`); `test_service_queue_worker.py` e `test_screen_child.py` lançam subprocesso real na suíte rápida.
 
 **Hipóteses por confirmar no uso [chute]**
 - O Teams pré-aquecendo o microfone dispararia o aviso de reunião ao abrir; o Teams no mudo, fechando o microfone,

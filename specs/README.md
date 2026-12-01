@@ -1,6 +1,6 @@
 # specs/ — como a documentação funciona
 
-Quando ler: antes de escrever ou alterar qualquer documento. Tamanho-alvo: 5 KB.
+Quando ler: antes de escrever ou alterar qualquer documento. Tamanho-alvo: 7 KB.
 
 ## Arquivos
 | Arquivo | Dono único de |
@@ -37,6 +37,7 @@ Cabeçalho: `Status · Aprovada em · CPs` e a linha `Quando ler / Tamanho-alvo`
 | `## Aceite` | critérios com número e como medir, em uso real |
 | `## Riscos` | cada um com a mitigação |
 | `## Perguntas` | cada uma com o padrão assumido |
+| `## Briefing de execução` | o prompt do executor, por etapa (seção "Planejador e executor") |
 
 ## Modelo de spec implementada (a forma condensada, de 4 a 9 KB)
 Ao fechar a entrega, a spec é reescrita para o contrato vigente: o que uma pessoa ou LLM que nunca viu o projeto
@@ -55,6 +56,32 @@ Cabeçalho: `Status: implementada · Versão · Aprovada em · Decisões · CPs`
 
 Saem da spec implementada: lotes, briefing de implementação, listas de testes, perguntas já respondidas, achados de
 revisão aplicados, medições de uma sessão e qualquer estado. O histórico é o git.
+
+## Planejador e executor (D-133)
+Quem planeja escreve a spec, valida e fecha; quem executa implementa. A spec é o prompt do executor: enquanto não está
+`implementada`, ela leva a seção `## Briefing de execução`, que sai na condensação.
+
+O briefing traz, nesta ordem:
+- **Portão.** Só executa com o status `aprovada` (CP13). Uma etapa por vez; a seguinte espera a validação.
+- **Leitura.** O que ler antes, além de `AGENTS.md`, `01-clausulas.md`, `backlog.md` e `memory/maquina.md`.
+- **Limites.** Só os arquivos da etapa. Nada de push, executável, zip, dependência, esquema, `listener/ui/` nem
+  arquivo apagado fora do que a spec manda. Na dúvida, ou se uma premissa não bate com o código, pare e devolva.
+- **Etapas.** Cada uma com a entrega, os arquivos, as premissas a conferir antes de editar, os critérios de aceite
+  que ela fecha e o que fica de fora. Um commit por etapa (CP16), na `main` local, em PT-BR, citando a feature.
+
+O executor encerra cada etapa devolvendo o **prompt de retorno**, um bloco de texto endereçado a quem planeja, com:
+1. a etapa e os commits (assunto), com os arquivos de cada um;
+2. as premissas conferidas e o que não bateu, com `arquivo:linha`;
+3. cada critério de aceite da etapa pelo número: o comando, o arquivo de saída e o número medido, ou "não medido"
+   com o motivo;
+4. `ruff`, `mypy`, `tsc` e os testes rodados: comando, arquivo de saída, falhas novas e falhas que já existiam;
+5. os desvios da spec e as decisões técnicas tomadas, com o motivo;
+6. as dúvidas, cada uma com o padrão que adotaria;
+7. o que conferir primeiro na validação: os pontos de maior risco do diff.
+
+O prompt de retorno é alegação: quem planeja confere o diff contra a lista de arquivos, roda as conferências e só
+então libera a etapa seguinte ou devolve os achados. O fechamento (spec condensada, `backlog.md`, `decisoes.md`,
+`CHANGELOG.md`) é de quem planeja.
 
 ## Regras de escrita
 O código é a referência do que está implementado (D-109): ao achar uma divergência, ajuste o documento ao código.

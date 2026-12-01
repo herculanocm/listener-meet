@@ -1,10 +1,11 @@
 # AGENTS.md
 
 Instruções para agentes de código (qualquer LLM) e para quem contribui. `CLAUDE.md` e `GEMINI.md` só apontam para cá.
-Tamanho-alvo: 8 KB.
+Tamanho-alvo: 10 KB.
 
 ## O projeto
-listener-meet é um app desktop para Windows (Python 3.12, PySide6, SQLite), de código aberto (MIT). Ele grava qualquer
+listener-meet é um app desktop para Windows, de código aberto (MIT): o core em Python 3.12 e SQLite, a interface em
+Tauri v2 e React sobre um serviço local, e a interface PySide6 antiga mantida até o Gate G6. Ele grava qualquer
 reunião em dois canais (o microfone e o áudio do app da reunião), identifica quem fala por perfil de voz (pyannote),
 transcreve na própria máquina (faster-whisper), mostra legenda ao vivo, gera ata e sugestões com uma LLM trocável
 (Gemini, OpenAI ou Claude) e guarda tudo em SQLite para busca e perguntas. A versão está em `listener/__init__.py`.
@@ -52,6 +53,8 @@ No Linux, sem a stack de ML: `python3 -m venv .venv` e
 | Testes rápidos (a cada passo) | `python -m pytest -q` |
 | Suíte inteira (antes de commitar) | `python -m pytest -q --tudo -n 4 --dist loadgroup > saida.txt 2>&1` |
 | Lint e tipos | `ruff check .` · `mypy` · `mypy --platform linux` |
+| Interface nova (dentro de `ui/`) | `npm run typecheck` · `npm run build` · `npm run probe` (sondas do front) |
+| Casca (dentro de `ui/src-tauri/`) | `cargo test`, com o ambiente MSVC de `memory/maquina.md` |
 | Gravar alguns segundos sem interface | `python -m listener --selftest` |
 | Relatório de um banco (gravações, ao vivo, índice, sugestões) | `python -m listener --check <pasta do banco>` |
 | Executável e zip (só com o OK do dono) | `gerar-exe.bat` ou `python scripts\build_exe.py --zip` |
@@ -71,7 +74,10 @@ No Windows, use os executáveis do venv (`.venv\Scripts\python.exe`, `ruff.exe`,
 | `listener/llm/` | contrato único de provedor, adaptadores (Gemini, OpenAI, Claude, local), prompts, custo |
 | `listener/rag/` | índice (FTS5 e vetores), busca híbrida, chat com citações, "perguntar à base" |
 | `listener/store/` | esquema, migrações, repositórios e fila de jobs no SQLite |
-| `listener/ui/` | interface PySide6 (assistente, "Antes de gravar", widget, bandeja, Histórico, reunião) |
+| `listener/screen_rec/` · `listener/media/` · `listener/detect/` | tela gravada · exportar áudio e vídeo · aviso de reunião |
+| `listener/service/` | serviço local HTTP JSON + SSE (`--service`): o core que a interface nova consome |
+| `ui/` · `ui/src-tauri/` | Workspace em React, TypeScript e Tailwind · casca Tauri v2 em Rust (janelas, bandeja, sidecar) |
+| `listener/ui/` | interface PySide6 antiga, intacta até o Gate G6 (assistente, widget, bandeja, Histórico, reunião) |
 | `listener/config/` | padrões e tipos das configurações |
 | `tests/` · `scripts/` · `requirements/` | suíte pytest · sondas de medição e build · locks do Windows |
 | `specs/` · `memory/` | documentação de produto e de decisão · fatos do ambiente e de revisões |
@@ -107,6 +113,10 @@ que ficou está na spec da feature; o detalhe, no histórico do git.
 
 Defeito achado ao verificar uma entrega aprovada vira correção pequena, com teste e commit; melhoria de UX vira
 pergunta ao dono.
+
+Papéis (D-133): quem planeja escreve a spec com o `## Briefing de execução`, que é o prompt de quem executa, valida
+cada etapa contra o diff e fecha a entrega. Quem executa faz uma etapa por vez, só nos arquivos dela, e a encerra
+devolvendo o prompt de retorno. O formato dos dois está em `specs/README.md`.
 
 ## Convenções de código
 - Documentos, commits e interface em PT-BR. Identificadores em inglês; comentários em PT-BR.
