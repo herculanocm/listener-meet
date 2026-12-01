@@ -1,6 +1,6 @@
 # specs/ — como a documentação funciona
 
-Quando ler: antes de escrever ou alterar qualquer documento. Tamanho-alvo: 7 KB.
+Quando ler: antes de escrever ou alterar qualquer documento. Tamanho-alvo: 8 KB.
 
 ## Arquivos
 | Arquivo | Dono único de |
@@ -68,6 +68,16 @@ O briefing traz, nesta ordem:
   arquivo apagado fora do que a spec manda. Na dúvida, ou se uma premissa não bate com o código, pare e devolva.
 - **Etapas.** Cada uma com a entrega, os arquivos, as premissas a conferir antes de editar, os critérios de aceite
   que ela fecha e o que fica de fora. Um commit por etapa (CP16), na `main` local, em PT-BR, citando a feature.
+
+Guardas que valem em todo briefing, aprendidas na F6.4:
+- Todo serviço que o executor sobe, em teste, sonda ou à mão, leva `--db` numa pasta temporária: sem ele, o serviço
+  abre o banco do usuário.
+- Num worktree, a sonda roda da raiz daquela árvore, com `LISTENER_PYTHON` no Python do venv da `main`; cada medida
+  devolve a prova do código medido (a versão que respondeu e a data do binário).
+- Ao subir a versão, os locks mudam só nas linhas da versão, à mão; nenhum é regenerado.
+- A suíte inteira roda com vigia: sem saída nova por 5 minutos, o executor encerra a própria árvore do `pytest` e
+  relata o teste em que parou.
+- Antes de suíte, sonda ou compilação, o executor pergunta ao dono se há gravação em curso.
 
 O executor encerra cada etapa devolvendo o **prompt de retorno**, um bloco de texto endereçado a quem planeja, com:
 1. a etapa e os commits (assunto), com os arquivos de cada um;
