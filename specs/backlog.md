@@ -56,9 +56,10 @@ Tamanho-alvo: 12 KB.
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
 2. Specs na ordem de execução aceita pelo dono (`D-134`); cada uma traz o briefing por etapas (`D-133`). As
    melhorias U-217 a U-221 estão reservadas nelas e entram no catálogo (`ux-melhorias.md`) com a aprovação de cada uma:
-   - **F6.5, aprovada em 2026-12-01** ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md),
-     `0.23.0`, `D-140`): no Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o
-     serviço. Em execução por etapas, com quem executa; etapas entregues e validadas: nenhuma.
+   - **F6.5, aprovada em 2026-12-01**
+     ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md), `0.23.0`, `D-140`): no
+     Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço. Em execução por
+     etapas, com quem executa; etapas entregues e validadas: nenhuma.
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
      serviço não chama a vida dos canais da F5.9; começa por uma sonda no Windows, com o dono.
    - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
