@@ -32,6 +32,12 @@ class EventBus:
         self._seq = 0
         self._closed = False
 
+    @property
+    def subscriber_count(self) -> int:
+        """Quantidade de clientes SSE conectados no momento (F6.3, Contrato 12)."""
+        with self._lock:
+            return len(self._clients)
+
     def publish(self, event: str, data: dict[str, Any]) -> int:
         with self._lock:
             if self._closed:

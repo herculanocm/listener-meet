@@ -125,6 +125,9 @@ SPECS: dict[str, SettingSpec] = {s.key: s for s in (
     # F6 (U-014, U-200): tema manual (Sistema, Claro, Escuro) e velocidade padrão do player; valem na hora
     SettingSpec("ui.theme", "system", _NOW, "Tema da interface", _text, choices=frozenset(THEME_MODES), phase="F6"),
     SettingSpec("ui.playback_rate", 1.0, _NOW, "Velocidade do player", float, low=0.5, high=3.0, phase="F6"),
+    # F6.3 (Contrato 15, D-128): proporção do painel da reunião (1F.2) e estado manual da sidebar (U-209)
+    SettingSpec("ui.meeting_split", 0.58, _NOW, "Proporção do painel da reunião", float, low=0.35, high=0.75, phase="F6.3"),
+    SettingSpec("ui.sidebar_collapsed", False, _NOW, "Barra lateral recolhida", _bool, phase="F6.3"),
     # F5.7 (U-094): o aviso de reunião sem gravação, no cartão "Reunião sem gravação" da página "Idioma e avisos" (vale na
     # hora). `detect.apps`: os apps acrescentados (vazio = só a lista de fábrica da plataforma); `detect.off`: os que nunca
     # avisam (desmarcados ou "Não avisar para o X" da bandeja); executáveis separados por vírgula

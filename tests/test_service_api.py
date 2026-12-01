@@ -14,11 +14,13 @@ import numpy as np
 import pytest
 
 from listener.capture.audio import encode_flac
-from listener.model import ActionStatus, Attribution, ClusterStatus, MeetingStatus, SegmentSource, SummaryKind
+from listener.model import (ActionStatus, Attribution, ClusterStatus, MeetingStatus, ScreenSource, ScreenStatus,
+                            SegmentSource, SuggestStatus, SummaryKind)
 from listener.service import EventBus, ServiceRuntime, ServiceServer
 from listener.store import Store
 from listener.store.actions import ActionInsert
 from listener.store.segments import ClusterInsert, SegmentInsert
+from listener.store.suggestions import ScreenInsert, SuggestionInsert
 from listener.store.summaries import SummaryInsert
 from tests.fake_platform import FakePlatform
 
@@ -231,8 +233,40 @@ def test_recording_lifecycle_and_event_bus(svc: tuple[ServiceServer, ServiceRunt
 
 def test_event_bus_stream_and_close() -> None:
     bus = EventBus()
+    assert bus.subscriber_count == 0
     q = bus.subscribe()
+    assert bus.subscriber_count == 1
     bus.publish("recording.tick", {"elapsed_s": 1.2})
     bus.close()
+    assert bus.subscriber_count == 0
     chunks = list(bus.stream(q, heartbeat_s=0.1))
     assert any(b"event: recording.tick" in c for c in chunks)
+
+
+def test_status_layout_prefs_and_suggestion_thumb_route(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
+    """F6.3 (Contratos 14 e 15): `/api/status` expõe `meeting_split`/`sidebar_collapsed` e `/thumb` entrega JPEG."""
+    server, _rt, store = svc
+    code, st = _req(server, "GET", "/api/status")
+    assert code == 200 and st["meeting_split"] == 0.58 and st["sidebar_collapsed"] is False
+
+    code, _ = _req(server, "PATCH", "/api/settings", {"settings": {"ui.meeting_split": "0.65", "ui.sidebar_collapsed": "1"}})
+    assert code == 200
+    code, st2 = _req(server, "GET", "/api/status")
+    assert code == 200 and st2["meeting_split"] == 0.65 and st2["sidebar_collapsed"] is True
+
+    mid = store.create_meeting("Reunião Sugestão", "system", None, None)
+    sid = store.suggestions.insert(SuggestionInsert(
+        meeting_id=mid, t_ms=1000, mode="responder", nudge=None, goal=None, since_t_ms=0, until_caption_id=0,
+        t_until_ms=1000, anchored=False, raw_chars=10, input_chars=10, thread_summary=None, data_json="{}",
+        text_llm="ok", provider="gemini", model="fake", prompt_version="suggest/1.0", call_id=None,
+        cost_usd=0.0, cost_estimated=False, first_ms=10, total_ms=20, status=SuggestStatus.OK, error=None,
+    ))
+    jpeg_bytes = b"\xff\xd8\xff\xe0FAKEJPEG\xff\xd9"
+    store.suggestions.insert_screen(ScreenInsert(
+        suggestion_id=sid, status=ScreenStatus.SENT, source=ScreenSource.MONITOR, app="Monitor 1",
+        width=1920, height=1080, sent_bytes=1234, covered=0, thumb=jpeg_bytes, data=None,
+    ))
+    code, raw = _req(server, "GET", f"/api/live/suggestions/{sid}/thumb")
+    assert code == 200 and raw == jpeg_bytes
+    code, _ = _req(server, "GET", f"/api/live/suggestions/{sid + 999}/thumb")
+    assert code == 404
