@@ -370,17 +370,21 @@ async function main() {
   } catch (err) {
     runErr = err;
   } finally {
-    const stray = findStrayWorkers(tmpBase);
+    let stray = [];
+    let strayErr = null;
+    try {
+      stray = findStrayWorkers(tmpBase);
+    } catch (err) {
+      strayErr = err instanceof Error ? err : new Error(String(err));
+    }
     const removed = removeTempDir(tmpBase);
-    if (stray.length > 0) {
-      const pids = stray.map((p) => p.pid).join(", ");
-      const msg = `worker(s) --worker --db solto(s) apontando para ${tmpBase}: PID ${pids}`;
-      if (!runErr) runErr = new Error(msg);
-      else console.error(msg);
-    } else if (!removed) {
-      const msg = `pasta temporária não removida: ${tmpBase}`;
-      if (!runErr) runErr = new Error(msg);
-      else console.error(msg);
+    const postErr =
+      stray.length > 0
+        ? new Error(`worker(s) --worker --db solto(s) apontando para ${tmpBase}: PID ${stray.map((p) => p.pid).join(", ")}`)
+        : strayErr || (!removed ? new Error(`pasta temporária não removida: ${tmpBase}`) : null);
+    if (postErr) {
+      if (!runErr) runErr = postErr;
+      else console.error(postErr.message);
     }
   }
   if (runErr) throw runErr;

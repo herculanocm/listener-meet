@@ -12,8 +12,13 @@ export const REPO_ROOT = path.resolve(UI_DIR, "..");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function unlinkBenchJunctions(dir) {
-  if (!fs.existsSync(dir)) return;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const nm = path.join(dir, entry.name, "node_modules");
     try {

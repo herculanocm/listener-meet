@@ -26,14 +26,55 @@ async function verifyNavigationAndUi(cdp, tab) {
   return { collapsedNarrow, paletteOk };
 }
 
+const INITIAL_API_PATHS = ["/api/status", "/api/meetings", "/api/people", "/api/actions", "/api/settings", "/api/queue"];
+
+async function waitInitialLoadSettled(cdp, sessionId, ctx, timeoutMs = 12_000) {
+  const inFlight = new Set();
+  let lastActivity = Date.now();
+  const off = cdp.onEvent((m) => {
+    if (m.sessionId !== sessionId) return;
+    if (m.method === "Network.requestWillBeSent") {
+      const url = m.params?.request?.url || "";
+      if (url.includes("/api/") && !url.includes("/api/events")) {
+        inFlight.add(m.params.requestId);
+        lastActivity = Date.now();
+      }
+    } else if (m.method === "Network.loadingFinished" || m.method === "Network.loadingFailed") {
+      if (inFlight.delete(m.params?.requestId)) lastActivity = Date.now();
+    }
+  });
+  const deadline = Date.now() + timeoutMs;
+  try {
+    while (Date.now() < deadline) {
+      const ready = await cdp.evalJs(
+        sessionId,
+        `(() => {
+          if (!document.body.innerText.includes("Reuniões")) return false;
+          const seen = new Set(performance.getEntriesByType("resource").map((e) => {
+            try { return new URL(e.name).pathname; } catch { return ""; }
+          }));
+          return ${JSON.stringify(INITIAL_API_PATHS)}.every((p) => seen.has(p));
+        })()`,
+      );
+      if (ready && inFlight.size === 0 && Date.now() - lastActivity >= 350) {
+        const res = await fetch(`${ctx.url}/api/debug/stats`, { headers: { Authorization: `Bearer ${ctx.token}` } });
+        const stats = res.ok ? await res.json() : null;
+        if (stats && stats.sse_subscribers >= 1) return;
+      }
+      await sleep(100);
+    }
+    throw new Error("Carga inicial do Workspace em #/meetings não assentou no prazo");
+  } finally {
+    off();
+  }
+}
+
 // Flow 1E: critério 6 (<= 2 GETs em rajada de 10 queue.changed em 2 s), rotas hash, sidebar responsiva e Ctrl+K
 export default async function flow(cdp, ctx) {
   const enc = encodeURIComponent(ctx.token);
   const tab = await cdp.openTab(`${ctx.url}/#/meetings?token=${enc}`, 1280, 800);
   try {
-    await sleep(1000);
-    const loaded = await cdp.evalJs(tab.sessionId, `document.body.innerText.includes("Reuniões")`);
-    if (!loaded) throw new Error("Workspace principal não carregou em #/meetings");
+    await waitInitialLoadSettled(cdp, tab.sessionId, ctx);
 
     const gets = [];
     const offNet = cdp.onEvent((m) => {
@@ -64,6 +105,7 @@ export default async function flow(cdp, ctx) {
     const ui = await verifyNavigationAndUi(cdp, tab);
     return {
       gets_on_10_queue_events_in_2s: gets.length,
+      get_paths: gets,
       sidebar_auto_collapsed_below_900: ui.collapsedNarrow ? 1 : 0,
       command_palette_ok: ui.paletteOk ? 1 : 0,
     };

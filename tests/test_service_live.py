@@ -250,19 +250,21 @@ def test_live_crash_retries_once_then_marks_crashed(svc_live: Any, monkeypatch: 
 
     monkeypatch.setattr(plat, "spawn_child", spawn)
     sub = rt.bus.subscribe()
-    assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": True})[0] == 200
-    assert len(children) == 1
-    children[0].push({"type": ERROR, "message": "queda simulada", "retry": True})
-    children[0].finish(-1)
-    deadline = time.monotonic() + 2.0
-    while len(children) < 2 and time.monotonic() < deadline:
-        time.sleep(0.02)
-    assert len(children) == 2
-    children[1].finish(-1)
-    assert _wait_event(sub, "toast")["kind"] == "error"
-    assert _req(server, "GET", "/api/recording/state")[1]["live_status"] == "crashed"
-    assert _req(server, "POST", "/api/recording/stop")[0] == 200
-    rt.bus.unsubscribe(sub)
+    try:
+        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": True})[0] == 200
+        assert len(children) == 1
+        children[0].push({"type": ERROR, "message": "queda simulada", "retry": True})
+        children[0].finish(-1)
+        # F6.4 (E, D-135): o 1º `starting` já está na fila; esperar `restarting` e depois o `starting` da retentativa
+        assert _wait_event(sub, "live.state", lambda d: d.get("state") == "restarting", timeout=10.0)["state"] == "restarting"
+        assert _wait_event(sub, "live.state", lambda d: d.get("state") == "starting", timeout=10.0)["state"] == "starting"
+        assert len(children) == 2
+        children[1].finish(-1)
+        assert _wait_event(sub, "toast", timeout=10.0)["kind"] == "error"
+        assert _req(server, "GET", "/api/recording/state")[1]["live_status"] == "crashed"
+        assert _req(server, "POST", "/api/recording/stop")[0] == 200
+    finally:
+        rt.bus.unsubscribe(sub)
 
 
 def test_cancel_recording_terminates_live_child(svc_live: Any, monkeypatch: pytest.MonkeyPatch) -> None:
