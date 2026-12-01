@@ -42,18 +42,19 @@ Tamanho-alvo: 12 KB.
        com o dono ausente da chamada) e o teste à mão do critério 23.
      - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado `0.22.1` sem terminal (Teams/Meet/Zoom,
        fila/ata, revisão, busca, exportação, troca de tema, backup e configurações).
-     - **Lote W3 — limpeza final do PySide6 (só após OK explícito do dono, `CP13`)**: remover `listener/ui/` e
+     - **Lote W3 — limpeza final do PySide6 (só após a F6.5, a F6.6 e o OK explícito do dono, `CP13`,
+       `D-134`)**: remover `listener/ui/` e
        `PySide6` (`pyproject.toml`, `requirements/windows.txt`), migrar/limpar `121` arquivos de teste dependentes de Qt e
        `17` scripts de sonda (`scripts/build_exe.py` trocar `ICON_PROBE` Qt por `ui/src-tauri/icons/icon.ico`; remover
        bloco `qt()` de `scripts/exe_probe.py`), atualizar `ARCHITECTURE.md`/`CHANGELOG.md` e regerar o `--zip` (redução
        estimada ~150–200 MB `[chute]`).
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
-2. Specs à espera do dono (`CP13`), na ordem recomendada de execução; cada uma traz o briefing por etapas (`D-133`).
-   As melhorias U-217 a U-221 estão reservadas nelas e entram no catálogo (`ux-melhorias.md`) com a aprovação:
-   - **F6.4, em revisão** ([F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md), `0.22.2`): prazo do
-     cliente só para leitura, tela de conexão e legenda do Pré-voo, sondas medindo no Windows, regressão de abertura
-     e RAM da casca e três testes instáveis. Revista em 2026-12-01 contra o código (B2 toca mais dois arquivos; a
-     tela de conexão não volta depois do primeiro `status`).
+2. Specs na ordem de execução aceita pelo dono (`D-134`); cada uma traz o briefing por etapas (`D-133`). As
+   melhorias U-217 a U-221 estão reservadas nelas e entram no catálogo (`ux-melhorias.md`) com a aprovação de cada uma:
+   - **F6.4, aprovada em 2026-12-01** ([F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md),
+     `0.22.2`, `D-134`): prazo do cliente só para leitura, tela de conexão e legenda do Pré-voo, sondas medindo no
+     Windows, regressão de abertura e RAM da casca e três testes instáveis. Em execução por etapas, com quem
+     executa; etapas entregues e validadas: nenhuma.
    - **F6.5, em revisão** ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md),
      `0.23.0`): no Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço.
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
@@ -152,10 +153,8 @@ só o Windows confirma.
 - **`.exe` 0.14.0**: a sonda `--probe`.
 
 ## Perguntas abertas ao dono (o padrão entre parênteses só vale com a resposta dele)
-- G6 e remoção do PySide6: hoje só o gravador antigo recupera a reunião de uma queda e reabre os canais (F6.5 e
-  F6.6). A remoção de `listener/ui/` espera essas duas? (padrão: sim; o G6 segue no pacote em uso)
-- Quem executa trabalha direto na `main` local, como até aqui, ou num branch por entrega? (padrão: `main` local, sem
-  push)
+- F6.5 e F6.6 estão em revisão: a aprovação de cada uma é pedida quando a anterior fechar (padrão: aprovar com os
+  padrões das perguntas delas).
 - F5.21: as miniaturas da aba "Sugestões" ficam na janela da reunião, que aparece na captura quando é compartilhada
   (padrão: ficam, como o resto da reunião; a cópia maior abre fora da captura).
 - F5.19: o .docx loga o caminho inteiro do arquivo salvo, contra a regra de privacidade do log (D-053); o .md e a
