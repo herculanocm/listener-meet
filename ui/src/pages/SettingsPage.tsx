@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw, Save, Search } from "lucide-react";
 import { api } from "../api/client";
 import type { AboutInfo, LearningState, SettingsBundle, ThemeMode } from "../api/types";
