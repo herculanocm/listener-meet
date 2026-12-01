@@ -3,8 +3,8 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-11-28)
-- Versão 0.21.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
+## Estado (2026-11-30)
+- Versão 0.21.1, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
   redesign Workspace moderno em React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2
   `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`), F6.1 (`0.19.0`) e F6.2 (`0.20.0`)
   implementadas (`CHANGELOG.md`); F7 é futuro.

@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -81,7 +82,10 @@ impl SidecarInner {
         if self.child.is_none() {
             return;
         }
-        let _ = post_shutdown(&self.info.url, &self.info.token);
+        if !post_shutdown(&self.info.url, &self.info.token) {
+            self.terminate();
+            return;
+        }
         let exited = match self.child.as_mut() {
             Some(child) => wait_child_exit(child, SHUTDOWN_WAIT_TIMEOUT),
             None => return,
@@ -103,6 +107,7 @@ impl Drop for SidecarInner {
 struct SidecarShared {
     state: Mutex<Option<Result<SidecarInner, String>>>,
     early_pid: Mutex<Option<u32>>,
+    handshake_timed_out: AtomicBool,
     ready: Condvar,
 }
 
@@ -239,6 +244,7 @@ impl SidecarState {
         let shared = Arc::new(SidecarShared {
             state: Mutex::new(None),
             early_pid: Mutex::new(None),
+            handshake_timed_out: AtomicBool::new(false),
             ready: Condvar::new(),
         });
         let bg = Arc::clone(&shared);
@@ -264,18 +270,24 @@ impl SidecarState {
         match guard.as_ref() {
             Some(Ok(inner)) => Ok(inner.info.clone()),
             Some(Err(err)) => Err(err.clone()),
-            None => Err("tempo esgotado aguardando handshake do core Python (15 s)".to_string()),
+            None => {
+                self.shared.handshake_timed_out.store(true, Ordering::Release);
+                Err("tempo esgotado aguardando handshake do core Python (15 s)".to_string())
+            }
         }
     }
 
     /// Encerra o serviço de forma graciosa (HTTP + espera até 12 s) ou mata pelo PID se o handshake travar (F6.3: 1D.1, 1D.2).
     pub fn shutdown(&self) {
-        let guard = lock_unpoisoned(&self.shared.state);
-        let (mut guard, _) = self
-            .shared
-            .ready
-            .wait_timeout_while(guard, HANDSHAKE_TIMEOUT, |s| s.is_none())
-            .unwrap_or_else(|p| p.into_inner());
+        let mut guard = lock_unpoisoned(&self.shared.state);
+        if guard.is_none() && !self.shared.handshake_timed_out.load(Ordering::Acquire) {
+            let (waited, _) = self
+                .shared
+                .ready
+                .wait_timeout_while(guard, HANDSHAKE_TIMEOUT, |s| s.is_none())
+                .unwrap_or_else(|p| p.into_inner());
+            guard = waited;
+        }
         if let Some(res) = guard.as_mut() {
             if let Ok(inner) = res {
                 inner.graceful_shutdown();
