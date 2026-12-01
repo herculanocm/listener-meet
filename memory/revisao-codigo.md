@@ -80,6 +80,15 @@ as chamadas sem reunião.
   pelo `__dict__`; nada persiste; o log sem nome nem texto digitado. Aceitos, como na caixa de antes: o polling que
   recarrega a revisão com a janela aberta e o Enter segurado que confirma a voz seguinte.
 
+- **Workspace F6.3 (revisão de 2026-12-01, D-132):** contadas com `ast` as funções e os tamanhos; o `select` +
+  `MSG_PEEK` do SSE não consome bytes; o token na URL do `<audio>` não vai ao log (`log_message` vazio, só `path`); o
+  `/api/debug/stats` só conta; as sondas Python exigem `--db`. Corrigidos na 0.22.1: prazo de 15 s nas chamadas longas,
+  toast destruído perdendo o aviso, `_USER_CLUSTER`, seek vazando de reunião, `no-store` nas miniaturas, reset sem
+  chaves, "Tentar de novo" velho. Aceitos (dívida no `backlog.md`): a tela de conexão que remonta a cada 2 s, o LRU de
+  áudio por janelas e não por bytes (48 kHz), o `screens_for_meeting` lendo BLOBs no snapshot, o processo do lançador do
+  venv que sobra se o handshake estoura, a parada forçada sem rastro na casca, o toast destruído fechando o app quando é
+  a última janela, os `.catch(() => {})` de ações sem retorno, o `liveEnabled` que ignora `live.enabled`.
+
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL
 curto na thread da interface; as listas de apps de reunião em `platform.py` e `activity.py`; riscos sem chamador

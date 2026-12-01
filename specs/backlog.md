@@ -3,19 +3,20 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-11-30)
-- Versão 0.22.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
+## Estado (2026-12-01)
+- Versão 0.22.1, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
   redesign Workspace moderno em React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2
   `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`), F6.1 (`0.19.0`), F6.2 (`0.20.0`) e
-  F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md))
-  implementadas (`CHANGELOG.md`); F7 é futuro.
+  F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md);
+  correção `0.22.1` da revisão independente no Windows, `D-132`) implementadas (`CHANGELOG.md`); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
-- Pacote integrado `0.21.0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
-  `listener-meet-0.21.0-win64.zip`) gerado e validado no Windows 11 em 2026-11-28 (`D-127`); `main` sincronizada com
-  `origin/main`.
+- Pacote integrado `0.22.1+c6491e7` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
+  `build/exe/listener-meet-0.22.1-win64.zip`) gerado e validado no Windows 11 em 2026-12-01 (`D-132`) e em uso para o
+  Gate G6; os commits `3f372b7` e `c6491e7` (e o de fechamento) ainda não foram enviados à `origin` (o push é do dono).
+  Antes: pacote `0.21.0` (`D-127`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
 - Documentação reestruturada em 15/11 (D-108): specs implementadas condensadas, handoff e roteiro de teste apagados.
   A spec F5.22 (GPU), que estava suspensa, foi apagada (D-109); a CP14 vale como está.
@@ -32,13 +33,13 @@ Tamanho-alvo: 12 KB.
      transparência real `rgba(0,0,0,0)` + `ResizeObserver` + densidade de layout) e **Lote W3 — empacotamento
      integrado** (`build/exe/dist/listener-meet/listener-meet.exe` + `listener-meet-core.exe` +
      `listener-meet-0.21.0-win64.zip`).
-   - **Pendente para a F6.3 e Gate G6 (`0.22.0`)**:
-     - Compilar a casca Tauri (`python scripts/build_tauri.py`), rodar `cargo test` em `ui/src-tauri/` e medir o portão
-       Windows via `python scripts/tauri_probe.py --tauri --sse --http --record 1800 --shots` (critérios 2, 11, 12, 24,
-       25 e 26).
-     - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado `0.22.0` sem terminal (Teams/Meet/Zoom,
-       fila/ata, revisão, busca, exportação, troca de tema, backup e configurações; gerar o pacote `--zip` só após OK
-       explícito do dono, `D-128`).
+   - **Pendente para a F6.3 e Gate G6 (`0.22.1`)**:
+     - Feitos em 2026-12-01 (`D-132`): `cargo test` (12 passam), `tauri_probe.py --tauri --http --sse --shots`
+       (critérios 2, 11, 12 e 26 aprovados; 24 com a RAM acima, ver "Verificar no Windows"), revisão independente e
+       pacote `0.22.1`. Falta o `tauri_probe.py --record 1800` (critério 25: grava 30 min de microfone real; rodar
+       com o dono ausente da chamada) e o teste à mão do critério 23.
+     - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado `0.22.1` sem terminal (Teams/Meet/Zoom,
+       fila/ata, revisão, busca, exportação, troca de tema, backup e configurações).
      - **Lote W3 — limpeza final do PySide6 (só após OK explícito do dono, `CP13`)**: remover `listener/ui/` e
        `PySide6` (`pyproject.toml`, `requirements/windows.txt`), migrar/limpar `121` arquivos de teste dependentes de Qt e
        `17` scripts de sonda (`scripts/build_exe.py` trocar `ICON_PROBE` Qt por `ui/src-tauri/icons/icon.ico`; remover
@@ -51,20 +52,16 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
-- **F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`)**:
-  - Compilar a casca Tauri (`python scripts/build_tauri.py`) e rodar `cargo test` em `ui/src-tauri/` (`lib.rs`,
-    `sidecar.rs`, `overlays.rs`, `win32.rs`, `tauri.conf.json` revisados no código no Linux).
-  - Rodar `python scripts/tauri_probe.py --tauri --sse --http --record 1800 --shots` validando critério 2
-    (`/api/status` <= 10 ms em keep-alive no Windows), critérios 11 e 12 (`sse_subscribers == 1` e `fetch` p95
-    <= 50 ms entre 5 janelas WebView2; se o `BroadcastChannel` não cruzar janelas no WebView2, trocar para o fallback
-    por janela do contrato 1), critério 24 (abertura a frio <= 2,0 s, RAM <= 220 MB, CPU overlays <= 3 %), critério
-    25 (CPU da casca <= 3 % numa gravação de 30 min com legenda e reunião aberta) e critério 26 (0 quadros > 50 %
-    luminância no 1º 1 s no tema escuro).
-  - Validar à mão: sair gravando pela bandeja ("Sair") e pelo fechamento da janela salvando o pedaço aberto e
-    enfileirando a reunião em <= 10 s (critério 23, `CP3`); Mica real + barra de título seguindo o tema (`U-206`,
-    `1D.5`); destruição limpa (`win.destroy()`) de `toast` e `call-prompt` em reaberturas rápidas (`1D.4`); áudio em
-    fluxo e seek no `<audio>` do WebView2 (`1B.1`); switch "Legenda ao vivo" nascendo desligado (`D-129`); e Gate G6
-    (~1 semana de uso real) sobre o pacote `0.22.0` (gerado só com OK do dono).
+- **F6.3 (`0.22.1`, `D-128`, `D-129`, `D-131`, `D-132`)**: medido em 2026-12-01 com `tauri_probe.py` no binário
+  `0.22.1`: critério 2 (`/api/status` 2ª e 10ª em `2,33`/`2,0` ms), 11 e 12 (`sse_subscribers: 1` com principal, ilha
+  e drawer; `fetch` p95 `0,64` ms: o `BroadcastChannel` cruza as janelas no WebView2, o portão da Onda 0 passa), 24
+  (abertura a frio mediana `1.651` ms, era `839,8`; RAM parada `171,7` MB; **com ilha e drawer `231,7` MB, acima da
+  meta de 220 MB** (era `217,1`); CPU dos overlays `+1,09 %`; flags Win32 ok) e 26 (0 quadros claros, luma máx.
+  `10,7 %`). `ui_probe.py` no Windows: critérios 1, 3 a 5, 7, 9 e 10 dentro do alvo (8 dá `0,0` MB, sonda sem medida
+  no Windows); critério 13 entre 95 e 188 ms (mediana `161` ms, alvo 150). O `listener-meet-core.exe` ocupa ~917 MB
+  privados logo após abrir [fato, a comparar com a 0.21.0]. Falta no uso real: critério 25 (`--record 1800`), critério
+  23 à mão (sair gravando pela bandeja e pelo X), Mica e barra de título seguindo o tema, o `toast` reaparecendo com o
+  aviso certo (D-132), áudio e seek no `<audio>` do WebView2, legenda nascendo desligada e o Gate G6.
 - **F6 (D-126, Workspace moderno + Tauri v2)**: após habilitar `--features custom-protocol`, corrigir o lançamento dos
   workers na fila (`--worker --db`, `QueueWatcher` SSE, retomada pós-`AppState.IDLE` e `POST /api/queue/kick`), eliminar
   o fundo opaco/espaço vazio nas janelas (`main 1100×680`, overlays transparentes `rgba(0,0,0,0)` sem `.shadow` e
@@ -198,6 +195,14 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Acessibilidade: o medidor e a linha do tempo não têm leitor de tela.
 - Os textos são fixos em pt-BR (`specs/roadmap.md`).
 - No log, o "Windows fatal exception: code 0x8001010d" é o faulthandler registrando uma exceção COM já tratada: ruído.
+- Workspace (revisão da F6.3, D-132): a tela de conexão remonta a cada tentativa de 2 s e apaga o que foi digitado; o
+  `liveEnabled` do Pré-voo ignora `live.enabled` salvo; as listas de troca de aparelho congelam durante a gravação; o
+  `.catch(() => {})` de "Gravar agora", tema, velocidade e Split não mostra erro; excluir outra reunião recarrega a
+  aberta; o `MeetingExportMenu` pode vazar um ouvinte no StrictMode; "Concluir revisão" e "É X" são dois primários.
+- Casca e serviço (D-132): o LRU do áudio conta janelas, não bytes (a 48 kHz passa dos 60 MB); o snapshot da gravação
+  lê os BLOBs das miniaturas só para montar `thumb_url`; destruir o `toast` quando é a última janela fecha o app; se o
+  handshake estoura, só o lançador do venv morre; a parada forçada pela casca não deixa rastro (a casca não tem log);
+  o `SAVING` acima de 10 s na parada graciosa segue sem log e fecha o banco por baixo.
 
 **Testes**
 - Instáveis sob carga, passam sozinhos: dois testes de `test_call_watch.py`
@@ -209,6 +214,11 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Testes e sondas deixam pastas `listener-*` na pasta temporária: passar os testes para o `tmp_path`.
 - O `mypy` sobre `scripts/` (fora do gate do `pyproject`) acusa 54 erros; o `pyproject` não liga o `C901`, e o limite
   de complexidade 10 é só convenção.
+- Também instáveis sob carga no Windows (passam sozinhos): `test_service_http.py::test_first_request_does_not_wait_for_background_start`
+  (limite de 0,3 s) e `test_service_screen.py::test_screen_crash_retries_once_then_notifies_and_cancel_terminates`.
+- As sondas do front deixam workers `--worker --db` vivos na pasta temporária (o seed deixa jobs pendentes e o
+  `QueueWatcher` os lança): a rajada do critério 6 pode contar GETs a mais; o critério 8 dá 0,0 MB e o 10 só tem ~27
+  amostras no Windows (resolução do `sleep`).
 - `tests/test_service_queue_worker.py::test_end_to_end_real_worker_subprocess_processes_voices` tem corrida rara se o
   worker gravar `DONE` entre `watcher.tick()` e `Store.open_readonly` (um `watcher.tick()` extra após o `break` fecha a
   corrida).

@@ -22,7 +22,6 @@ As medições numéricas de referência moram em `specs/decisoes.md`; o estado v
 ## 3. Como retomar nas próximas sessões (restante do Lote W3)
 1. **Confirmar Gate G6 (uso real)**: validar o pacote `build/exe/dist/listener-meet/listener-meet.exe` no dia a dia (~1 semana em Teams/Meet/Zoom sem terminal, fila de vozes, revisão, busca, ata/exportação, troca de tema, backup e configurações).
 2. **Melhorias opcionais apontadas nas dívidas técnicas (`specs/backlog.md`)**:
-   - Ligar os filtros de **Pessoa** e **Período** em `ui/src/pages/MeetingsPage.tsx` também na listagem sem texto de busca (`/api/meetings`).
    - Adicionar `watcher.tick()` após o `break` em `tests/test_service_queue_worker.py::test_end_to_end_real_worker_subprocess_processes_voices`.
 3. **Limpeza final do PySide6 (somente após OK explícito do dono, `CP13`)**:
    - Remover `listener/ui/` e o fallback `from .ui.app import run` em `listener/__main__.py` (manter `--selftest`, `--check`, `--downgrade`, `--worker`, `--live`, `--screen`, `--hf-check` e `--service`, além de avaliar o comportamento de execução padrão sem args ou com erro amigável apontando para a casca Tauri).

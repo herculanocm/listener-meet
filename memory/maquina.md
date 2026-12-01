@@ -112,3 +112,9 @@ google.genai 0,8 s, openai 0,9 s, anthropic 4,0 s.
   `ui\src-tauri\target\release\listener-meet-ui.exe` estiver em uso), gerando `listener-meet.exe` (`9,7 MB`) +
   `listener-meet-core.exe` (`72,7 MB`) em ~19 min (`12 min` PyInstaller + `6,5 min` Tauri frio; zip `352,3 MB`). O serviço
   grava log rotativo em `<db_dir>\logs\listener.log`.
+- **Armadilhas da F6.3 no Windows (2026-12-01)**: no Git Bash, o `link.exe` do coreutils engana o `msvc_env()` e o
+  `cargo` falha sem `cl.exe` (passar `sdk_dir=discover_msvc_sdk()` ou rodar pelo PowerShell). As sondas do front
+  (`probe.mjs`) e da fila deixam `--worker --db <Temp>\lm-probe-*` vivos (até 10 min), que seguram a pasta (EPERM) e
+  sujam medidas da fila: encerrar pela linha de comando e apagar as pastas com `cmd /c rmdir /s /q` (não segue a
+  junção para `ui/node_modules`). O `taskkill` sem `/F` não fecha a casca (a saída normal é "Sair" da bandeja).
+  Medidas com o app aberto: critério 13 (montagem de 3.000 falas) entre 95 e 188 ms no Edge headless.
