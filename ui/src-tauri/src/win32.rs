@@ -1,7 +1,8 @@
 //! Utilitários nativos do Windows 11 (CP15: isolados aqui; no-op em Linux/macOS):
 //! - `exclude_from_capture`: `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` para esconder overlays no Teams/Meet/Zoom.
 //! - `make_non_activating_overlay`: `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` + `HWND_TOPMOST` sem roubar foco do app de reunião.
-//! - `apply_mica`: efeito Mica nativo do Windows 11 na janela principal.
+//! - `apply_mica`: efeito Mica nativo do Windows 11 na janela principal (F6.3: 1D.5).
+//! - `set_window_theme`: tema claro/escuro da barra de título via `DWMWA_USE_IMMERSIVE_DARK_MODE` (F6.3: 1D.5, Contrato 10).
 //! - `terminate_pid`, `set_app_user_model_id` e `SingleInstanceGuard`: controle de sidecar e instância única (F5.13).
 
 #[cfg(target_os = "windows")]
@@ -10,7 +11,9 @@ mod imp {
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HANDLE, HWND,
     };
-    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    };
     use windows_sys::Win32::System::Threading::{
         CreateMutexW, OpenProcess, TerminateProcess, PROCESS_TERMINATE,
     };
@@ -61,6 +64,18 @@ mod imp {
                 hwnd_raw as HWND,
                 DWMWA_SYSTEMBACKDROP_TYPE as u32,
                 (&backdrop as *const i32).cast::<c_void>(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+
+    pub fn set_window_theme(hwnd_raw: isize, dark: bool) {
+        unsafe {
+            let enabled: i32 = i32::from(dark);
+            let _ = DwmSetWindowAttribute(
+                hwnd_raw as HWND,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&enabled as *const i32).cast::<c_void>(),
                 std::mem::size_of::<i32>() as u32,
             );
         }
@@ -143,6 +158,7 @@ mod imp {
     }
     pub fn make_non_activating_overlay(_hwnd_raw: isize) {}
     pub fn apply_mica(_hwnd_raw: isize) {}
+    pub fn set_window_theme(_hwnd_raw: isize, _dark: bool) {}
     pub fn terminate_pid(_pid: u32) {}
     pub fn set_app_user_model_id(_id: &str) {}
 
@@ -157,7 +173,7 @@ mod imp {
 
 pub use imp::{
     apply_mica, exclude_from_capture, make_non_activating_overlay, set_app_user_model_id,
-    terminate_pid, SingleInstanceGuard,
+    set_window_theme, terminate_pid, SingleInstanceGuard,
 };
 
 #[cfg(all(test, target_os = "windows"))]
