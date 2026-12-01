@@ -21,6 +21,7 @@ LEASE_S = 600.0
 WORKER_COOLDOWN_S = 60.0
 WATCH_ACTIVE_S = 2.0
 WATCH_IDLE_S = 8.0
+PROGRESS_INTERVAL_S = 2.0  # F6.3 (1C.1, contrato 5): intervalo mínimo entre emissões de queue.progress
 _TERMINAL_STATUSES = frozenset({str(JobStatus.DONE), str(JobStatus.ERROR), str(JobStatus.CANCELLED)})
 
 
@@ -123,7 +124,9 @@ class QueueWatcher:
         self._thread: threading.Thread | None = None
         self._seen_terminal: set[tuple[int, str]] = set()
         self._last_stamp: tuple[int, int] | None = None
-        self._last_sig: tuple[tuple[int, str, str, int], ...] = ()
+        self._last_sig: tuple[tuple[int, str, str], ...] = ()
+        self._last_progress: dict[int, float] = {}
+        self._last_progress_at: float | None = None
         self._has_active = False
 
     def _seed_snapshot(self) -> None:
@@ -134,15 +137,22 @@ class QueueWatcher:
                 self._seen_terminal.add((int(j["id"]), st))
         active = self._rt.store.jobs.active()
         self._last_sig = self._active_signature(active)
+        self._last_progress = {int(j["id"]): self._rounded_progress(j) for j in active}
+        self._last_progress_at = None
         self._has_active = bool(active)
         self._last_stamp = self._rt.store.core.main_stamp()
 
     @staticmethod
-    def _active_signature(active: list[Any]) -> tuple[tuple[int, str, str, int], ...]:
+    def _active_signature(active: list[Any]) -> tuple[tuple[int, str, str], ...]:
+        """Assinatura para `queue.changed`: apenas (id, status, step), sem progresso (F6.3, 1C.1)."""
         return tuple(
-            (int(j["id"]), str(j.get("status") or ""), str(j.get("step") or ""), round(float(j.get("progress") or 0.0) * 100))
+            (int(j["id"]), str(j.get("status") or ""), str(j.get("step") or ""))
             for j in active
         )
+
+    @staticmethod
+    def _rounded_progress(job: Any) -> float:
+        return round(float(job.get("progress") or 0.0), 3)
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -185,11 +195,50 @@ class QueueWatcher:
             self._last_sig = sig
             shown_active = [j for j in active if str(j.get("kind") or "") != str(JobKind.INDEX)]
             self._rt.bus.publish("queue.changed", {"active_count": len(shown_active)})
+        self._maybe_emit_progress(active)
         for j in sorted(new_terminal, key=lambda r: int(r["id"])):
             self._emit_terminal(j)
         self._has_active = bool(active)
         if active:
             kick_workers(self._rt)
+
+    def _maybe_emit_progress(self, active: list[Any]) -> None:
+        """Publica `queue.progress` no máximo a cada 2 s enquanto há job ativo com alteração de progresso (F6.3, 1C.1)."""
+        current = {int(j["id"]): self._rounded_progress(j) for j in active}
+        for stale_id in list(self._last_progress):
+            if stale_id not in current:
+                del self._last_progress[stale_id]
+        if not active:
+            return
+        changed = False
+        for jid, prog in current.items():
+            prev = self._last_progress.get(jid)
+            if prev is None:
+                if prog == 0.0:
+                    # Job recém-enfileirado em 0.0: já gera `queue.changed` e não consome a janela de 2 s.
+                    self._last_progress[jid] = 0.0
+                else:
+                    changed = True
+            elif prog != prev:
+                changed = True
+        if not changed:
+            return
+        now = time.monotonic()
+        if self._last_progress_at is not None and (now - self._last_progress_at) < PROGRESS_INTERVAL_S:
+            return
+        self._rt.bus.publish("queue.progress", {
+            "jobs": [
+                {
+                    "id": int(j["id"]),
+                    "meeting_id": int(j["meeting_id"]),
+                    "step": str(j.get("step") or ""),
+                    "progress": current[int(j["id"])],
+                }
+                for j in active
+            ],
+        })
+        self._last_progress = current
+        self._last_progress_at = now
 
     def _emit_terminal(self, job: Any) -> None:
         jid = int(job["id"])
