@@ -84,7 +84,7 @@ async function fetchGlossarySuggestion(opts: {
   const res = await api.post<GlossarySuggestResponse>(
     "/api/recording/glossary",
     { title: opts.title, participants: opts.participants, language: opts.language, glossary: opts.glossary },
-    { signal: opts.signal },
+    { signal: opts.signal, timeoutMs: null },
   );
   if (opts.signal.aborted) return;
   if (res.terms.length > 0) opts.setGlossary((prev) => mergeTerms(res.terms, prev));

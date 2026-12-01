@@ -79,14 +79,14 @@ function useMeetingCrudActions(
   }, [flash, meetingId]);
 
   const deleteScreen = useCallback(async () => {
-    await api.del(`/api/meetings/${meetingId}/screen`);
+    await api.del(`/api/meetings/${meetingId}/screen`, NO_TIMEOUT);
     flash("Gravação de tela removida");
     reloadAll();
   }, [flash, meetingId, reloadAll]);
 
   const deleteMeeting = useCallback(async () => {
     if (!detail || !window.confirm(`Excluir permanentemente “${detail.title}”? Perfis de voz serão mantidos.`)) return;
-    await api.del(`/api/meetings/${meetingId}`);
+    await api.del(`/api/meetings/${meetingId}`, NO_TIMEOUT);
     onDeleted();
   }, [detail, meetingId, onDeleted]);
 

@@ -6,8 +6,8 @@ cada feature e a patch a cada correção (D-081). O contrato de cada feature est
 ## 0.22.1 (2026-12-01)
 - Correções da revisão independente da `F6.3` no Windows 11 (`D-132`):
   - `ui/src/api/client.ts`: `apiRequest` aceita `timeoutMs` (`NO_TIMEOUT`); as chamadas que esperam LLM, rede ou disco
-    (chat da reunião, perguntar à base, testar conexão, backup, iniciar/parar gravação, sugestões, exportação .docx,
-    cadastro e separação de voz) voltam a não ter prazo no cliente, como antes da 0.22.0. O corte aos 15 s mostrava
+    (chat da reunião, perguntar à base, glossário do Pré-voo, testar conexão, backup, iniciar/parar gravação,
+    sugestões, exportação .docx, cadastro e separação de voz, concluir revisão e excluir reunião ou tela) voltam a não ter prazo no cliente, como antes da 0.22.0. O corte aos 15 s mostrava
     erro enquanto o serviço terminava, gravava e cobrava a resposta.
   - Janela `toast` (destruída ao esconder desde a 0.22.0): o serviço guarda os avisos dos últimos 6 s com `id`
     (`GET /api/toasts/recent`), e o overlay os busca ao nascer, sem repetir os do SSE; o cartão pós-gravação fechado não

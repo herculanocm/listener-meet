@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, authMediaUrl } from "../../api/client";
+import { api, authMediaUrl, NO_TIMEOUT } from "../../api/client";
 import type { PersonItem, ReviewVoiceItem } from "../../api/types";
 import type { EditPersonForm, ReviewSubPanel } from "./types";
 
@@ -72,7 +72,7 @@ export function useReviewActions(
   }, [current, editForm, onUpdated, resetPanels, runAction]);
 
   const finishAll = useCallback(() => void runAction(async () => {
-    await api.post(`/api/meetings/${meetingId}/review/finish`); onUpdated(); onClose();
+    await api.post(`/api/meetings/${meetingId}/review/finish`, undefined, NO_TIMEOUT); onUpdated(); onClose();
   }, "Falha ao concluir revisão"), [meetingId, onClose, onUpdated, runAction]);
 
   return { busy, error, playSample, confirm, ignoreVoice, mergeVoice, saveEditedPerson, finishAll };
