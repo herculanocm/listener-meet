@@ -1,86 +1,178 @@
 @import "tailwindcss";
 
+/* Grade de 4 px, raios Fluent e escala tipográfica de 6 degraus (F6.3, 0B.5, 0B.6, 0B.7, contrato 9) */
+@theme {
+  --spacing: 4px;
+  --radius-sm: 4px;
+  --radius-md: 4px;
+  --radius-lg: 8px;
+}
+
+@theme inline {
+  --color-bg-app: var(--bg-app);
+  --color-bg-mica: var(--bg-mica);
+  --color-bg-layer: var(--bg-layer);
+  --color-bg-layer-alt: var(--bg-layer-alt);
+  --color-bg-surface: var(--bg-surface);
+  --color-bg-elevated: var(--bg-elevated);
+  --color-bg-subtle: var(--bg-subtle);
+  --color-text: var(--text);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-danger-text: var(--danger-text);
+  --color-danger-fill: var(--danger-fill);
+  --color-on-danger: var(--on-danger);
+  --color-stroke-card: var(--stroke-card);
+  --color-stroke-control: var(--stroke-control);
+  --color-stroke-focus: var(--stroke-focus);
+}
+
 :root {
+  color-scheme: light;
+
   --font-sans: "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
   --font-display: "Segoe UI Variable Display", "Segoe UI", "Inter", system-ui, sans-serif;
 
-  --bg-app: #f6f7f9;
+  --bg-mica: rgba(243, 245, 248, 0.78);
+  --bg-app: #f3f5f8;
+  --bg-layer: #fafbfc;
+  --bg-layer-alt: #f3f5f8;
   --bg-sidebar: rgba(243, 245, 248, 0.88);
   --bg-surface: #ffffff;
   --bg-elevated: #ffffff;
-  --bg-subtle: #eff1f5;
+  --bg-subtle: #eef1f6;
   --bg-hover: rgba(15, 23, 42, 0.045);
-  --bg-selected: rgba(37, 99, 235, 0.1);
+  --bg-selected: rgba(29, 78, 216, 0.1);
+  --scrim: rgba(15, 23, 42, 0.36);
 
   --border: rgba(15, 23, 42, 0.09);
   --border-strong: rgba(15, 23, 42, 0.18);
+  --stroke-card: rgba(15, 23, 42, 0.1);
+  --stroke-control: #6b7280;
+  --stroke-focus: #1d4ed8;
 
   --text: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-muted: #5b6676;
+  --text-placeholder: #5b6676;
 
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-soft: rgba(37, 99, 235, 0.12);
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-soft: #e5edfc;
   --on-accent: #ffffff;
 
-  --success: #15803d;
+  --success: #166534;
   --success-bg: #dcfce7;
-  --warning: #a16207;
-  --warning-bg: #fef9c3;
-  --danger: #dc2626;
+  --warning: #92400e;
+  --warning-bg: #fef3c7;
+  --danger: #b91c1c;
+  --danger-text: #b91c1c;
+  --danger-fill: #dc2626;
+  --on-danger: #ffffff;
   --danger-bg: #fee2e2;
   --info: #0369a1;
   --info-bg: #e0f2fe;
 
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.09), 0 2px 6px rgba(15, 23, 42, 0.04);
-  --shadow-float: 0 18px 44px -10px rgba(15, 23, 42, 0.22), 0 0 0 1px var(--border);
+  --status-recording: #b91c1c;
+  --status-paused: #92400e;
+  --status-processing: #1d4ed8;
+  --status-done: #5b6676;
+  --status-error: #b91c1c;
 
-  --speaker-0: #2563eb;
-  --speaker-1: #0d9488;
-  --speaker-2: #ea580c;
-  --speaker-3: #9333ea;
-  --speaker-4: #16a34a;
-  --speaker-5: #7c3aed;
-  --speaker-6: #e11d48;
-  --speaker-7: #0284c7;
+  --channel-mic: #0f766e;
+  --channel-meeting: #1d4ed8;
+
+  --meter-ok: #16a34a;
+  --meter-hot: #d97706;
+  --meter-clip: #dc2626;
+  --meter-track: #d5dae2;
+
+  --overlay-bg: rgba(255, 255, 255, 0.96);
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06), 0 0 0 1px var(--stroke-card);
+  --shadow-md: 0 8px 16px -4px rgba(15, 23, 42, 0.12), 0 0 0 1px var(--stroke-card);
+  --shadow-float: 0 32px 64px -16px rgba(15, 23, 42, 0.22), 0 0 0 1px var(--stroke-card);
+  --shadow-overlay: 0 8px 20px -4px rgba(15, 23, 42, 0.18), 0 0 0 1px var(--stroke-card);
+
+  --on-speaker: #ffffff;
+  --speaker-0: #1d4ed8;
+  --speaker-1: #0f766e;
+  --speaker-2: #c2410c;
+  --speaker-3: #7e22ce;
+  --speaker-4: #15803d;
+  --speaker-5: #4338ca;
+  --speaker-6: #be123c;
+  --speaker-7: #0369a1;
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-mica: rgba(17, 19, 24, 0.78);
   --bg-app: #111318;
+  --bg-layer: #151820;
+  --bg-layer-alt: #181c24;
   --bg-sidebar: rgba(20, 23, 30, 0.9);
-  --bg-surface: #181b22;
-  --bg-elevated: #20242e;
-  --bg-subtle: #1f232c;
-  --bg-hover: rgba(255, 255, 255, 0.055);
-  --bg-selected: rgba(96, 165, 250, 0.16);
+  --bg-surface: #1b1f28;
+  --bg-elevated: #222733;
+  --bg-subtle: #222733;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-selected: rgba(96, 165, 250, 0.18);
+  --scrim: rgba(0, 0, 0, 0.56);
 
   --border: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.18);
+  --stroke-card: rgba(255, 255, 255, 0.1);
+  --stroke-control: #8b95a5;
+  --stroke-focus: #60a5fa;
 
   --text: #f1f5f9;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
+  --text-placeholder: #94a3b8;
 
   --accent: #60a5fa;
-  --accent-hover: #3b82f6;
-  --accent-soft: rgba(96, 165, 250, 0.16);
+  --accent-hover: #93c5fd;
+  --accent-soft: #1c2d4d;
   --on-accent: #0b1120;
 
   --success: #4ade80;
-  --success-bg: rgba(34, 197, 94, 0.16);
+  --success-bg: #143322;
   --warning: #facc15;
-  --warning-bg: rgba(234, 179, 8, 0.16);
+  --warning-bg: #362811;
   --danger: #f87171;
-  --danger-bg: rgba(239, 68, 68, 0.18);
+  --danger-text: #f87171;
+  --danger-fill: #dc2626;
+  --on-danger: #ffffff;
+  --danger-bg: #3b181d;
   --info: #38bdf8;
-  --info-bg: rgba(56, 189, 248, 0.16);
+  --info-bg: #132e42;
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 12px 28px -4px rgba(0, 0, 0, 0.45);
-  --shadow-float: 0 22px 50px -10px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-strong);
+  --status-recording: #f87171;
+  --status-paused: #fbbf24;
+  --status-processing: #60a5fa;
+  --status-done: #94a3b8;
+  --status-error: #f87171;
 
+  --channel-mic: #2dd4bf;
+  --channel-meeting: #60a5fa;
+
+  --meter-ok: #22c55e;
+  --meter-hot: #f59e0b;
+  --meter-clip: #ef4444;
+  --meter-track: #343a46;
+
+  --overlay-bg: rgba(27, 31, 40, 0.96);
+
+  --shadow-sm: 0 0 0 1px var(--stroke-card);
+  --shadow-md: 0 8px 16px -4px rgba(0, 0, 0, 0.36), 0 0 0 1px var(--border-strong);
+  --shadow-float: 0 32px 64px -16px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--border-strong);
+  --shadow-overlay: 0 8px 20px -4px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--border-strong);
+
+  --on-speaker: #0b1120;
   --speaker-0: #60a5fa;
   --speaker-1: #2dd4bf;
   --speaker-2: #fb923c;
@@ -95,17 +187,57 @@
   box-sizing: border-box;
 }
 
-html,
+html {
+  height: 100%;
+  margin: 0;
+}
+
 body,
 #root {
   height: 100%;
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.45;
+  font-size: 14px;
+  line-height: 20px;
   color: var(--text);
   background: var(--bg-app);
   -webkit-font-smoothing: antialiased;
+}
+
+.type-caption {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.type-body {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.type-body-strong {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.type-subtitle {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.type-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+
+.type-display {
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 600;
 }
 
 html.overlay-transparent,
@@ -121,7 +253,7 @@ body.overlay-transparent #root {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--stroke-focus);
   outline-offset: 2px;
 }
 
