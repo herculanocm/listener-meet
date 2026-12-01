@@ -1,10 +1,23 @@
 #[cfg(target_os = "windows")]
 use crate::win32;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tauri::{
     AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 const DEFAULT_PRIMARY_RECT: (i32, i32, i32, i32) = (0, 0, 1920, 1080);
+const MONITOR_CACHE_TTL: Duration = Duration::from_secs(10);
+
+#[derive(Clone)]
+struct MonitorSnapshot {
+    rects: Vec<(i32, i32, i32, i32)>,
+    primary: (i32, i32, i32, i32),
+    scale: f64,
+    fetched_at: Instant,
+}
+
+static MONITOR_CACHE: OnceLock<Mutex<Option<MonitorSnapshot>>> = OnceLock::new();
 
 /// Garante que o retângulo `(x, y, w, h)` fique dentro dos limites dos monitores disponíveis.
 pub(crate) fn clamp_rect_to_monitors(
@@ -55,13 +68,18 @@ pub(crate) fn default_overlay_pos(
 }
 
 fn overlay_spec(label: &str) -> Result<(&'static str, f64, f64), String> {
+    // F6.3 (Contrato 11): overlays usam o bundle dedicado `overlay.html`.
     match label {
-        "island" => Ok(("index.html#/overlay/island", 364.0, 128.0)),
-        "drawer" => Ok(("index.html#/overlay/drawer", 384.0, 340.0)),
-        "toast" => Ok(("index.html#/overlay/toast", 364.0, 176.0)),
-        "call-prompt" => Ok(("index.html#/overlay/call-prompt", 364.0, 146.0)),
+        "island" => Ok(("overlay.html#/overlay/island", 364.0, 128.0)),
+        "drawer" => Ok(("overlay.html#/overlay/drawer", 384.0, 340.0)),
+        "toast" => Ok(("overlay.html#/overlay/toast", 364.0, 176.0)),
+        "call-prompt" => Ok(("overlay.html#/overlay/call-prompt", 364.0, 146.0)),
         _ => Err(format!("overlay desconhecido: {label}")),
     }
+}
+
+fn is_transient_overlay(label: &str) -> bool {
+    matches!(label, "toast" | "call-prompt")
 }
 
 fn monitor_rects(app: &AppHandle) -> (Vec<(i32, i32, i32, i32)>, (i32, i32, i32, i32), f64) {
@@ -92,12 +110,41 @@ fn monitor_rects(app: &AppHandle) -> (Vec<(i32, i32, i32, i32)>, (i32, i32, i32,
     (rects, primary, scale)
 }
 
-fn ensure_overlay_on_screen(app: &AppHandle, win: &WebviewWindow) {
+fn cached_monitors(app: &AppHandle, force_refresh: bool) -> MonitorSnapshot {
+    // F6.3 (1D.3): cacheia retângulos/escala dos monitores por 10 s para evitar enumeração a cada tick de resize.
+    let lock = MONITOR_CACHE.get_or_init(|| Mutex::new(None));
+    if !force_refresh {
+        let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(snap) = guard.as_ref() {
+            if snap.fetched_at.elapsed() < MONITOR_CACHE_TTL {
+                return snap.clone();
+            }
+        }
+    }
+    let (rects, primary, scale) = monitor_rects(app);
+    let snap = MonitorSnapshot {
+        rects,
+        primary,
+        scale,
+        fetched_at: Instant::now(),
+    };
+    let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    *guard = Some(snap.clone());
+    snap
+}
+
+fn ensure_overlay_on_screen(app: &AppHandle, win: &WebviewWindow, allow_cache: bool) {
     let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else {
         return;
     };
-    let (rects, _primary, _scale) = monitor_rects(app);
-    let (nx, ny) = clamp_rect_to_monitors(pos.x, pos.y, size.width as i32, size.height as i32, &rects);
+    let (w, h) = (size.width as i32, size.height as i32);
+    let snap = cached_monitors(app, !allow_cache);
+    let (mut nx, mut ny) = clamp_rect_to_monitors(pos.x, pos.y, w, h, &snap.rects);
+    if allow_cache && (nx, ny) != (pos.x, pos.y) {
+        // F6.3 (1D.3): invalida o cache imediatamente se a janela parecer fora dos monitores conhecidos.
+        let fresh = cached_monitors(app, true);
+        (nx, ny) = clamp_rect_to_monitors(pos.x, pos.y, w, h, &fresh.rects);
+    }
     if (nx, ny) != (pos.x, pos.y) {
         let _ = win.set_position(PhysicalPosition::new(nx, ny));
     }
@@ -117,10 +164,10 @@ fn apply_overlay_win32(win: &WebviewWindow) {
 /// Cria um overlay sem roubar foco e aplica exclusão de captura e estilo não-ativável no Win32.
 pub(crate) fn spawn_overlay(app: &AppHandle, label: &str) -> Result<(), String> {
     let (route, width, height) = overlay_spec(label)?;
-    let (_rects, primary, scale) = monitor_rects(app);
-    let w_phys = (width * scale).round() as i32;
-    let h_phys = (height * scale).round() as i32;
-    let (px, py) = default_overlay_pos(label, w_phys, h_phys, primary, scale);
+    let snap = cached_monitors(app, true);
+    let w_phys = (width * snap.scale).round() as i32;
+    let h_phys = (height * snap.scale).round() as i32;
+    let (px, py) = default_overlay_pos(label, w_phys, h_phys, snap.primary, snap.scale);
 
     let win = WebviewWindowBuilder::new(app, label, WebviewUrl::App(route.into()))
         .decorations(false)
@@ -136,13 +183,14 @@ pub(crate) fn spawn_overlay(app: &AppHandle, label: &str) -> Result<(), String> 
 
     let _ = win.set_position(PhysicalPosition::new(px, py));
     apply_overlay_win32(&win);
+    crate::apply_saved_theme_to_window(app, &win);
     Ok(())
 }
 
 /// Mostra um overlay existente (reposicionado nos monitores) ou cria um novo.
 pub(crate) fn show_overlay_sync(app: &AppHandle, label: &str) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(label) {
-        ensure_overlay_on_screen(app, &win);
+        ensure_overlay_on_screen(app, &win, false);
         apply_overlay_win32(&win);
         win.show().map_err(|e| e.to_string())?;
         return Ok(());
@@ -154,26 +202,30 @@ pub(crate) fn show_overlay_sync(app: &AppHandle, label: &str) -> Result<(), Stri
 pub(crate) fn toggle_overlay_sync(app: &AppHandle, label: &str) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(label) {
         if win.is_visible().unwrap_or(false) {
-            win.hide().map_err(|e| e.to_string())?;
-        } else {
-            ensure_overlay_on_screen(app, &win);
-            apply_overlay_win32(&win);
-            win.show().map_err(|e| e.to_string())?;
+            return hide_overlay_sync(app, label);
         }
+        ensure_overlay_on_screen(app, &win, false);
+        apply_overlay_win32(&win);
+        win.show().map_err(|e| e.to_string())?;
         return Ok(());
     }
     spawn_overlay(app, label)
 }
 
-/// Oculta um overlay existente sem destruí-lo.
+/// Oculta `island`/`drawer` mantendo-os vivos e fecha `toast`/`call-prompt` ao esconder (F6.3: 1D.4).
 pub(crate) fn hide_overlay_sync(app: &AppHandle, label: &str) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(label) {
-        win.hide().map_err(|e| e.to_string())?;
+        if is_transient_overlay(label) {
+            let _ = win.hide();
+            win.close().map_err(|e| e.to_string())?;
+        } else {
+            win.hide().map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
 
-/// Ajusta dinamicamente o tamanho lógico de um overlay mantendo-o dentro dos monitores reais.
+/// Ajusta dinamicamente o tamanho lógico de um overlay mantendo-o dentro dos monitores em cache.
 pub(crate) fn resize_overlay_sync(app: &AppHandle, label: &str, width: f64, height: f64) -> Result<(), String> {
     if !width.is_finite() || !height.is_finite() {
         return Ok(());
@@ -181,32 +233,34 @@ pub(crate) fn resize_overlay_sync(app: &AppHandle, label: &str, width: f64, heig
     if let Some(win) = app.get_webview_window(label) {
         let size = LogicalSize::new(width.clamp(260.0, 720.0), height.clamp(64.0, 720.0));
         let _ = win.set_size(size);
-        ensure_overlay_on_screen(app, &win);
+        ensure_overlay_on_screen(app, &win, true);
     }
     Ok(())
 }
 
-/// Abre ou foca a janela avulsa de detalhes de uma reunião.
+/// Abre ou foca a janela avulsa de detalhes de uma reunião (F6.3: Contrato 13).
 pub(crate) fn open_meeting_window_sync(app: &AppHandle, meeting_id: u64) -> Result<(), String> {
     let label = format!("meeting-{meeting_id}");
     if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.unminimize();
         let _ = win.set_focus();
         return Ok(());
     }
     let url = WebviewUrl::App(format!("index.html#/meeting/{meeting_id}").into());
-    WebviewWindowBuilder::new(app, label, url)
+    let win = WebviewWindowBuilder::new(app, label, url)
         .title(format!("Reunião #{meeting_id} — listener-meet"))
         .inner_size(1040.0, 660.0)
         .min_inner_size(640.0, 460.0)
         .center()
         .build()
         .map_err(|e| e.to_string())?;
+    crate::apply_saved_theme_to_window(app, &win);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_rect_to_monitors, default_overlay_pos};
+    use super::{clamp_rect_to_monitors, default_overlay_pos, is_transient_overlay, overlay_spec};
 
     #[test]
     fn clamp_keeps_window_inside_primary_monitor() {
@@ -241,5 +295,17 @@ mod tests {
             assert!(x >= primary.0 && x + w <= primary.0 + primary.2);
             assert!(y >= primary.1 && y + h <= primary.1 + primary.3);
         }
+    }
+
+    #[test]
+    fn overlay_routes_use_dedicated_bundle_and_transient_flags() {
+        assert!(overlay_spec("island").unwrap().0.starts_with("overlay.html#/overlay/island"));
+        assert!(overlay_spec("drawer").unwrap().0.starts_with("overlay.html#/overlay/drawer"));
+        assert!(overlay_spec("toast").unwrap().0.starts_with("overlay.html#/overlay/toast"));
+        assert!(overlay_spec("call-prompt").unwrap().0.starts_with("overlay.html#/overlay/call-prompt"));
+        assert!(is_transient_overlay("toast"));
+        assert!(is_transient_overlay("call-prompt"));
+        assert!(!is_transient_overlay("island"));
+        assert!(!is_transient_overlay("drawer"));
     }
 }
