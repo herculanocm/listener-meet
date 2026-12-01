@@ -65,6 +65,17 @@ class CaptionsRepo:
         return [cast(CaptionRow, dict(r)) for r in self.core.q(
             "SELECT * FROM captions WHERE meeting_id = ? AND t_start_ms >= ? ORDER BY t_start_ms, id", (meeting_id, int(t_from_ms)))]
 
+    def list_recent(self, meeting_id: int, limit: int = 80) -> list[CaptionRow]:
+        """F6.3 (1A.4): últimas `limit` legendas em ordem cronológica, sem ler a reunião inteira."""
+        n = max(0, int(limit))
+        if n == 0:
+            return []
+        rows = self.core.q(
+            "SELECT * FROM captions WHERE meeting_id = ? ORDER BY t_start_ms DESC, id DESC LIMIT ?",
+            (meeting_id, n),
+        )
+        return [cast(CaptionRow, dict(r)) for r in reversed(rows)]
+
     def count(self, meeting_id: int) -> int:
         return int(self.core.q("SELECT COUNT(*) FROM captions WHERE meeting_id = ?", (meeting_id,))[0][0])
 

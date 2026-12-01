@@ -280,7 +280,7 @@ class SuggestController:
             scr = screens.get(sid)
             thumb = scr.get("thumb") if scr else None
             scr_out = ({"status": scr.get("status"), "source": scr.get("source"), "app": scr.get("app"),
-                        "thumb_b64": base64.b64encode(thumb).decode("ascii") if thumb else None}
+                        "thumb_url": f"/api/live/suggestions/{sid}/thumb" if thumb else None}
                        if scr else None)
             opts = [{**dict(o), "screen": bool(o.get("screen")),
                      "facts": json.loads(str(o.get("facts_json") or "[]")) if o.get("facts_json") else []}

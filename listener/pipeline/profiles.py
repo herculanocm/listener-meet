@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING
 from weakref import WeakKeyDictionary
 
 import numpy as np
-from scipy.optimize import linear_sum_assignment
 
 from ..config.defaults import SPECS
 from ..log import get_logger
@@ -239,6 +238,8 @@ class ProfileMatcher:
             dim = usable[0][1].centroid.size  # type: ignore[union-attr]
             prof = [p for p in profiles if p.refs.shape[1] == dim and np.any(p.refs)]
             if prof:
+                from scipy.optimize import linear_sum_assignment  # F6.3 (1A.3): import preguiçoso fora da carga de /api/meetings
+
                 c_mat = np.stack([normalize(c.centroid) for _, c in usable])          # type: ignore[arg-type]
                 s, win = person_scores(c_mat, prof)
                 t = self._thresholds(prof, win)

@@ -125,7 +125,7 @@ class ServiceRuntime:
             "live_enabled": sess.live_enabled, "partial_enabled": sess.partial_enabled,
             "suggest_enabled": sess.suggest_enabled,
             "caption_tray": bool(self.store.get(SPECS["live.caption_tray"])),
-            "captions": [dict(r) for r in self.store.captions.list_from(sess.meeting_id, 0)[-80:]],
+            "captions": [dict(r) for r in self.store.captions.list_recent(sess.meeting_id, 80)],
             "partial": self._latest_partial(sess.meeting_id),
             **self.live.snapshot(sess.meeting_id),
             **self.screen.snapshot(),

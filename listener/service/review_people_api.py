@@ -103,12 +103,12 @@ def _release_deferred(rt: ServiceRuntime, meeting_id: int, *, force: bool = Fals
 
 # ---------------------------------------------------------------- pessoas & perfis de voz (F6)
 def list_people(rt: ServiceRuntime) -> dict[str, Any]:
-    people = rt.store.people.list_people()
+    """F6.3 (1A.1): lista pessoas com contagens agregadas sem N+1 de `meetings_of`."""
+    people = rt.store.people.list_people_with_meetings_count()
     profiles = _profile_stats(rt)
     out: list[dict[str, Any]] = []
     for p in people:
         pid = int(p["id"])
-        meetings = rt.store.people.meetings_of(pid)
         prof = profiles.get(pid, {"samples": 0, "threshold": None, "sample_cluster_id": None, "sample_meeting_id": None})
         out.append({
             "id": pid,
@@ -118,7 +118,7 @@ def list_people(rt: ServiceRuntime) -> dict[str, Any]:
             "company": str(p.get("company") or ""),
             "notes": str(p.get("notes") or ""),
             "is_me": bool(p.get("is_me")),
-            "meetings_count": len(meetings),
+            "meetings_count": int(p.get("meetings_count") or 0),
             "samples_count": int(prof["samples"]),
             "threshold": prof["threshold"],
             "sample_cluster_id": prof["sample_cluster_id"],
@@ -162,6 +162,8 @@ def create_person(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
         company=str(body.get("company") or "").strip(),
         notes=str(body.get("notes") or "").strip(),
     )
+    # F6.3 (Contrato 5): toda operação de pessoa emite `people.changed`.
+    rt.bus.publish("people.changed", {"person_id": pid})
     return {"id": pid, "person": dict(rt.store.people.get_person(pid) or {})}
 
 
@@ -179,6 +181,8 @@ def update_person(rt: ServiceRuntime, person_id: int, body: dict[str, Any]) -> d
         role=str(body.get("role", person.get("role") or "")).strip(),
         company=str(body.get("company", person.get("company") or "")).strip(),
     )
+    # F6.3 (Contrato 5): toda operação de pessoa emite `people.changed`.
+    rt.bus.publish("people.changed", {"person_id": person_id})
     return {"id": person_id, "person": dict(rt.store.people.get_person(person_id) or {})}
 
 
@@ -186,8 +190,8 @@ def delete_person(rt: ServiceRuntime, person_id: int, *, keep_names: bool = Fals
     meetings = profile_ops.delete_person(rt.store, person_id, keep_names=keep_names)
     for mid in meetings:
         rt.enqueue_index(mid, "edit")
-    if not keep_names:
-        rt.bus.publish("meetings.changed", {"person_id": person_id, "deleted": True})
+    # F6.3 (Contrato 5): operação de pessoa emite `people.changed` no lugar de `meetings.changed` sem reunião.
+    rt.bus.publish("people.changed", {"person_id": person_id, "deleted": not keep_names, "keep_names": keep_names})
     return {"deleted": True, "id": person_id, "keep_names": keep_names, "affected_meetings": len(meetings)}
 
 
@@ -201,7 +205,8 @@ def merge_people(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
     affected = profile_ops.merge_people(rt.store, target_id, source_id)
     for mid in affected:
         rt.enqueue_index(mid, "edit")
-    rt.bus.publish("meetings.changed", {"source_id": source_id, "target_id": target_id})
+    # F6.3 (Contrato 5): operação de pessoa emite `people.changed` no lugar de `meetings.changed` sem reunião.
+    rt.bus.publish("people.changed", {"person_id": target_id, "source_id": source_id, "target_id": target_id})
     return {"merged": True, "source_id": source_id, "target_id": target_id, "affected_meetings": len(affected)}
 
 
@@ -264,7 +269,8 @@ def split_person_profile(rt: ServiceRuntime, person_id: int, body: dict[str, Any
     )
     for mid in affected:
         rt.enqueue_index(mid, "edit")
-    rt.bus.publish("meetings.changed", {"person_id": person_id, "dest_person_id": dest_id})
+    # F6.3 (Contrato 5): operação de pessoa emite `people.changed` no lugar de `meetings.changed` sem reunião.
+    rt.bus.publish("people.changed", {"person_id": person_id, "dest_person_id": dest_id})
     return {
         "split": True,
         "source_person_id": person_id,
