@@ -85,8 +85,9 @@ só o Windows confirma.
   Win32 ok) e 26 (0 quadros claros, luma máx. `10,7 %`). `ui_probe.py` no Windows: critérios 1, 3 a 5 e 7 a 10
   dentro do alvo (o 8 e o 10 medidos na F6.4); critério 13 entre 95 e 188 ms (mediana `161` ms, alvo 150). O
   `listener-meet-core.exe` parado: 916,5 MB comprometidos e 110,7 MB residentes, sem `torch`, `ctranslate2` nem
-  `onnxruntime` carregados [fato]. Falta no uso real: critério 25 (`--record 1800`), critério 23 à mão (sair gravando pela bandeja e pelo X), Mica e barra de título seguindo o tema, o `toast` reaparecendo com o
-  aviso certo (D-132), áudio e seek no `<audio>` do WebView2, legenda nascendo desligada e o Gate G6.
+  `onnxruntime` carregados [fato]. Falta no uso real: critério 25 (`--record 1800`), critério 23 à mão (sair
+  gravando pela bandeja e pelo X), Mica e barra de título seguindo o tema, o `toast` reaparecendo com o aviso certo
+  (D-132), áudio e seek no `<audio>` do WebView2, legenda nascendo desligada e o Gate G6.
 - **F6 (D-126, Workspace moderno + Tauri v2)**: após habilitar `--features custom-protocol`, corrigir o lançamento dos
   workers na fila (`--worker --db`, `QueueWatcher` SSE, retomada pós-`AppState.IDLE` e `POST /api/queue/kick`), eliminar
   o fundo opaco/espaço vazio nas janelas (`main 1100×680`, overlays transparentes `rgba(0,0,0,0)` sem `.shadow` e
