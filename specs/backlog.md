@@ -54,8 +54,9 @@ Tamanho-alvo: 12 KB.
    - **F6.4, aprovada em 2026-12-01** ([F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md),
      `0.22.2`, `D-134`): prazo do cliente só para leitura, tela de conexão e legenda do Pré-voo, sondas medindo no
      Windows, regressão de abertura e RAM da casca e os testes instáveis. Em execução por etapas, com quem executa:
-     as etapas 1 e 2 foram entregues e validadas em 2026-12-01 (`D-135`, `D-136`); segue a etapa 3, a medida da
-     casca, que pede o app do dono fechado.
+     as etapas 1, 2 e 3a foram entregues e validadas em 2026-12-01 (`D-135` a `D-137`). Na mesma sessão, a abertura
+     a frio não regrediu; a RAM parada subiu cerca de 45 MB entre a `0.21.0` e a `0.22.0`, e com ilha e drawer passa
+     de 220 MB até na `0.21.0` medida hoje. Segue a 3b-1, o diagnóstico da RAM, que pede o app do dono fechado.
    - **F6.5, em revisão** ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md),
      `0.23.0`): no Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço.
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
