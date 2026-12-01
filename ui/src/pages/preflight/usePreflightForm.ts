@@ -1,0 +1,109 @@
+import { useCallback, useState } from "react";
+import { api } from "../../api/client";
+import type { MicTestResult, PresetItem } from "../../api/types";
+import { useBriefingPreview, useGlossarySuggest } from "./usePreflightBriefing";
+
+export interface PreflightActionError {
+  message: string;
+  retry: () => void;
+}
+
+function usePreflightActions(params: {
+  micId: string;
+  sourceKind: "app" | "system";
+  sourcePid: number | null;
+  startPayload: Record<string, unknown>;
+  onRecordingChange: () => void;
+}) {
+  const [micTest, setMicTest] = useState<MicTestResult | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<PreflightActionError | null>(null);
+
+  const runMicTest = useCallback(async () => {
+    setTesting(true);
+    setActionError(null);
+    try {
+      const res = await api.post<MicTestResult>("/api/recording/test-mic", {
+        mic_device_id: params.micId, seconds: 3.0,
+        source_kind: params.sourceKind, source_pid: params.sourcePid, check_echo: true,
+      });
+      setMicTest(res);
+    } catch (e) {
+      setActionError({ message: e instanceof Error ? e.message : "Falha ao testar microfone e eco", retry: () => void runMicTest() });
+    } finally {
+      setTesting(false);
+    }
+  }, [params.micId, params.sourceKind, params.sourcePid]);
+
+  const start = useCallback(async () => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await api.post("/api/recording/start", params.startPayload);
+      params.onRecordingChange();
+    } catch (e) {
+      setActionError({ message: e instanceof Error ? e.message : "Não foi possível iniciar a gravação", retry: () => void start() });
+    } finally {
+      setBusy(false);
+    }
+  }, [params.onRecordingChange, params.startPayload]);
+
+  return { micTest, testing, busy, actionError, runMicTest, start };
+}
+
+interface PreflightFormOpts {
+  micId: string;
+  sourceKind: "app" | "system";
+  sourcePid: number | null;
+  sourceExe: string;
+  sourceLabel: string;
+  monitorKey: string;
+  onRecordingChange: () => void;
+  onApplyPresetDevices: (p: PresetItem) => void;
+}
+
+// F6.3 (D-129, 1I.3): estado do formulário do Pré-voo; legenda ao vivo nasce false
+export function usePreflightForm(opts: PreflightFormOpts) {
+  const [title, setTitle] = useState("");
+  const [participants, setParticipants] = useState("");
+  const [goal, setGoal] = useState("");
+  const [glossary, setGlossary] = useState("");
+  const [language, setLanguage] = useState("pt-BR");
+  const [inRoom, setInRoom] = useState(false);
+  // F6.3 (D-129): legenda ao vivo desativada por padrão no pré-voo
+  const [liveEnabled, setLiveEnabled] = useState(false);
+  const [livePartial, setLivePartial] = useState(false);
+  const [suggestEnabled, setSuggestEnabled] = useState(true);
+  const [recordScreen, setRecordScreen] = useState(false);
+
+  const { briefing, setBriefing } = useBriefingPreview(participants);
+  const glossaryState = useGlossarySuggest({ title, participants, language, glossary, setGlossary, setBriefing });
+
+  const applyPreset = useCallback((p: PresetItem) => {
+    opts.onApplyPresetDevices(p);
+    setInRoom(Boolean(p.is_in_room));
+    if (p.live_enabled != null) setLiveEnabled(Boolean(p.live_enabled));
+  }, [opts.onApplyPresetDevices]);
+
+  const actions = usePreflightActions({
+    micId: opts.micId,
+    sourceKind: opts.sourceKind,
+    sourcePid: opts.sourcePid,
+    onRecordingChange: opts.onRecordingChange,
+    startPayload: {
+      mic_device_id: opts.micId, source_kind: opts.sourceKind, source_pid: opts.sourcePid,
+      source_exe: opts.sourceExe, source_label: opts.sourceLabel, title, participants, goal, glossary, language,
+      expected_people_ids: glossaryState.expectedPeopleIds, glossary_call_ids: glossaryState.glossaryCallIds,
+      is_in_room: inRoom, live_enabled: liveEnabled, live_partial: livePartial,
+      suggest_enabled: suggestEnabled, screen_monitor: recordScreen ? opts.monitorKey : null,
+    },
+  });
+
+  return {
+    title, setTitle, participants, setParticipants, goal, setGoal, glossary, setGlossary,
+    language, setLanguage, inRoom, setInRoom, liveEnabled, setLiveEnabled,
+    livePartial, setLivePartial, suggestEnabled, setSuggestEnabled, recordScreen, setRecordScreen,
+    briefing, ...glossaryState, applyPreset, ...actions,
+  };
+}
