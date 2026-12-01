@@ -24,7 +24,14 @@ Tamanho-alvo: 12 KB.
   pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
 
 ## Próximos passos
-1. No Windows 11, estado da F6 (`D-126`, `D-127`, roteiro de retomada em
+1. F6.3 aprovada (D-128, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md), seção "Lotes"):
+   - Teste de 2 min no pacote 0.21.0 (pergunta 8 da spec): se travar em "Carregando reunião…", o SSE mínimo entra
+     na correção 0.21.1.
+   - Correção 0.21.1: conexão SQLite por conexão HTTP, Nagle, parada graciosa ao sair gravando (com prazo no
+     handshake) e polling e monitor do Pré-voo.
+   - Onda 0 (0A e 0B em paralelo) e o portão de saída no Windows (`tauri_probe.py --sse`); Onda 1 (11 frentes em
+     paralelo); Onda 2 (integração, sonda no Windows e fechamento em 0.22.0).
+2. No Windows 11, estado da F6 (`D-126`, `D-127`, roteiro de retomada em
    [F6-playbook-windows.md](features/F6-playbook-windows.md)):
    - **Concluídos na F6 (`D-126`, `D-127`)**: Lotes **W0**, **W1** (`W1.1`–`W1.5`), **W2** (`W2.1`–`W2.2`), decisão
      **GO 100 % Tauri v2**, correções pós-teste (fila de vozes `--worker --db` + `QueueWatcher` + `POST /api/queue/kick`,
@@ -33,14 +40,15 @@ Tamanho-alvo: 12 KB.
      `listener-meet-0.21.0-win64.zip`).
    - **Pendente na F6 (próximas sessões)**:
      - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado sem terminal (Teams/Meet/Zoom, fila/ata,
-       revisão, busca, exportação, troca de tema, backup e configurações).
+       revisão, busca, exportação, troca de tema, backup e configurações), contada sobre o pacote 0.22.0 da F6.3
+       (D-128).
      - **Lote W3 — limpeza final do PySide6 (só após OK explícito do dono, `CP13`)**: remover `listener/ui/` e
        `PySide6` (`pyproject.toml`, `requirements/windows.txt`), migrar/limpar `121` arquivos de teste dependentes de Qt e
        `17` scripts de sonda (`scripts/build_exe.py` trocar `ICON_PROBE` Qt por `ui/src-tauri/icons/icon.ico`; remover
        bloco `qt()` de `scripts/exe_probe.py`), atualizar `ARCHITECTURE.md`/`CHANGELOG.md` e regerar o `--zip` (redução
        estimada ~150–200 MB `[chute]`).
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
-2. Conferir no uso real os demais itens em "Verificar no Windows" (`F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e
+3. Conferir no uso real os demais itens em "Verificar no Windows" (`F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e
    anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
@@ -180,7 +188,7 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Os textos são fixos em pt-BR (`specs/roadmap.md`).
 - No log, o "Windows fatal exception: code 0x8001010d" é o faulthandler registrando uma exceção COM já tratada: ruído.
 - Em `ui/src/pages/MeetingsPage.tsx`, os filtros de Pessoa e Período só atuam quando há texto digitado na busca
-  (`/api/search`), embora `GET /api/meetings` já aceite `person_id` e `period` no backend.
+  (`/api/search`), embora `GET /api/meetings` já aceite `person_id` e `period` no backend (F6.3, item 1G.3).
 
 **Testes**
 - Instáveis sob carga, passam sozinhos: dois testes de `test_call_watch.py`

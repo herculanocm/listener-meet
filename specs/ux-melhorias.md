@@ -209,3 +209,14 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-203 | Ilha flutuante de gravação + Drawer ao vivo unificado (Legendas em chat, Sugestões ao vivo e Resumo parcial numa única superfície fora da captura de tela e sem foco, aposentando a `LiveWindow` separada) | Gravação | F6 (D-126) |
 | U-204 | Pós-gravação não intrusiva: cartão de resumo ao parar com ações diretas ("Gerar ata quando identificar vozes", "Só transcrever", "Abrir") em vez de diálogo modal bloqueante | Gravação | F6 (D-126) |
 | U-205 | Indicador visual do tamanho do banco por arquivo (principal, áudio, tela) com projeção mensal e botão de backup com progresso (U-010) | Configurações | F6 (D-126) |
+| U-206 | Mica real na janela principal (sidebar e moldura com o Mica do Windows 11, conteúdo numa camada opaca) e barra de título no tema do app | Workspace | aprovada (F6.3) |
+| U-207 | Densidade Fluent/Linear: reuniões, ações, pessoas e vozes em linhas com divisórias, sem um card por item; reuniões agrupadas por data; ícones de 16 px (20 px na navegação) | Workspace | aprovada (F6.3) |
+| U-208 | Linha de transcrição compacta: nome e tempo numa linha, cargo truncado, "Cadastrar voz" no hover e no menu de contexto, sem card por fala | Reunião | aprovada (F6.3) |
+| U-209 | Janela estreita: sidebar recolhe sozinha abaixo de 900 px (a escolha manual persiste), cabeçalho da reunião empilha abaixo de 760 px, player compacto com a velocidade num menu | Workspace, Reunião | aprovada (F6.3) |
+| U-210 | Pré-voo com barra de ação fixa no rodapé ("Iniciar gravação" sempre visível) e um só botão primário por tela | Pré-voo | aprovada (F6.3) |
+| U-211 | Semântica de cor: "processada" neutro; medidor verde até 85 %, âmbar até 97 % e vermelho só no clipping; mudo em âmbar; prazo vencido em texto relativo; cor do falante pela ordem da primeira fala | Workspace, Overlays | aprovada (F6.3) |
+| U-212 | Overlays com margem de 16 px e sombra curta, legenda ao vivo em 14 px, "Você" e "Reunião" com ícones no lugar de L e R, relógio tabular em Segoe, sugestões antes dos controles e um só botão para o drawer | Overlays | aprovada (F6.3) |
+| U-213 | Skeleton no lugar de "Carregando…" e erro em linha com "Tentar de novo" em toda tela; em "Perguntar à base", a pergunta fica na conversa com o erro | Workspace | aprovada (F6.3) |
+| U-214 | Texto sem jargão (CPs, "pyannote", "canal R" e chaves técnicas atrás de "Avançado"), plurais corretos e o mesmo nome de seção na barra e no título | Workspace | aprovada (F6.3) |
+| U-215 | Largura de leitura: prosa em até 72 caracteres por linha e listas em até 1.200 px, com os metadados junto do título | Workspace, Reunião | aprovada (F6.3) |
+| U-216 | Paleta de comandos (`Ctrl+K`) com cabeçalhos de grupo e sem a caixa de foco dupla no campo | Workspace | aprovada (F6.3) |
