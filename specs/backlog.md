@@ -60,8 +60,9 @@ Tamanho-alvo: 12 KB.
    melhorias U-217 a U-221 estão reservadas nelas e entram no catálogo (`ux-melhorias.md`) com a aprovação de cada uma:
    - **F6.6, aprovada em 2026-12-02** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md),
      `0.24.0`, `D-144`): o serviço não chama a vida dos canais da F5.9. A etapa 0 está validada com os números do
-     dono e o fone (`D-148`): o problema existe, e a etapa 2, a thread dos aparelhos, fica. A seguir: a etapa 1,
-     com a correção da sonda na frente.
+     dono e o fone (`D-148`): o problema existe, e a etapa 2, a thread dos aparelhos, fica. A seguir, numa rodada
+     só (`D-149`): a correção da sonda e o antes do critério 7; as etapas 1 e 2 numa trilha e a 3 noutra; depois
+     da validação das três, a medida com o dono e o fechamento na `0.24.0`.
    - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: nenhuma; os worktrees e as branches das trilhas
      da etapa 3 da F6.5 saíram.
    - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
