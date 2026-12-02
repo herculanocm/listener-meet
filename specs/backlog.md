@@ -59,7 +59,9 @@ Tamanho-alvo: 12 KB.
      Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço. Em execução por
      etapas, com quem executa. Validadas: a correção do teste que travava a suíte e a etapa 0 (`D-141`); os dois
      testes instáveis por ordem e a etapa 1, a partida que recupera com a trava por pasta (`D-142`). A seguir: três
-     ajustes pequenos devolvidos da etapa 1 e a etapa 2 (a vigia do sidecar e a parada que espera salvar).
+     ajustes pequenos devolvidos da etapa 1 e a etapa 2 (a vigia do sidecar e a parada que espera salvar). Em
+     2026-12-02 nada disso tinha sido executado: o briefing da etapa 2 na spec traz as decisões, e o prompt para
+     quem executa é escrito de novo a partir dele, conferindo antes onde a `main` local está.
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
      serviço não chama a vida dos canais da F5.9; começa por uma sonda no Windows, com o dono.
    - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
