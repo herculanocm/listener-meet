@@ -84,6 +84,12 @@ export interface MicTestResult {
   echo?: EchoCheckResult | null;
 }
 
+export interface RecordingDeviceEvent {
+  channel: "L" | "R";
+  kind: "device_lost" | "device_back" | "device_change";
+  endpoint_id: string;
+}
+
 export interface RecordingState {
   state: "idle" | "recording" | "paused" | "saving";
   active: boolean;
@@ -92,6 +98,7 @@ export interface RecordingState {
   elapsed_s?: number;
   levels?: Record<string, number>;
   health?: Record<string, string>;
+  lost_channels?: string[];
   paused?: boolean;
   muted?: boolean;
   markers?: number;

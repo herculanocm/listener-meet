@@ -1,13 +1,19 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Flag, Headphones, MessageSquareText, Mic, MicOff, Monitor, Pause, Play, Square, Trash2 } from "lucide-react";
+import { AlertTriangle, Flag, Headphones, MessageSquareText, Mic, MicOff, Monitor, Pause, Play, Square, Trash2 } from "lucide-react";
 import { api, getConnectionState, invokeTauri, onEvent } from "../api/client";
 import type { DeviceSnapshot, RecordingState } from "../api/types";
 import { LevelMeter } from "../components/Primitives";
 import { ReconnectingBanner } from "../components/ReconnectingBanner";
 import { formatSeconds } from "../lib/format";
-import { recordingStore, startRecordingFeed, useRecording } from "../state/recording";
+import { deviceLostMessage, recordingStore, setIslandVisible, startRecordingFeed, useRecording } from "../state/recording";
 import { IslandSubPanel, type IslandViewState, type PanelKind } from "./IslandPanels";
 import { useOverlayTheme } from "./overlayTheme";
+
+const EMPTY_LOST: readonly string[] = [];
+
+function sameLostChannels(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
 
 function selectIslandState(s: RecordingState): IslandViewState {
   return {
@@ -20,6 +26,7 @@ function selectIslandState(s: RecordingState): IslandViewState {
     screen_label: s.screen_label || "",
     screen_monitor: s.screen_monitor ?? null,
     source_label: s.source_label || "",
+    lost_channels: s.lost_channels && s.lost_channels.length > 0 ? s.lost_channels : EMPTY_LOST,
   };
 }
 
@@ -27,7 +34,8 @@ function sameIslandState(a: IslandViewState, b: IslandViewState): boolean {
   return (
     a.state === b.state && a.active === b.active && a.paused === b.paused && a.muted === b.muted &&
     a.markers === b.markers && a.screen_state === b.screen_state && a.screen_label === b.screen_label &&
-    a.screen_monitor === b.screen_monitor && a.source_label === b.source_label
+    a.screen_monitor === b.screen_monitor && a.source_label === b.source_label &&
+    sameLostChannels(a.lost_channels, b.lost_channels)
   );
 }
 
@@ -209,13 +217,66 @@ function useIslandReconnecting(): boolean {
   return reconnecting;
 }
 
+// Linha de alerta de canal desconectado na ilha (F6.6, U-219)
+function IslandDeviceAlert({ lostChannels }: { lostChannels: readonly string[] }) {
+  const msgs = lostChannels.map(deviceLostMessage).filter((m): m is string => Boolean(m));
+  if (msgs.length === 0) return null;
+
+  return (
+    <div
+      role="alert"
+      data-testid="island-device-alert"
+      className="mt-2.5 space-y-1 rounded-[6px] border border-[var(--stroke-card)] bg-[var(--warning-bg)] px-2.5 py-1.5 text-xs leading-4 font-medium text-[var(--warning)]"
+    >
+      {msgs.map((msg) => (
+        <div key={msg} className="flex items-start gap-1.5">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{msg}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Compartilha visibilidade da ilha entre janelas para o toast só disparar com a ilha recolhida (F6.6, D-144)
+function useIslandVisibilityFlag(): void {
+  useEffect(() => {
+    const sync = () => setIslandVisible(document.visibilityState !== "hidden");
+    const markHidden = () => setIslandVisible(false);
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("pagehide", markHidden);
+    window.addEventListener("beforeunload", markHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("pagehide", markHidden);
+      window.removeEventListener("beforeunload", markHidden);
+      markHidden();
+    };
+  }, []);
+}
+
+function useIslandPanelDevices(panel: PanelKind): DeviceSnapshot | null {
+  const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
+  useEffect(() => {
+    if (panel !== "devices" && panel !== "screen") return;
+    const ctrl = new AbortController();
+    // F6.6 (D): busca /api/devices sempre ao abrir o painel, inclusive durante a gravação.
+    void api.get<DeviceSnapshot>("/api/devices", { signal: ctrl.signal })
+      .then((snap) => { if (!ctrl.signal.aborted) setDevices(snap); })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [panel]);
+  return devices;
+}
+
 export function RecordingIslandOverlay() {
   useOverlayTheme();
   const rec = useRecording(selectIslandState, sameIslandState);
   const reconnecting = useIslandReconnecting();
-  const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
   const [panel, setPanel] = useState<PanelKind>("none");
   const [note, setNote] = useState("");
+  const devices = useIslandPanelDevices(panel);
   const clockRef = useRef<HTMLSpanElement | null>(null);
   const micBarRef = useRef<HTMLDivElement | null>(null);
   const meetBarRef = useRef<HTMLDivElement | null>(null);
@@ -223,11 +284,9 @@ export function RecordingIslandOverlay() {
 
   useIslandRefsSync(clockRef, micBarRef, meetBarRef);
   useIslandResize(containerRef);
+  useIslandVisibilityFlag();
 
   const togglePanel = (target: Exclude<PanelKind, "none">) => {
-    if (target !== "mark" && target !== "discard") {
-      void api.get<DeviceSnapshot>("/api/devices").then(setDevices).catch(() => {});
-    }
     setPanel((prev) => (prev === target ? "none" : target));
   };
 
@@ -246,6 +305,7 @@ export function RecordingIslandOverlay() {
         <IslandHeader rec={rec} clockRef={clockRef} screenActive={screenActive} />
         <IslandMeters micBarRef={micBarRef} meetBarRef={meetBarRef} muted={rec.muted} />
         <IslandControls rec={rec} panel={panel} screenActive={screenActive} onTogglePanel={togglePanel} />
+        <IslandDeviceAlert lostChannels={rec.lost_channels} />
         <IslandSubPanel
           panel={panel} rec={rec} devices={devices} screenActive={screenActive}
           note={note} onNoteChange={setNote} onSubmitMarker={() => void submitMarker()} onClose={() => setPanel("none")}

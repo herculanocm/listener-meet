@@ -13,14 +13,40 @@ export interface IslandViewState {
   screen_label: string;
   screen_monitor: string | null;
   source_label: string;
+  lost_channels: readonly string[];
 }
 
+function buildIslandSourcePayload(v: string, devices: DeviceSnapshot | null): Record<string, unknown> | null {
+  if (v === "system") {
+    return { source_kind: "system", output_id: "", source_label: "Sistema inteiro" };
+  }
+  if (v.startsWith("out:")) {
+    const outId = v.slice(4);
+    const out = devices?.outputs.find((o) => o.id === outId);
+    return { source_kind: "system", output_id: outId, source_label: out ? `Sistema inteiro: ${out.name}` : "Sistema inteiro" };
+  }
+  if (v.startsWith("app:")) {
+    const app = devices?.apps.find((a) => a.pid === Number(v.slice(4)));
+    if (!app) return null;
+    return { source_kind: "app", source_pid: app.pid, source_exe: app.exe, source_label: app.title || app.exe };
+  }
+  return null;
+}
+
+// Listas vivas de microfone e saída (padrão, saídas do sistema e apps), atualizadas a cada abertura mesmo gravando (F6.6)
 function IslandDevicesPanel({ rec, devices }: { rec: IslandViewState; devices: DeviceSnapshot | null }) {
   return (
     <div className="mt-2.5 space-y-1.5 border-t border-[var(--border)] pt-2.5 text-xs leading-4">
       <select
+        data-testid="island-mic-select"
+        aria-label="Trocar microfone"
         defaultValue=""
-        onChange={(e) => e.target.value && api.post("/api/recording/devices", { mic_device_id: e.target.value })}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (!v) return;
+          void api.post("/api/recording/devices", { mic_device_id: v }).catch(() => {});
+          e.target.value = "";
+        }}
         className="h-7 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2 text-xs leading-4 text-[var(--text)]"
       >
         <option value="" disabled>Trocar microfone…</option>
@@ -28,20 +54,23 @@ function IslandDevicesPanel({ rec, devices }: { rec: IslandViewState; devices: D
         {(devices?.mics || []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
       </select>
       <select
+        data-testid="island-output-select"
+        aria-label="Trocar saída de áudio"
         defaultValue=""
         onChange={(e) => {
-          const v = e.target.value;
-          if (v === "system") api.post("/api/recording/devices", { source_kind: "system", output_id: "", source_label: "Sistema inteiro" });
-          else if (v.startsWith("app:")) {
-            const app = devices?.apps.find((a) => a.pid === Number(v.slice(4)));
-            if (app) api.post("/api/recording/devices", { source_kind: "app", source_pid: app.pid, source_exe: app.exe, source_label: app.title || app.exe });
-          }
+          const payload = buildIslandSourcePayload(e.target.value, devices);
+          if (!payload) return;
+          void api.post("/api/recording/devices", payload).catch(() => {});
+          e.target.value = "";
         }}
         className="h-7 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2 text-xs leading-4 text-[var(--text)]"
       >
         <option value="" disabled>Saída: {rec.source_label || "manter"}</option>
         <option value="system">Sistema inteiro</option>
-        {(devices?.apps || []).map((a) => <option key={a.pid} value={`app:${a.pid}`}>{a.exe}</option>)}
+        {(devices?.outputs || []).map((o) => (
+          <option key={o.id} value={`out:${o.id}`}>Sistema inteiro: {o.name}</option>
+        ))}
+        {(devices?.apps || []).map((a) => <option key={`${a.pid}-${a.exe}`} value={`app:${a.pid}`}>{a.exe}</option>)}
       </select>
     </div>
   );

@@ -5,11 +5,12 @@ import { acceptToast, createToastDedupeState, resetToastDedupe } from "../api/co
 import type { AppStatus, PendingCallInfo, RecordingState, RecordingSummary } from "../api/types";
 import { PostRecordingCard } from "../components/PostRecordingCard";
 import { Button } from "../components/Primitives";
+import { clearPendingDeviceToast, consumePendingDeviceToasts, deviceLostMessage, isIslandVisible } from "../state/recording";
 import { useOverlayTheme } from "./overlayTheme";
 
 interface ToastItem {
   id: string;
-  kind: "ready" | "info" | "error";
+  kind: "ready" | "info" | "warning" | "error";
   text: string;
   actionLabel?: string;
 }
@@ -52,6 +53,51 @@ function fetchInitialCardState(
   }).finally(() => { if (!signal.aborted) onReady(); });
 }
 
+function createToastControllers(
+  setToasts: React.Dispatch<React.SetStateAction<ToastItem[]>>,
+  timers: Map<string, number>,
+) {
+  let dedupe = createToastDedupeState();
+  const scheduleDismiss = (id: string) => {
+    const prev = timers.get(id);
+    if (prev !== undefined) window.clearTimeout(prev);
+    const tid = window.setTimeout(() => {
+      timers.delete(id);
+      setToasts((cur) => cur.filter((t) => t.id !== id));
+    }, 6000);
+    timers.set(id, tid);
+  };
+  const addToast = (data: Record<string, unknown>) => {
+    const res = acceptToast(dedupe, data.id);
+    if (!res.accepted) return;
+    dedupe = res.next;
+    const item: ToastItem = {
+      id: res.key,
+      kind: (data.kind as ToastItem["kind"]) || "info",
+      text: String(data.text || ""),
+      actionLabel: data.actionLabel ? String(data.actionLabel) : undefined,
+    };
+    setToasts((prev) => [item, ...prev].slice(0, 3));
+    scheduleDismiss(item.id);
+  };
+  const addDeviceLost = (channel: string) => {
+    const text = deviceLostMessage(channel);
+    if (!text) return;
+    const id = `device:${channel}`;
+    const item: ToastItem = { id, kind: "warning", text };
+    setToasts((prev) => (prev.some((t) => t.id === id) ? prev : [item, ...prev].slice(0, 3)));
+    scheduleDismiss(id);
+  };
+  const removeDeviceLost = (channel: string) => {
+    const id = `device:${channel}`;
+    const prev = timers.get(id);
+    if (prev !== undefined) { window.clearTimeout(prev); timers.delete(id); }
+    setToasts((cur) => (cur.some((t) => t.id === id) ? cur.filter((t) => t.id !== id) : cur));
+  };
+  const resetDedupe = () => { dedupe = resetToastDedupe(dedupe); };
+  return { addToast, addDeviceLost, removeDeviceLost, resetDedupe };
+}
+
 function useSystemCardsState(mode: "toast" | "call-prompt") {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [postSummary, setPostSummary] = useState<RecordingSummary | null>(null);
@@ -59,22 +105,30 @@ function useSystemCardsState(mode: "toast" | "call-prompt") {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const timers = new Set<number>();
+    const timers = new Map<string, number>();
     const ctrl = new AbortController();
-    let dedupe = createToastDedupeState();
-    const addToast = (data: Record<string, unknown>) => {
-      const res = acceptToast(dedupe, data.id);
-      if (!res.accepted) return;
-      dedupe = res.next;
-      const item: ToastItem = { id: res.key, kind: (data.kind as ToastItem["kind"]) || "info", text: String(data.text || ""), actionLabel: data.actionLabel ? String(data.actionLabel) : undefined };
-      setToasts((prev) => [item, ...prev].slice(0, 3));
-      const tid = window.setTimeout(() => { timers.delete(tid); setToasts((prev) => prev.filter((t) => t.id !== item.id)); }, 6000);
-      timers.add(tid);
-    };
-    fetchInitialCardState(mode, ctrl.signal, setCallInfo, setPostSummary, addToast, () => setReady(true));
+    const tc = createToastControllers(setToasts, timers);
+    fetchInitialCardState(mode, ctrl.signal, setCallInfo, setPostSummary, tc.addToast, () => {
+      if (mode === "toast" && !isIslandVisible()) {
+        consumePendingDeviceToasts().forEach(tc.addDeviceLost);
+      }
+      setReady(true);
+    });
     const offs = [
-      onEvent("connection.state", (d) => { if (d.connected === false) dedupe = resetToastDedupe(dedupe); }),
-      onEvent("toast", (data) => { if (mode === "toast") addToast(data); }),
+      onEvent("connection.state", (d) => { if (d.connected === false) tc.resetDedupe(); }),
+      onEvent("toast", (data) => { if (mode === "toast") tc.addToast(data); }),
+      onEvent("recording.device", (d) => {
+        if (mode !== "toast") return;
+        const ch = typeof d.channel === "string" ? d.channel : "";
+        if (!ch) return;
+        if (d.kind === "device_back") {
+          clearPendingDeviceToast(ch);
+          tc.removeDeviceLost(ch);
+        } else if (d.kind === "device_lost" && !isIslandVisible()) {
+          clearPendingDeviceToast(ch);
+          tc.addDeviceLost(ch);
+        }
+      }),
       onEvent("recording.stopped", (d) => { if (mode === "toast") setPostSummary(d as unknown as RecordingSummary); }),
       onEvent("recording.state", (d) => { if (mode === "toast" && Boolean(d.active)) setPostSummary(null); }),
       onEvent("call.detected", (d) => setCallInfo(d as unknown as PendingCallInfo)),
@@ -122,6 +176,13 @@ function CallPromptCard({ callInfo, containerRef }: { callInfo: PendingCallInfo 
   );
 }
 
+function toastIcon(kind: ToastItem["kind"]) {
+  if (kind === "ready") return <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--success)]" />;
+  if (kind === "error") return <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger-text)]" />;
+  if (kind === "warning") return <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning)]" />;
+  return <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--info)]" />;
+}
+
 function ToastListCard({
   toasts,
   postSummary,
@@ -142,13 +203,7 @@ function ToastListCard({
       {postSummary && <PostRecordingCard summary={postSummary} compact onDismiss={onDismissPost} onOpen={onOpenMeeting} />}
       {toasts.map((t) => (
         <div key={t.id} className="flex items-start gap-2.5 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--overlay-bg)] p-3 shadow-[var(--shadow-overlay)]">
-          {t.kind === "ready" ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--success)]" />
-          ) : t.kind === "error" ? (
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger-text)]" />
-          ) : (
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--info)]" />
-          )}
+          {toastIcon(t.kind)}
           <div className="min-w-0 flex-1 text-sm leading-5 text-[var(--text)]">{t.text}</div>
           <button type="button" onClick={() => onDismissToast(t.id)} className="rounded-[4px] p-0.5 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer">
             <X className="h-3.5 w-3.5" />

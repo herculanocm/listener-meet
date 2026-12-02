@@ -15,7 +15,14 @@ import type {
 } from "../api/types";
 import { applyTheme, readStoredTheme } from "../lib/theme";
 import { invalidate, useResource } from "../lib/useResource";
-import { recordingStore, startRecordingFeed, useRecording } from "../state/recording";
+import {
+  clearPendingDeviceToast,
+  isIslandVisible,
+  queuePendingDeviceToast,
+  recordingStore,
+  startRecordingFeed,
+  useRecording,
+} from "../state/recording";
 
 type ResourceKey = "status" | "meetings" | "people" | "actions" | "settings" | "queue";
 type QueueProgressPatch = Record<number, { step: string; progress: number }>;
@@ -161,8 +168,23 @@ function dispatchWorkspaceEvent(name: string, data: Record<string, unknown>, cb:
     void invokeTauri("hide_overlay", { label: "call-prompt" }).catch(() => {});
   } else if (name === "toast") {
     void invokeTauri("show_overlay", { label: "toast" }).catch(() => {});
+  } else if (name === "recording.device") {
+    handleRecordingDeviceEvent(data);
   } else if (name === "hotkey.action") {
     handleHotkeyAction(data, cb);
+  }
+}
+
+// F6.6 (U-219, D-144): abre o toast de canal perdido só quando a ilha estiver recolhida.
+function handleRecordingDeviceEvent(data: Record<string, unknown>): void {
+  const ch = typeof data.channel === "string" ? data.channel : "";
+  if (data.kind === "device_back") {
+    if (ch) clearPendingDeviceToast(ch);
+    return;
+  }
+  if (data.kind === "device_lost" && !isIslandVisible()) {
+    if (ch) queuePendingDeviceToast(ch);
+    void invokeTauri("show_overlay", { label: "toast" }).catch(() => {});
   }
 }
 

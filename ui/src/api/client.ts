@@ -26,9 +26,9 @@ const LOCK_NAME = "listener-sse";
 const CHANNEL_NAME = "listener-events";
 const OVERLAY_HIDDEN_CLOSE_MS = 5000;
 
-// Eventos do barramento SSE único, incluindo os novos da F6.3 (0B.1, contrato 1) e F6.5 (`connection.state` sintético)
+// Eventos do barramento SSE único, incluindo os novos da F6.3 (0B.1, contrato 1), F6.5 (`connection.state`) e F6.6 (`recording.device`)
 const SSE_EVENT_NAMES = [
-  "recording.state", "recording.tick", "recording.marker", "recording.stopped", "recording.cancelled",
+  "recording.state", "recording.tick", "recording.marker", "recording.device", "recording.stopped", "recording.cancelled",
   "screen.state", "live.caption", "live.state", "partial.state", "partial.updated",
   "suggest.screen", "suggest.option", "suggest.done", "suggest.rated", "suggest.state", "suggest.hint",
   "queue.changed", "queue.progress", "meetings.changed", "people.changed", "settings.changed",
