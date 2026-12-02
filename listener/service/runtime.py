@@ -13,6 +13,7 @@ from ..log import get_logger
 from ..model import AppState
 from . import devices_api, media_storage, queue_ops, recording_setup
 from .call_controller import CallController
+from .device_liveness import DeviceLivenessLoop, DeviceLivenessTracker
 from .events import EventBus
 from .export_controller import ExportController
 from .hotkeys_controller import HotkeysController
@@ -62,6 +63,7 @@ class ServiceRuntime:
         self.exports = ExportController(self)
         self.models = ModelsController(self)
         self.queue_watcher = queue_ops.QueueWatcher(self)
+        self.device_liveness = DeviceLivenessLoop()
         self._lock = threading.RLock()
         self._state = AppState.IDLE
         self._session: ActiveSession | None = None
@@ -85,6 +87,7 @@ class ServiceRuntime:
             "meeting_id": sess.meeting_id, "elapsed_s": round(rec.elapsed(), 2),
             "levels": {k: round(float(v), 4) for k, v in rec.levels().items()},
             "health": {k: str(v) for k, v in rec.health().items()},
+            "lost_channels": sorted(rec.snapshot.lost),
             "paused": bool(rec.paused), "muted": bool(rec.muted), "markers": int(rec.markers),
         }
 
@@ -116,7 +119,7 @@ class ServiceRuntime:
         with self._lock:
             sess, st, last = self._session, self._state, self._last_summary
         if sess is None:
-            return {"state": str(st), "active": False, "last_summary": last}
+            return {"state": str(st), "active": False, "lost_channels": [], "last_summary": last}
         return {
             "state": str(st), "active": True, **self._rec_fields(sess),
             "title": sess.title, "source_label": sess.recorder.source.label,
@@ -165,7 +168,7 @@ class ServiceRuntime:
             mid = self._create_session_meeting(payload, src, lang, title)
             self.platform.mic_mute().set_device(mic)
             self.platform.keep_awake(True)
-            rec = Recorder(self.platform, self.store, mid, cfg)
+            rec = Recorder(self.platform, self.store, mid, cfg, clock=getattr(self.platform, "clock", None))
             rec.start()
             live_on = bool(payload.get("live_enabled", self.store.get(SPECS["live.enabled"])))
             live_names = bool(payload.get("live_names", self.store.get(SPECS["live.names"])))
@@ -185,6 +188,7 @@ class ServiceRuntime:
                 self.screen.start(mid, t0, self._session.screen_monitor)
             self._write_lease()
             self._start_tick_loop()
+            self.device_liveness.start(DeviceLivenessTracker(rec, self.store, self.bus, mid))
             self.hotkeys.start_mute_poller()
             self.calls.on_busy_changed(True)
             log.info("serviço: gravação %s iniciada", mid)
@@ -240,6 +244,7 @@ class ServiceRuntime:
                 raise ValueError("nenhuma gravação ativa")
             self._state = AppState.SAVING
         self.bus.publish("recording.state", self.recording_snapshot())
+        self.device_liveness.stop()
         self._stop_tick_loop()
         self.live.stop(sess.recorder, cancel=False)
         self.screen.stop()
@@ -269,6 +274,7 @@ class ServiceRuntime:
             if sess is None or self._state == AppState.SAVING:
                 raise ValueError("nenhuma gravação ativa")
             self._state = AppState.SAVING
+        self.device_liveness.stop()
         self._stop_tick_loop()
         self.live.stop(sess.recorder, cancel=True)
         self.screen.cancel()
@@ -345,6 +351,7 @@ class ServiceRuntime:
         return media_storage.create_backup(self.store, target_dir)
 
     def shutdown(self) -> None:
+        self.device_liveness.stop()
         self._stop_tick_loop()
         if self.state != AppState.IDLE and self._session is not None:
             with suppress(Exception):

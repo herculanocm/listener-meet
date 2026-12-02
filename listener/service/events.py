@@ -18,6 +18,7 @@ HEARTBEAT_S = 15.0
 # montar, e o `id` deduplica contra os que chegarem pelo SSE (0.22.1, D-132)
 TOAST_TTL_S = 6.0
 TOAST_KEEP = 5
+RECORDING_DEVICE_EVENT = "recording.device"
 
 
 @dataclass(frozen=True, slots=True)
