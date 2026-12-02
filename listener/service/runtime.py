@@ -2,18 +2,16 @@
 e lançamento de workers — 100 % livre de Qt e `torch`."""
 from __future__ import annotations
 
-import json
 import threading
 import time
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ..config import language
 from ..config.defaults import SPECS
 from ..log import get_logger
-from ..model import AppState, SourceKind
-from . import devices_api, media_storage, queue_ops
+from ..model import AppState
+from . import devices_api, media_storage, queue_ops, recording_setup
 from .call_controller import CallController
 from .events import EventBus
 from .export_controller import ExportController
@@ -150,43 +148,10 @@ class ServiceRuntime:
 
     # ---------------------------------------------------------------- gravação
     def _build_record_config(self, payload: dict[str, Any]) -> tuple[AudioDevice | None, Any, str, str | None, Any]:
-        from ..capture.recorder import RecordConfig, SourceSpec
-
-        mic = self._find_mic(payload.get("mic_device_id"))
-        src_kind = str(payload.get("source_kind") or SourceKind.SYSTEM)
-        src = SourceSpec(
-            kind=src_kind, pid=int(payload["source_pid"]) if payload.get("source_pid") else None,
-            exe=str(payload.get("source_exe") or ""), output_id=str(payload.get("output_id") or ""),
-            label=str(payload.get("source_label") or ("Sistema inteiro" if src_kind == SourceKind.SYSTEM else "App")),
-        )
-        lang = str(payload.get("language") or language.default_language(self.store))
-        title = str(payload.get("title") or "").strip() or None
-        cfg = RecordConfig(mic_device=mic, source=src, chunk_seconds=float(self.store.get(SPECS["capture.chunk_seconds"])))
-        errors = cfg.validate()
-        if errors:
-            raise ValueError("; ".join(errors))
-        return mic, src, lang, title, cfg
+        return recording_setup.build_record_config(self, payload)
 
     def _create_session_meeting(self, payload: dict[str, Any], src: Any, lang: str, title: str | None) -> int:
-        raw_ids = payload.get("expected_people_ids")
-        pids = sorted({int(x) for x in raw_ids if isinstance(x, int) and not isinstance(x, bool)}) if isinstance(raw_ids, list) else []
-        expected_json = json.dumps(pids) if pids else None
-        mid = self.store.create_meeting(
-            title=title, platform=src.exe or src.kind,
-            preset_id=int(payload["preset_id"]) if payload.get("preset_id") else None,
-            expected_participants=str(payload.get("participants") or "").strip() or None,
-            is_in_room=bool(payload.get("is_in_room", False)),
-            glossary=str(payload.get("glossary") or "").strip() or None,
-            expected_people_json=expected_json,
-            language=lang, goal=str(payload.get("goal") or "").strip() or None,
-        )
-        raw_calls = payload.get("glossary_call_ids")
-        if isinstance(raw_calls, list):
-            for raw_cid in raw_calls:
-                if isinstance(raw_cid, int) and not isinstance(raw_cid, bool):
-                    with suppress(Exception):
-                        self.store.llm_calls.set_meeting(raw_cid, mid)
-        return mid
+        return recording_setup.create_session_meeting(self, payload, src, lang, title)
 
     def start_recording(self, payload: dict[str, Any]) -> dict[str, Any]:
         from ..capture.recorder import Recorder
