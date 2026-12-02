@@ -376,6 +376,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tauri", action="store_true", help="Mede o executável release Tauri v2 (5 aberturas, RAM, overlays e CPU)"); ap.add_argument("--sse", action="store_true", help="Mede `sse_subscribers` e `fetch` p95 com o binário Tauri")
     ap.add_argument("--http", action="store_true", help="Mede 2ª e 10ª `/api/status` em keep-alive com o binário Tauri"); ap.add_argument("--record", type=int, metavar="N", help="Mede CPU e RAM da casca numa gravação de N s com legenda")
     ap.add_argument("--shots", action="store_true", help="Captura quadros da janela principal no 1º s em tema escuro"); ap.add_argument("--runs", type=int, default=5, help="Número de aberturas a frio no modo --tauri (padrão: 5)")
+    ap.add_argument("--recovery", action="store_true", help="Mede queda do serviço e religação da casca Tauri em 3 sessões (F6.5, critério 4)")
     args = ap.parse_args(argv)
     checklist = ["cd ui && npx @tauri-apps/cli dev (confirmar abertura <= 2,0 s e Mica no Windows 11)", "Compartilhar tela no Teams e confirmar que island/drawer/toast somem (WDA_EXCLUDEFROMCAPTURE)",
                  "Clicar nos botões da Ilha e do Drawer durante a chamada sem tirar o foco do Teams (WS_EX_NOACTIVATE)", "Medir CPU/RAM durante gravação com --live e --screen (teto: <= 3 % de um núcleo para os overlays)"]
@@ -386,6 +387,9 @@ def main(argv: list[str] | None = None) -> int:
         ("http", args.http, lambda: _run_mode("listener-probe-http-db-", ("http_pass",), lambda u, t, _o: _measure_http(u, t), overlays=False)),
         ("record", args.record is not None, lambda: _run_mode("listener-probe-rec-db-", ("record_pass",), lambda u, t, o: _measure_record(u, t, int(o["tauri_pid"]), o["service_pid"], max(1, int(args.record))), overlays=True)),
         ("shots", args.shots, lambda: _run_mode("listener-probe-shots-db-", ("shots_pass",), lambda _u, _t, o: _capture_main_shots(o["hwnds"].get("main")), overlays=False, theme="dark"))]
+    if args.recovery:
+        from scripts.tauri_recovery_probe import probe_recovery
+        enabled.append(("recovery", True, lambda: probe_recovery(runs=3)))
     report.update({name: fn() for name, active, fn in enabled if active})
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if all(bool(report[k].get("ok")) for k in report if k not in ("toolchain", "windows_checklist")) else 1

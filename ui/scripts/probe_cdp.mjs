@@ -57,7 +57,7 @@ function isPidAlive(pid) {
   }
 }
 
-function terminateProcessTree(pid, signal = "SIGTERM") {
+export function terminateProcessTree(pid, signal = "SIGTERM") {
   if (!pid || !Number.isInteger(pid) || pid <= 0) return;
   if (process.platform === "win32") {
     spawnSync("taskkill", ["/F", "/T", "/PID", String(pid)], { stdio: "ignore", timeout: 5000 });
@@ -85,7 +85,7 @@ async function waitProcessExit(proc, timeoutMs) {
   });
 }
 
-async function waitPidDead(pid, timeoutMs) {
+export async function waitPidDead(pid, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (!isPidAlive(pid)) return true;
@@ -238,9 +238,9 @@ async function stopSeededService(proc, handshake) {
   proc.stderr?.destroy();
 }
 
-export async function startSeededService(uiDir, tmpBase, extraEnv = {}) {
+export async function startSeededService(uiDir, tmpBase, extraEnv = {}, opts = {}) {
   const py = findPython();
-  const dbDir = fs.mkdtempSync(path.join(tmpBase, "db-"));
+  const dbDir = opts.dbDir || fs.mkdtempSync(path.join(tmpBase, "db-"));
   const seedScript = path.join(REPO_ROOT, "scripts", "ui_seed.py");
   const env = {
     ...process.env,
@@ -250,14 +250,14 @@ export async function startSeededService(uiDir, tmpBase, extraEnv = {}) {
     LISTENER_LIVE: "fake",
     ...extraEnv,
   };
-  const r = spawnSync(py, [seedScript, "--db", dbDir, "--meetings", "12", "--audio-min", "1", "--pause-queue"], {
-    cwd: REPO_ROOT,
-    env,
-    encoding: "utf-8",
-  });
-  if (r.status !== 0) throw new Error(`ui_seed falhou: ${r.stderr}`);
-
-  const proc = spawn(py, ["-m", "listener", "--service", "--db", dbDir, "--port", "0", "--ui-dir", uiDir], { cwd: REPO_ROOT, env });
+  if (!opts.skipSeed) {
+    const seedArgs = opts.seedArgs || ["--meetings", "12", "--audio-min", "1", "--pause-queue"];
+    const r = spawnSync(py, [seedScript, "--db", dbDir, ...seedArgs], { cwd: REPO_ROOT, env, encoding: "utf-8" });
+    if (r.status !== 0) throw new Error(`ui_seed falhou: ${r.stderr}`);
+  }
+  const svcArgs = ["-m", "listener", "--service", "--db", dbDir, "--port", String(opts.port ?? 0), "--ui-dir", uiDir];
+  if (opts.token) svcArgs.push("--token", String(opts.token));
+  const proc = spawn(py, svcArgs, { cwd: REPO_ROOT, env });
   const handshake = await new Promise((resolve, reject) => {
     let buf = "";
     const timer = setTimeout(() => reject(new Error("timeout esperando handshake do serviço")), 15_000);
@@ -273,6 +273,8 @@ export async function startSeededService(uiDir, tmpBase, extraEnv = {}) {
   return {
     url: handshake.url,
     token: handshake.token,
+    pid: handshake.pid,
+    procPid: proc.pid,
     dbDir,
     stop: () => stopSeededService(proc, handshake),
   };

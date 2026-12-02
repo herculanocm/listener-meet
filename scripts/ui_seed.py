@@ -115,6 +115,21 @@ def _seed_artifacts(store: Store, mid: int, jid: int, p1: int, idx: int) -> None
         store.add_marker(mid, 30_000, f"Marco principal #{idx + 1}")
 
 
+def _seed_recording_meetings(store: Store, count: int) -> list[int]:
+    """Insere `count` reuniões em `gravando` com 1 s de áudio FLAC para testes de queda (F6.5)."""
+    ids: list[int] = []
+    if count <= 0:
+        return ids
+    sr = 16000
+    t = np.linspace(0.0, 1.0, sr, endpoint=False, dtype=np.float32)
+    flac = encode_flac((np.sin(2.0 * np.pi * 240.0 * t) * 0.15).astype(np.float32), sr)
+    for idx in range(count):
+        mid = store.create_meeting(f"Gravação ativa #{idx + 1}", "system", None, None, language="pt-BR")
+        store.insert_chunk(mid, "L", 0, 0, sr, sr, 0, flac)
+        ids.append(mid)
+    return ids
+
+
 def seed_database(
     db_dir: Path,
     *,
@@ -123,8 +138,9 @@ def seed_database(
     total_segments: int = 90_000,
     pending_jobs: int = 0,
     pause_queue: bool = False,
+    recording_meetings: int = 0,
 ) -> dict[str, Any]:
-    """Popula o banco em `db_dir` pelas APIs de `Store` (F6.3, Aceite; F6.4, C3)."""
+    """Popula o banco em `db_dir` pelas APIs de `Store` (F6.3, Aceite; F6.4, C3; F6.5, critério 8)."""
     statuses = (MeetingStatus.PROCESSED, MeetingStatus.REVIEWED, MeetingStatus.PROCESSED, MeetingStatus.RECORDED,
                 MeetingStatus.INTERRUPTED)
     pending_count = max(0, pending_jobs)
@@ -157,11 +173,13 @@ def seed_database(
                 _build_segments(mid, jid, n_segs, me_id, p1, p2, cids, pending_voice=pending_voice),
             )
             _seed_artifacts(store, mid, jid, p1, idx)
+        recording_ids = _seed_recording_meetings(store, recording_meetings)
         if pause_queue:
             store.set_setting("pipeline.paused_manual", "1")
     return {"db": str(db_dir), "people": 1 + len(others), "meetings": meetings, "segments": seeded_segs,
             "audio_meeting_id": audio_meeting_id, "audio_min": audio_min,
-            "pending_jobs": min(pending_count, meetings), "queue_paused": pause_queue}
+            "pending_jobs": min(pending_count, meetings), "queue_paused": pause_queue,
+            "recording_ids": recording_ids}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -171,13 +189,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--audio-min", type=int, default=60, help="Duração em min da reunião com áudio (padrão: 60)")
     ap.add_argument("--pending-jobs", type=int, default=0, help="Número de jobs deixados pendentes (padrão: 0)")
     ap.add_argument("--pause-queue", action="store_true", help="Grava pipeline.paused_manual=1 para sondas sem worker")
+    ap.add_argument("--recording-meetings", type=int, default=0, help="Número de reuniões deixadas em gravando (padrão: 0)")
+    ap.add_argument("--add-recording-only", action="store_true", help="Apenas acrescenta reuniões gravando num banco existente")
     args = ap.parse_args(argv)
+    if args.add_recording_only:
+        with Store(Path(args.db)) as store:
+            rec_ids = _seed_recording_meetings(store, max(1, args.recording_meetings))
+        print(json.dumps({"recording_ids": rec_ids}, ensure_ascii=False))
+        return 0
     summary = seed_database(
         Path(args.db),
         meetings=args.meetings,
         audio_min=args.audio_min,
         pending_jobs=args.pending_jobs,
         pause_queue=args.pause_queue,
+        recording_meetings=args.recording_meetings,
     )
     print(json.dumps(summary, ensure_ascii=False))
     return 0
