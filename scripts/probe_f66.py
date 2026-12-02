@@ -10,6 +10,7 @@ aparelhos, apps ou janelas (apenas ids de endpoint resumidos via `log_id`, conta
 
 Uso:
   .venv\\Scripts\\python.exe scripts\\probe_f66.py
+  .venv\\Scripts\\python.exe scripts\\probe_f66.py --cpu 120
   .venv\\Scripts\\python.exe scripts\\probe_f66.py --non-interactive
   .venv\\Scripts\\python.exe scripts\\probe_f66.py --inventory-only
 """
@@ -22,7 +23,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -34,41 +34,12 @@ if str(ROOT) not in sys.path:
 
 from listener.platform.base import log_id  # noqa: E402
 from listener.store import Store  # noqa: E402
+from scripts import probe_f66_metrics as pm  # noqa: E402
 
 GUARD_ENDPOINTS_MSG = "leitura dos endpoints pedida fora da thread da interface: ignorada"
 GUARD_PORTAUDIO_MSG = "reinício do PortAudio pedido fora da thread da interface: ignorado"
-
-
-def build_static_inventory() -> dict[str, Any]:
-    """Fatos do Escopo e mapa das guardas de thread principal em `listener/platform/` e chamadores de `listener/service/`."""
-    return {
-        "escopo_facts": [
-            {"fact": "Recorder.check_devices só é chamado em controller.py e __main__.py (--selftest), nunca em listener/service/",
-             "refs": ["listener/ui/controller.py:1119", "listener/__main__.py:80", "listener/capture/reopen.py:145",
-                      "listener/service/runtime.py:342-355"]},
-            {"fact": "refresh_audio_devices e audio_endpoints recusam fora da thread principal",
-             "refs": ["listener/platform/win32/platform.py:348-349", "listener/platform/win32/platform.py:378-380"]},
-            {"fact": "No serviço, a thread principal fica presa em server.serve_forever(); rotas rodam em threads do ThreadingHTTPServer",
-             "refs": ["listener/service/server.py:91", "listener/service/server.py:379"]},
-        ],
-        "main_thread_guards": [
-            {"file_line": "listener/platform/common/portaudio.py:43", "symbol": "portaudio.restart", "returns_off_main": False},
-            {"file_line": "listener/platform/win32/output.py:115", "symbol": "Win32Output.remember_wasapi_ids", "returns_off_main": None},
-            {"file_line": "listener/platform/win32/platform.py:348", "symbol": "Win32Platform.refresh_audio_devices", "returns_off_main": False},
-            {"file_line": "listener/platform/win32/platform.py:378", "symbol": "Win32Platform.audio_endpoints", "returns_off_main": None},
-        ],
-        "service_callers": [
-            {"caller": "listener/service/devices_api.py:18", "calls": "platform.list_input_devices -> refresh_audio_devices"},
-            {"caller": "listener/service/devices_api.py:19", "calls": "platform.default_input_device -> list_input_devices -> refresh_audio_devices"},
-            {"caller": "listener/service/devices_api.py:20", "calls": "platform.audio_endpoints"},
-            {"caller": "listener/service/devices_api.py:39-43", "calls": "platform.default_input_device / list_input_devices -> refresh_audio_devices"},
-            {"caller": "listener/service/devices_api.py:82", "calls": "platform.open_system_loopback -> audio_endpoints"},
-            {"caller": "listener/service/devices_api.py:134", "calls": "rec.switch_mic -> _reread -> refresh_audio_devices"},
-            {"caller": "listener/service/devices_api.py:144", "calls": "platform.audio_endpoints"},
-            {"caller": "listener/service/devices_api.py:154", "calls": "rec.switch_source -> open_system_loopback -> audio_endpoints"},
-            {"caller": "listener/service/runtime.py:204", "calls": "rec.start -> open_mic / open_system_loopback -> audio_endpoints"},
-        ],
-    }
+build_static_inventory = pm.build_static_inventory
+_probe_worker_thread_guards = pm.probe_worker_thread_guards
 
 
 def _api_json(url: str, token: str, *, method: str = "GET", body: dict[str, Any] | None = None, timeout: float = 10.0) -> dict[str, Any]:
@@ -115,28 +86,6 @@ def _guard_delta(before: dict[str, int], after: dict[str, int]) -> dict[str, int
     return {k: after.get(k, 0) - before.get(k, 0) for k in after}
 
 
-def _probe_worker_thread_guards() -> dict[str, Any]:
-    """Confirma em processo real quais guardas de `Win32Platform` recusam quando chamadas fora da thread principal."""
-    if sys.platform != "win32":
-        return {"supported": False}
-    from listener.platform.common import portaudio
-    from listener.platform.win32.platform import Win32Platform
-
-    plat = Win32Platform()
-    res: dict[str, Any] = {"supported": True}
-
-    def _run() -> None:
-        res["refresh_audio_devices_off_main"] = plat.refresh_audio_devices()
-        res["audio_endpoints_off_main_is_none"] = plat.audio_endpoints() is None
-        res["portaudio_restart_off_main"] = portaudio.restart()
-        res["audio_devices_changed_off_main"] = plat.audio_devices_changed()
-
-    t = threading.Thread(target=_run, name="f66-guard-probe")
-    t.start()
-    t.join(timeout=10.0)
-    return res
-
-
 def _read_meeting_device_events(db_dir: Path, meeting_id: int) -> list[dict[str, Any]]:
     wanted = {"device_lost", "device_back", "device_change", "source_change", "warning"}
     out: list[dict[str, Any]] = []
@@ -164,7 +113,7 @@ def _start_probe_service(db_dir: Path) -> tuple[subprocess.Popen[str], str, str,
         st.set_setting("log.level", "DEBUG")
     proc = subprocess.Popen(  # noqa: S603
         [sys.executable, "-m", "listener", "--service", "--db", str(db_dir), "--port", "0"],
-        cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+        cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
     )
     if proc.stdout is None:
         raise RuntimeError("stdout indisponível")
@@ -203,10 +152,12 @@ def _measure_plug_detect(url: str, token: str, base_snap: dict[str, Any], log_pa
         new_mics = sorted(set(last["mic_ids"]) - base_mics)
         new_outs = sorted(set(last["output_ids"]) - base_outs)
         if new_mics or new_outs:
+            new_raw_mics = [m["raw_id"] for m in last["_raw_mics"] if m["id"] in set(new_mics)]
             return {
                 "appeared": True, "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
                 "new_mic_ids": new_mics, "new_output_ids": new_outs,
                 "guard_hits_delta": _guard_delta(g0, _count_guard_logs(log_path)),
+                "_new_mic_raw_ids": new_raw_mics,
             }
         time.sleep(0.5)
     return {
@@ -255,35 +206,71 @@ def _switch_devices_in_recording(url: str, token: str, log_path: Path) -> dict[s
     }
 
 
+def _recording_elapsed_ms(url: str, token: str) -> float:
+    st = _api_json(f"{url}/api/recording/state", token)
+    return round(float(st.get("elapsed_s") or 0.0) * 1000.0, 1)
+
+
+def _wait_recording_duration(url: str, token: str, target_s: float) -> None:
+    if target_s <= 0:
+        return
+    next_msg = time.perf_counter() + 30.0
+    while True:
+        elapsed_s = _recording_elapsed_ms(url, token) / 1000.0
+        rem = target_s - elapsed_s
+        if rem <= 0:
+            return
+        if time.perf_counter() >= next_msg:
+            sys.stderr.write(f"[F6.6 Item 3] Gravando ({elapsed_s:.0f}/{target_s:.0f} s)...\n")
+            sys.stderr.flush()
+            next_msg = time.perf_counter() + 30.0
+        time.sleep(min(2.0, rem))
+
+
 def _measure_recording_unplug_and_switch(
-    url: str, token: str, db_dir: Path, log_path: Path, *, interactive: bool, phase_s: float,
+    url: str, token: str, db_dir: Path, log_path: Path,
+    *, interactive: bool, phase_s: float, record_s: float, mic_raw_id: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     g0 = _count_guard_logs(log_path)
-    started = _api_json(f"{url}/api/recording/start", token, method="POST",
-                        body={"source_kind": "system", "live_enabled": False, "title": "sonda-f66"})
+    start_body: dict[str, Any] = {"source_kind": "system", "live_enabled": False, "title": "sonda-f66"}
+    if mic_raw_id:
+        start_body["mic_device_id"] = mic_raw_id
+    started = _api_json(f"{url}/api/recording/start", token, method="POST", body=start_body)
     mid = int(started["meeting_id"])
+    unplug_mark_ms: float | None = None
+    replug_mark_ms: float | None = None
     try:
         if interactive:
-            sys.stderr.write(f"[F6.6 Item 3a] Gravando (id={mid}). Desplugue o fone e pressione ENTER ({phase_s:.0f} s)...\n")
+            sys.stderr.write(f"[F6.6 Item 3a] Gravando (id={mid}). Pressione ENTER no instante em que desplugar o fone ({phase_s:.0f} s)...\n")
             sys.stderr.flush()
             input()
+            unplug_mark_ms = _recording_elapsed_ms(url, token)
             unplug_health = _poll_health(url, token, phase_s)
-            sys.stderr.write(f"[F6.6 Item 3b] Replugue o fone e pressione ENTER ({phase_s:.0f} s)...\n")
+            sys.stderr.write(f"[F6.6 Item 3b] Pressione ENTER no instante em que replugar o fone ({phase_s:.0f} s)...\n")
             sys.stderr.flush()
             input()
+            replug_mark_ms = _recording_elapsed_ms(url, token)
             replug_health = _poll_health(url, token, phase_s)
-            unplug_res: dict[str, Any] = {"interactive": True, "unplug_health": unplug_health, "replug_health": replug_health,
-                                          "guard_hits_delta": _guard_delta(g0, _count_guard_logs(log_path))}
+            _wait_recording_duration(url, token, record_s)
+            unplug_res: dict[str, Any] = {
+                "interactive": True, "opened_mic_requested": log_id(mic_raw_id) if mic_raw_id else "(padrao)",
+                "unplug_health": unplug_health, "replug_health": replug_health,
+                "guard_hits_delta": _guard_delta(g0, _count_guard_logs(log_path)),
+            }
         else:
-            unplug_res = {"interactive": False, "skipped": "requer dono plugando/desplugando o fone",
-                          "initial_health": _poll_health(url, token, 2.0),
-                          "guard_hits_delta": _guard_delta(g0, _count_guard_logs(log_path))}
+            unplug_res = {
+                "interactive": False, "skipped": "requer dono plugando/desplugando o fone",
+                "initial_health": _poll_health(url, token, 2.0),
+                "guard_hits_delta": _guard_delta(g0, _count_guard_logs(log_path)),
+            }
         switch_res = _switch_devices_in_recording(url, token, log_path)
     finally:
         with contextlib.suppress(Exception):
-            _api_json(f"{url}/api/recording/stop", token, method="POST", body={}, timeout=15.0)
+            _api_json(f"{url}/api/recording/stop", token, method="POST", body={}, timeout=20.0)
     events = _read_meeting_device_events(db_dir, mid)
     unplug_res["db_events"] = events
+    if interactive:
+        unplug_res["criterion_3"] = pm.summarize_criterion3(db_dir, mid, events, unplug_mark_ms, replug_mark_ms)
     switch_res["device_change_events"] = [e for e in events if e["type"] == "device_change"]
     return unplug_res, switch_res
 
@@ -306,7 +293,7 @@ def _recommend_design(item1: dict[str, Any], worker_guards: dict[str, Any], tota
     }
 
 
-def run_probe(*, interactive: bool, plug_timeout_s: float, phase_s: float) -> dict[str, Any]:
+def run_probe(*, interactive: bool, plug_timeout_s: float, phase_s: float, record_s: float = 180.0) -> dict[str, Any]:
     db_dir = Path(tempfile.mkdtemp(prefix="lm-probe-f66-"))
     log_path = db_dir / "logs" / "listener.log"
     proc: subprocess.Popen[str] | None = None
@@ -316,10 +303,15 @@ def run_probe(*, interactive: bool, plug_timeout_s: float, phase_s: float) -> di
         g0 = _count_guard_logs(log_path)
         snap1 = _sanitize_devices(_api_json(f"{url}/api/devices", token))
         item1 = {**_public_snapshot(snap1), "guard_hits_delta": _guard_delta(g0, _count_guard_logs(log_path))}
-        item2 = (_measure_plug_detect(url, token, snap1, log_path, plug_timeout_s)
-                 if interactive else {"interactive": False, "skipped": "requer dono plugando o fone"})
+        item2_raw = (_measure_plug_detect(url, token, snap1, log_path, plug_timeout_s)
+                     if interactive else {"interactive": False, "skipped": "requer dono plugando o fone"})
+        raw_mics_val = item2_raw.get("_new_mic_raw_ids")
+        new_raw_mics: list[str] = [str(x) for x in raw_mics_val] if isinstance(raw_mics_val, list) else []
+        item2 = _public_snapshot(item2_raw)
         item3, item4 = _measure_recording_unplug_and_switch(
-            url, token, db_dir, log_path, interactive=interactive, phase_s=phase_s,
+            url, token, db_dir, log_path,
+            interactive=interactive, phase_s=phase_s, record_s=record_s,
+            mic_raw_id=new_raw_mics[0] if new_raw_mics else None,
         )
         totals = _count_guard_logs(log_path)
         worker_guards = _probe_worker_thread_guards()
@@ -345,19 +337,26 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Sonda da etapa 0 da F6.6 (aparelhos no serviço local)")
     ap.add_argument("--inventory-only", action="store_true", help="Imprime apenas o inventário estático e teste direto das guardas")
     ap.add_argument("--non-interactive", action="store_true", help="Roda itens automáticos no serviço real sem esperar o fone")
+    ap.add_argument("--cpu", type=float, default=None, metavar="N", help="Mede a CPU só do processo do serviço gravando N s (critério 7)")
     ap.add_argument("--plug-timeout", type=float, default=20.0, help="Tempo máximo em segundos esperando o fone aparecer (padrão: 20)")
     ap.add_argument("--phase-seconds", type=float, default=12.0, help="Tempo em segundos em cada fase de desplugar/replugar (padrão: 12)")
+    ap.add_argument("--record-seconds", type=float, default=180.0, help="Duração mínima da gravação do item 3 em segundos (padrão: 180)")
     ap.add_argument("--out", help="Arquivo opcional para gravar o JSON de saída")
     args = ap.parse_args(argv)
-    if args.inventory_only:
-        report: dict[str, Any] = {
+    if args.cpu is not None:
+        report: dict[str, Any] = pm.run_cpu_probe(args.cpu, _start_probe_service, _stop_probe_service, _api_json)
+    elif args.inventory_only:
+        report = {
             "ok": True,
             "platform": sys.platform,
             "inventory": build_static_inventory(),
             "direct_worker_thread_check": _probe_worker_thread_guards(),
         }
     else:
-        report = run_probe(interactive=not args.non_interactive, plug_timeout_s=args.plug_timeout, phase_s=args.phase_seconds)
+        report = run_probe(
+            interactive=not args.non_interactive, plug_timeout_s=args.plug_timeout,
+            phase_s=args.phase_seconds, record_s=args.record_seconds,
+        )
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
