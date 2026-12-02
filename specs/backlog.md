@@ -57,9 +57,9 @@ Tamanho-alvo: 12 KB.
    - **F6.5, aprovada em 2026-12-01**
      ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md), `0.23.0`, `D-140`): no
      Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço. Em execução por
-     etapas, com quem executa. Validadas: a correção do teste que travava a suíte e a etapa 0, o inventário
-     (`D-141`). A seguir: um commit só em `tests/` para os dois testes instáveis por ordem (`test_theme.py` e
-     `test_summary_gate.py`) e a etapa 1 (a partida que recupera e a trava por pasta).
+     etapas, com quem executa. Validadas: a correção do teste que travava a suíte e a etapa 0 (`D-141`); os dois
+     testes instáveis por ordem e a etapa 1, a partida que recupera com a trava por pasta (`D-142`). A seguir: três
+     ajustes pequenos devolvidos da etapa 1 e a etapa 2 (a vigia do sidecar e a parada que espera salvar).
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
      serviço não chama a vida dos canais da F5.9; começa por uma sonda no Windows, com o dono.
    - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
@@ -75,6 +75,10 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.5 (em execução, `D-141`, `D-142`)**: com o app antigo aberto na pasta real, o serviço registra no log que
+  pulou a recuperação (a consulta da trava só foi provada com a plataforma de teste e com um mutex de teste); sair
+  do app gravando com a tela ligada deixa a reunião `gravada` (os 30 s e os 25 s da parada saem de conta, não de
+  medida).
 - **F6.4 (`0.22.2`, `D-134` a `D-139`)**: os doze critérios foram medidos pelas sondas em 2026-12-01, no código da
   `main`. Falta no uso real, no pacote `0.22.2`: uma ata, um chat ou uma exportação longa terminando sem erro de
   prazo; a tela de conexão guardando o que foi digitado quando o serviço demora; o Pré-voo abrindo com a legenda, o
@@ -160,9 +164,9 @@ só o Windows confirma.
 - **`.exe` 0.14.0**: a sonda `--probe`.
 
 ## Perguntas abertas ao dono (o padrão entre parênteses só vale com a resposta dele)
-- F6.5, antes da etapa 2: quando a casca morre à força, o serviço fica órfão, segue gravando sem interface e, com a
-  trava por pasta, impede o app de abrir ali. O serviço salva a gravação e sai sozinho quando a casca morre?
-  (padrão: sim)
+- F6.5: quando a casca morre à força, o serviço fica órfão, segue gravando sem interface e, com a trava por pasta,
+  impede o app de abrir ali. O serviço salva a gravação e sai sozinho quando a casca morre? (padrão: sim; com a
+  resposta, entra numa rodada própria depois da etapa 2)
 - F6.6 está em revisão: a aprovação é pedida quando a F6.5 fechar (padrão: aprovar com os padrões das perguntas
   dela).
 - F5.21: as miniaturas da aba "Sugestões" ficam na janela da reunião, que aparece na captura quando é compartilhada
@@ -238,8 +242,8 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 **Testes**
 - Instáveis sob carga, passam sozinhos: dois testes de `test_call_watch.py`
   (`test_failures_degrade_with_one_warning_and_recover_with_one_info` e
-  `test_the_app_exits_with_code_0_with_the_sensor_stuck_in_the_audio_system`), dois de `test_theme` por ordem e,
-  uma vez, `test_rag_ui.py::test_the_system_loopback_never_opens_with_the_player_playing`.
+  `test_the_app_exits_with_code_0_with_the_sensor_stuck_in_the_audio_system`) e, uma vez,
+  `test_rag_ui.py::test_the_system_loopback_never_opens_with_the_player_playing`.
 - A suíte inteira leva ~140 s com `-n 4 --dist loadgroup` e a rápida ~62 s (a meta era 8 s); mais processos pioram
   numa máquina com 2 núcleos de desempenho.
 - Testes e sondas deixam pastas `listener-*` na pasta temporária: passar os testes para o `tmp_path`.

@@ -97,6 +97,10 @@ as chamadas sem reunião.
 - **Testes de interface e coleta de lixo (D-141):** o `collect_qt_garbage` do `tests/conftest.py` drena o
   `DeferredDelete` antes e depois do `gc.collect()` e vale também para testes só com `qapp`; `LISTENER_LLM=fake` no
   teste do ao vivo de `test_ata_a_pedido.py` não muda o que ele afirma (a parcial já usava o provedor falso).
+- **Partida do serviço, F6.5 etapa 1 (D-142):** aceitos o `lambda` no lugar da função do sinal em `run_service`, o
+  `log.exception` da recuperação (como o da parada em `lifecycle.py`), o comentário condensado da trava em
+  `platform/base.py` e, no teste da ordem, a troca de `threading.Thread` e de `sys.stdout` pelo `monkeypatch`.
+  `Win32Platform.instance_exists` resolve para a `Win32Taskbar`, não para o padrão da base.
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL
