@@ -3,6 +3,22 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.23.0 (2026-12-02)
+- `F6.5` (`D-140` a `D-147`): queda e retomada do serviço.
+  - Partida: o serviço pega uma trava por pasta de banco antes de abrir o banco (o segundo sai com o código 75)
+    e, antes do primeiro pedido, marca como `interrompida` a reunião que ficou `gravando` ou `pausada`, limpa a
+    lease da fila e a enfileira. O aviso U-217 espera a primeira janela.
+  - Casca: uma vigia relança o serviço que cai (o primeiro em até 2 s, até 3 por sessão, com 5 s entre eles); o
+    código 75 não é relançado, e "Tentar de novo" pede um relançamento novo. A casca passa o próprio pid, e o
+    serviço salva a gravação e sai quando ela morre.
+  - Parada: a casca espera 30 s; o serviço espera até 25 s um salvamento em curso, com aviso no log aos 10 s.
+  - Workspace: a conexão vem só da casca e cai numa falha de rede, num 401 ou na queda do SSE, que tenta de novo
+    em 1 s e depois a cada 2 s; a faixa "Reconectando ao serviço…" (U-218) no Workspace e na ilha; os avisos não
+    se perdem nem se repetem entre processos; o player refaz a URL do áudio na volta.
+  - Medido no Windows: o serviço morto volta a responder em até 1,3 s e a janela religa em até 1,4 s; com a casca
+    derrubada, o serviço sai em 0,4 s e a mesma pasta abre de novo.
+  - Sondas: `tauri_probe.py --recovery` e o fluxo `ui/bench/f65/`.
+
 ## 0.22.2 (2026-12-01)
 - `F6.4` (`D-134` a `D-139`): acabamento para o Gate G6.
   - Workspace: o prazo de 15 s do cliente vale só para leitura (`GET`, `HEAD`); as escritas (chat, ata, exportação,

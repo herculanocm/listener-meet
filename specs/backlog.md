@@ -4,12 +4,14 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-02)
-- Versão 0.22.2, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
+- Versão 0.23.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
   redesign Workspace moderno em React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2
   `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`), F6.1 (`0.19.0`), F6.2 (`0.20.0`) e
   F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md);
-  correção `0.22.1` da revisão independente no Windows, `D-132`) e F6.4 (`0.22.2`, `D-134` a `D-139`,
-  [F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md)) implementadas (`CHANGELOG.md`); F7 é futuro.
+  correção `0.22.1` da revisão independente no Windows, `D-132`), F6.4 (`0.22.2`, `D-134` a `D-139`,
+  [F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md)) e F6.5 (`0.23.0`, `D-140` a `D-147`,
+  [F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md)) implementadas
+  (`CHANGELOG.md`); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
@@ -45,7 +47,8 @@ Tamanho-alvo: 12 KB.
        da chamada) e o teste à mão do critério 23.
      - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado sem terminal (Teams/Meet/Zoom,
        fila/ata, revisão, busca, exportação, troca de tema, backup e configurações). Conta no `0.22.2` que o dono
-       já usa (`D-144`); os últimos dias passam para o `0.23.0`, gerado com o OK dele quando a F6.5 fechar.
+       já usa (`D-144`); a F6.5 fechou (`D-147`), e os últimos dias passam para o `0.23.0` quando ele der o OK
+       para gerar o pacote.
      - **Lote W3 — limpeza final do PySide6 (só após a F6.5, a F6.6 e o OK explícito do dono, `CP13`,
        `D-134`)**: remover `listener/ui/` e
        `PySide6` (`pyproject.toml`, `requirements/windows.txt`), migrar/limpar `121` arquivos de teste dependentes de Qt e
@@ -55,19 +58,12 @@ Tamanho-alvo: 12 KB.
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
 2. Specs na ordem de execução aceita pelo dono (`D-134`); cada uma traz o briefing por etapas (`D-133`). As
    melhorias U-217 a U-221 estão reservadas nelas e entram no catálogo (`ux-melhorias.md`) com a aprovação de cada uma:
-   - **F6.5, aprovada em 2026-12-01**
-     ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md), `0.23.0`, `D-140`): no
-     Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço. Em execução por
-     etapas, com quem executa. Validadas: a correção do teste que travava a suíte e a etapa 0 (`D-141`); os dois
-     testes instáveis por ordem e a etapa 1, a partida que recupera com a trava por pasta (`D-142`); a etapa 2,
-     a vigia do sidecar e a parada que espera salvar (`D-143`); a etapa 3, o Workspace que religa e o serviço
-     que sai quando a casca morre (`D-146`). A seguir: o fechamento técnico (etapa 4: `0.23.0` e a suíte inteira).
    - **F6.6, aprovada em 2026-12-02** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md),
-     `0.24.0`, `D-144`): o serviço não chama a vida dos canais da F5.9. Da etapa 0, a sonda e o inventário das
-     guardas de thread principal estão validados (`D-146`); faltam os cinco números com o dono e o fone, numa
-     janela sem reunião e sem outra medida. A etapa 1 espera esses números.
-   - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: nenhuma. As branches `f65-e3-pb`, `f65-e3-pc`
-     e `f66-e0` estão integradas na `main`; os worktrees delas, em `..\lm-wt\`, saem com o OK do dono.
+     `0.24.0`, `D-144`): o serviço não chama a vida dos canais da F5.9. A etapa 0 está validada com os números do
+     dono e o fone (`D-148`): o problema existe, e a etapa 2, a thread dos aparelhos, fica. A seguir: a etapa 1,
+     com a correção da sonda na frente.
+   - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: nenhuma; os worktrees e as branches das trilhas
+     da etapa 3 da F6.5 saíram.
    - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
      aparece, edição que chega às outras janelas, rascunho que fica, modo estreito, teclado e transcrição longa.
 3. Documentos a ajustar ao código (`D-109`), por quem planeja: a tabela de processos e a linha "fila por polling" do
@@ -81,7 +77,7 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
-- **F6.5 (em execução, `D-141` a `D-146`)**: com o app antigo aberto na pasta real, o serviço registra no log que
+- **F6.5 (`0.23.0`, `D-140` a `D-147`)**: com o app antigo aberto na pasta real, o serviço registra no log que
   pulou a recuperação (a consulta da trava só foi provada com a plataforma de teste e com um mutex de teste); sair
   do app gravando com a tela ligada deixa a reunião `gravada` (os 30 s e os 25 s da parada saem de conta, não de
   medida); encerrar a casca à força, gravando, deixa a reunião `gravada` e o app reabre na pasta (`D-144`).
