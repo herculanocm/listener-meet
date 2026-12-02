@@ -1,13 +1,14 @@
-//! Gerencia o processo filho `python -m listener --service` (ou `listener-meet.exe --service`), lê o handshake JSON
-//! em thread própria em paralelo à abertura da janela WebView2, e encerra o filho de forma limpa na saída (F6.3: 1D.1, 1D.2).
+//! Gerencia o processo filho `python -m listener --service` (ou `listener-meet-core.exe --service`),
+//! lê o handshake JSON preservando o status de saída (código 75 = pasta em uso), delega a vigia
+//! para `sidecar_watch` e encerra o filho de forma limpa na saída.
 
+use crate::sidecar_watch::{SidecarSupervisor, WatchConfig};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "windows")]
@@ -15,8 +16,10 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
-const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(12);
+pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(12);
+pub(crate) const EXIT_ALREADY_RUNNING: i32 = 75;
+const HANDSHAKE_EXIT_GRACE: Duration = Duration::from_millis(500);
 
 #[cfg(target_os = "windows")]
 const FROZEN_NAMES: &[&str] = &["listener-meet-core.exe", "listener-meet.exe"];
@@ -30,16 +33,20 @@ pub struct ServiceInfo {
     pub pid: u32,
 }
 
-struct SidecarInner {
-    info: ServiceInfo,
+pub(crate) enum SpawnError {
+    AlreadyRunning,
+    Failed,
+}
+
+pub(crate) struct SidecarInner {
+    pub(crate) info: ServiceInfo,
     child: Option<Child>,
 }
 
 /// Envia `POST /api/app/shutdown` com token na loopback para parada graciosa do serviço (F6.3: 1D.1).
-fn post_shutdown(url: &str, token: &str) -> bool {
+pub(crate) fn post_shutdown(url: &str, token: &str) -> bool {
     let Some(rest) = url.strip_prefix("http://") else { return false };
-    let host_port = rest.split('/').next().unwrap_or("");
-    let Ok(addr) = host_port.parse::<SocketAddr>() else { return false };
+    let Ok(addr) = rest.split('/').next().unwrap_or("").parse::<SocketAddr>() else { return false };
     let timeout = Duration::from_secs(2);
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, timeout) else { return false };
     let _ = stream.set_write_timeout(Some(timeout));
@@ -55,19 +62,29 @@ fn post_shutdown(url: &str, token: &str) -> bool {
     true
 }
 
-fn wait_child_exit(child: &mut Child, timeout: Duration) -> bool {
+pub(crate) fn wait_child_exit_status(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
     let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
+    loop {
         match child.try_wait() {
-            Ok(Some(_)) => return true,
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(_) => return false,
+            Ok(Some(status)) => return Some(status),
+            Ok(None) => {
+                let now = Instant::now();
+                if now >= deadline { return None; }
+                std::thread::sleep((deadline - now).min(Duration::from_millis(25)));
+            }
+            Err(_) => return None,
         }
     }
-    false
 }
 
 impl SidecarInner {
+    pub(crate) fn try_wait_child(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        let Some(child) = self.child.as_mut() else { return Ok(None) };
+        let res = child.try_wait();
+        if matches!(res, Ok(Some(_)) | Err(_)) { self.child = None; }
+        res
+    }
+
     fn terminate(&mut self) {
         if let Some(mut child) = self.child.take() {
             if self.info.pid != 0 && self.info.pid != child.id() {
@@ -78,45 +95,56 @@ impl SidecarInner {
         }
     }
 
-    fn graceful_shutdown(&mut self) {
-        if self.child.is_none() {
-            return;
-        }
-        if !post_shutdown(&self.info.url, &self.info.token) {
+    pub(crate) fn graceful_shutdown_with(
+        &mut self,
+        send_shutdown: &(impl Fn(&str, &str) -> bool + ?Sized),
+        timeout: Duration,
+    ) -> Option<ExitStatus> {
+        if self.child.is_none() { return None; }
+        if !send_shutdown(&self.info.url, &self.info.token) {
             self.terminate();
-            return;
+            return None;
         }
-        let exited = match self.child.as_mut() {
-            Some(child) => wait_child_exit(child, SHUTDOWN_WAIT_TIMEOUT),
-            None => return,
-        };
-        if exited {
+        let status = self.child.as_mut().and_then(|c| wait_child_exit_status(c, timeout));
+        if status.is_some() {
             self.child = None;
-            return;
+            return status;
         }
         self.terminate();
+        None
     }
 }
 
 impl Drop for SidecarInner {
     fn drop(&mut self) {
-        self.graceful_shutdown();
+        let _ = self.graceful_shutdown_with(&post_shutdown, SHUTDOWN_WAIT_TIMEOUT);
     }
-}
-
-struct SidecarShared {
-    state: Mutex<Option<Result<SidecarInner, String>>>,
-    early_pid: Mutex<Option<u32>>,
-    handshake_timed_out: AtomicBool,
-    ready: Condvar,
 }
 
 #[derive(Clone)]
 pub struct SidecarState {
-    shared: Arc<SidecarShared>,
+    supervisor: SidecarSupervisor,
 }
 
-fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+impl SidecarState {
+    pub fn spawn_background() -> Self {
+        Self { supervisor: SidecarSupervisor::start(WatchConfig::production()) }
+    }
+
+    pub fn wait_info(&self) -> Result<ServiceInfo, String> {
+        self.supervisor.wait_info()
+    }
+
+    pub fn retry_service(&self) -> Result<ServiceInfo, String> {
+        self.supervisor.retry_service()
+    }
+
+    pub fn shutdown(&self) {
+        self.supervisor.shutdown();
+    }
+}
+
+pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|p| p.into_inner())
 }
 
@@ -131,9 +159,7 @@ fn find_repo_root(cwd: Option<&Path>, exe_path: Option<&Path>) -> Option<PathBuf
     let exe_dir = exe_path.and_then(|p| p.parent());
     for start in [cwd, exe_dir].into_iter().flatten() {
         for anc in start.ancestors() {
-            if anc.join("pyproject.toml").is_file() {
-                return Some(anc.to_path_buf());
-            }
+            if anc.join("pyproject.toml").is_file() { return Some(anc.to_path_buf()); }
         }
     }
     None
@@ -157,57 +183,32 @@ pub fn resolve_command_from(
     exe_path: Option<&Path>,
     cwd: Option<&Path>,
 ) -> (PathBuf, Vec<String>, Option<PathBuf>) {
-    let module_args = || {
-        ["-m", "listener", "--service", "--port", "0"]
-            .into_iter()
-            .map(str::to_string)
-            .collect::<Vec<_>>()
-    };
-
+    let module_args = || ["-m", "listener", "--service", "--port", "0"].into_iter().map(str::to_string).collect::<Vec<_>>();
     if let Some(py) = env_python.filter(|s| !s.trim().is_empty()) {
         return (PathBuf::from(py.trim()), module_args(), find_repo_root(cwd, exe_path));
     }
-
     if let Some(exe_dir) = exe_path.and_then(|p| p.parent()) {
         let own_name = exe_path.and_then(|p| p.file_name()).and_then(|s| s.to_str());
         for candidate_name in FROZEN_NAMES {
-            if own_name.map(|own| own.eq_ignore_ascii_case(candidate_name)).unwrap_or(false) {
-                continue;
-            }
+            if own_name.map(|own| own.eq_ignore_ascii_case(candidate_name)).unwrap_or(false) { continue; }
             let frozen = exe_dir.join(candidate_name);
             if frozen.is_file() {
-                let args = ["--service", "--port", "0"].into_iter().map(str::to_string).collect();
-                return (frozen, args, None);
+                return (frozen, ["--service", "--port", "0"].into_iter().map(str::to_string).collect(), None);
             }
         }
     }
-
     if let Some((venv_py, repo)) = find_venv_repo(cwd, exe_path) {
         return (venv_py, module_args(), Some(repo));
     }
-
     (PathBuf::from("python"), module_args(), None)
 }
 
-fn read_handshake(child: &mut Child) -> Result<ServiceInfo, String> {
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "stdout do core Python indisponível".to_string())?;
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    reader
-        .read_line(&mut line)
-        .map_err(|e| format!("falha ao ler handshake do core Python: {e}"))?;
-    serde_json::from_str(line.trim()).map_err(|e| format!("handshake inválido do core Python: {e}"))
-}
-
-fn spawn_inner(early_pid: &Mutex<Option<u32>>) -> Result<SidecarInner, String> {
-    let env_python = std::env::var("LISTENER_PYTHON").ok();
-    let exe_path = std::env::current_exe().ok();
-    let cwd = std::env::current_dir().ok();
-    let (program, mut args, workdir) = resolve_command_from(env_python, exe_path.as_deref(), cwd.as_deref());
-
+pub(crate) fn build_default_command() -> Command {
+    let (program, mut args, workdir) = resolve_command_from(
+        std::env::var("LISTENER_PYTHON").ok(),
+        std::env::current_exe().ok().as_deref(),
+        std::env::current_dir().ok().as_deref(),
+    );
     if let Ok(db_dir) = std::env::var("LISTENER_DB_DIR") {
         let trimmed = db_dir.trim();
         if !trimmed.is_empty() {
@@ -215,90 +216,53 @@ fn spawn_inner(early_pid: &Mutex<Option<u32>>) -> Result<SidecarInner, String> {
             args.push(trimmed.to_string());
         }
     }
-
     let mut cmd = Command::new(&program);
-    cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::inherit());
-    if let Some(dir) = workdir {
-        cmd.current_dir(dir);
-    }
+    cmd.args(&args);
+    if let Some(dir) = workdir { cmd.current_dir(dir); }
+    cmd
+}
+
+fn read_handshake(child: &mut Child) -> Result<ServiceInfo, ()> {
+    let stdout = child.stdout.take().ok_or(())?;
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    reader.read_line(&mut line).map_err(|_| ())?;
+    serde_json::from_str(line.trim()).map_err(|_| ())
+}
+
+pub(crate) fn spawn_from_command(
+    make_command: &(impl Fn() -> Command + ?Sized),
+    early_pid: &Mutex<Option<u32>>,
+) -> Result<SidecarInner, SpawnError> {
+    let mut cmd = make_command();
+    cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("falha ao iniciar o core Python (--service): {e}"))?;
+    let mut child = cmd.spawn().map_err(|_| SpawnError::Failed)?;
     *lock_unpoisoned(early_pid) = Some(child.id());
 
     match read_handshake(&mut child) {
         Ok(info) => Ok(SidecarInner { info, child: Some(child) }),
-        Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            Err(err)
+        Err(()) => {
+            let status = wait_child_exit_status(&mut child, HANDSHAKE_EXIT_GRACE).or_else(|| {
+                let _ = child.kill();
+                child.wait().ok()
+            });
+            if status.and_then(|s| s.code()) == Some(EXIT_ALREADY_RUNNING) {
+                return Err(SpawnError::AlreadyRunning);
+            }
+            Err(SpawnError::Failed)
         }
     }
 }
 
-impl SidecarState {
-    pub fn spawn_background() -> Self {
-        let shared = Arc::new(SidecarShared {
-            state: Mutex::new(None),
-            early_pid: Mutex::new(None),
-            handshake_timed_out: AtomicBool::new(false),
-            ready: Condvar::new(),
-        });
-        let bg = Arc::clone(&shared);
-        std::thread::spawn(move || {
-            let res = spawn_inner(&bg.early_pid);
-            let mut guard = lock_unpoisoned(&bg.state);
-            *guard = Some(res);
-            *lock_unpoisoned(&bg.early_pid) = None;
-            drop(guard);
-            bg.ready.notify_all();
-        });
-        Self { shared }
+#[cfg(test)]
+pub(crate) fn test_python_exe() -> PathBuf {
+    if let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(|p| p.parent()) {
+        let py = venv_python_in(root);
+        if py.is_file() { return py; }
     }
-
-    /// Aguarda o handshake do serviço por até 15 s (F6.3: 1D.2 / Contrato 8).
-    pub fn wait_info(&self) -> Result<ServiceInfo, String> {
-        let guard = self.shared.state.lock().map_err(|_| "estado do sidecar corrompido".to_string())?;
-        let (guard, _) = self
-            .shared
-            .ready
-            .wait_timeout_while(guard, HANDSHAKE_TIMEOUT, |s| s.is_none())
-            .map_err(|_| "estado do sidecar corrompido".to_string())?;
-        match guard.as_ref() {
-            Some(Ok(inner)) => Ok(inner.info.clone()),
-            Some(Err(err)) => Err(err.clone()),
-            None => {
-                self.shared.handshake_timed_out.store(true, Ordering::Release);
-                Err("tempo esgotado aguardando handshake do core Python (15 s)".to_string())
-            }
-        }
-    }
-
-    /// Encerra o serviço de forma graciosa (HTTP + espera até 12 s) ou mata pelo PID se o handshake travar (F6.3: 1D.1, 1D.2).
-    pub fn shutdown(&self) {
-        let mut guard = lock_unpoisoned(&self.shared.state);
-        if guard.is_none() && !self.shared.handshake_timed_out.load(Ordering::Acquire) {
-            let (waited, _) = self
-                .shared
-                .ready
-                .wait_timeout_while(guard, HANDSHAKE_TIMEOUT, |s| s.is_none())
-                .unwrap_or_else(|p| p.into_inner());
-            guard = waited;
-        }
-        if let Some(res) = guard.as_mut() {
-            if let Ok(inner) = res {
-                inner.graceful_shutdown();
-            }
-            return;
-        }
-        let early = lock_unpoisoned(&self.shared.early_pid).take();
-        if let Some(pid) = early {
-            crate::win32::terminate_pid(pid);
-        }
-    }
+    PathBuf::from("python")
 }
 
 #[cfg(test)]
@@ -319,8 +283,7 @@ mod tests {
     fn env_python_takes_priority() {
         let root = temp_dir("env");
         fs::write(root.join("pyproject.toml"), "[project]\nname='x'\n").unwrap();
-        let (prog, args, workdir) =
-            resolve_command_from(Some("C:\\custom\\python.exe".to_string()), None, Some(&root));
+        let (prog, args, workdir) = resolve_command_from(Some("C:\\custom\\python.exe".to_string()), None, Some(&root));
         assert_eq!(prog, PathBuf::from("C:\\custom\\python.exe"));
         assert_eq!(args, vec!["-m", "listener", "--service", "--port", "0"]);
         assert_eq!(workdir, Some(root.clone()));
@@ -332,8 +295,7 @@ mod tests {
         let root = temp_dir("core");
         let bin_dir = root.join("dist");
         fs::create_dir_all(&bin_dir).unwrap();
-        let main_exe = bin_dir.join(FROZEN_NAMES[1]);
-        let core_exe = bin_dir.join(FROZEN_NAMES[0]);
+        let (main_exe, core_exe) = (bin_dir.join(FROZEN_NAMES[1]), bin_dir.join(FROZEN_NAMES[0]));
         fs::write(&main_exe, b"").unwrap();
         fs::write(&core_exe, b"").unwrap();
         let (prog, args, workdir) = resolve_command_from(None, Some(&main_exe), Some(&root));
@@ -350,7 +312,7 @@ mod tests {
         fs::create_dir_all(&bin_dir).unwrap();
         let main_exe = bin_dir.join(FROZEN_NAMES[1]);
         fs::write(&main_exe, b"").unwrap();
-        let (prog, _args, _workdir) = resolve_command_from(None, Some(&main_exe), Some(&bin_dir));
+        let (prog, _, _) = resolve_command_from(None, Some(&main_exe), Some(&bin_dir));
         assert_ne!(prog, main_exe);
         let _ = fs::remove_dir_all(root);
     }
@@ -360,8 +322,7 @@ mod tests {
         let root = temp_dir("frozen");
         let bin_dir = root.join("dist");
         fs::create_dir_all(&bin_dir).unwrap();
-        let ui_exe = bin_dir.join("listener-meet-ui.exe");
-        let frozen = bin_dir.join(FROZEN_NAMES[1]);
+        let (ui_exe, frozen) = (bin_dir.join("listener-meet-ui.exe"), bin_dir.join(FROZEN_NAMES[1]));
         fs::write(&ui_exe, b"").unwrap();
         fs::write(&frozen, b"").unwrap();
         let (prog, args, workdir) = resolve_command_from(None, Some(&ui_exe), Some(&root));

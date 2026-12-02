@@ -1,5 +1,6 @@
 mod overlays;
 mod sidecar;
+mod sidecar_watch;
 mod win32;
 
 use sidecar::{ServiceInfo, SidecarState};
@@ -33,6 +34,12 @@ where
 async fn get_service_info(state: State<'_, SidecarState>) -> Result<ServiceInfo, String> {
     let cloned = state.inner().clone();
     run_blocking(move || cloned.wait_info()).await
+}
+
+#[tauri::command]
+async fn retry_service(state: State<'_, SidecarState>) -> Result<ServiceInfo, String> {
+    let cloned = state.inner().clone();
+    run_blocking(move || cloned.retry_service()).await
 }
 
 #[tauri::command]
@@ -367,9 +374,9 @@ pub fn run() {
         .manage(ThemeState::default())
         .manage(MainReadyState::default())
         .invoke_handler(tauri::generate_handler![
-            get_service_info, show_overlay, toggle_overlay, hide_overlay, resize_overlay,
-            sync_recording_overlays, focus_main, open_meeting_window, set_tray_state,
-            set_window_theme, main_ready
+            get_service_info, retry_service, show_overlay, toggle_overlay, hide_overlay,
+            resize_overlay, sync_recording_overlays, focus_main, open_meeting_window,
+            set_tray_state, set_window_theme, main_ready
         ])
         .setup(|app| {
             setup_shell(app);
