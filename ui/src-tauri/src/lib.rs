@@ -281,7 +281,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 spawn_bg(move || { let _ = overlays::toggle_overlay_sync(&handle, "island"); });
             }
             "quit" => {
-                // F6.3 (1D.1): shutdown gracioso pode esperar até 12 s; não travar a fila da bandeja.
+                // F6.5 (D-143): shutdown gracioso pode esperar até 30 s; não travar a fila da bandeja.
                 let handle = app.clone();
                 std::thread::spawn(move || {
                     if let Some(st) = handle.try_state::<SidecarState>() { st.shutdown(); }

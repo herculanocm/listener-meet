@@ -22,7 +22,7 @@ fn base_cfg(make_command: CommandFactory, send_shutdown: ShutdownSender) -> Watc
         poll_interval: Duration::from_millis(25), first_restart_budget: FIRST_RESTART_MAX_DELAY,
         restart_min_interval: Duration::from_millis(25), max_restarts: MAX_RESTARTS,
         handshake_timeout: Duration::from_secs(5), shutdown_wait_timeout: Duration::from_secs(5),
-        make_command, send_shutdown,
+        make_command, send_shutdown, on_restart: Arc::new(|_| {}),
     }
 }
 fn wait_until<T>(timeout: Duration, mut f: impl FnMut() -> Option<T>) -> Option<T> {
@@ -132,4 +132,33 @@ fn exit_75_before_handshake_does_not_restart_and_reports_reason() {
     println!("criterio13_spawns={}", count.load(Ordering::SeqCst));
     assert_eq!(count.load(Ordering::SeqCst), 1);
     sup.shutdown();
+}
+
+#[test]
+fn restart_notifier_called_once_per_restart_and_never_on_initial_start() {
+    let (count, notified) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::<(String, u32)>::new())));
+    let (f1, f2) = (temp_flag("rn1"), temp_flag("rn2"));
+    let (c, f1c, f2c, n_ref) = (Arc::clone(&count), f1.clone(), f2.clone(), Arc::clone(&notified));
+    let cfg = WatchConfig {
+        on_restart: Arc::new(move |info| lock_unpoisoned(&n_ref).push((info.token.clone(), info.pid))),
+        ..base_cfg(Arc::new(move || match c.fetch_add(1, Ordering::SeqCst) {
+            0 => wait_flag_py("t1", &f1c, 1),
+            1 => wait_flag_py("t2", &f2c, EXIT_ALREADY_RUNNING),
+            _ => hs("t3", "time.sleep(30)"),
+        }), Arc::new(|_, _| false))
+    };
+    let sup = SidecarSupervisor::start(cfg);
+    assert_eq!(sup.wait_info().unwrap().token, "t1");
+    assert!(lock_unpoisoned(&notified).is_empty(), "primeira subida não deve chamar on_restart");
+    fs::write(&f1, b"die").unwrap();
+    let info2 = wait_until(Duration::from_secs(3), || sup.wait_info().ok().filter(|i| i.token == "t2")).unwrap();
+    assert_eq!(lock_unpoisoned(&notified).as_slice(), &[("t2".to_string(), info2.pid)]);
+    fs::write(&f2, b"busy").unwrap();
+    assert_eq!(wait_until(Duration::from_secs(3), || sup.wait_info().err()).as_deref(), Some(ERR_ALREADY_RUNNING));
+    let info3 = sup.retry_service().unwrap();
+    assert_eq!(info3.token, "t3");
+    assert_eq!(lock_unpoisoned(&notified).as_slice(), &[("t2".to_string(), info2.pid), ("t3".to_string(), info3.pid)]);
+    sup.shutdown();
+    let _ = fs::remove_file(&f1);
+    let _ = fs::remove_file(&f2);
 }

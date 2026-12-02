@@ -6,6 +6,7 @@ use crate::sidecar::{
     build_default_command, lock_unpoisoned, post_shutdown, spawn_from_command, ServiceInfo,
     SidecarInner, SpawnError, EXIT_ALREADY_RUNNING, HANDSHAKE_TIMEOUT, SHUTDOWN_WAIT_TIMEOUT,
 };
+use std::io::Write;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -22,6 +23,21 @@ const ERR_STOPPED: &str = "O serviço foi encerrado.";
 const ERR_POISONED: &str = "estado do sidecar corrompido";
 pub(crate) type CommandFactory = Arc<dyn Fn() -> Command + Send + Sync>;
 pub(crate) type ShutdownSender = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+pub(crate) type RestartNotifier = Arc<dyn Fn(&ServiceInfo) + Send + Sync>;
+
+fn print_probe_restart(info: &ServiceInfo) {
+    if std::env::var("LISTENER_PROBE_PRINT_HANDSHAKE").ok().as_deref() != Some("1") {
+        return;
+    }
+    let payload = serde_json::json!({
+        "probe_service": true,
+        "url": info.url,
+        "token": info.token,
+        "service_pid": info.pid,
+    });
+    println!("{payload}");
+    let _ = std::io::stdout().flush();
+}
 
 #[derive(Clone)]
 pub(crate) struct WatchConfig {
@@ -33,6 +49,7 @@ pub(crate) struct WatchConfig {
     pub(crate) shutdown_wait_timeout: Duration,
     pub(crate) make_command: CommandFactory,
     pub(crate) send_shutdown: ShutdownSender,
+    pub(crate) on_restart: RestartNotifier,
 }
 
 impl WatchConfig {
@@ -42,6 +59,7 @@ impl WatchConfig {
             restart_min_interval: RESTART_MIN_INTERVAL, max_restarts: MAX_RESTARTS,
             handshake_timeout: HANDSHAKE_TIMEOUT, shutdown_wait_timeout: SHUTDOWN_WAIT_TIMEOUT,
             make_command: Arc::new(build_default_command), send_shutdown: Arc::new(post_shutdown),
+            on_restart: Arc::new(print_probe_restart),
         }
     }
 
@@ -52,7 +70,7 @@ impl WatchConfig {
 
 enum Phase { Starting, Running(ServiceInfo), Failed(String) }
 enum ExitOutcome { Shutdown, AlreadyRunning, Exited }
-struct WatcherMetrics { restarts: u32, last_restart_at: Option<Instant> }
+struct WatcherMetrics { restarts: u32, last_restart_at: Option<Instant>, is_restart: bool }
 
 struct SidecarShared {
     config: WatchConfig,
@@ -115,7 +133,8 @@ impl SidecarSupervisor {
             if matches!(&*guard, Phase::Failed(_)) { *guard = Phase::Starting; true } else { false }
         };
         if trigger {
-            *lock_unpoisoned(&shared.wake_state) = true;
+            let mut wake = lock_unpoisoned(&shared.wake_state);
+            *wake = true;
             shared.wake.notify_all();
         }
         self.wait_info()
@@ -137,7 +156,11 @@ fn take_and_shutdown_live(shared: &SidecarShared) -> bool {
 fn shutdown_shared(shared: &SidecarShared) {
     // A2: liga o sinal de parada pedida ANTES de pegar qualquer mutex.
     shared.shutdown_requested.store(true, Ordering::SeqCst);
-    shared.wake.notify_all();
+    {
+        // D-143: segura `wake_state` ao notificar para o sinal não se perder antes da espera.
+        let _wake = lock_unpoisoned(&shared.wake_state);
+        shared.wake.notify_all();
+    }
     let _serial = lock_unpoisoned(&shared.shutdown_lock);
     if take_and_shutdown_live(shared) { return; }
     if !shared.handshake_timed_out.load(Ordering::Acquire) {
@@ -149,13 +172,13 @@ fn shutdown_shared(shared: &SidecarShared) {
 }
 
 fn watcher_loop(shared: Arc<SidecarShared>) {
-    let mut metrics = WatcherMetrics { restarts: 0, last_restart_at: None };
+    let mut metrics = WatcherMetrics { restarts: 0, last_restart_at: None, is_restart: false };
     let mut should_spawn = true;
     while !shared.shutdown_requested.load(Ordering::Acquire) {
         if should_spawn {
             should_spawn = run_spawn_cycle(&shared, &mut metrics);
         } else if wait_for_retry(&shared) {
-            metrics = WatcherMetrics { restarts: 0, last_restart_at: None };
+            metrics = WatcherMetrics { restarts: 0, last_restart_at: None, is_restart: true };
             should_spawn = true;
         }
     }
@@ -190,7 +213,10 @@ fn handle_spawned_child(shared: &SidecarShared, inner: SidecarInner, metrics: &m
         set_phase(shared, Phase::Failed(ERR_STOPPED.to_string()));
         return false;
     }
-    set_phase(shared, Phase::Running(info));
+    set_phase(shared, Phase::Running(info.clone()));
+    if metrics.is_restart {
+        (shared.config.on_restart)(&info);
+    }
     match monitor_live_child(shared) {
         ExitOutcome::Shutdown => false,
         ExitOutcome::AlreadyRunning => { set_phase(shared, Phase::Failed(ERR_ALREADY_RUNNING.to_string())); false }
@@ -237,6 +263,7 @@ fn prepare_restart(shared: &SidecarShared, metrics: &mut WatcherMetrics) -> bool
     }
     if shared.shutdown_requested.load(Ordering::Acquire) { return false; }
     metrics.restarts += 1;
+    metrics.is_restart = true;
     true
 }
 
