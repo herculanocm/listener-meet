@@ -62,12 +62,13 @@ Quem planeja escreve a spec, valida e fecha; quem executa implementa. A spec é 
 `implementada`, ela leva a seção `## Briefing de execução`, que sai na condensação.
 
 O briefing traz, nesta ordem:
-- **Portão.** Só executa com o status `aprovada` (CP13). Uma etapa por vez; a seguinte espera a validação.
+- **Portão.** Só executa com o status `aprovada` (CP13). Uma etapa por vez por feature; a seguinte espera a
+  validação de todas as partes da atual. Partes e features sem arquivo em comum correm em paralelo, em trilhas.
 - **Leitura.** O que ler antes, além de `AGENTS.md`, `01-clausulas.md`, `backlog.md` e `memory/maquina.md`.
 - **Limites.** Só os arquivos da etapa. Nada de push, executável, zip, dependência, esquema, `listener/ui/` nem
   arquivo apagado fora do que a spec manda. Na dúvida, ou se uma premissa não bate com o código, pare e devolva.
 - **Etapas.** Cada uma com a entrega, os arquivos, as premissas a conferir antes de editar, os critérios de aceite
-  que ela fecha e o que fica de fora. Um commit por etapa (CP16), na `main` local, em PT-BR, citando a feature.
+  que ela fecha e o que fica de fora. Um commit por etapa ou parte (CP16), em PT-BR, citando a feature.
 
 Guardas que valem em todo briefing, aprendidas na F6.4:
 - Todo serviço que o executor sobe, em teste, sonda ou à mão, leva `--db` numa pasta temporária: sem ele, o serviço
@@ -92,6 +93,23 @@ O executor encerra cada etapa devolvendo o **prompt de retorno**, um bloco de te
 O prompt de retorno é alegação: quem planeja confere o diff contra a lista de arquivos, roda as conferências e só
 então libera a etapa seguinte ou devolve os achados. O fechamento (spec condensada, `backlog.md`, `decisoes.md`,
 `CHANGELOG.md`) é de quem planeja.
+
+### Trilhas em paralelo (D-145)
+Quem planeja abre as trilhas no `backlog.md`, com a ordem de integração: cada uma é uma parte ou etapa sem arquivo
+em comum com outra aberta. Quem executa pode dar cada trilha a um agente próprio ou alternar entre elas.
+- Uma branch por trilha (`<feature>-e<etapa>-p<parte>`, como `f65-e3-pa`), criada da `main` local, num worktree
+  ao lado do checkout (`../lm-wt/<branch>`). Nada de push.
+- Integração: `git rebase main` na branch e `git merge --ff-only` na `main`, na ordem do backlog. Conflito em
+  `specs/`, em `memory/` ou num arquivo de outra trilha: pare e devolva.
+- No worktree, só código e conferências dos arquivos tocados: `pytest -n 2` no máximo, `ruff`, `mypy`, `tsc` e
+  `cargo test` com o `CARGO_TARGET_DIR` da `main` e a pasta `ui/dist` copiada dela. O Python é o do venv da
+  `main`, com `-m` a partir da raiz do worktree; antes, `python -c "import listener; print(listener.__file__)"`
+  aponta o worktree.
+- Só na `main` integrada, uma de cada vez e com as outras trilhas sem rodar testes: sondas da casca, fluxos CDP,
+  binário release, suíte inteira e subida de versão. Medida com tempo sob compilação paralela não vale.
+- O `node_modules` do worktree, se for uma junção para o da `main` (`mklink /J`), sai com `cmd /c rmdir` antes de
+  apagar qualquer coisa. Remover o worktree pede o OK do dono.
+- Cada trilha devolve o próprio prompt de retorno, com a branch no item 1.
 
 ## Regras de escrita
 O código é a referência do que está implementado (D-109): ao achar uma divergência, ajuste o documento ao código.

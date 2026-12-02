@@ -44,7 +44,8 @@ Tamanho-alvo: 12 KB.
        Falta o `tauri_probe.py --record 1800` (critério 25: grava 30 min de microfone real; rodar com o dono ausente
        da chamada) e o teste à mão do critério 23.
      - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado sem terminal (Teams/Meet/Zoom,
-       fila/ata, revisão, busca, exportação, troca de tema, backup e configurações).
+       fila/ata, revisão, busca, exportação, troca de tema, backup e configurações). Conta no `0.22.2` que o dono
+       já usa (`D-144`); os últimos dias passam para o `0.23.0`, gerado com o OK dele quando a F6.5 fechar.
      - **Lote W3 — limpeza final do PySide6 (só após a F6.5, a F6.6 e o OK explícito do dono, `CP13`,
        `D-134`)**: remover `listener/ui/` e
        `PySide6` (`pyproject.toml`, `requirements/windows.txt`), migrar/limpar `121` arquivos de teste dependentes de Qt e
@@ -59,10 +60,15 @@ Tamanho-alvo: 12 KB.
      Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço. Em execução por
      etapas, com quem executa. Validadas: a correção do teste que travava a suíte e a etapa 0 (`D-141`); os dois
      testes instáveis por ordem e a etapa 1, a partida que recupera com a trava por pasta (`D-142`); a etapa 2,
-     a vigia do sidecar e a parada que espera salvar (`D-143`). A seguir: a etapa 3, o Workspace que religa, com
-     três ajustes da etapa 2 na frente, e as sondas da queda; depois, o fechamento técnico (etapa 4).
-   - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
-     serviço não chama a vida dos canais da F5.9; começa por uma sonda no Windows, com o dono.
+     a vigia do sidecar e a parada que espera salvar (`D-143`). A seguir: a etapa 3 em quatro trilhas paralelas
+     (`D-145`), com o serviço que sai quando a casca morre como Parte C (`D-144`); depois, o fechamento (etapa 4).
+   - **F6.6, aprovada em 2026-12-02** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md),
+     `0.24.0`, `D-144`): o serviço não chama a vida dos canais da F5.9. A etapa 0, a sonda no Windows com o dono e
+     o fone, corre em paralelo com a etapa 3 da F6.5.
+   - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: `f65-e3-p0`, `f65-e3-pa`, `f65-e3-pb`,
+     `f65-e3-pc` e `f66-e0`. A `f65-e3-p0` integra primeiro; as outras, na ordem em que ficarem prontas. As
+     medidas da `f65-e3-pb` rodam na `main` depois das quatro da F6.5 integradas e do binário refeito; a sonda da
+     `f66-e0`, na `main`, com o dono, sem reunião e sem outra medida em curso.
    - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
      aparece, edição que chega às outras janelas, rascunho que fica, modo estreito, teclado e transcrição longa.
 3. Documentos a ajustar ao código (`D-109`), por quem planeja: a tabela de processos e a linha "fila por polling" do
@@ -79,7 +85,7 @@ só o Windows confirma.
 - **F6.5 (em execução, `D-141` a `D-143`)**: com o app antigo aberto na pasta real, o serviço registra no log que
   pulou a recuperação (a consulta da trava só foi provada com a plataforma de teste e com um mutex de teste); sair
   do app gravando com a tela ligada deixa a reunião `gravada` (os 30 s e os 25 s da parada saem de conta, não de
-  medida).
+  medida); encerrar a casca à força, gravando, deixa a reunião `gravada` e o app reabre na pasta (`D-144`).
 - **F6.4 (`0.22.2`, `D-134` a `D-139`)**: os doze critérios foram medidos pelas sondas em 2026-12-01, no código da
   `main`. Falta no uso real, no pacote `0.22.2`: uma ata, um chat ou uma exportação longa terminando sem erro de
   prazo; a tela de conexão guardando o que foi digitado quando o serviço demora; o Pré-voo abrindo com a legenda, o
@@ -165,11 +171,6 @@ só o Windows confirma.
 - **`.exe` 0.14.0**: a sonda `--probe`.
 
 ## Perguntas abertas ao dono (o padrão entre parênteses só vale com a resposta dele)
-- F6.5: quando a casca morre à força, o serviço fica órfão, segue gravando sem interface e, com a trava por pasta,
-  impede o app de abrir ali. O serviço salva a gravação e sai sozinho quando a casca morre? (padrão: sim; com a
-  resposta, entra numa rodada própria; a etapa 2 fechou sem ela e a etapa 3 segue)
-- F6.6 está em revisão: a aprovação é pedida quando a F6.5 fechar (padrão: aprovar com os padrões das perguntas
-  dela).
 - F5.21: as miniaturas da aba "Sugestões" ficam na janela da reunião, que aparece na captura quando é compartilhada
   (padrão: ficam, como o resto da reunião; a cópia maior abre fora da captura).
 - F5.19: o .docx loga o caminho inteiro do arquivo salvo, contra a regra de privacidade do log (D-053); o .md e a

@@ -222,3 +222,4 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-216 | Paleta de comandos (`Ctrl+K`) com cabeçalhos de grupo e sem a caixa de foco dupla no campo | Workspace | F6.3 (D-128) |
 | U-217 | Aviso na abertura quando uma gravação interrompida por uma queda foi recuperada e entrou na fila, com a contagem e o plural certo | Workspace | F6.5 (D-140), a implementar |
 | U-218 | Faixa "Reconectando ao serviço…" no topo do Workspace e na ilha enquanto o serviço não responde; depois de 3 relançamentos sem sucesso, a tela de conexão com o erro | Workspace, Overlays | F6.5 (D-140), a implementar |
+| U-219 | Na ilha, a linha de alerta diz qual canal de áudio caiu durante a gravação e some quando ele volta; um `toast` repete o aviso com a ilha recolhida | Overlays | F6.6 (D-144), a implementar |
