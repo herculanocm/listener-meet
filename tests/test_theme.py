@@ -86,7 +86,8 @@ def test_font_falls_back_to_segoe_ui_with_semibold_weight(qapp, monkeypatch):
 # ---------------------------------------------------------------- apply
 @pytest.fixture
 def restore_theme(qapp: Any, tmp_path: Any) -> Iterator[None]:
-    """O tema da sessão (claro, texto 1,0) de volta depois do teste; peça antes do `monkeypatch` (sai depois dele)."""
+    """O tema da sessão (claro, texto 1,0) de volta depois do teste. Patches no tema devem sair antes do teardown
+    (com `monkeypatch.context()`): a fixture autouse `disarmed_loop_watchdog` puxa `monkeypatch` antes desta."""
     from PySide6.QtCore import Qt
 
     yield
@@ -148,14 +149,17 @@ def test_high_contrast_keeps_the_system_palette(qapp, restore_theme, monkeypatch
 
     seen: list[theme.Tokens] = []
     theme.notifier().changed.connect(seen.append)
-    monkeypatch.setattr(theme, "_high_contrast", lambda: True)
-    theme.notifier().on_contrast_changed(Qt.ContrastPreference.HighContrast)
-    window = qapp.palette().color(QPalette.ColorRole.Window).name()
-    assert window != LIGHT.window and seen == [theme.tokens()]                         # a paleta do sistema fica
-    # R-03: os tokens saem dela (cartão, faixa, selo, fala e linha selecionada seguem o sistema; `test_high_contrast.py`)
-    assert theme.tokens() == theme.system_tokens(qapp.palette()) and theme.tokens().scheme == theme.CONTRAST_SCHEME
-    assert theme.tokens().window == window and qapp.style().tokens is theme.tokens()
-    theme.notifier().changed.disconnect(seen.append)
+    try:
+        with monkeypatch.context() as mp:
+            mp.setattr(theme, "_high_contrast", lambda: True)
+            theme.notifier().on_contrast_changed(Qt.ContrastPreference.HighContrast)
+            window = qapp.palette().color(QPalette.ColorRole.Window).name()
+            assert window != LIGHT.window and seen == [theme.tokens()]                         # a paleta do sistema fica
+            # R-03: os tokens saem dela (cartão, faixa, selo, fala e linha selecionada seguem o sistema; `test_high_contrast.py`)
+            assert theme.tokens() == theme.system_tokens(qapp.palette()) and theme.tokens().scheme == theme.CONTRAST_SCHEME
+            assert theme.tokens().window == window and qapp.style().tokens is theme.tokens()
+    finally:
+        theme.notifier().changed.disconnect(seen.append)
 
 
 def test_release_puts_the_base_style_back_and_can_run_twice(qapp, restore_theme):

@@ -261,7 +261,8 @@ def test_the_minutes_tab_offers_generate_now_and_refresh_only_what_exists(qtbot,
 
     group.choose = now
     ata = group.text_tabs[str(SummaryKind.MINUTES)]
-    qtbot.addWidget(ata)
+    for widget in (group.title_tab, *group.text_tabs.values(), group.actions_tab, group.cost):
+        qtbot.addWidget(widget)
     group.reload()
     assert ata.btn_extra.text() == "Gerar ata mesmo assim" and "espera a identificação de 2 vozes" in ata.notice.text()
     assert not ata.btn_extra.isHidden()
