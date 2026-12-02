@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { AlertTriangle, CheckCircle2, Disc3, Info, X } from "lucide-react";
 import { api, invokeTauri, onEvent } from "../api/client";
+import { acceptToast, createToastDedupeState, resetToastDedupe } from "../api/connection";
 import type { AppStatus, PendingCallInfo, RecordingState, RecordingSummary } from "../api/types";
 import { PostRecordingCard } from "../components/PostRecordingCard";
 import { Button } from "../components/Primitives";
@@ -60,18 +61,19 @@ function useSystemCardsState(mode: "toast" | "call-prompt") {
   useEffect(() => {
     const timers = new Set<number>();
     const ctrl = new AbortController();
-    const seen = new Set<string>();
+    let dedupe = createToastDedupeState();
     const addToast = (data: Record<string, unknown>) => {
-      const id = data.id != null ? `t${String(data.id)}` : `${Date.now()}-${Math.random()}`;
-      if (seen.has(id)) return;
-      seen.add(id);
-      const item: ToastItem = { id, kind: (data.kind as ToastItem["kind"]) || "info", text: String(data.text || ""), actionLabel: data.actionLabel ? String(data.actionLabel) : undefined };
+      const res = acceptToast(dedupe, data.id);
+      if (!res.accepted) return;
+      dedupe = res.next;
+      const item: ToastItem = { id: res.key, kind: (data.kind as ToastItem["kind"]) || "info", text: String(data.text || ""), actionLabel: data.actionLabel ? String(data.actionLabel) : undefined };
       setToasts((prev) => [item, ...prev].slice(0, 3));
       const tid = window.setTimeout(() => { timers.delete(tid); setToasts((prev) => prev.filter((t) => t.id !== item.id)); }, 6000);
       timers.add(tid);
     };
     fetchInitialCardState(mode, ctrl.signal, setCallInfo, setPostSummary, addToast, () => setReady(true));
     const offs = [
+      onEvent("connection.state", (d) => { if (d.connected === false) dedupe = resetToastDedupe(dedupe); }),
       onEvent("toast", (data) => { if (mode === "toast") addToast(data); }),
       onEvent("recording.stopped", (d) => { if (mode === "toast") setPostSummary(d as unknown as RecordingSummary); }),
       onEvent("recording.state", (d) => { if (mode === "toast" && Boolean(d.active)) setPostSummary(null); }),

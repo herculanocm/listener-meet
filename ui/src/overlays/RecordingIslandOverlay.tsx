@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Flag, Headphones, MessageSquareText, Mic, MicOff, Monitor, Pause, Play, Square, Trash2 } from "lucide-react";
-import { api, invokeTauri } from "../api/client";
+import { api, getConnectionState, invokeTauri, onEvent } from "../api/client";
 import type { DeviceSnapshot, RecordingState } from "../api/types";
 import { LevelMeter } from "../components/Primitives";
+import { ReconnectingBanner } from "../components/ReconnectingBanner";
 import { formatSeconds } from "../lib/format";
 import { recordingStore, startRecordingFeed, useRecording } from "../state/recording";
 import { IslandSubPanel, type IslandViewState, type PanelKind } from "./IslandPanels";
@@ -198,9 +199,20 @@ function useIslandResize(containerRef: RefObject<HTMLDivElement | null>) {
   }, [containerRef]);
 }
 
+function useIslandReconnecting(): boolean {
+  const [reconnecting, setReconnecting] = useState<boolean>(() => !getConnectionState().connected);
+  useEffect(() => {
+    const offConn = onEvent("connection.state", (d) => setReconnecting(d.connected === false));
+    const offResync = onEvent("resync", () => setReconnecting(false));
+    return () => { offConn(); offResync(); };
+  }, []);
+  return reconnecting;
+}
+
 export function RecordingIslandOverlay() {
   useOverlayTheme();
   const rec = useRecording(selectIslandState, sameIslandState);
+  const reconnecting = useIslandReconnecting();
   const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
   const [panel, setPanel] = useState<PanelKind>("none");
   const [note, setNote] = useState("");
@@ -230,18 +242,13 @@ export function RecordingIslandOverlay() {
   return (
     <div ref={containerRef} className="p-4 select-none">
       <div className="w-full rounded-[8px] border border-[var(--stroke-card)] bg-[var(--overlay-bg)] p-3 shadow-[var(--shadow-overlay)]">
+        {reconnecting && <ReconnectingBanner compact />}
         <IslandHeader rec={rec} clockRef={clockRef} screenActive={screenActive} />
         <IslandMeters micBarRef={micBarRef} meetBarRef={meetBarRef} muted={rec.muted} />
         <IslandControls rec={rec} panel={panel} screenActive={screenActive} onTogglePanel={togglePanel} />
         <IslandSubPanel
-          panel={panel}
-          rec={rec}
-          devices={devices}
-          screenActive={screenActive}
-          note={note}
-          onNoteChange={setNote}
-          onSubmitMarker={() => void submitMarker()}
-          onClose={() => setPanel("none")}
+          panel={panel} rec={rec} devices={devices} screenActive={screenActive}
+          note={note} onNoteChange={setNote} onSubmitMarker={() => void submitMarker()} onClose={() => setPanel("none")}
         />
       </div>
     </div>

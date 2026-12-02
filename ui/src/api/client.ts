@@ -1,7 +1,12 @@
-export interface ServiceConnection {
-  baseUrl: string;
-  token: string;
-}
+import {
+  type ConnectionStateEvent, ServiceInfoError, type ServiceConnection, invalidateConnection,
+  isTauriShell, nextSseRetryDelayMs, resolveConnection, retryTauriService, setManualConnection, shouldDiscardConnection,
+} from "./connection";
+
+export {
+  ServiceInfoError, invalidateConnection, isTauriShell, resolveConnection, retryTauriService, setManualConnection,
+  type ConnectionStateEvent, type ServiceConnection,
+};
 
 export class ApiError extends Error {
   readonly status: number;
@@ -13,89 +18,23 @@ export class ApiError extends Error {
   }
 }
 
-declare global {
-  interface Window {
-    __TAURI_INTERNALS__?: {
-      invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
-    };
-  }
-}
-
 const DEFAULT_TIMEOUT_MS = 15_000;
 const READ_METHODS = new Set(["GET", "HEAD"]);
 // F6.4 (A): prazo padrão de 15 s só em leitura (GET/HEAD); escritas nascem sem prazo (`timeoutMs` explícito sempre vence).
 export type ApiInit = RequestInit & { timeoutMs?: number | null };
 const LOCK_NAME = "listener-sse";
 const CHANNEL_NAME = "listener-events";
-const BACKOFF_MS = [1000, 2000, 4000, 8000];
 const OVERLAY_HIDDEN_CLOSE_MS = 5000;
 
-// Eventos do barramento SSE único, incluindo os novos da F6.3 (0B.1, contrato 1)
+// Eventos do barramento SSE único, incluindo os novos da F6.3 (0B.1, contrato 1) e F6.5 (`connection.state` sintético)
 const SSE_EVENT_NAMES = [
   "recording.state", "recording.tick", "recording.marker", "recording.stopped", "recording.cancelled",
   "screen.state", "live.caption", "live.state", "partial.state", "partial.updated",
   "suggest.screen", "suggest.option", "suggest.done", "suggest.rated", "suggest.state", "suggest.hint",
   "queue.changed", "queue.progress", "meetings.changed", "people.changed", "settings.changed",
-  "toast", "call.detected", "call.dismissed", "hotkey.action", "export.progress", "models.prepare", "resync",
+  "toast", "call.detected", "call.dismissed", "hotkey.action", "export.progress", "models.prepare",
+  "resync", "connection.state",
 ] as const;
-
-let cachedConn: ServiceConnection | null = null;
-
-function readHashToken(): { token: string | null; url: string | null } {
-  const hash = window.location.hash || "";
-  const match = hash.match(/token=([^&]+)/);
-  const urlMatch = hash.match(/url=([^&]+)/);
-  return {
-    token: match ? decodeURIComponent(match[1]) : null,
-    url: urlMatch ? decodeURIComponent(urlMatch[1]) : null,
-  };
-}
-
-function stripHashAuth(hash: string): string {
-  const cleaned = hash
-    .replace(/([#&?])(token|url)=[^&]+/g, (_, sep: string) => (sep === "?" ? "?" : ""))
-    .replace(/\?&+/, "?")
-    .replace(/\?$/, "")
-    .replace(/^#&/, "#");
-  return cleaned === "#" ? "" : cleaned;
-}
-
-export async function resolveConnection(): Promise<ServiceConnection> {
-  if (cachedConn) return cachedConn;
-
-  if (window.__TAURI_INTERNALS__?.invoke) {
-    try {
-      const info = await window.__TAURI_INTERNALS__.invoke<{ url: string; token: string }>("get_service_info");
-      if (info?.url && info?.token) {
-        cachedConn = { baseUrl: info.url.replace(/\/$/, ""), token: info.token };
-        return cachedConn;
-      }
-    } catch {
-      // fallback abaixo
-    }
-  }
-
-  const fromHash = readHashToken();
-  if (fromHash.token) {
-    sessionStorage.setItem("listener_token", fromHash.token);
-    if (fromHash.url) sessionStorage.setItem("listener_url", fromHash.url);
-    window.history.replaceState(null, "", window.location.pathname + stripHashAuth(window.location.hash));
-  }
-
-  const envUrl = (import.meta.env.VITE_SERVICE_URL as string | undefined) || "";
-  const envToken = (import.meta.env.VITE_SERVICE_TOKEN as string | undefined) || "";
-  const baseUrl = (sessionStorage.getItem("listener_url") || envUrl || window.location.origin).replace(/\/$/, "");
-  const token = sessionStorage.getItem("listener_token") || envToken || "";
-  cachedConn = { baseUrl, token };
-  return cachedConn;
-}
-
-export function setManualConnection(baseUrl: string, token: string): void {
-  const clean = baseUrl.replace(/\/$/, "");
-  sessionStorage.setItem("listener_url", clean);
-  sessionStorage.setItem("listener_token", token);
-  cachedConn = { baseUrl: clean, token };
-}
 
 function safeJsonParse(text: string): Record<string, unknown> {
   if (!text) return {};
@@ -135,8 +74,14 @@ export async function apiRequest<T>(path: string, apiInit: ApiInit = {}): Promis
     const text = await res.text();
     if (controller.signal.aborted) throw abortError(controller.signal);
     const data = safeJsonParse(text);
-    if (!res.ok) throw new ApiError(res.status, typeof data.error === "string" && data.error ? data.error : `Erro HTTP ${res.status}`);
+    if (!res.ok) {
+      if (shouldDiscardConnection({ httpStatus: res.status })) invalidateConnection();
+      throw new ApiError(res.status, typeof data.error === "string" && data.error ? data.error : `Erro HTTP ${res.status}`);
+    }
     return (text ? data : {}) as T;
+  } catch (err) {
+    if (shouldDiscardConnection({ error: err, aborted: controller.signal.aborted })) invalidateConnection();
+    throw err;
   } finally {
     if (timer !== null) window.clearTimeout(timer);
     external?.removeEventListener("abort", onExternalAbort);
@@ -171,6 +116,16 @@ let busStartPromise: Promise<void> | null = null;
 let stopTimer: number | null = null;
 let activeChannel: BroadcastChannel | null = null;
 let activeCleanup: (() => void) | null = null;
+let activeReconnectNow: (() => void) | null = null;
+let lastConnectionState: ConnectionStateEvent = { connected: true, error: null };
+
+export function getConnectionState(): ConnectionStateEvent {
+  return lastConnectionState;
+}
+
+export function reconnectEventsNow(): void {
+  activeReconnectNow?.();
+}
 
 function totalSubscribers(): number {
   let count = wildcardListeners.size;
@@ -184,6 +139,10 @@ function safeCall(fn: () => void, name: string): void {
 }
 
 function dispatchLocal(name: string, data: Record<string, unknown>): void {
+  if (name === "connection.state") {
+    lastConnectionState = { connected: Boolean(data.connected), error: typeof data.error === "string" ? data.error : null };
+    if (!lastConnectionState.connected) invalidateConnection();
+  }
   for (const cb of [...wildcardListeners]) safeCall(() => cb(name, data), name);
   for (const cb of [...(namedListeners.get(name) ?? [])]) safeCall(() => cb(data), name);
 }
@@ -207,7 +166,7 @@ function attachEventSource(
   es.onerror = onError;
   es.addEventListener("ready", onOpen);
   for (const name of SSE_EVENT_NAMES) {
-    if (name === "resync") continue;
+    if (name === "resync" || name === "connection.state") continue;
     es.addEventListener(name, (ev) => {
       try {
         onEventData(name, JSON.parse((ev as MessageEvent).data) as Record<string, unknown>);
@@ -218,49 +177,77 @@ function attachEventSource(
   }
 }
 
-// Conexão SSE gerenciada com reconexão exponencial (1s, 2s, 4s, 8s) e evento sintético resync (0B.1)
-function openManagedEventSource(
-  epoch: number,
-  initialResync: boolean,
+function connectEventSourceOnce(
+  url: string,
   emit: (name: string, data: Record<string, unknown>) => void,
-): () => void {
-  let closed = false;
-  let es: EventSource | null = null;
-  let retryTimer: number | null = null;
-  let attempt = 0;
-  let pendingResync = initialResync;
+  onOpened: () => void,
+  onDropped: (current: EventSource) => void,
+): EventSource {
+  const current = new EventSource(url);
+  let openedOnce = false;
+  attachEventSource(
+    current,
+    () => { if (!openedOnce) { openedOnce = true; onOpened(); } },
+    () => { current.close(); onDropped(current); },
+    emit,
+  );
+  return current;
+}
 
+interface ManagedStreamState {
+  closed: boolean; es: EventSource | null; retryTimer: number | null;
+  attempt: number; pendingResync: boolean; reportedDisconnected: boolean;
+}
+
+function scheduleStreamRetry(
+  st: ManagedStreamState, epoch: number, emit: (n: string, d: Record<string, unknown>) => void, errorMsg: string | null, retryFn: () => void,
+): void {
+  if (st.closed || epoch !== busEpoch) return;
+  st.pendingResync = true;
+  if (!st.reportedDisconnected || errorMsg) {
+    st.reportedDisconnected = true;
+    emit("connection.state", { connected: false, error: errorMsg });
+  }
+  const delay = nextSseRetryDelayMs(st.attempt++);
+  st.retryTimer = window.setTimeout(() => { st.retryTimer = null; retryFn(); }, delay);
+}
+
+// Conexão SSE gerenciada com esperas de 1 s e 2 s, connection.state e resync (F6.3 0B.1, F6.5 C)
+function openManagedEventSource(epoch: number, initialResync: boolean, emit: (n: string, d: Record<string, unknown>) => void): () => void {
+  const st: ManagedStreamState = { closed: false, es: null, retryTimer: null, attempt: 0, pendingResync: initialResync, reportedDisconnected: false };
   const connect = async () => {
-    if (closed || epoch !== busEpoch) return;
-    const url = await authMediaUrl("/api/events");
-    if (closed || epoch !== busEpoch) return;
-    const current = new EventSource(url);
-    es = current;
-    let openedOnce = false;
-    const handleOpen = () => {
-      if (closed || openedOnce) return;
-      openedOnce = true;
-      attempt = 0;
-      if (pendingResync) { pendingResync = false; emit("resync", {}); }
-    };
-    const handleError = () => {
-      current.close();
-      if (es === current) es = null;
-      if (closed || epoch !== busEpoch) return;
-      pendingResync = true;
-      const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)];
-      attempt += 1;
-      retryTimer = window.setTimeout(() => { retryTimer = null; void connect(); }, delay);
-    };
-    attachEventSource(current, handleOpen, handleError, emit);
+    if (st.closed || epoch !== busEpoch) return;
+    let url: string;
+    try { url = await authMediaUrl("/api/events"); } catch (err) {
+      scheduleStreamRetry(st, epoch, emit, err instanceof ServiceInfoError ? err.message : null, () => void connect());
+      return;
+    }
+    if (st.closed || epoch !== busEpoch) return;
+    st.es = connectEventSourceOnce(url, emit, () => {
+      if (st.closed) return;
+      st.attempt = 0;
+      if (st.reportedDisconnected) { st.reportedDisconnected = false; emit("connection.state", { connected: true, error: null }); }
+      if (st.pendingResync) { st.pendingResync = false; emit("resync", {}); }
+    }, (cur) => {
+      if (st.es === cur) st.es = null;
+      if (st.closed || epoch !== busEpoch) return;
+      if (shouldDiscardConnection({ sseDropped: true })) invalidateConnection();
+      scheduleStreamRetry(st, epoch, emit, null, () => void connect());
+    });
   };
-
+  const reconnectNow = () => {
+    if (st.closed || epoch !== busEpoch || st.es) return;
+    if (st.retryTimer !== null) { window.clearTimeout(st.retryTimer); st.retryTimer = null; }
+    st.attempt = 0;
+    void connect();
+  };
+  activeReconnectNow = reconnectNow;
   void connect();
   return () => {
-    closed = true;
-    if (retryTimer !== null) window.clearTimeout(retryTimer);
-    es?.close();
-    es = null;
+    st.closed = true;
+    if (activeReconnectNow === reconnectNow) activeReconnectNow = null;
+    if (st.retryTimer !== null) window.clearTimeout(st.retryTimer);
+    st.es?.close(); st.es = null;
   };
 }
 
@@ -348,10 +335,12 @@ function ensureBusStarted(): Promise<void> {
   const hasSharedSupport =
     typeof navigator !== "undefined" && Boolean(navigator.locks?.request) && typeof BroadcastChannel !== "undefined";
 
-  busStartPromise = resolveConnection().then(() => {
-    if (epoch !== busEpoch || !busStarted) return;
-    activeCleanup = hasSharedSupport ? startLockLeaderBus(epoch) : startFallbackBus(epoch);
-  });
+  busStartPromise = resolveConnection()
+    .catch(() => null)
+    .then(() => {
+      if (epoch !== busEpoch || !busStarted) return;
+      activeCleanup = hasSharedSupport ? startLockLeaderBus(epoch) : startFallbackBus(epoch);
+    });
   return busStartPromise;
 }
 

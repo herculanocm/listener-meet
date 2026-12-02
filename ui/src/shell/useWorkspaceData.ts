@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, invokeTauri, subscribeEvents } from "../api/client";
+import { api, getConnectionState, invokeTauri, reconnectEventsNow, retryTauriService, subscribeEvents } from "../api/client";
+import { getTauriServiceError, onTauriServiceError } from "../api/connection";
 import type {
   AppStatus,
   MeetingItem,
@@ -123,6 +124,7 @@ interface EventCallbacks {
   setPostSummary: (s: RecordingSummary | null) => void;
   setPendingCall: React.Dispatch<React.SetStateAction<PendingCallInfo | null | undefined>>;
   setPreflightHint: (h: { exe: string; label?: string } | null) => void;
+  setReconnecting: (v: boolean) => void;
   onNavigateSection: (section: NavSection) => void;
 }
 
@@ -141,7 +143,10 @@ function dispatchWorkspaceEvent(name: string, data: Record<string, unknown>, cb:
   } else if (name === "settings.changed") {
     cb.schedule("settings", "status");
   } else if (name === "resync") {
+    cb.setReconnecting(false);
     cb.schedule("status", "meetings", "people", "actions", "settings", "queue");
+  } else if (name === "connection.state") {
+    cb.setReconnecting(data.connected === false);
   } else if (name === "recording.stopped") {
     cb.setPostSummary(data as unknown as RecordingSummary);
     void invokeTauri("show_overlay", { label: "toast" }).catch(() => {});
@@ -242,10 +247,44 @@ function useThemeAndRate(status: AppStatus | null) {
   return { theme, playbackRate, setTheme, cycleTheme, changeRate, resetOverrides };
 }
 
-// Estado global de dados do Workspace via useResource e store externo da gravação (F6.3, 1E.1, 0B.4)
+function useTauriConnectionControl(reloadStatus: () => void) {
+  const [tauriServiceError, setTauriServiceError] = useState<string | null>(() => getTauriServiceError());
+  const [reconnecting, setReconnecting] = useState<boolean>(() => !getConnectionState().connected);
+
+  useEffect(() => onTauriServiceError(setTauriServiceError), []);
+
+  const retryTauriConnection = useCallback(async () => {
+    try {
+      await retryTauriService();
+      setReconnecting(false);
+      reconnectEventsNow();
+      for (const k of ["status", "meetings", "people", "actions", "settings", "queue"] as const) invalidate(k);
+      reloadStatus();
+    } catch {
+      // erro já publicado via onTauriServiceError
+    }
+  }, [reloadStatus]);
+
+  return { tauriServiceError, reconnecting, setReconnecting, retryTauriConnection };
+}
+
+function buildSectionErrors(
+  r: Pick<ReturnType<typeof useWorkspaceResources>, "meetingsRes" | "peopleRes" | "actionsRes" | "settingsRes" | "queueRes">,
+) {
+  const errOf = (res: { error: Error | null; reload: () => void }) =>
+    res.error ? { message: res.error.message, retry: res.reload } : null;
+  return {
+    meetings: errOf(r.meetingsRes), people: errOf(r.peopleRes), actions: errOf(r.actionsRes),
+    settings: errOf(r.settingsRes), activity: errOf(r.queueRes),
+  };
+}
+
+// Estado global de dados do Workspace via useResource e store externo da gravação (F6.3, 1E.1, 0B.4, F6.5 C)
 export function useWorkspaceData(onNavigateSection: (section: NavSection) => void) {
-  const { statusRes, status, meetingsRes, peopleRes, actionsRes, settingsRes, queueRes } = useWorkspaceResources();
+  const res = useWorkspaceResources();
+  const { statusRes, status, meetingsRes, peopleRes, actionsRes, settingsRes, queueRes } = res;
   const { theme, playbackRate, setTheme, cycleTheme, changeRate, resetOverrides } = useThemeAndRate(status);
+  const { tauriServiceError, reconnecting, setReconnecting, retryTauriConnection } = useTauriConnectionControl(statusRes.reload);
   const [pendingCallOverride, setPendingCallOverride] = useState<PendingCallInfo | null | undefined>(undefined);
   const [preflightHint, setPreflightHint] = useState<{ exe: string; label?: string } | null>(null);
   const [postSummary, setPostSummary] = useState<RecordingSummary | null>(null);
@@ -256,16 +295,14 @@ export function useWorkspaceData(onNavigateSection: (section: NavSection) => voi
 
   useEffect(() => {
     if (!status) return;
-    resetOverrides();
-    setPendingCallOverride(undefined);
-    applyTheme(status.theme);
+    resetOverrides(); setPendingCallOverride(undefined); applyTheme(status.theme);
     const cur = recordingStore.get();
     if (!cur.active && cur.state === "idle") recordingStore.set(status.recording as RecordingState);
   }, [status, resetOverrides]);
 
   useEffect(() => { setQueueProgress({}); }, [queueRes.data]);
   useWorkspaceEventBus(Boolean(status), {
-    setQueueProgress, setPostSummary, setPendingCall: setPendingCallOverride, setPreflightHint, onNavigateSection,
+    setQueueProgress, setPostSummary, setPendingCall: setPendingCallOverride, setPreflightHint, setReconnecting, onNavigateSection,
   });
 
   const pendingCall = pendingCallOverride !== undefined ? pendingCallOverride : (status?.pending_call ?? null);
@@ -274,21 +311,15 @@ export function useWorkspaceData(onNavigateSection: (section: NavSection) => voi
 
   return {
     status, statusError: statusRes.error, reloadStatus: statusRes.reload,
+    tauriServiceError, reconnecting, retryTauriConnection,
     meetings: meetingsRes.data?.meetings ?? [], people: peopleRes.data?.people ?? [],
     presets: settingsRes.data?.presets ?? [], preflightDefaults, overdueActions: actionsRes.data?.overdue_count ?? 0,
     queue, theme, playbackRate, pendingCall, preflightHint, postSummary,
-    setPreflightHint, setPostSummary, setTheme, cycleTheme, changeRate,
-    refreshQueue: queueRes.reload,
+    setPreflightHint, setPostSummary, setTheme, cycleTheme, changeRate, refreshQueue: queueRes.reload,
     refreshMeetings: () => { invalidate("meetings"); invalidate("actions"); },
     refreshActions: () => { invalidate("actions"); invalidate("meetings"); },
     refreshPeople: () => { invalidate("people"); invalidate("meetings"); },
     refreshRecording: () => { invalidate("status"); invalidate("meetings"); invalidate("queue"); },
-    sectionError: {
-      meetings: meetingsRes.error ? { message: meetingsRes.error.message, retry: meetingsRes.reload } : null,
-      people: peopleRes.error ? { message: peopleRes.error.message, retry: peopleRes.reload } : null,
-      actions: actionsRes.error ? { message: actionsRes.error.message, retry: actionsRes.reload } : null,
-      settings: settingsRes.error ? { message: settingsRes.error.message, retry: settingsRes.reload } : null,
-      activity: queueRes.error ? { message: queueRes.error.message, retry: queueRes.reload } : null,
-    },
+    sectionError: buildSectionErrors(res),
   };
 }

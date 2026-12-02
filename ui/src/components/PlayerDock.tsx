@@ -176,17 +176,18 @@ function usePlayerMediaLoader(
         .catch(() => { if (alive && !ac.signal.aborted) setWf({ peaks: [], pending: false }); });
     };
 
-    authMediaUrl(`/api/meetings/${meetingId}/audio`).then((url) => { if (alive && !ac.signal.aborted) setSrc(url); });
-    fetchWaveform();
+    const refreshMediaUrl = () => {
+      void authMediaUrl(`/api/meetings/${meetingId}/audio`).then((u) => { if (alive && !ac.signal.aborted) setSrc(u); }).catch(() => {});
+    };
+    refreshMediaUrl(); fetchWaveform();
 
     let unsub: (() => void) | null = null;
-    subscribeEvents((name, data) => {
+    void subscribeEvents((name, data) => {
       if (!alive) return;
       if (name === "recording.stopped") fetchWaveform();
+      if (name === "resync") { refreshMediaUrl(); fetchWaveform(); }
       if (name === "meetings.changed" && Number(data.deleted_id) === meetingId) {
-        setDeletedError(true);
-        clearAudioElement(audioRef.current);
-        onMeetingDeleted?.();
+        setDeletedError(true); clearAudioElement(audioRef.current); onMeetingDeleted?.();
       }
     }).then((fn) => (alive ? (unsub = fn) : fn()));
 

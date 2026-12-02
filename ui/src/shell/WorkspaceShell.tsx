@@ -1,10 +1,11 @@
 import React, { Profiler, useCallback, useEffect, useState } from "react";
 import { Disc3 } from "lucide-react";
-import { api, invokeTauri } from "../api/client";
+import { api, invokeTauri, isTauriShell } from "../api/client";
 import type { NavSection, PendingCallInfo, ThemeMode } from "../api/types";
 import { CommandPalette } from "../components/CommandPalette";
 import { PostRecordingCard } from "../components/PostRecordingCard";
 import { Button, InlineError } from "../components/Primitives";
+import { ReconnectingBanner } from "../components/ReconnectingBanner";
 import { Sidebar } from "../components/Sidebar";
 import { applyTheme } from "../lib/theme";
 import { ActionsPage } from "../pages/ActionsPage";
@@ -237,6 +238,7 @@ function WorkspaceShellLayout({
         queue={data.queue} overdueActions={data.overdueActions} theme={data.theme} onCycleTheme={data.cycleTheme}
       />
       <main className="min-w-0 flex-1 overflow-y-auto bg-[var(--bg-layer)]">
+        {data.reconnecting && <ReconnectingBanner />}
         <PendingCallBanner pendingCall={data.pendingCall} />
         {err && <div className="px-6 pt-4"><InlineError message={err.message} onRetry={err.retry} /></div>}
         {onPageRender ? <Profiler id="open-page" onRender={onPageRender}>{pageNode}</Profiler> : pageNode}
@@ -258,7 +260,17 @@ function WorkspaceShellLayout({
   );
 }
 
-// Shell principal do Workspace com Mica na sidebar, camada opaca e roteamento por URL (F6.3, 1E)
+// F6.4 (B1): mantém ConnectScreen montada durante as recargas de 2 s enquanto não houver `status`.
+function useLastConnectError(hasStatus: boolean, statusError: Error | null): string | null {
+  const [lastError, setLastError] = useState<string | null>(null);
+  useEffect(() => {
+    if (hasStatus) setLastError(null);
+    else if (statusError) setLastError(statusError.message);
+  }, [hasStatus, statusError]);
+  return statusError?.message ?? lastError;
+}
+
+// Shell principal do Workspace com Mica na sidebar, camada opaca e roteamento por URL (F6.3, 1E, F6.5 C)
 export function WorkspaceShell({
   route,
   onPageRender,
@@ -285,15 +297,11 @@ export function WorkspaceShell({
   const sidebar = useResponsiveSidebar(data.status?.sidebar_collapsed);
   const toggleCommand = useCallback(() => setCommandOpen((v) => !v), []);
   useShellEffects(data.theme, toggleCommand, handleNavigate);
+  const connectError = useLastConnectError(Boolean(data.status), data.statusError);
 
-  // F6.4 (B1): mantém ConnectScreen montada durante as recargas de 2 s enquanto não houver `status`
-  const [lastStatusError, setLastStatusError] = useState<string | null>(null);
-  useEffect(() => {
-    if (data.status) setLastStatusError(null);
-    else if (data.statusError) setLastStatusError(data.statusError.message);
-  }, [data.status, data.statusError]);
-
-  const connectError = data.statusError?.message ?? lastStatusError;
+  if (isTauriShell() && data.tauriServiceError) {
+    return <ConnectScreen error={data.tauriServiceError} tauriMode onRetry={data.retryTauriConnection} />;
+  }
   if (!data.status && connectError) return <ConnectScreen error={connectError} onRetry={data.reloadStatus} />;
   if (!data.status) {
     return (
