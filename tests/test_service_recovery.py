@@ -7,6 +7,7 @@ import logging
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -46,11 +47,9 @@ def _seed_active_meeting(store: Store, *, status: MeetingStatus = MeetingStatus.
 class _CaptureStdout:
     def __init__(self, on_write: Any) -> None:
         self._on_write = on_write
-
     def write(self, text: str) -> int:
         self._on_write(text)
         return len(text)
-
     def flush(self) -> None:
         return None
 
@@ -60,26 +59,20 @@ def _make_service_fakes(events: list[str]) -> tuple[type, type, type, type]:
         def __init__(self, path: Path) -> None:
             events.append("store")
             self.base_dir = path
-
         def get_setting(self, _k: str) -> str:
             return ""
-
         def default_log_path(self) -> Path:
             return self.base_dir / "logs" / "listener.log"
-
         def close_thread(self) -> None:
             return None
 
     class _FakeServer:
         base_url, token = "http://127.0.0.1:1", "tok"
         lifecycle = type("L", (), {"request_shutdown": lambda self: None})()
-
         def __init__(self, *_a: Any, **_k: Any) -> None:
             events.append("server_init")
-
         def serve_forever(self, **_k: Any) -> None:
             events.append("serve_forever")
-
         def server_close(self) -> None:
             events.append("server_close")
 
@@ -87,19 +80,15 @@ def _make_service_fakes(events: list[str]) -> tuple[type, type, type, type]:
         def __init__(self, target: Any = None, name: str = "", **_k: Any) -> None:
             del target
             self._name = name
-
         def start(self) -> None:
             if self._name == "service-bg-start":
                 events.append("bg_start")
-
         def join(self, timeout: float = 0.0) -> None:
             del timeout
 
     class _FakeRt:
         def __init__(self, store: Any, platform: Any) -> None:
-            self.store = store
-            self.platform = platform
-
+            self.store, self.platform = store, platform
         def shutdown(self) -> None:
             events.append("shutdown")
 
@@ -224,6 +213,32 @@ def test_recovery_with_auto_start_off_omits_queue_phrase_and_handles_exception(
         rt.shutdown()
 
 
+def test_recovery_preserves_report_and_toast_when_missing_audio_files_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """D-142 (0.2): falha em `missing_audio_files` não derruba U-217 nem zera contadores já concluídos."""
+    rt, _plat, db_dir = _make_runtime(tmp_path, auto_start=True)
+    try:
+        mid = _seed_active_meeting(rt.store)
+
+        def _boom() -> list[str]:
+            raise RuntimeError("falha simulada missing_audio")
+
+        monkeypatch.setattr(rt.store, "missing_audio_files", _boom)
+        with caplog.at_level(logging.ERROR, logger="listener.service.recovery"):
+            rep = recovery.recover_startup(rt, db_dir)
+        assert (rep.interrupted, rep.enqueued, rep.missing_audio, rep.skipped_reason) == (1, 1, 0, "error")
+        assert (rt.store.get_meeting(mid) or {})["status"] == MeetingStatus.INTERRUPTED
+        assert len(rt.store.jobs.for_meeting(mid)) == 1
+        assert "falha simulada missing_audio" in caplog.text
+        msg = rt.bus.subscribe().get_nowait()
+        assert msg is not None and msg.event == "toast"
+        assert msg.data["text"] == "1 gravação interrompida foi recuperada e está na fila."
+    finally:
+        rt.shutdown()
+
+
+@pytest.mark.lento
 def test_recording_started_after_startup_is_never_marked_interrupted_50_runs(tmp_path: Path) -> None:
     """Critério 2: em 50 partidas seguidas, uma gravação iniciada logo após a subida nunca vira `interrompida`."""
     for idx in range(50):
@@ -354,6 +369,48 @@ def test_legacy_app_running_skips_same_dir_only_and_win32_error_is_conservative(
         assert "assumindo ocupada" in caplog.text
 
 
+def _kill_process_tree(pid: int) -> None:
+    """Encerra a árvore inteira no Windows (lançador do `.venv` + neto Python real, D-142)."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL,  # noqa: S603, S607
+                       stderr=subprocess.DEVNULL, check=False, timeout=10.0)
+
+
+def _run_with_tree_timeout(argv: list[str], *, timeout: float) -> tuple[int, str, str]:
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)  # noqa: S603
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return int(proc.returncode), out, err
+    except subprocess.TimeoutExpired:
+        _kill_process_tree(proc.pid)
+        with suppress(OSError):
+            proc.kill()
+        with suppress(Exception):
+            proc.communicate(timeout=5.0)
+        raise
+
+
+def test_run_with_tree_timeout_kills_process_tree_on_expiry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D-142 (0.3): ao estourar o prazo, encerra a árvore do processo pelo PID antes de propagar `TimeoutExpired`."""
+    killed: list[int] = []
+
+    class _StuckProc:
+        pid, returncode, calls = 42424, None, 0
+        def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+            self.calls += 1
+            if self.calls == 1:
+                raise subprocess.TimeoutExpired(cmd=["python"], timeout=timeout or 0.0)
+            return "", ""
+        def kill(self) -> None:
+            killed.append(-self.pid)
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: _StuckProc())
+    monkeypatch.setattr(sys.modules[__name__], "_kill_process_tree", killed.append)
+    with pytest.raises(subprocess.TimeoutExpired):
+        _run_with_tree_timeout(["python"], timeout=0.1)
+    assert killed == [42424, -42424]
+
+
 @pytest.mark.lento
 @pytest.mark.skipif(sys.platform != "win32", reason="mutex Win32 real só roda no Windows")
 def test_real_second_service_exits_busy_without_handshake_or_files(tmp_path: Path) -> None:
@@ -366,27 +423,25 @@ def test_real_second_service_exits_busy_without_handshake_or_files(tmp_path: Pat
         f"ok = Win32Platform().claim_instance({lock_name!r}); "
         "print('OK' if ok else 'FAIL', flush=True); sys.stdin.read()"
     )
-    holder = subprocess.Popen(  # noqa: S603
-        [sys.executable, "-c", holder_code],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
+    holder = subprocess.Popen([sys.executable, "-c", holder_code], stdin=subprocess.PIPE,  # noqa: S603
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         assert holder.stdout is not None and holder.stdout.readline().strip() == "OK"
         assert taskbar.Win32Taskbar().instance_exists(lock_name) is True
         t0 = time.perf_counter()
-        second = subprocess.run(  # noqa: S603
-            [sys.executable, "-m", "listener", "--service", "--db", str(db_dir), "--port", "0"],
-            capture_output=True, text=True, timeout=30.0, check=False,
-        )
+        argv = [sys.executable, "-m", "listener", "--service", "--db", str(db_dir), "--port", "0"]
+        code, stdout, _stderr = _run_with_tree_timeout(argv, timeout=30.0)
         dt = time.perf_counter() - t0
-        assert second.returncode == recovery.EXIT_ALREADY_RUNNING
-        assert second.stdout.strip() == ""
-        assert list(db_dir.iterdir()) == []
-        assert dt < 30.0
+        assert code == recovery.EXIT_ALREADY_RUNNING and stdout.strip() == "" and list(db_dir.iterdir()) == [] and dt < 30.0
     finally:
         if holder.stdin is not None:
             holder.stdin.close()
-        holder.wait(timeout=10.0)
+        try:
+            holder.wait(timeout=10.0)
+        except subprocess.TimeoutExpired:
+            _kill_process_tree(holder.pid)
+            with suppress(Exception):
+                holder.wait(timeout=5.0)
     assert taskbar.Win32Taskbar().instance_exists(lock_name) is False
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -90,31 +91,49 @@ def recovery_toast_text(interrupted: int, enqueued: int) -> str:
     return f"{interrupted} gravações interrompidas foram recuperadas{suffix_pl}"
 
 
+def _run_step[T](name: str, fn: Callable[[], T], default: T, errors: list[str]) -> T:
+    """Executa um passo da recuperação isoladamente; falha vai ao log sem derrubar os demais."""
+    try:
+        return fn()
+    except Exception:
+        errors.append(name)
+        log.exception("serviço: falha no passo %s da recuperação na partida; seguindo subida", name)
+        return default
+
+
 def recover_startup(rt: ServiceRuntime, db_dir: Path | None = None) -> RecoveryReport:
     """Recupera gravações interrompidas na subida antes dos pedidos HTTP e dos atalhos globais (F6.5, B3/B4/B6).
-    Nunca propaga exceção: registra `log.exception` e deixa o serviço subir."""
+    Cada passo é isolado: uma falha tardia não derruba o aviso U-217 nem zera o relatório (D-142)."""
     t0 = time.perf_counter()
     target = db_dir or rt.store.base_dir
     try:
-        if same_dir_as_legacy(target, rt.platform) and rt.platform.instance_exists(legacy_lock_name(rt.platform.config_dir())):
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            log.info("serviço: app antigo ativo na mesma pasta; recuperação na partida pulada (%.1f ms)", elapsed_ms)
-            return RecoveryReport(0, 0, 0, "legacy_app_running", elapsed_ms)
-        interrupted = rt.store.mark_interrupted()
-        queue_ops.clear_lease(rt)
-        enqueued = queue_ops.enqueue_leftovers(rt)
-        missing_audio = len(rt.store.missing_audio_files())
-        if missing_audio:
-            log.error("serviço: %d arquivo(s) de áudio citado(s) por reuniões ausente(s) da pasta", missing_audio)
-        if interrupted > 0:
-            rt.bus.publish_when_subscribed("toast", {"kind": "info", "text": recovery_toast_text(interrupted, enqueued)})
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        log.info(
-            "serviço: recuperação na partida concluída em %.1f ms (%d interrompida(s), %d na fila, %d arquivo(s) ausente(s))",
-            elapsed_ms, interrupted, enqueued, missing_audio,
-        )
-        return RecoveryReport(interrupted, enqueued, missing_audio, None, elapsed_ms)
+        legacy = same_dir_as_legacy(target, rt.platform) and rt.platform.instance_exists(legacy_lock_name(rt.platform.config_dir()))
     except Exception:
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        log.exception("serviço: falha na recuperação na partida (%.1f ms); seguindo subida", elapsed_ms)
+        log.exception("serviço: falha ao consultar app antigo na partida (%.1f ms); recuperação pulada", elapsed_ms)
         return RecoveryReport(0, 0, 0, "error", elapsed_ms)
+    if legacy:
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        log.info("serviço: app antigo ativo na mesma pasta; recuperação na partida pulada (%.1f ms)", elapsed_ms)
+        return RecoveryReport(0, 0, 0, "legacy_app_running", elapsed_ms)
+
+    errors: list[str] = []
+    interrupted = _run_step("mark_interrupted", rt.store.mark_interrupted, 0, errors)
+    _run_step("clear_lease", lambda: queue_ops.clear_lease(rt), None, errors)
+    enqueued = _run_step("enqueue_leftovers", lambda: queue_ops.enqueue_leftovers(rt), 0, errors)
+    missing_audio = _run_step("missing_audio_files", lambda: len(rt.store.missing_audio_files()), 0, errors)
+    if missing_audio:
+        log.error("serviço: %d arquivo(s) de áudio citado(s) por reuniões ausente(s) da pasta", missing_audio)
+    if interrupted > 0:
+        _run_step(
+            "publish_toast",
+            lambda: rt.bus.publish_when_subscribed("toast", {"kind": "info", "text": recovery_toast_text(interrupted, enqueued)}),
+            None,
+            errors,
+        )
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    log.info(
+        "serviço: recuperação na partida concluída em %.1f ms (%d interrompida(s), %d na fila, %d arquivo(s) ausente(s))",
+        elapsed_ms, interrupted, enqueued, missing_audio,
+    )
+    return RecoveryReport(interrupted, enqueued, missing_audio, "error" if errors else None, elapsed_ms)
