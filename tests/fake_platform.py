@@ -79,6 +79,9 @@ class FakePlatform(Platform):
         self.capture_exclusion = True                         # F5.3 (A-13): o que `exclude_from_capture` devolve
         self.excluded: list[int] = []                         # as janelas que pediram para sair da captura
         self.text_scale_factor = 1.0                          # F5.4 (A-08): o "Tamanho do texto" do sistema simulado
+        self._init_shell_and_activity()
+
+    def _init_shell_and_activity(self) -> None:
         # F5.21: a tela de mentira (dois monitores, a janela da reunião no segundo, o print sintético que o teste troca)
         self.screen_monitors = (Monitor("DISPLAY1", "Monitor 1 · 1920 x 1080 · principal", ScreenRect(0, 0, 1920, 1080), True),
                                 Monitor("DISPLAY2", "Monitor 2 · 2560 x 1440", ScreenRect(1920, 0, 2560, 1440), False))
@@ -103,6 +106,8 @@ class FakePlatform(Platform):
         self.apps = [PlayingApp(pid=4242, exe="meeting.exe", title="Reunião", peak=0.5, is_meeting_app=True)]   # o teste muda
         self.instance_free = True                             # F5.13: a trava de instância única está livre
         self.claims: list[str] = []                           # os nomes pedidos a `claim_instance`
+        self.existing_instances: set[str] = set()             # F6.5: travas existentes para `instance_exists`
+        self.checked_instances: list[str] = []                # nomes consultados via `instance_exists`
         self.handovers = 0                                    # as vezes que o foco foi passado adiante
         self.taskbar_tasks: list[TaskbarTask] | None = None   # L2: as tarefas do Jump List publicadas por último
         self.taskbar_ok = True                                # ...e se o "sistema" as aceita
@@ -162,6 +167,11 @@ class FakePlatform(Platform):
     def claim_instance(self, name: str) -> bool:
         self.claims.append(name)
         return self.instance_free
+
+    @override
+    def instance_exists(self, name: str) -> bool:
+        self.checked_instances.append(name)
+        return name in self.existing_instances
 
     @override
     def hand_over_foreground(self) -> None:

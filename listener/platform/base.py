@@ -256,13 +256,15 @@ class Platform(Protocol):
     def text_scale(self) -> float: ...
     def ui_style(self) -> str: ...
 
-    # F5.13 (L1): uma instância só. `claim_instance` pega a trava do usuário com o nome dado (no Windows, um mutex `Local\`)
-    # e a segura até o processo sair, mesmo numa queda; True = pegou (nas outras plataformas, sempre, até a F7). O processo
-    # que não pegou passa ao que roda o direito de trazer janela à frente que o clique do usuário lhe deu
-    # (`hand_over_foreground`), antes de entregar o pedido
+    # F5.13 (L1) / F6.5 (A3): trava de instância única por mutex `Local\` no Windows (`claim_instance` segura até o fim;
+    # `instance_exists` só consulta sem tomar; `hand_over_foreground` cede foco antes do pedido). Outras plataformas na F7.
     def claim_instance(self, name: str) -> bool:
         del name                                           # sem trava nesta plataforma: segue como a única
         return True
+
+    def instance_exists(self, name: str) -> bool:
+        del name
+        return False
 
     def hand_over_foreground(self) -> None:
         return None

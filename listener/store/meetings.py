@@ -263,13 +263,18 @@ class MeetingsRepo:
                                                            "ORDER BY audio_file")]
 
     def interrupted_candidates(self) -> list[int]:
-        return [int(r["id"]) for r in self.core.q("SELECT id FROM meetings WHERE status = ?", (MeetingStatus.RECORDING,))]
+        return [int(r["id"]) for r in self.core.q(
+            "SELECT id FROM meetings WHERE status IN (?, ?)",
+            (MeetingStatus.RECORDING, MeetingStatus.PAUSED),
+        )]
 
     def set_interrupted(self, meeting_id: int, duration_ms: int | None) -> None:
-        """`gravando` -> `interrompida` com a duração calculada pelos pedaços (M-05); pedaços preservados (CP3)."""
-        self.core.execute("UPDATE meetings SET status = ?, ended_at = COALESCE(ended_at, ?), duration_ms = COALESCE(?, duration_ms) "
-                          "WHERE id = ? AND status = ?",
-                          (MeetingStatus.INTERRUPTED, _now(), duration_ms, meeting_id, MeetingStatus.RECORDING))
+        """`gravando`/`pausada` -> `interrompida` com a duração calculada pelos pedaços (M-05, F6.5); pedaços preservados (CP3)."""
+        self.core.execute(
+            "UPDATE meetings SET status = ?, ended_at = COALESCE(ended_at, ?), duration_ms = COALESCE(?, duration_ms) "
+            "WHERE id = ? AND status IN (?, ?)",
+            (MeetingStatus.INTERRUPTED, _now(), duration_ms, meeting_id, MeetingStatus.RECORDING, MeetingStatus.PAUSED),
+        )
 
     def delete_meeting_row(self, meeting_id: int) -> None:
         """A linha, cuja cascata leva as filhas, inclusive os trechos e os vetores da busca: o contador do índice sobe junto

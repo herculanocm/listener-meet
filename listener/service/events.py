@@ -37,6 +37,7 @@ class EventBus:
         self._seq = 0
         self._closed = False
         self._toasts: deque[EventMessage] = deque(maxlen=TOAST_KEEP)
+        self._pending: list[tuple[str, dict[str, Any]]] = []
 
     @property
     def subscriber_count(self) -> int:
@@ -44,17 +45,17 @@ class EventBus:
         with self._lock:
             return len(self._clients)
 
-    def publish(self, event: str, data: dict[str, Any]) -> int:
-        with self._lock:
-            if self._closed:
-                return self._seq
-            self._seq += 1
-            if event == "toast":
-                data = {**data, "id": self._seq}
-            msg = EventMessage(event=event, data=data, seq=self._seq, ts=time.time())
-            if event == "toast":
-                self._toasts.append(msg)
-            clients = list(self._clients)
+    def _record_locked(self, event: str, data: dict[str, Any]) -> tuple[EventMessage, list[queue.Queue[EventMessage | None]]]:
+        self._seq += 1
+        if event == "toast":
+            data = {**data, "id": self._seq}
+        msg = EventMessage(event=event, data=data, seq=self._seq, ts=time.time())
+        if event == "toast":
+            self._toasts.append(msg)
+        return msg, list(self._clients)
+
+    @staticmethod
+    def _deliver(msg: EventMessage, clients: list[queue.Queue[EventMessage | None]]) -> None:
         for q in clients:
             try:
                 q.put_nowait(msg)
@@ -63,6 +64,25 @@ class EventBus:
                     q.get_nowait()
                 with suppress(queue.Full):
                     q.put_nowait(msg)
+
+    def publish(self, event: str, data: dict[str, Any]) -> int:
+        with self._lock:
+            if self._closed:
+                return self._seq
+            msg, clients = self._record_locked(event, data)
+        self._deliver(msg, clients)
+        return msg.seq
+
+    def publish_when_subscribed(self, event: str, data: dict[str, Any]) -> int | None:
+        """Publica já se há assinante SSE; senão guarda até o primeiro `subscribe()` (F6.5, U-217)."""
+        with self._lock:
+            if self._closed:
+                return None
+            if not self._clients:
+                self._pending.append((event, dict(data)))
+                return None
+            msg, clients = self._record_locked(event, data)
+        self._deliver(msg, clients)
         return msg.seq
 
     def recent_toasts(self, max_age_s: float = TOAST_TTL_S) -> list[dict[str, Any]]:
@@ -73,11 +93,17 @@ class EventBus:
 
     def subscribe(self) -> queue.Queue[EventMessage | None]:
         q: queue.Queue[EventMessage | None] = queue.Queue(maxsize=MAX_QUEUE)
+        pending: list[tuple[str, dict[str, Any]]] = []
         with self._lock:
             if self._closed:
                 q.put_nowait(None)
             else:
                 self._clients.add(q)
+                if self._pending:
+                    pending = self._pending
+                    self._pending = []
+        for event, data in pending:
+            self.publish(event, data)
         return q
 
     def unsubscribe(self, q: queue.Queue[EventMessage | None]) -> None:
@@ -117,6 +143,7 @@ class EventBus:
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            self._pending.clear()
             clients = list(self._clients)
             self._clients.clear()
         for q in clients:

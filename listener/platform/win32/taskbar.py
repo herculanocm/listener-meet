@@ -23,7 +23,8 @@ from ..base import TaskbarTask
 
 log = get_logger("platform.win32.taskbar")
 
-ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS = 5, 183
+ERROR_FILE_NOT_FOUND, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS = 2, 5, 183
+SYNCHRONIZE = 0x00100000                               # F6.5: menor direito para consultar mutex existente sem tomá-lo
 ASFW_ANY = 0xFFFFFFFF                                  # (DWORD)-1: qualquer processo pode trazer janela à frente
 _HELD: list[int] = []                                  # o handle do mutex vive o processo inteiro (fechar soltaria a trava)
 PIN_HINT = ("Dica: para abrir o listener-meet com um clique, clique com o botão direito no ícone dele na barra de tarefas e "
@@ -39,6 +40,8 @@ def _kernel32() -> Any:
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
     k32.CreateMutexW.restype = wintypes.HANDLE
+    k32.OpenMutexW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    k32.OpenMutexW.restype = wintypes.HANDLE
     k32.CloseHandle.argtypes = (wintypes.HANDLE,)
     k32.CloseHandle.restype = wintypes.BOOL
     return k32
@@ -81,6 +84,29 @@ class Win32Taskbar:
             k32.CloseHandle(handle)
             return False
         _HELD.append(int(handle))
+        return True
+
+    def instance_exists(self, name: str) -> bool:
+        """F6.5 (A3): consulta se `Local\\<name>` existe sem criar nem tomar a trava; erro conta como existente."""
+        if sys.platform != "win32":
+            return False
+        try:
+            k32 = _kernel32()
+            ctypes.set_last_error(0)
+            handle = k32.OpenMutexW(SYNCHRONIZE, False, f"Local\\{name}")
+            error = ctypes.get_last_error()
+        except Exception as e:
+            log.warning("consulta da trava de instância falhou (%s); assumindo ocupada", type(e).__name__)
+            return True
+        if handle:
+            k32.CloseHandle(handle)
+            return True
+        if error == ERROR_FILE_NOT_FOUND:
+            return False
+        if error == ERROR_ACCESS_DENIED:
+            log.info("consulta da trava de instância: ocupada por processo com outros direitos (erro %s)", error)
+            return True
+        log.warning("consulta da trava de instância falhou (erro %s); assumindo ocupada", error)
         return True
 
     def hand_over_foreground(self) -> None:

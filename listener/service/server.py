@@ -28,7 +28,7 @@ from ..platform import get_platform
 from ..platform.base import AudioDevice, Monitor, Platform, PlayingApp
 from ..platform.common import paths
 from ..store import Store
-from . import lifecycle
+from . import lifecycle, recovery
 from .media_stream import RangeNotSatisfiableError, StreamBody, parse_byte_range
 from .router import dispatch_api
 from .runtime import ServiceRuntime
@@ -63,6 +63,12 @@ class _HeadlessPlatform:
         return None
     def memory_rss(self) -> int | None:
         return None
+    def claim_instance(self, name: str) -> bool:
+        del name
+        return True
+    def instance_exists(self, name: str) -> bool:
+        del name
+        return False
 
 
 def _resolve_platform() -> Platform:
@@ -341,19 +347,15 @@ def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None 
     setup("INFO")
     plat = _resolve_platform()
     resolved_dir = db_dir or bootstrap.read_db_dir(plat.config_dir()) or plat.data_dir_suggestion()
-    resolved_dir.mkdir(parents=True, exist_ok=True)
+    if not recovery.claim_service_lock(plat, resolved_dir):
+        return recovery.EXIT_ALREADY_RUNNING
     store = Store(resolved_dir)
     rt = ServiceRuntime(store, plat)
     default_ui = Path(__file__).resolve().parents[2] / "ui" / "dist"
     server = ServiceServer(rt, port=port, token=token, ui_dir=ui_dir or default_ui)
-
-    def _stop(_sig: int, _frame: Any) -> None:
-        # F6.3 (0A.4): salva gravação ativa e fecha SSE também em SIGINT/SIGTERM
-        server.lifecycle.request_shutdown()
-
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(ValueError):
-            signal.signal(sig, _stop)
+            signal.signal(sig, lambda _s, _f: server.lifecycle.request_shutdown())
     handshake = {"url": server.base_url, "token": server.token, "pid": os.getpid()}
     sys.stdout.write(json.dumps(handshake, ensure_ascii=False) + "\n")
     sys.stdout.flush()
@@ -364,6 +366,8 @@ def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None 
                     store.get_setting("log.level") or "INFO")
     except Exception as e:
         log.warning("serviço: log em arquivo indisponível (%s)", type(e).__name__)
+    # F6.5 (A): recuperação síncrona depois do log e antes de atalhos/fila e de aceitar o 1º pedido HTTP
+    recovery.recover_startup(rt, resolved_dir)
     threading.Thread(target=log_versions, args=({"papel": "service"},), name="service-log-ver", daemon=True).start()
     # F6.3 (0A.3): serve_forever entra no ar antes de start_background bloquear em hotkeys/calls/queue
     bg_lock = threading.Lock()
