@@ -60,15 +60,14 @@ Tamanho-alvo: 12 KB.
      Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço. Em execução por
      etapas, com quem executa. Validadas: a correção do teste que travava a suíte e a etapa 0 (`D-141`); os dois
      testes instáveis por ordem e a etapa 1, a partida que recupera com a trava por pasta (`D-142`); a etapa 2,
-     a vigia do sidecar e a parada que espera salvar (`D-143`). A seguir: a etapa 3 em quatro trilhas paralelas
-     (`D-145`), com o serviço que sai quando a casca morre como Parte C (`D-144`); depois, o fechamento (etapa 4).
+     a vigia do sidecar e a parada que espera salvar (`D-143`); a etapa 3, o Workspace que religa e o serviço
+     que sai quando a casca morre (`D-146`). A seguir: o fechamento técnico (etapa 4: `0.23.0` e a suíte inteira).
    - **F6.6, aprovada em 2026-12-02** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md),
-     `0.24.0`, `D-144`): o serviço não chama a vida dos canais da F5.9. A etapa 0, a sonda no Windows com o dono e
-     o fone, corre em paralelo com a etapa 3 da F6.5.
-   - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: `f65-e3-p0`, `f65-e3-pa`, `f65-e3-pb`,
-     `f65-e3-pc` e `f66-e0`. A `f65-e3-p0` integra primeiro; as outras, na ordem em que ficarem prontas. As
-     medidas da `f65-e3-pb` rodam na `main` depois das quatro da F6.5 integradas e do binário refeito; a sonda da
-     `f66-e0`, na `main`, com o dono, sem reunião e sem outra medida em curso.
+     `0.24.0`, `D-144`): o serviço não chama a vida dos canais da F5.9. Da etapa 0, a sonda e o inventário das
+     guardas de thread principal estão validados (`D-146`); faltam os cinco números com o dono e o fone, numa
+     janela sem reunião e sem outra medida. A etapa 1 espera esses números.
+   - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: nenhuma. As branches `f65-e3-pb`, `f65-e3-pc`
+     e `f66-e0` estão integradas na `main`; os worktrees delas, em `..\lm-wt\`, saem com o OK do dono.
    - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
      aparece, edição que chega às outras janelas, rascunho que fica, modo estreito, teclado e transcrição longa.
 3. Documentos a ajustar ao código (`D-109`), por quem planeja: a tabela de processos e a linha "fila por polling" do
@@ -82,7 +81,7 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
-- **F6.5 (em execução, `D-141` a `D-143`)**: com o app antigo aberto na pasta real, o serviço registra no log que
+- **F6.5 (em execução, `D-141` a `D-146`)**: com o app antigo aberto na pasta real, o serviço registra no log que
   pulou a recuperação (a consulta da trava só foi provada com a plataforma de teste e com um mutex de teste); sair
   do app gravando com a tela ligada deixa a reunião `gravada` (os 30 s e os 25 s da parada saem de conta, não de
   medida); encerrar a casca à força, gravando, deixa a reunião `gravada` e o app reabre na pasta (`D-144`).

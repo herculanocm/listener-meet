@@ -105,6 +105,11 @@ as chamadas sem reunião.
   `lifecycle.py` nos testes da parada; "O serviço caiu 3 vezes nesta sessão." também quando o programa nem nasce;
   o filho que sai com 0 conta como queda. Corrigidos na etapa 3: o aviso de parada à vigia sem o mutex do acordar e
   o comentário de 12 s. A dívida do lançador do venv vale só no desenvolvimento (o pacote lança o core direto).
+- **Workspace que religa e serviço que sai com a casca, F6.5 etapa 3 (D-146):** aceitos o aviso de relançamento
+  chamado depois de a fase virar `Running` (a corrida só existe no teste e não apareceu em 20 repetições); a
+  espera de até 5 s pelo `server_port` antes do `shutdown` quando o pai já morreu na partida; o `isdigit` de
+  `LISTENER_PARENT_PID` (só a casca escreve a variável); a faixa medida no mesmo milissegundo nas duas abas da
+  sonda (as duas são lidas na mesma volta do CDP).
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL
