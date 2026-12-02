@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import threading
 from collections.abc import Iterable
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -18,6 +19,8 @@ TH32CS_SNAPPROCESS = 0x00000002
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 SYNCHRONIZE = 0x00100000                         # F5.9 (item 1): o acesso mínimo para esperar um processo
 WAIT_OBJECT_0, WAIT_TIMEOUT = 0x00000000, 0x00000102
+ERROR_ACCESS_DENIED = 5
+_WATCH_SLICE_MS = 200
 HOSTED = frozenset({"msedgewebview2.exe"})       # roda dentro de outro app (Teams novo, WhatsApp, Outlook novo)
 SHELL = frozenset({"explorer.exe", "svchost.exe", "sihost.exe", "services.exe", "wininit.exe", "winlogon.exe",
                    "runtimebroker.exe", "applicationframehost.exe"})
@@ -81,6 +84,68 @@ def close_handle(handle: int) -> None:
     if sys.platform != "win32":
         raise OSError("close_handle só existe no Windows")
     _k32.CloseHandle(handle)
+
+
+def _open_sync_handle(pid: int) -> tuple[int | None, int]:
+    """Abre handle com `SYNCHRONIZE` capturando `GetLastError()` sem tocar no `_k32` global."""
+    if sys.platform != "win32":
+        raise OSError("_open_sync_handle só existe no Windows")
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.restype = ctypes.c_void_p
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    handle = k32.OpenProcess(SYNCHRONIZE, False, int(pid))
+    if handle:
+        return int(handle), 0
+    return None, int(ctypes.get_last_error())
+
+
+class Win32ProcessWaiter:
+    """Espera o término de um processo no Windows via handle `SYNCHRONIZE` (F6.5, E; nunca usa `os.kill`)."""
+
+    def __init__(self, handle: int | None, *, already_exited: bool = False) -> None:
+        self._lock = threading.Lock()
+        self._handle = handle
+        self._already_exited = already_exited
+
+    def wait(self, stop: threading.Event) -> bool | None:
+        if self._already_exited:
+            return True
+        while not stop.is_set():
+            with self._lock:
+                handle = self._handle
+            if handle is None:
+                return False
+            result = int(_k32.WaitForSingleObject(handle, _WATCH_SLICE_MS))
+            if result == WAIT_OBJECT_0:
+                return True
+            if result != WAIT_TIMEOUT:
+                return None
+        return False
+
+    def close(self) -> None:
+        with self._lock:
+            handle, self._handle = self._handle, None
+        if handle is not None:
+            close_handle(handle)
+
+
+def watch_process(pid: int) -> Win32ProcessWaiter | None:
+    """F6.5 (E): abre `pid` com `SYNCHRONIZE` na partida; devolve waiter já sinalizado se o pid não existe mais."""
+    if sys.platform != "win32" or pid <= 0:
+        return None
+    handle, err = _open_sync_handle(pid)
+    if handle is not None:
+        return Win32ProcessWaiter(handle)
+    if err == ERROR_ACCESS_DENIED:
+        return None
+    return Win32ProcessWaiter(None, already_exited=True)
+
+
+class Win32ProcessWatch:
+    """Mixin do `Win32Platform` para espera de término de processo (F6.5, E)."""
+
+    def watch_process(self, pid: int) -> Win32ProcessWaiter | None:
+        return watch_process(pid)
 
 
 def snapshot_processes() -> dict[int, ProcInfo]:

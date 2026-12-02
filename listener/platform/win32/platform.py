@@ -199,7 +199,7 @@ def _endpoint_signature() -> tuple[Any, ...] | None:
 
 
 class Win32Platform(activity.Win32Activity, output.Win32Output, app_loopback.Win32AppLoopback, taskbar.Win32Taskbar,
-                    screen.Win32Screen, Platform):
+                    screen.Win32Screen, processes.Win32ProcessWatch, Platform):
     name = "win32"
 
     def __init__(self) -> None:

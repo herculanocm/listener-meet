@@ -16,6 +16,9 @@ F5.18 (PF-02): `set_own_priority` anota cada pedido em `priorities` (True = clas
 """
 from __future__ import annotations
 
+import os
+import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import override
@@ -24,7 +27,7 @@ import numpy as np
 
 from listener.capture.clock import ManualClock
 from listener.platform.base import (AudioActivity, AudioCallback, AudioDevice, ChildProcess, Endpoint, Endpoints,
-                                    ErrorCallback, Platform, PlayingApp, TaskbarTask, WatchedApp)
+                                    ErrorCallback, Platform, PlayingApp, ProcessExitWaiter, TaskbarTask, WatchedApp)
 from listener.platform.screen_types import Frame, MeetingWindow, Monitor, ScreenRect
 from tests.fake_activity import FAKE_WATCHED, FakeMicWatch
 from tests.fake_player import FakeOutput
@@ -113,6 +116,7 @@ class FakePlatform(Platform):
         self.taskbar_ok = True                                # ...e se o "sistema" as aceita
         self.pin_text: str | None = None                      # L3: a dica de fixar o ícone (None: a plataforma não tem)
         self.priorities: list[bool] = []                      # F5.18 (PF-02): os pedidos a `set_own_priority` (True = ociosa)
+        self.parent_waiter_factory: Callable[[int], ProcessExitWaiter | None] | None = None
 
     # ---- condução dos testes ----
     def pump(self, seconds: float, step: float = 0.1) -> None:
@@ -412,6 +416,16 @@ class FakePlatform(Platform):
         return 123_000_000
 
     @override
+    def watch_process(self, pid: int) -> ProcessExitWaiter | None:
+        if self.parent_waiter_factory is not None:
+            return self.parent_waiter_factory(pid)
+        if sys.platform == "win32":
+            from listener.platform.win32 import processes
+
+            return processes.watch_process(pid)
+        return _PosixProcessWaiter(pid) if pid > 0 else None
+
+    @override
     def config_dir(self) -> Path:
         return self.tmp / "config"
 
@@ -423,3 +437,24 @@ class FakePlatform(Platform):
     def synced_folder_name(self, path: Path) -> str | None:
         from listener.platform.common.paths import synced_folder_name
         return synced_folder_name(path)
+
+
+class _PosixProcessWaiter:
+    """Espera de término de processo fora do Windows para os testes com `FakePlatform`."""
+
+    def __init__(self, pid: int) -> None:
+        self._pid = pid
+
+    def wait(self, stop: threading.Event) -> bool | None:
+        while not stop.is_set():
+            try:
+                os.kill(self._pid, 0)
+            except ProcessLookupError:
+                return True
+            except PermissionError:
+                return None
+            stop.wait(0.05)
+        return False
+
+    def close(self) -> None:
+        return None

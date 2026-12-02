@@ -218,6 +218,7 @@ pub(crate) fn build_default_command() -> Command {
     }
     let mut cmd = Command::new(&program);
     cmd.args(&args);
+    cmd.env("LISTENER_PARENT_PID", std::process::id().to_string());
     if let Some(dir) = workdir { cmd.current_dir(dir); }
     cmd
 }
@@ -383,5 +384,13 @@ mod tests {
         println!("criterio6_exit_code={:?} elapsed_ms={}", status.and_then(|s| s.code()), dt.as_millis());
         assert_eq!(status.and_then(|s| s.code()), Some(42));
         assert!(dt >= Duration::from_secs(14) && dt < SHUTDOWN_WAIT_TIMEOUT, "dt={dt:?}");
+    }
+
+    #[test]
+    fn build_default_command_sets_listener_parent_pid() {
+        let cmd = super::build_default_command();
+        let expected = std::process::id().to_string();
+        let found = cmd.get_envs().find(|(k, _)| *k == "LISTENER_PARENT_PID").and_then(|(_, v)| v).and_then(|v| v.to_str());
+        assert_eq!(found, Some(expected.as_str()));
     }
 }

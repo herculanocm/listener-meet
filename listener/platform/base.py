@@ -1,6 +1,7 @@
 """Interfaces da camada de plataforma. Nada específico de sistema operacional aqui."""
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
@@ -16,7 +17,7 @@ __all__ = [
     "AppAudio", "AudioActivity", "AudioCallback", "AudioDevice", "ByteSink", "ByteSource", "CaptureHandle",
     "ChildProcess", "Endpoint", "Endpoints", "ErrorCallback", "Frame", "Hotkeys",
     "MeetingWindow", "MicMute", "MicWatch", "Monitor", "OutputStream", "OutputUnknownError",
-    "Platform", "PlayingApp", "ScreenRect", "TaskbarTask", "WatchedApp", "log_id",
+    "Platform", "PlayingApp", "ProcessExitWaiter", "ScreenRect", "TaskbarTask", "WatchedApp", "log_id",
     "pick_device", "text_scale_from_percent",
 ]
 
@@ -111,6 +112,13 @@ class ChildProcess(Protocol):
     def wait(self, timeout: float | None = None) -> int: ...
     def kill(self) -> None: ...
     def terminate(self) -> None: ...
+
+
+class ProcessExitWaiter(Protocol):
+    """F6.5 (E): espera o encerramento de um processo externo aberto na partida. `wait(stop)` devolve True se o processo
+    terminou (ou já estava encerrado na abertura), False se `stop` foi sinalizado e None se não foi possível saber."""
+    def wait(self, stop: threading.Event) -> bool | None: ...
+    def close(self) -> None: ...
 
 
 class Platform(Protocol):
@@ -237,6 +245,11 @@ class Platform(Protocol):
     def sync_stdout_handle(self) -> None: ...
     def lower_own_priority(self) -> bool: ...        # o worker se rebaixa ao nascer (nunca `preexec_fn`)
     def memory_rss(self) -> int | None: ...          # RSS do próprio processo em bytes: o log e o teto das consultas da F5.10
+
+    def watch_process(self, pid: int) -> ProcessExitWaiter | None:
+        """F6.5 (E): abre `pid` na partida para aguardar seu fim; None quando a plataforma não sabe esperar."""
+        del pid
+        return None
 
     # F5.18 (PF-02): a prioridade do próprio processo seguindo a lease da gravação, pela thread do heartbeat do job pesado:
     # `idle=True` baixa o processo à classe ociosa (só CPU; nunca o modo background, D-F2-14), False o devolve a abaixo do
