@@ -102,9 +102,10 @@ em comum com outra aberta. Quem executa pode dar cada trilha a um agente própri
 - Integração: `git rebase main` na branch e `git merge --ff-only` na `main`, na ordem do backlog. Conflito em
   `specs/`, em `memory/` ou num arquivo de outra trilha: pare e devolva.
 - No worktree, só código e conferências dos arquivos tocados: `pytest -n 2` no máximo, `ruff`, `mypy`, `tsc` e
-  `cargo test` com o `CARGO_TARGET_DIR` da `main` e a pasta `ui/dist` copiada dela. O Python é o do venv da
-  `main`, com `-m` a partir da raiz do worktree; antes, `python -c "import listener; print(listener.__file__)"`
-  aponta o worktree.
+  `cargo test` com o `CARGO_TARGET_DIR` da `main`, a pasta `ui/dist` copiada dela e a pasta `Scripts` do venv da
+  `main` na frente do `PATH` (os testes da casca procuram o venv na raiz do worktree e, sem ele, usam o `python`
+  do `PATH`). O Python é o do venv da `main`, com `-m` a partir da raiz do worktree; antes,
+  `python -c "import listener; print(listener.__file__)"` aponta o worktree.
 - Só na `main` integrada, uma de cada vez e com as outras trilhas sem rodar testes: sondas da casca, fluxos CDP,
   binário release, suíte inteira e subida de versão. Medida com tempo sob compilação paralela não vale.
 - O `node_modules` do worktree, se for uma junção para o da `main` (`mklink /J`), sai com `cmd /c rmdir` antes de
