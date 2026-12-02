@@ -17,7 +17,7 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
-pub(crate) const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(12);
+pub(crate) const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const EXIT_ALREADY_RUNNING: i32 = 75;
 const HANDSHAKE_EXIT_GRACE: Duration = Duration::from_millis(500);
 
@@ -357,5 +357,31 @@ mod tests {
         assert_eq!(args, vec!["-m", "listener", "--service", "--port", "0"]);
         assert!(workdir.is_none());
         let _ = fs::remove_dir_all(empty);
+    }
+
+    #[test]
+    fn slow_child_taking_15s_exits_with_own_code_without_being_killed() {
+        use super::{spawn_from_command, test_python_exe, SHUTDOWN_WAIT_TIMEOUT};
+        use std::process::Command;
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+
+        assert_eq!(SHUTDOWN_WAIT_TIMEOUT, Duration::from_secs(30));
+        let flag = std::env::temp_dir().join(format!("lm-slow15-{}.flag", std::process::id()));
+        let _ = fs::remove_file(&flag);
+        let p = flag.to_string_lossy().replace('\\', "\\\\");
+        let code = format!(
+            "import json,os,pathlib,sys,time; print(json.dumps({{'url':'http://127.0.0.1:1','token':'t','pid':os.getpid()}}),flush=True); f=pathlib.Path('{p}'); end=time.monotonic()+25\nwhile not f.exists() and time.monotonic()<end: time.sleep(0.02)\ntime.sleep(15.0); sys.exit(42)"
+        );
+        let early_pid = Mutex::new(None);
+        let mut inner = spawn_from_command(&|| { let mut c = Command::new(test_python_exe()); c.args(["-c", &code]); c }, &early_pid)
+            .ok().expect("handshake do filho lento");
+        let t0 = Instant::now();
+        let status = inner.graceful_shutdown_with(&|_, _| fs::write(&flag, b"go").is_ok(), SHUTDOWN_WAIT_TIMEOUT);
+        let dt = t0.elapsed();
+        let _ = fs::remove_file(&flag);
+        println!("criterio6_exit_code={:?} elapsed_ms={}", status.and_then(|s| s.code()), dt.as_millis());
+        assert_eq!(status.and_then(|s| s.code()), Some(42));
+        assert!(dt >= Duration::from_secs(14) && dt < SHUTDOWN_WAIT_TIMEOUT, "dt={dt:?}");
     }
 }

@@ -297,7 +297,7 @@ mod tests {
         let cfg = WatchConfig::production();
         assert!(cfg.poll_interval <= Duration::from_millis(500));
         assert_eq!((cfg.first_restart_budget, cfg.restart_min_interval, cfg.max_restarts), (Duration::from_secs(2), Duration::from_secs(5), 3));
-        assert_eq!((cfg.handshake_timeout, EXIT_ALREADY_RUNNING), (Duration::from_secs(15), 75));
+        assert_eq!((cfg.handshake_timeout, cfg.shutdown_wait_timeout, EXIT_ALREADY_RUNNING), (Duration::from_secs(15), Duration::from_secs(30), 75));
         for msg in [ERR_ALREADY_RUNNING, ERR_MAX_RESTARTS] {
             assert!(!msg.contains("http://") && !msg.contains("token") && !msg.contains(":\\"));
         }

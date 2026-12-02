@@ -18,7 +18,8 @@ if TYPE_CHECKING:
 
 log = get_logger("service.lifecycle")
 
-_SAVING_WAIT_S = 10.0
+_SAVING_WAIT_S = 25.0
+_SAVING_WARN_S = 10.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,18 +47,40 @@ class ShutdownCoordinator:
                 threading.Thread(target=self._run, name="service-shutdown", daemon=True).start()
         return JsonReply(HTTPStatus.ACCEPTED, {"ok": True, "stopping": True})
 
+    def _wait_saving(self) -> None:
+        if self._runtime.state != AppState.SAVING:
+            return
+        t0 = time.monotonic()
+        deadline = t0 + _SAVING_WAIT_S
+        warned = False
+        elapsed = 0.0
+        while self._runtime.state == AppState.SAVING:
+            now = time.monotonic()
+            elapsed = now - t0
+            if not warned and elapsed >= _SAVING_WARN_S:
+                warned = True
+                log.warning("serviço: salvamento na parada já leva %.1f s (prazo %.0f s)", elapsed, _SAVING_WAIT_S)
+            if now >= deadline:
+                break
+            time.sleep(0.05)
+        if self._runtime.state == AppState.SAVING:
+            log.error("serviço: salvamento na parada passou do prazo (%.1f s); seguindo encerramento", elapsed)
+
     def _run(self) -> None:
         try:
-            deadline = time.monotonic() + _SAVING_WAIT_S
-            while self._runtime.state == AppState.SAVING and time.monotonic() < deadline:
-                time.sleep(0.05)
+            self._wait_saving()
             if self._runtime.state != AppState.IDLE:
+                t_stop = time.monotonic()
                 try:
                     self._runtime.stop_recording()
                 except ValueError:
                     pass
                 except Exception:
                     log.exception("serviço: falha ao salvar gravação na parada")
+                else:
+                    elapsed = time.monotonic() - t_stop
+                    if elapsed > _SAVING_WARN_S:
+                        log.warning("serviço: salvamento na parada levou %.1f s", elapsed)
             with suppress(Exception):
                 self._runtime.bus.close()
             with suppress(Exception):
