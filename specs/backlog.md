@@ -58,10 +58,9 @@ Tamanho-alvo: 12 KB.
      ([F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md), `0.23.0`, `D-140`): no
      Workspace, a reunião de uma queda fica `gravando` para sempre e a casca não relança o serviço. Em execução por
      etapas, com quem executa. Validadas: a correção do teste que travava a suíte e a etapa 0 (`D-141`); os dois
-     testes instáveis por ordem e a etapa 1, a partida que recupera com a trava por pasta (`D-142`). A seguir: três
-     ajustes pequenos devolvidos da etapa 1 e a etapa 2 (a vigia do sidecar e a parada que espera salvar). Em
-     2026-12-02 nada disso tinha sido executado: o briefing da etapa 2 na spec traz as decisões, e o prompt para
-     quem executa é escrito de novo a partir dele, conferindo antes onde a `main` local está.
+     testes instáveis por ordem e a etapa 1, a partida que recupera com a trava por pasta (`D-142`); a etapa 2,
+     a vigia do sidecar e a parada que espera salvar (`D-143`). A seguir: a etapa 3, o Workspace que religa, com
+     três ajustes da etapa 2 na frente, e as sondas da queda; depois, o fechamento técnico (etapa 4).
    - **F6.6, em revisão** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md), `0.24.0`): o
      serviço não chama a vida dos canais da F5.9; começa por uma sonda no Windows, com o dono.
    - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
@@ -77,7 +76,7 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
-- **F6.5 (em execução, `D-141`, `D-142`)**: com o app antigo aberto na pasta real, o serviço registra no log que
+- **F6.5 (em execução, `D-141` a `D-143`)**: com o app antigo aberto na pasta real, o serviço registra no log que
   pulou a recuperação (a consulta da trava só foi provada com a plataforma de teste e com um mutex de teste); sair
   do app gravando com a tela ligada deixa a reunião `gravada` (os 30 s e os 25 s da parada saem de conta, não de
   medida).
@@ -168,7 +167,7 @@ só o Windows confirma.
 ## Perguntas abertas ao dono (o padrão entre parênteses só vale com a resposta dele)
 - F6.5: quando a casca morre à força, o serviço fica órfão, segue gravando sem interface e, com a trava por pasta,
   impede o app de abrir ali. O serviço salva a gravação e sai sozinho quando a casca morre? (padrão: sim; com a
-  resposta, entra numa rodada própria depois da etapa 2)
+  resposta, entra numa rodada própria; a etapa 2 fechou sem ela e a etapa 3 segue)
 - F6.6 está em revisão: a aprovação é pedida quando a F6.5 fechar (padrão: aprovar com os padrões das perguntas
   dela).
 - F5.21: as miniaturas da aba "Sugestões" ficam na janela da reunião, que aparece na captura quando é compartilhada
@@ -238,8 +237,9 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
   aberta; o `MeetingExportMenu` pode vazar um ouvinte no StrictMode; "Concluir revisão" e "É X" são dois primários.
 - Casca e serviço (D-132): o LRU do áudio conta janelas, não bytes (a 48 kHz passa dos 60 MB); o snapshot da gravação
   lê os BLOBs das miniaturas só para montar `thumb_url`; destruir o `toast` quando é a última janela fecha o app; se o
-  handshake estoura, só o lançador do venv morre; a parada forçada pela casca não deixa rastro (a casca não tem log);
-  o `SAVING` acima de 10 s na parada graciosa segue sem log e fecha o banco por baixo.
+  handshake estoura, só o lançador do venv morre e, com a vigia (D-143), o neto segura a trava e o relançamento sai
+  com 75 (só no desenvolvimento); a parada forçada pela casca não deixa rastro (a casca não tem log); a parada
+  graciosa espera o `SAVING` até 25 s, com aviso aos 10 s, e depois disso registra o erro e fecha o banco por baixo.
 
 **Testes**
 - Instáveis sob carga, passam sozinhos: dois testes de `test_call_watch.py`
@@ -270,8 +270,6 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
   varredura do índice e o espaço pendente de exclusão.
 - O app antigo, ao abrir, marca como interrompida a gravação que o serviço faz na mesma pasta: a correção pede
   `listener/ui/` e some com a remoção do PySide6. Até lá, não abrir o app antigo com o Workspace gravando.
-- A soma dos prazos da parada do serviço (salvar, fechar a tela, encerrar os filhos) passa dos 12 s que a casca
-  espera [chute]: a F6.5 mede e ajusta na etapa 2.
 
 **Achados da leitura do código de 2026-12-01, a conferir antes de corrigir**
 - Serviço: `POST /api/ask/query` roda o SQL do corpo do pedido na sandbox sem os filtros da pergunta (a interface

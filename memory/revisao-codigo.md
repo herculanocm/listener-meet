@@ -101,6 +101,10 @@ as chamadas sem reunião.
   `log.exception` da recuperação (como o da parada em `lifecycle.py`), o comentário condensado da trava em
   `platform/base.py` e, no teste da ordem, a troca de `threading.Thread` e de `sys.stdout` pelo `monkeypatch`.
   `Win32Platform.instance_exists` resolve para a `Win32Taskbar`, não para o padrão da base.
+- **Vigia do sidecar e parada, F6.5 etapa 2 (D-143):** aceitos o relógio falso trocado no módulo `time` inteiro de
+  `lifecycle.py` nos testes da parada; "O serviço caiu 3 vezes nesta sessão." também quando o programa nem nasce;
+  o filho que sai com 0 conta como queda. Corrigidos na etapa 3: o aviso de parada à vigia sem o mutex do acordar e
+  o comentário de 12 s. A dívida do lançador do venv vale só no desenvolvimento (o pacote lança o core direto).
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL
