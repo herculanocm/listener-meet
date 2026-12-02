@@ -28,7 +28,7 @@ from ..platform import get_platform
 from ..platform.base import AudioDevice, Monitor, Platform, PlayingApp
 from ..platform.common import paths
 from ..store import Store
-from . import lifecycle, recovery
+from . import device_queue, lifecycle, recovery
 from .media_stream import RangeNotSatisfiableError, StreamBody, parse_byte_range
 from .router import dispatch_api
 from .runtime import ServiceRuntime
@@ -63,11 +63,9 @@ class _HeadlessPlatform:
         return None
     def memory_rss(self) -> int | None:
         return None
-    def claim_instance(self, name: str) -> bool:
-        del name
+    def claim_instance(self, _name: str) -> bool:
         return True
-    def instance_exists(self, name: str) -> bool:
-        del name
+    def instance_exists(self, _name: str) -> bool:
         return False
 
 
@@ -238,6 +236,8 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
             self.close_connection = True
+        except device_queue.DeviceQueueTimeoutError as e:
+            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(e)})
         except Exception as e:
             log.warning("serviço: erro no fluxo de mídia (%s)", type(e).__name__)
             self.close_connection = True
@@ -312,6 +312,8 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": str(e.args[0] if e.args else e)})
         except (ValueError, TypeError) as e:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+        except device_queue.DeviceQueueTimeoutError as e:
+            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(e)})
         except Exception as e:
             log.exception("serviço: falha em %s %s", method, path)
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(e).__name__}: {e}"})
@@ -351,8 +353,9 @@ def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None 
         return recovery.EXIT_ALREADY_RUNNING
     store = Store(resolved_dir)
     rt = ServiceRuntime(store, plat)
-    default_ui = Path(__file__).resolve().parents[2] / "ui" / "dist"
-    server = ServiceServer(rt, port=port, token=token, ui_dir=ui_dir or default_ui)
+    if (dev_q := getattr(rt, "device_queue", None)) is not None:
+        dev_q.bind_current_thread()
+    server = ServiceServer(rt, port=port, token=token, ui_dir=ui_dir or (Path(__file__).resolve().parents[2] / "ui" / "dist"))
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(ValueError):
             signal.signal(sig, lambda _s, _f: server.lifecycle.request_shutdown())
@@ -370,13 +373,11 @@ def run_service(db_dir: Path | None = None, *, port: int = 0, token: str | None 
     recovery.recover_startup(rt, resolved_dir)
     threading.Thread(target=log_versions, args=({"papel": "service"},), name="service-log-ver", daemon=True).start()
     # F6.3 (0A.3): serve_forever entra no ar antes de start_background bloquear em hotkeys/calls/queue
-    bg_lock = threading.Lock()
-    stop_bg = threading.Event()
-    bg_thread = threading.Thread(target=_start_background_worker, args=(rt, bg_lock, stop_bg),
-                                 name="service-bg-start", daemon=True)
+    bg_lock, stop_bg = threading.Lock(), threading.Event()
+    bg_thread = threading.Thread(target=_start_background_worker, args=(rt, bg_lock, stop_bg), name="service-bg-start", daemon=True)
     bg_thread.start()
     try:
-        server.serve_forever(poll_interval=0.25)
+        device_queue.serve_with_device_loop(server, dev_q)
     finally:
         stop_bg.set()
         server.server_close()

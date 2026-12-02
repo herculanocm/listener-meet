@@ -8,13 +8,14 @@ from typing import TYPE_CHECKING, Any
 from ..config.defaults import SPECS
 from ..model import DeviceReason, SourceKind
 from . import screen_capture
+from .device_queue import ACTION_TIMEOUT_S, READ_TIMEOUT_S
 
 if TYPE_CHECKING:
     from ..platform.base import AudioDevice
     from .runtime import ServiceRuntime
 
 
-def list_devices(rt: ServiceRuntime) -> dict[str, Any]:
+def _list_devices_impl(rt: ServiceRuntime) -> dict[str, Any]:
     mics = rt.platform.list_input_devices()
     default_mic = rt.platform.default_input_device()
     ep = rt.platform.audio_endpoints()
@@ -34,13 +35,24 @@ def list_devices(rt: ServiceRuntime) -> dict[str, Any]:
     }
 
 
-def find_mic(rt: ServiceRuntime, device_id: str | None, *, allow_follow_none: bool = False) -> AudioDevice | None:
+def list_devices(rt: ServiceRuntime) -> dict[str, Any]:
+    return rt.device_queue.call(lambda: _list_devices_impl(rt), timeout_s=READ_TIMEOUT_S, label="listar dispositivos")
+
+
+def _find_mic_impl(rt: ServiceRuntime, device_id: str | None, *, allow_follow_none: bool = False) -> AudioDevice | None:
     if not device_id or device_id == "follow":
         return None if allow_follow_none else rt.platform.default_input_device()
     for d in rt.platform.list_input_devices():
         if d.id == device_id:
             return d
     return None if allow_follow_none else rt.platform.default_input_device()
+
+
+def find_mic(rt: ServiceRuntime, device_id: str | None, *, allow_follow_none: bool = False) -> AudioDevice | None:
+    return rt.device_queue.call(
+        lambda: _find_mic_impl(rt, device_id, allow_follow_none=allow_follow_none),
+        timeout_s=READ_TIMEOUT_S, label="buscar microfone",
+    )
 
 
 def monitor_preview_jpeg(rt: ServiceRuntime, monitor_key: str) -> bytes:
@@ -54,12 +66,41 @@ def monitor_preview_jpeg(rt: ServiceRuntime, monitor_key: str) -> bytes:
 
 
 def test_mic_and_echo(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    return rt.device_queue.call(lambda: _test_mic_and_echo_impl(rt, body), timeout_s=ACTION_TIMEOUT_S, label="testar microfone")
+
+
+def _evaluate_echo(rt: ServiceRuntime, merged: Any, r_samples: list[Any], r_handle: Any) -> dict[str, Any]:
     import numpy as np
 
     from ..capture.align import estimate_offset
-    from ..capture.audio import resample, rms, to_mono
+    from ..capture.audio import resample, to_mono
 
-    dev = find_mic(rt, body.get("mic_device_id"))
+    r_rate = getattr(r_handle, "sample_rate", None) if r_handle is not None else None
+    if not r_samples or not r_rate:
+        return {"status": "no_output", "detected": False, "correlation": None, "offset_ms": None,
+                "message": "Eco: a saída não entregou áudio durante o teste (nada tocando?)."}
+    r_mono = resample(to_mono(np.concatenate(r_samples)), int(r_rate), 16000)
+    res = estimate_offset(merged, r_mono, 16000)
+    if res is None:
+        return {"status": "insufficient", "detected": False, "correlation": None, "offset_ms": None,
+                "message": "Eco: sinal insuficiente para testar (fale e deixe a saída tocando)."}
+    corr = float(res["correlation"])
+    limit = float(rt.store.get(SPECS["capture.echo_corr_min"]))
+    detected = corr >= limit
+    corr_txt = f"{corr:.2f}".replace(".", ",")
+    msg = (f"Eco: seu microfone está ouvindo a reunião (correlação {corr_txt}, atraso aproximado "
+           f"{res['offset_ms']:.0f} ms). Use fone ou marque 'Sala presencial'." if detected
+           else f"Sem eco: o microfone não ouve a saída (correlação {corr_txt}).")
+    return {"status": "echo" if detected else "ok", "detected": detected, "correlation": round(corr, 3),
+            "offset_ms": round(float(res["offset_ms"]), 1), "message": msg}
+
+
+def _test_mic_and_echo_impl(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    import numpy as np
+
+    from ..capture.audio import rms
+
+    dev = _find_mic_impl(rt, body.get("mic_device_id"))
     seconds = max(0.2, min(5.0, float(body.get("seconds") or 3.0)))
     check_echo = bool(body.get("check_echo", True))
     samples: list[np.ndarray] = []
@@ -93,42 +134,19 @@ def test_mic_and_echo(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any
     merged = np.concatenate(samples) if samples else np.zeros(0, dtype=np.float32)
     level = float(rms(merged)) if len(merged) else 0.0
     peak = float(np.max(np.abs(merged))) if len(merged) else 0.0
-    echo = None
-    if check_echo:
-        r_rate = getattr(r_handle, "sample_rate", None) if r_handle is not None else None
-        if not r_samples or not r_rate:
-            echo = {"status": "no_output", "detected": False, "correlation": None, "offset_ms": None,
-                    "message": "Eco: a saída não entregou áudio durante o teste (nada tocando?)."}
-        else:
-            r_mono = resample(to_mono(np.concatenate(r_samples)), int(r_rate), 16000)
-            res = estimate_offset(merged, r_mono, 16000)
-            if res is None:
-                echo = {"status": "insufficient", "detected": False, "correlation": None, "offset_ms": None,
-                        "message": "Eco: sinal insuficiente para testar (fale e deixe a saída tocando)."}
-            else:
-                corr = float(res["correlation"])
-                limit = float(rt.store.get(SPECS["capture.echo_corr_min"]))
-                detected = corr >= limit
-                corr_txt = f"{corr:.2f}".replace(".", ",")
-                msg = (f"Eco: seu microfone está ouvindo a reunião (correlação {corr_txt}, atraso aproximado "
-                       f"{res['offset_ms']:.0f} ms). Use fone ou marque 'Sala presencial'." if detected
-                       else f"Sem eco: o microfone não ouve a saída (correlação {corr_txt}).")
-                echo = {"status": "echo" if detected else "ok", "detected": detected, "correlation": round(corr, 3),
-                        "offset_ms": round(float(res["offset_ms"]), 1), "message": msg}
+    echo = _evaluate_echo(rt, merged, r_samples, r_handle) if check_echo else None
     return {"ok": True, "rms": round(level, 4), "peak": round(peak, 4), "has_signal": level > 0.004, "echo": echo}
 
 
-def switch_recording_devices(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+def _apply_recording_device_switch(rt: ServiceRuntime, rec: Any, body: dict[str, Any]) -> tuple[dict[str, Any] | None, bool | None]:
     from ..capture.recorder import SourceSpec
     from ..platform.base import AudioDevice
 
-    sess = rt.active_session()
-    rec = sess.recorder
     mic_res: dict[str, Any] | None = None
     source_switched: bool | None = None
     if "mic_device_id" in body:
         raw_id = body.get("mic_device_id")
-        dev = find_mic(rt, str(raw_id) if raw_id is not None else None, allow_follow_none=True)
+        dev = _find_mic_impl(rt, str(raw_id) if raw_id is not None else None, allow_follow_none=True)
         if dev is None and raw_id and raw_id != "follow":
             dev = AudioDevice(str(raw_id), "", "", 1, 0)
         sw = rec.switch_mic(dev, reason=DeviceReason.USER, strict=False)
@@ -152,6 +170,19 @@ def switch_recording_devices(rt: ServiceRuntime, body: dict[str, Any]) -> dict[s
             output_id=out_id,
         )
         source_switched = bool(rec.switch_source(spec))
+    return mic_res, source_switched
+
+
+def switch_recording_devices(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    sess = rt.active_session()
+    rec = sess.recorder
+    mic_res: dict[str, Any] | None = None
+    source_switched: bool | None = None
+    if "mic_device_id" in body or "source_kind" in body or "output_id" in body:
+        mic_res, source_switched = rt.device_queue.call(
+            lambda: _apply_recording_device_switch(rt, rec, body),
+            timeout_s=ACTION_TIMEOUT_S, label="trocar dispositivo",
+        )
     if "is_in_room" in body:
         rt.store.meetings.set_in_room(sess.meeting_id, bool(body["is_in_room"]))
     snap = rt.recording_snapshot()

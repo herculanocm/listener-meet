@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -14,6 +15,7 @@ from ..model import AppState
 from . import devices_api, media_storage, queue_ops, recording_setup
 from .call_controller import CallController
 from .device_liveness import DeviceLivenessLoop, DeviceLivenessTracker
+from .device_queue import ACTION_TIMEOUT_S, DeviceQueue
 from .events import EventBus
 from .export_controller import ExportController
 from .hotkeys_controller import HotkeysController
@@ -63,7 +65,8 @@ class ServiceRuntime:
         self.exports = ExportController(self)
         self.models = ModelsController(self)
         self.queue_watcher = queue_ops.QueueWatcher(self)
-        self.device_liveness = DeviceLivenessLoop()
+        self.device_queue = DeviceQueue(on_thread_exit=self.store.close_thread)
+        self.device_liveness = DeviceLivenessLoop(runner=self._run_device_step)
         self._lock = threading.RLock()
         self._state = AppState.IDLE
         self._session: ActiveSession | None = None
@@ -156,7 +159,13 @@ class ServiceRuntime:
     def _create_session_meeting(self, payload: dict[str, Any], src: Any, lang: str, title: str | None) -> int:
         return recording_setup.create_session_meeting(self, payload, src, lang, title)
 
+    def _run_device_step(self, fn: Callable[[], Any]) -> Any:
+        return self.device_queue.call(fn, timeout_s=ACTION_TIMEOUT_S, label="vida dos canais")
+
     def start_recording(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self.device_queue.call(lambda: self._start_recording_impl(payload), timeout_s=ACTION_TIMEOUT_S, label="iniciar gravação")
+
+    def _start_recording_impl(self, payload: dict[str, Any]) -> dict[str, Any]:
         from ..capture.recorder import Recorder
 
         with self._lock:
@@ -364,5 +373,6 @@ class ServiceRuntime:
         self.live.shutdown()
         self.screen.shutdown()
         self.bus.close()
+        self.device_queue.stop()
         with suppress(Exception):
             self.store.close()
