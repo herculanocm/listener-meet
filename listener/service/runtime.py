@@ -177,8 +177,15 @@ class ServiceRuntime:
             mid = self._create_session_meeting(payload, src, lang, title)
             self.platform.mic_mute().set_device(mic)
             self.platform.keep_awake(True)
-            rec = Recorder(self.platform, self.store, mid, cfg, clock=getattr(self.platform, "clock", None))
-            rec.start()
+            try:
+                rec = Recorder(self.platform, self.store, mid, cfg, clock=getattr(self.platform, "clock", None))
+                rec.start()
+            except BaseException:
+                with suppress(Exception):
+                    self.platform.keep_awake(False)
+                with suppress(Exception):
+                    self.platform.mic_mute().set_device(None)
+                raise
             live_on = bool(payload.get("live_enabled", self.store.get(SPECS["live.enabled"])))
             live_names = bool(payload.get("live_names", self.store.get(SPECS["live.names"])))
             partial_on = bool(payload.get("live_partial", self.store.get(SPECS["live.partial"])))
@@ -304,7 +311,13 @@ class ServiceRuntime:
         if rec.muted:
             with suppress(Exception):
                 self.platform.mic_mute().set(False)
-        self.platform.keep_awake(False)
+        # No Windows, SetThreadExecutionState é por thread: desliga na mesma thread que ligou (device_queue).
+        def _clear_awake() -> None:
+            with suppress(Exception):
+                self.platform.keep_awake(False)
+
+        if not self.device_queue.post(_clear_awake, wait_s=0.2) and self.device_queue.thread_ident is None:
+            _clear_awake()
         self.platform.mic_mute().set_device(None)
         self._clear_lease()
 

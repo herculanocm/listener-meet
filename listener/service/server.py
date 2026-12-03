@@ -236,8 +236,6 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
             self.close_connection = True
-        except device_queue.DeviceQueueTimeoutError as e:
-            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(e)})
         except Exception as e:
             log.warning("serviço: erro no fluxo de mídia (%s)", type(e).__name__)
             self.close_connection = True

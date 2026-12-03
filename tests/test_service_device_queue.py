@@ -1,6 +1,7 @@
 """Testes da Etapa 2 da F6.6 (critérios 2 e 6): fila dos aparelhos, 503 com descarte e responsividade sob reabertura."""
 from __future__ import annotations
 
+import io
 import json
 import queue
 import subprocess
@@ -16,7 +17,11 @@ import pytest
 
 from listener.service import ServiceRuntime, ServiceServer, devices_api
 from listener.service.device_liveness import DeviceLivenessLoop
-from listener.service.device_queue import ACTION_TIMEOUT_S, READ_TIMEOUT_S, WAKE_INTERVAL_S, DeviceQueue
+from listener.service.device_queue import (
+    ACTION_TIMEOUT_S, READ_TIMEOUT_S, WAKE_INTERVAL_S, DeviceQueue, DeviceQueueTimeoutError,
+)
+from listener.service.media_stream import StreamBody
+from listener.service.server import _RequestHandler
 from listener.store import Store
 from tests.fake_platform import MIC, FakePlatform
 
@@ -42,9 +47,15 @@ class _ThreadTrackingPlatform(FakePlatform):
     def __init__(self, tmp: Path) -> None:
         super().__init__(tmp)
         self.device_calls: list[tuple[str, int]] = []
+        self.keep_awake_calls: list[tuple[bool, int]] = []
         self.reopen_entered = threading.Event()
         self.reopen_release = threading.Event()
+        self.mic_opened = threading.Event()
         self.block_next_mic_open = False
+
+    def keep_awake(self, on: bool) -> bool:
+        self.keep_awake_calls.append((bool(on), threading.get_ident()))
+        return super().keep_awake(on)
 
     def _mark(self, name: str) -> None:
         self.device_calls.append((name, threading.get_ident()))
@@ -71,6 +82,7 @@ class _ThreadTrackingPlatform(FakePlatform):
 
     def open_mic(self, device: Any, sample_rate: int, on_audio: Any, on_error: Any = None, strict: bool = False) -> Any:
         self._mark("open_mic")
+        self.mic_opened.set()
         if self.block_next_mic_open:
             self.block_next_mic_open = False
             self.reopen_entered.set()
@@ -130,9 +142,11 @@ def test_all_device_reads_switches_and_reopens_run_only_on_device_thread(tmp_pat
 
         plat.pump(0.5)
         mic = next(s for s in reversed(plat.mic_streams) if s.started and not s.stopped)
+        plat.fail_ids = {MIC.id}
         mic.die()
         plat.pump(1.1)
         assert _wait_event(lambda: "L" in rt.recording_snapshot()["lost_channels"])
+        plat.fail_ids = set()
         plat.pump(5.1)
         assert _wait_event(lambda: len(plat.mic_streams) >= 3)
 
@@ -276,3 +290,170 @@ def test_device_queue_constants_and_real_service_subprocess_main_thread_shutdown
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+
+
+def test_mic_and_echo_sleep_does_not_block_concurrent_list_devices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`test_mic_and_echo` não segura `device_queue` durante o sleep: `GET /api/devices` concorrente responde 200 sem 503."""
+    monkeypatch.setattr(devices_api, "READ_TIMEOUT_S", 0.25)
+    store = Store(tmp_path / "db")
+    plat = _ThreadTrackingPlatform(tmp_path / "plat")
+    rt = ServiceRuntime(store, plat)
+    server = ServiceServer(rt, port=0, token=TEST_AUTH)
+    http_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    http_thread.start()
+    mic_res: list[tuple[int, dict[str, Any]]] = []
+    try:
+        tester = threading.Thread(
+            target=lambda: mic_res.append(_req(server, "POST", "/api/recording/test-mic", {"seconds": 0.8, "check_echo": True})),
+            daemon=True,
+        )
+        tester.start()
+        assert plat.mic_opened.wait(timeout=2.0)
+
+        t0 = time.monotonic()
+        code, devs = _req(server, "GET", "/api/devices")
+        elapsed = time.monotonic() - t0
+        assert code == 200 and len(devs["outputs"]) == 1
+        assert elapsed < 0.4, f"GET /api/devices esperou o sleep do teste de microfone ({elapsed:.3f} s)"
+
+        tester.join(timeout=3.0)
+        assert len(mic_res) == 1 and mic_res[0][0] == 200 and mic_res[0][1]["ok"] is True
+        owner_tid = rt.device_queue.thread_ident
+        assert owner_tid is not None
+        assert all(tid == owner_tid for _, tid in plat.device_calls)
+    finally:
+        server.shutdown()
+        server.server_close()
+        rt.shutdown()
+        http_thread.join(timeout=2.0)
+
+
+def test_keep_awake_on_and_off_run_on_same_device_thread_for_stop_cancel_and_start_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`keep_awake(True)` e `keep_awake(False)` rodam na mesma thread (`device_queue`), evitando vazamento de ES_SYSTEM_REQUIRED."""
+    store = Store(tmp_path / "db")
+    plat = _ThreadTrackingPlatform(tmp_path / "plat")
+    rt = ServiceRuntime(store, plat)
+    server = ServiceServer(rt, port=0, token=TEST_AUTH)
+    http_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    http_thread.start()
+    try:
+        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})[0] == 200
+        assert _req(server, "POST", "/api/recording/stop")[0] == 200
+        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})[0] == 200
+        assert _req(server, "POST", "/api/recording/cancel")[0] == 200
+
+        def _boom(_self: Any) -> None:
+            raise RuntimeError("falha simulada ao iniciar gravador")
+
+        monkeypatch.setattr("listener.capture.recorder.Recorder.start", _boom)
+        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})[0] == 500
+
+        owner_tid = rt.device_queue.thread_ident
+        assert owner_tid is not None and owner_tid != threading.get_ident()
+        assert plat.keep_awake_calls == [
+            (True, owner_tid), (False, owner_tid),
+            (True, owner_tid), (False, owner_tid),
+            (True, owner_tid), (False, owner_tid),
+        ]
+    finally:
+        server.shutdown()
+        server.server_close()
+        rt.shutdown()
+        http_thread.join(timeout=2.0)
+
+
+def test_send_stream_does_not_append_503_json_when_device_queue_times_out_mid_stream() -> None:
+    """Após `end_headers()`, erro da `device_queue` no stream fecha a conexão sem concatenar cabeçalhos HTTP 503."""
+    def _broken_range(_start: int, _end: int) -> Any:
+        yield b"abc"
+        raise DeviceQueueTimeoutError("fila ocupada")
+
+    body = StreamBody(content_type="audio/wav", total=10, etag='"v1"', iter_range=_broken_range)
+    handler = _RequestHandler.__new__(_RequestHandler)
+    handler.headers = {}  # type: ignore[assignment]
+    handler.requestline = "GET /api/meetings/1/audio HTTP/1.1"
+    handler.request_version = "HTTP/1.1"
+    handler.close_connection = False
+    handler.wfile = io.BytesIO()
+    handler._send_stream(body)
+
+    raw = handler.wfile.getvalue()
+    assert handler.close_connection is True
+    assert raw.startswith(b"HTTP/1.1 200 ") and raw.endswith(b"abc")
+    assert b"503" not in raw and b"fila ocupada" not in raw
+
+
+def test_device_queue_concurrent_start_background_spawns_single_worker_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Chamadas concorrentes a `start_background()` criam exatamente uma thread `service-devices`."""
+    created: list[str] = []
+    real_thread = threading.Thread
+
+    def _counting_thread(*args: Any, **kwargs: Any) -> threading.Thread:
+        if kwargs.get("name") == "service-devices":
+            created.append("service-devices")
+        return real_thread(*args, **kwargs)
+
+    monkeypatch.setattr("listener.service.device_queue.threading.Thread", _counting_thread)
+    for _ in range(3):
+        created.clear()
+        q = DeviceQueue()
+        barrier = threading.Barrier(8)
+        tids: list[int] = []
+        tids_lock = threading.Lock()
+
+        def _worker(dq: DeviceQueue = q, bar: threading.Barrier = barrier, out: list[int] = tids, lk: threading.Lock = tids_lock) -> None:
+            bar.wait()
+            tid = dq.start_background()
+            with lk:
+                out.append(tid)
+
+        threads = [real_thread(target=_worker, daemon=True) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=3.0)
+        q.stop()
+        assert len(created) == 1 and len(tids) == 8 and len(set(tids)) == 1
+
+
+def test_device_queue_call_racing_with_stop_fails_immediately_without_waiting_timeout() -> None:
+    """`call()` concorrente com `stop()` falha imediatamente com `DeviceQueueTimeoutError` sem esperar `timeout_s`."""
+    q = DeviceQueue()
+    entered, release = threading.Event(), threading.Event()
+
+    def _hold() -> None:
+        entered.set()
+        release.wait(timeout=3.0)
+
+    q.start_background()
+    holder = threading.Thread(target=lambda: q.call(_hold, timeout_s=3.0), daemon=True)
+    holder.start()
+    assert entered.wait(timeout=2.0)
+
+    errors: list[tuple[type[BaseException], float]] = []
+
+    def _caller() -> None:
+        t0 = time.monotonic()
+        try:
+            q.call(lambda: "never", timeout_s=5.0, label="corrida")
+        except BaseException as exc:
+            errors.append((type(exc), time.monotonic() - t0))
+
+    waiter = threading.Thread(target=_caller, daemon=True)
+    waiter.start()
+    time.sleep(0.05)
+    t_stop = time.monotonic()
+    stopper = threading.Thread(target=q.stop, daemon=True)
+    stopper.start()
+    waiter.join(timeout=1.0)
+    release.set()
+    holder.join(timeout=2.0)
+    stopper.join(timeout=2.0)
+
+    assert not waiter.is_alive() and len(errors) == 1
+    assert errors[0][0] is DeviceQueueTimeoutError
+    assert time.monotonic() - t_stop < 1.0 and errors[0][1] < 0.8

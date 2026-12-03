@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from ..config.defaults import SPECS
 from ..model import DeviceReason, SourceKind
 from . import screen_capture
-from .device_queue import ACTION_TIMEOUT_S, READ_TIMEOUT_S
+from .device_queue import ACTION_TIMEOUT_S, READ_TIMEOUT_S, DeviceQueueTimeoutError
 
 if TYPE_CHECKING:
     from ..platform.base import AudioDevice
@@ -65,8 +65,34 @@ def monitor_preview_jpeg(rt: ServiceRuntime, monitor_key: str) -> bytes:
     return screen_capture.frame_to_jpeg(frame, 320, 180, 72)
 
 
-def test_mic_and_echo(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
-    return rt.device_queue.call(lambda: _test_mic_and_echo_impl(rt, body), timeout_s=ACTION_TIMEOUT_S, label="testar microfone")
+def _close_test_handles(mic_handle: Any, r_handle: Any) -> None:
+    with suppress(Exception):
+        mic_handle.stop()
+    if r_handle is not None:
+        with suppress(Exception):
+            r_handle.stop()
+
+
+def _open_test_handles(
+    rt: ServiceRuntime, body: dict[str, Any], check_echo: bool, on_audio: Any, on_r: Any,
+) -> tuple[Any, Any]:
+    dev = _find_mic_impl(rt, body.get("mic_device_id"))
+    mic_handle = rt.platform.open_mic(dev, 16000, on_audio)
+    r_handle: Any = None
+    if check_echo:
+        with suppress(Exception):
+            sk = str(body.get("source_kind") or SourceKind.SYSTEM)
+            spid = int(body["source_pid"]) if body.get("source_pid") else None
+            out_id = str(body.get("output_id") or "") or None
+            r_handle = (rt.platform.open_app_loopback(spid, on_r) if sk == SourceKind.APP and spid
+                        else rt.platform.open_system_loopback(on_r, output_id=out_id))
+            r_handle.start()
+    try:
+        mic_handle.start()
+    except BaseException:
+        _close_test_handles(mic_handle, r_handle)
+        raise
+    return mic_handle, r_handle
 
 
 def _evaluate_echo(rt: ServiceRuntime, merged: Any, r_samples: list[Any], r_handle: Any) -> dict[str, Any]:
@@ -95,12 +121,12 @@ def _evaluate_echo(rt: ServiceRuntime, merged: Any, r_samples: list[Any], r_hand
             "offset_ms": round(float(res["offset_ms"]), 1), "message": msg}
 
 
-def _test_mic_and_echo_impl(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+def test_mic_and_echo(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    """Abre e fecha os handles na thread dos aparelhos; o `sleep` roda fora da fila para não derrubar `/api/devices`."""
     import numpy as np
 
     from ..capture.audio import rms
 
-    dev = _find_mic_impl(rt, body.get("mic_device_id"))
     seconds = max(0.2, min(5.0, float(body.get("seconds") or 3.0)))
     check_echo = bool(body.get("check_echo", True))
     samples: list[np.ndarray] = []
@@ -112,25 +138,20 @@ def _test_mic_and_echo_impl(rt: ServiceRuntime, body: dict[str, Any]) -> dict[st
     def on_r(data: np.ndarray, _ts: float) -> None:
         r_samples.append(np.asarray(data, dtype=np.float32))
 
-    mic_handle = rt.platform.open_mic(dev, 16000, on_audio)
-    r_handle: Any = None
-    if check_echo:
-        with suppress(Exception):
-            sk = str(body.get("source_kind") or SourceKind.SYSTEM)
-            spid = int(body["source_pid"]) if body.get("source_pid") else None
-            out_id = str(body.get("output_id") or "") or None
-            r_handle = (rt.platform.open_app_loopback(spid, on_r) if sk == SourceKind.APP and spid
-                        else rt.platform.open_system_loopback(on_r, output_id=out_id))
-            r_handle.start()
+    mic_handle, r_handle = rt.device_queue.call(
+        lambda: _open_test_handles(rt, body, check_echo, on_audio, on_r),
+        timeout_s=ACTION_TIMEOUT_S, label="testar microfone",
+    )
     try:
-        mic_handle.start()
         time.sleep(seconds)
     finally:
-        with suppress(Exception):
-            mic_handle.stop()
-        if r_handle is not None:
-            with suppress(Exception):
-                r_handle.stop()
+        try:
+            rt.device_queue.call(
+                lambda: _close_test_handles(mic_handle, r_handle),
+                timeout_s=ACTION_TIMEOUT_S, label="encerrar teste de microfone",
+            )
+        except DeviceQueueTimeoutError:
+            _close_test_handles(mic_handle, r_handle)
     merged = np.concatenate(samples) if samples else np.zeros(0, dtype=np.float32)
     level = float(rms(merged)) if len(merged) else 0.0
     peak = float(np.max(np.abs(merged))) if len(merged) else 0.0
