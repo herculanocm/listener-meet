@@ -13,8 +13,8 @@ código; fato com data ou fonte; nenhum segredo; o que for superado é apagado. 
 - **Windows 11, segunda máquina (2026-11-20, F5.26 e F5.27).** Intel i7-8565U (4 núcleos, 8 threads), 16 GB, dois
   monitores de 1920 x 1080 físicos, um a 125 % (1536 x 864 lógicos). Só tinha o Python 3.15: o 3.12.10 veio do
   `pymanager install 3.12` e convive com ele (`py -3.12`). O `.venv` foi criado pelo lock em 2026-11-20. Sem modelos em
-  `%LOCALAPPDATA%\listener-meet\models`, sem chaves, sem Rust/`cargo` e sem PyInstaller: após o Lote W3 (`0.26.0`, sem
-  PySide6), apenas 4 testes falham pelo ambiente (`tests/test_build_exe.py`, por `PackageNotFoundError: pyinstaller`).
+  `%LOCALAPPDATA%\listener-meet\models`, sem chaves, sem Rust/`cargo` e sem PyInstaller: após o Lote W3 e `D-156`
+  (`0.26.0`, sem PySide6), a suíte inteira fecha com 0 falhas (`1.523 passed, 12 skipped` com `-p no:qt`).
   Números medidos nela não valem para a máquina alvo.
 - **Linux de desenvolvimento.** Ubuntu 24.04 nativo ou WSL, sem PortAudio, sem PyInstaller e sem sudo. Venv com
   `pip install -c requirements/windows.txt -e ".[dev,llm,docx]"`, sem o extra `[pipeline]`. A suíte inteira tem ~13

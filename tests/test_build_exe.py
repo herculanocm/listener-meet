@@ -36,12 +36,16 @@ exe_probe = _load("exe_probe")
 
 def test_the_command_is_a_windowed_folder_without_the_fakes():
     cmd = build_exe.pyinstaller_command(Path("launcher.py"), Path("icone.ico"), Path("versao.txt"), ["numpy", "torch"])
-    for flag in ("--onedir", "--windowed", "--clean", "--noconfirm", "--exclude-module=tests", "--exclude-module=PySide6",
-                 "--exclude-module=shiboken6", "--collect-submodules=listener", "--name=listener-meet-core",
+    for flag in ("--onedir", "--windowed", "--noconfirm", "--exclude-module=tests", "--exclude-module=PySide6",
+                 "--exclude-module=shiboken6", "--exclude-module=tkinter", "--exclude-module=pytest",
+                 "--collect-submodules=listener", "--name=listener-meet-core",
                  f"--distpath={build_exe.OUT / 'work' / 'pyinstaller-dist'}", "--icon=icone.ico", "--version-file=versao.txt",
                  "--hidden-import=truststore", "--hidden-import=exe_probe", "--copy-metadata=numpy", "--copy-metadata=torch",
                  "--python-option=X utf8"):
         assert flag in cmd
+    assert "--clean" not in cmd
+    clean_cmd = build_exe.pyinstaller_command(Path("launcher.py"), Path("icone.ico"), Path("versao.txt"), ["numpy"], clean=True)
+    assert "--clean" in clean_cmd
     for package in ("av", "filelock", "pyannote.audio"):
         assert f"--collect-submodules={package}" in cmd
     for package in ("faster_whisper", "pyannote.audio", "lightning"):
@@ -353,3 +357,69 @@ def test_msvc_env_prepends_sdk_paths_and_is_file_writable(tmp_path):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(Path, "open", locked_open)
         assert not build_tauri.is_file_writable(target)
+
+
+def test_build_runs_pyinstaller_and_tauri_in_parallel(tmp_path, monkeypatch):
+    """Otimização do build: PyInstaller e Tauri v2 rodam concorrentemente (barreira de 2 threads)."""
+    import threading
+
+    barrier = threading.Barrier(2, timeout=3.0)
+    dist = tmp_path / "dist" / "listener-meet"
+    monkeypatch.setattr(build_exe, "prepare", lambda *_: _prepared([]))
+
+    def pyi(_cmd: list[str]) -> int:
+        barrier.wait()
+        _stage_core(tmp_path, "novo")
+        return 0
+
+    def ui(_root: Path, _out: Path) -> tuple[Path, float]:
+        barrier.wait()
+        exe = tmp_path / "tauri-release" / "listener-meet-ui.exe"
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_text("tauri", encoding="utf-8")
+        return exe, 0.2
+
+    assert build_exe.build("0.26.0", dist=dist, out=tmp_path, run=pyi, build_ui=ui) == 0
+    assert (dist / "listener-meet.exe").read_text(encoding="utf-8") == "tauri"
+    assert (dist / "listener-meet-core.exe").read_text(encoding="utf-8") == "novo"
+
+
+def test_metadata_cache_reuses_probe_and_clean_forces_refresh(tmp_path):
+    cache = tmp_path / "metadata-cache.json"
+    calls = 0
+
+    def fake_probe() -> tuple[list[str], list[str]]:
+        nonlocal calls
+        calls += 1
+        return ["numpy", "torch"], []
+
+    dists1, failed1, hit1 = build_exe.loaded_distributions(cache, probe=fake_probe)
+    assert (dists1, failed1, hit1, calls) == (["numpy", "torch"], [], False, 1)
+    dists2, failed2, hit2 = build_exe.loaded_distributions(cache, probe=fake_probe)
+    assert (dists2, failed2, hit2, calls) == (["numpy", "torch"], [], True, 1)
+    dists3, failed3, hit3 = build_exe.loaded_distributions(cache, clean=True, probe=fake_probe)
+    assert (dists3, failed3, hit3, calls) == (["numpy", "torch"], [], False, 2)
+
+
+def test_build_tools_satisfied_checks_pinned_versions(tmp_path):
+    from importlib import metadata
+
+    req = tmp_path / "build.txt"
+    pytest_ver = metadata.version("pytest")
+    req.write_text(f"# comment\npytest=={pytest_ver}\n", encoding="utf-8")
+    assert build_tauri.build_tools_satisfied(req) is True
+    req.write_text("pytest==0.0.0\n", encoding="utf-8")
+    assert build_tauri.build_tools_satisfied(req) is False
+    req.write_text("pacote-inexistente-xyz==1.0.0\n", encoding="utf-8")
+    assert build_tauri.build_tools_satisfied(req) is False
+    assert build_tauri.build_tools_satisfied(tmp_path / "nao-existe.txt") is False
+
+
+def test_make_zip_stores_already_compressed_extensions(tmp_path):
+    dist = _folder(tmp_path / "dist" / "listener-meet", "novo")
+    (dist / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * 200)
+    target = build_exe.make_zip(dist, tmp_path, "0.26.0")
+    with zipfile.ZipFile(target) as zf:
+        by_name = {info.filename: info.compress_type for info in zf.infolist()}
+    assert by_name["listener-meet/logo.png"] == zipfile.ZIP_STORED
+    assert by_name["listener-meet/listener-meet.exe"] == zipfile.ZIP_DEFLATED

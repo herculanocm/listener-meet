@@ -1,35 +1,21 @@
-"""Empacota o listener-meet em PASTA (F5.8/F6, D-069, D-126): `listener-meet.exe` (casca Tauri v2) +
-`listener-meet-core.exe` (PyInstaller `--onedir --windowed`), sem console.
-Nunca arquivo único: ele se descompacta a cada abertura e o app abre mais devagar.
+"""Empacota o listener-meet em PASTA (F5.8/F6, D-069, D-126, D-156): `listener-meet.exe` (Tauri v2) +
+`listener-meet-core.exe` (PyInstaller `--onedir --windowed`), sem console e nunca `--onefile`.
 
-  .venv\\Scripts\\python.exe scripts\\build_exe.py         build\\exe\\dist\\listener-meet\\listener-meet.exe + listener-meet-core.exe
-  .venv\\Scripts\\python.exe scripts\\build_exe.py --zip   o mesmo e build\\exe\\listener-meet-<versão>-win64.zip (D-081)
+  .venv\\Scripts\\python.exe scripts\\build_exe.py [--zip] [--clean] [--low-priority]
 
-Versão (D-081): `listener.__version__` nas propriedades do arquivo, a de produto com o commit (`0.5.0+45fb4ad`, com
-`.dirty` havendo mudança sem commit); o commit vai também num `build-stamp.txt` dentro do pacote `listener`, que só existe
-no executável e que o Sobre mostra. O nome do `.exe` e o da pasta não mudam (atalhos e a recusa abaixo dependem deles).
-
-Antes, uma vez (e de novo sempre que o lock do app mudar): `.venv\\Scripts\\python.exe -m pip install -r
-requirements/build-windows.txt` (só de build, D-068; o app nunca importa o PyInstaller).
-
-- Prioridade "abaixo do normal" para o próprio processo (`get_platform().lower_own_priority()`): o PyInstaller herda.
-- Recusa em duas camadas antes de mexer em qualquer coisa: o `.exe` antigo aberto para escrita dá erro de compartilhamento
-  se o app ou um worker estiver vivo; depois, a pasta antiga vira `listener-meet.old`, apagada quando o build sai certo e
-  devolvida quando ele falha ou cai no meio (exceção, Ctrl+C). Apagar é sempre renomear antes: com algo aberto dentro, a
-  pasta fica inteira, com um aviso. Um `.old` que sobrou de um build morto volta sozinho se for a única pasta; com uma pasta
-  nova ao lado, o build recusa e a escolha é do dono.
-- O lançador, gerado em `build/exe/launcher/`, chama `listener.__main__.main`; `--probe` roda `scripts/exe_probe.py`.
-- Leva o que a análise do PyInstaller não vê (medido em 30/10): os submódulos de `listener`, os dados do VAD
-  do faster-whisper, do pyannote.audio e do lightning, os pacotes inteiros `av`, `filelock` e `pyannote.audio`, o
-  `truststore` e a metadata de cada distribuição que o app carrega; `tests`, `PySide6` e `shiboken6` ficam fora.
-- Modo UTF-8 no executável (`--python-option X utf8`): o Python embutido ignora o `PYTHONUTF8` dos filhos.
-- Ícone (U-095): `ui/src-tauri/icons/icon.ico`, o mesmo da casca Tauri v2.
-- `build/exe/build-info.json`: tempo, tamanho, número de arquivos, as versões do PyInstaller e do hooks-contrib e os
-  módulos que a sondagem da metadata não importou (também no stderr, só os nomes).
+- Versão (D-081): `listener.__version__` nas propriedades e produto com commit (`0.26.0+hash`); carimbo em `build-stamp.txt`.
+- Desempenho (D-156): PyInstaller e Tauri v2 (`npm run build` + `cargo build --release`) em paralelo; cache incremental do
+  PyInstaller e de metadata (`metadata-cache.json`) quando lock e módulos não mudaram (`--clean` força rebuild); exclui GUI/dev
+  não usados; EcoQoS desligado por padrão (`--low-priority` em segundo plano); `--zip` em nível 3 sem recomprimir `STORED_EXTS`.
+- Recusa em duas camadas: `.exe` aberto recusa; pasta antiga vira `.old` e volta no `finally` se falhar ou cair (Ctrl+C).
+- Empacotamento: lançador em `build/exe/launcher/` (`--probe` chama `exe_probe.py`), submódulos de `listener`, dados de VAD/
+  pyannote/lightning, pacotes inteiros `av`/`filelock`/`pyannote.audio`, `truststore`, modo UTF-8 (`--python-option X utf8`),
+  ícone `ui/src-tauri/icons/icon.ico` e relatório em `build/exe/build-info.json`.
 """
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextlib
 import json
 import os
@@ -69,7 +55,10 @@ DATA_PACKAGES = ("faster_whisper", "pyannote.audio", "lightning")
 # importa por nome num `__getattr__` preguiçoso (`filelock._soft`); o pyannote.audio acha as classes pelo nome do YAML
 WHOLE_PACKAGES = ("av", "filelock", "pyannote.audio")
 HIDDEN = ("truststore", "exe_probe")               # o truststore entra por nome (llm/registry.py); a sonda pelo lançador
-EXCLUDES = ("tests", "PySide6", "shiboken6")       # salvaguarda contra fakes e resquício Qt num venv sujo
+# salvaguarda contra fakes, toolkits GUI (impede hooks do matplotlib de puxar Tcl/Tk ~1.000 arquivos) e ferramentas dev
+EXCLUDES = ("tests", "PySide6", "shiboken6", "PyQt5", "PyQt6", "tkinter", "_tkinter", "turtle", "idlelib", "turtledemo",
+            "pytest", "_pytest", "pytest_xdist", "execnet", "mypy", "ruff", "IPython", "jupyter", "notebook", "lib2to3")
+METADATA_CACHE = "metadata-cache.json"
 # o Python embutido ignora o `PYTHONUTF8` do `worker_env` (medido em 30/10: `utf8_mode` 0 no filho): o modo UTF-8 vai no
 # próprio executável, para o app e para todos os filhos, como os filhos do venv já rodam
 UTF8_OPTION = "X utf8"
@@ -131,13 +120,13 @@ def version_tuple(version: str) -> tuple[int, int, int, int]:
 
 
 def pyinstaller_command(launcher: Path, icon: Path, version_file: Path, dists: Sequence[str],
-                        stamp_file: Path | None = None, distpath: Path | None = None) -> list[str]:
-    """O comando do PyInstaller, em pasta e sem console; o carimbo do commit entra no pacote `listener` (D-081)."""
+                        stamp_file: Path | None = None, distpath: Path | None = None, *, clean: bool = False) -> list[str]:
+    """O comando do PyInstaller, em pasta e sem console; usa cache incremental salvo quando `clean=True` (D-081)."""
     target_dist = distpath or (OUT / "work" / "pyinstaller-dist")
-    cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed", f"--name={CORE_NAME}",
-           f"--distpath={target_dist}", f"--workpath={OUT / 'work'}", f"--specpath={OUT}", f"--paths={ROOT}",
-           f"--paths={ROOT / 'scripts'}", f"--icon={icon}", f"--version-file={version_file}", "--collect-submodules=listener",
-           f"--python-option={UTF8_OPTION}", "--log-level=WARN"]
+    cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", *(["--clean"] if clean else ()), "--onedir", "--windowed",
+           f"--name={CORE_NAME}", f"--distpath={target_dist}", f"--workpath={OUT / 'work'}", f"--specpath={OUT}",
+           f"--paths={ROOT}", f"--paths={ROOT / 'scripts'}", f"--icon={icon}", f"--version-file={version_file}",
+           "--collect-submodules=listener", f"--python-option={UTF8_OPTION}", "--log-level=WARN"]
     cmd += [f"--exclude-module={m}" for m in EXCLUDES]
     cmd += [f"--collect-data={p}" for p in DATA_PACKAGES]
     cmd += [f"--collect-submodules={p}" for p in WHOLE_PACKAGES]
@@ -163,12 +152,11 @@ def git_stamp(root: Path, run: Callable[..., Any] = subprocess.run) -> str:
     return f"{commit}.dirty" if (changed.stdout or "").strip() else commit
 
 
-def make_zip(dist: Path, out: Path, version: str) -> Path:
-    """`--zip` (D-081): a pasta inteira, com `listener-meet` na raiz, num zip com a versão no nome. É o que se compartilha:
-    o `.exe` sozinho não roda."""
-    target = out / f"{NAME}-{version}-win64.zip"
-    shutil.make_archive(str(target.with_suffix("")), "zip", root_dir=dist.parent, base_dir=dist.name)
-    return target
+def make_zip(dist: Path, out: Path, version: str, *, level: int = 3) -> Path:
+    """`--zip` (D-081): empacota a pasta inteira com `listener-meet` na raiz via `make_fast_zip` (nível 3)."""
+    from scripts.build_tauri import make_fast_zip
+
+    return make_fast_zip(dist, out, NAME, version, level=level)
 
 
 def check_not_running(dist: Path, opener: Callable[..., Any] = open) -> str | None:
@@ -239,12 +227,31 @@ def subprocess_env() -> dict[str, str]:
     return dict(os.environ, PYTHONPATH=str(ROOT), PYANNOTE_METRICS_ENABLED="0", HF_HUB_OFFLINE="1", PYTHONUTF8="1")
 
 
-def loaded_distributions() -> tuple[list[str], list[str]]:
-    """`METADATA` mais as distribuições que o processo pesado carrega, e os módulos que falharam na sondagem."""
-    done = subprocess.run([sys.executable, "-c", CLOSURE_PROBE], env=subprocess_env(), capture_output=True,  # noqa: S603
-                          text=True, encoding="utf-8", check=True)
-    probe = json.loads(done.stdout.strip().splitlines()[-1])
-    return sorted((set(METADATA) | set(probe["dists"])) - METADATA_SKIP), list(probe["failed"])
+def metadata_fingerprint(root: Path = ROOT) -> str:
+    from scripts.build_tauri import metadata_fingerprint as _fp
+
+    return _fp(root, METADATA, EXCLUDES)
+
+
+def loaded_distributions(cache_path: Path | None = None, *, clean: bool = False,
+                         probe: Callable[[], tuple[list[str], list[str]]] | None = None) -> tuple[list[str], list[str], bool]:
+    """`METADATA` mais as distribuições carregadas pelo core, com cache em `build/exe/metadata-cache.json`."""
+    from scripts.build_tauri import read_metadata_cache, write_metadata_cache
+
+    fp = metadata_fingerprint()
+    if cache_path is not None and not clean and (hit := read_metadata_cache(cache_path, fp)) is not None:
+        return hit, [], True
+    if probe is not None:
+        dists, failed = probe()
+    else:
+        done = subprocess.run([sys.executable, "-c", CLOSURE_PROBE], env=subprocess_env(), capture_output=True,  # noqa: S603
+                              text=True, encoding="utf-8", check=True)
+        parsed = json.loads(done.stdout.strip().splitlines()[-1])
+        dists = sorted((set(METADATA) | set(parsed["dists"])) - METADATA_SKIP)
+        failed = list(parsed["failed"])
+    if cache_path is not None and not failed:
+        write_metadata_cache(cache_path, fp, dists)
+    return dists, failed, False
 
 
 class Prepared(NamedTuple):
@@ -254,9 +261,10 @@ class Prepared(NamedTuple):
     dists: list[str]
     failed: list[str]                                  # os módulos que a sondagem da metadata não importou
     stamp_file: Path | None = None                     # D-081: o commit, dentro do pacote `listener`
+    clean_needed: bool = False                         # True quando `--clean` ou lock/módulos mudaram desde o último build
 
 
-def prepare(version: str, stamp: str = "dev") -> Prepared:
+def prepare(version: str, stamp: str = "dev", clean: bool = False) -> Prepared:
     """O lançador, o ícone, o arquivo de versão, o carimbo do commit e a lista da metadata, todos em `build/exe/`."""
     if not ICON.is_file():
         raise FileNotFoundError(f"ícone do build ausente: {ICON}")
@@ -264,16 +272,15 @@ def prepare(version: str, stamp: str = "dev") -> Prepared:
         (OUT / sub).mkdir(parents=True, exist_ok=True)
     launcher = OUT / "launcher" / "listener_meet.py"
     launcher.write_text(LAUNCHER, encoding="utf-8")
-    icon = ICON
     version_file = OUT / "version-info.txt"
     ver_txt = VERSION_INFO.format(v=version_tuple(version), s=version, ps=f"{version}+{stamp}", name=CORE_NAME, exe=CORE_EXE)
     version_file.write_text(ver_txt, encoding="utf-8")
     stamp_file = OUT / "stamp" / STAMP
     stamp_file.write_text(stamp, encoding="utf-8")
-    dists, failed = loaded_distributions()
+    dists, failed, hit = loaded_distributions(OUT / METADATA_CACHE, clean=clean)
     if failed:
         print(f"build_exe: a sondagem da metadata não importou: {', '.join(failed)}", file=sys.stderr)
-    return Prepared(launcher, icon, version_file, dists, failed, stamp_file)
+    return Prepared(launcher, ICON, version_file, dists, failed, stamp_file, clean_needed=(clean or not hit))
 
 
 def folder_stats(folder: Path) -> dict[str, float]:
@@ -291,9 +298,29 @@ def refuse(message: str) -> int:
     return 2
 
 
+def _run_parallel(run: Callable[[list[str]], int], cmd: list[str],
+                  build_ui: Callable[[Path, Path], tuple[Path, float]], out: Path) -> tuple[int, float, Path | None, float]:
+    """Roda PyInstaller e casca Tauri v2 em paralelo (1-2 núcleos no PyInstaller, demais em Vite + Cargo); exceção espera o outro ramo."""
+    def _pyi() -> tuple[int, float]:
+        t = time.perf_counter()
+        return run(cmd), time.perf_counter() - t
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="build") as pool:
+        f_tauri = pool.submit(build_ui, ROOT, out)
+        f_pyi = pool.submit(_pyi)
+        code, pyi_s = f_pyi.result()
+        if code != 0:
+            with contextlib.suppress(Exception):
+                f_tauri.result()
+            return code, pyi_s, None, 0.0
+        tauri_exe, tauri_s = f_tauri.result()
+        return code, pyi_s, tauri_exe, tauri_s
+
+
 def build(version: str, dist: Path = DIST, out: Path = OUT, run: Callable[[list[str]], int] = run_pyinstaller,
-          stamp: str = "dev", build_ui: Callable[[Path, Path], tuple[Path, float]] | None = None) -> int:
-    """Recusa antes de mexer, troca `.old` de lado, gera o sidecar PyInstaller + casca Tauri v2; restaura `.old` no `finally`."""
+          stamp: str = "dev", build_ui: Callable[[Path, Path], tuple[Path, float]] | None = None,
+          *, clean: bool = False) -> int:
+    """Recusa antes de mexer, troca `.old` de lado, gera sidecar PyInstaller + casca Tauri v2 em paralelo; restaura `.old`."""
     if refusal := check_not_running(dist):
         return refuse(refusal)
     try:
@@ -307,19 +334,16 @@ def build(version: str, dist: Path = DIST, out: Path = OUT, run: Callable[[list[
     t0 = time.perf_counter()
     code, ok, failed, pyi_s, tauri_s = 1, False, [], 0.0, 0.0
     try:
-        prepared = prepare(version, stamp)
+        prepared = prepare(version, stamp, clean) if clean else prepare(version, stamp)
         failed = prepared.failed
-        t_pyi = time.perf_counter()
+        need_clean = clean or bool(getattr(prepared, "clean_needed", False))
         cmd = pyinstaller_command(prepared.launcher, prepared.icon, prepared.version_file, prepared.dists,
-                                  prepared.stamp_file, distpath=stage_core.parent)
-        code = run(cmd)
-        pyi_s = time.perf_counter() - t_pyi
-        if code == 0 and (stage_core / CORE_EXE).is_file():
-            tauri_exe, tauri_s = build_ui(ROOT, out)
-            if tauri_exe.is_file():
-                shutil.copy2(tauri_exe, stage_core / EXE)
-                dist.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(stage_core), str(dist))
+                                  prepared.stamp_file, distpath=stage_core.parent, clean=need_clean)
+        code, pyi_s, tauri_exe, tauri_s = _run_parallel(run, cmd, build_ui, out)
+        if code == 0 and (stage_core / CORE_EXE).is_file() and tauri_exe is not None and tauri_exe.is_file():
+            shutil.copy2(tauri_exe, stage_core / EXE)
+            dist.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(stage_core), str(dist))
         ok = code == 0 and (dist / EXE).is_file() and (dist / CORE_EXE).is_file()
     finally:
         shutil.rmtree(stage_core, ignore_errors=True)
@@ -340,18 +364,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     if sys.platform != "win32":
         print("build_exe: o executável é só para o Windows (F5.8; Linux e macOS ficam para a F7)", file=sys.stderr)
         return 2
-    parser = argparse.ArgumentParser(prog="build_exe", description="o listener-meet.exe em pasta (F5.8, D-081)")
+    parser = argparse.ArgumentParser(prog="build_exe", description="o listener-meet.exe em pasta (F5.8/F6, D-081)")
     parser.add_argument("--zip", action="store_true", help="também o zip com a versão no nome, para compartilhar")
+    parser.add_argument("--clean", action="store_true", help="força análise limpa do PyInstaller e ignora o cache de metadata")
+    parser.add_argument("--low-priority", action="store_true", help="roda abaixo do normal para dividir CPU com outras tarefas")
     args = parser.parse_args(argv)
     stamp = git_stamp(ROOT)
     if args.zip and (stamp.endswith(".dirty") or stamp == "sem-git"):
-        return refuse(UNSHAREABLE.format(stamp=stamp))     # antes dos ~7 min: o zip sempre corresponde a um commit
+        return refuse(UNSHAREABLE.format(stamp=stamp))     # antes do build: o zip sempre corresponde a um commit
     from listener import __version__
     from listener.platform import get_platform
 
-    get_platform().lower_own_priority()
+    plat = get_platform()
+    if args.low_priority:
+        plat.lower_own_priority()
+    else:
+        plat.disable_own_power_throttling()                # evita Windows 11 EcoQoS jogar PyInstaller para os E-cores
     OUT.mkdir(parents=True, exist_ok=True)
-    code = build(__version__, stamp=stamp)
+    code = build(__version__, stamp=stamp, clean=args.clean)
     if code == 0 and args.zip:
         target = make_zip(DIST, OUT, __version__)
         print(json.dumps({"zip": str(target), "mb": round(target.stat().st_size / 1024 / 1024, 1)}, ensure_ascii=False))

@@ -21,6 +21,17 @@ cada feature e a patch a cada correção (D-081). O contrato de cada feature est
     --dist loadgroup` (`1.515 passed, 12 skipped` em 64 s), `ruff` e `mypy` (Windows e Linux, 413 arquivos) zerados e
     documentação alinhada ao código (`D-109`).
 
+  - Limpeza e otimização do build (`D-156`): removidos scripts descartáveis de medição (`scripts/medir.py`,
+    `scripts/live_probe.py`) e pasta vazia `.claude/`; `gerar-exe.bat` pula `pip install` quando o lock
+    `requirements/build-windows.txt` já está satisfeito e repassa flags (`--clean`, `--low-priority`);
+    `scripts/build_exe.py` passa a compilar PyInstaller e casca Tauri v2 em paralelo, usar cache incremental e cache de
+    `CLOSURE_PROBE` (`build/exe/metadata-cache.json`, invalidado automaticamente ao mudar lock/módulos ou com
+    `--clean`), excluir toolkits GUI/ferramentas dev não usados (`tkinter`, `PyQt5/6`, `pytest`, `mypy`, `ruff`),
+    desligar EcoQoS por padrão (evitando queda para E-cores em CPUs híbridas), compactar o `--zip` em nível 3 sem
+    recomprimir extensões já comprimidas (~1,9× mais rápido) e `Cargo.toml` adiciona `strip = "symbols"` em release;
+    `scripts/build_tauri.py` protege a leitura de metadata do PyInstaller em `write_build_info`, zerando as 4 falhas de
+    ambiente em máquinas dev sem PyInstaller (`1.523 passed, 0 failed`).
+
 ## 0.25.0 (2026-12-03)
 - `F6.7` (`D-153`, `D-154`, `U-220`, `U-221`): Workspace confiável (erro que aparece, edição que se espalha, rascunho
   que fica, modo estreito, teclado e transcrição longa).

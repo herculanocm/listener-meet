@@ -78,9 +78,10 @@ Com dois cliques em `gerar-exe.bat`, na raiz, saem os dois passos abaixo (as fer
 `--zip`) e a janela fica aberta com o resultado; pelo terminal, ele volta direto.
 
 ```powershell
-# uma vez, e de novo sempre que o lock do app mudar: as ferramentas de build (o app nunca as importa)
+# uma vez (o gerar-exe.bat pula o pip install automaticamente quando as ferramentas do lock ja estao no venv):
 .venv\Scripts\python.exe -m pip install -r requirements\build-windows.txt
-# compila frontend Vite + casca Tauri v2 + sidecar PyInstaller (~12 a 19 min); com --zip, recusa mudança sem commit
+# compila frontend Vite + casca Tauri v2 e sidecar PyInstaller em paralelo (reaproveita cache incremental; --clean para
+# reconstrucao limpa; --low-priority para rodar abaixo do normal; com --zip, recusa mudanca sem commit):
 .venv\Scripts\python.exe scripts\build_exe.py --zip
 ```
 

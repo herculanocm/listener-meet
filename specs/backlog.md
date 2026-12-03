@@ -29,8 +29,7 @@ Tamanho-alvo: 12 KB.
 - Documentação reestruturada em 15/11 (D-108): specs implementadas condensadas, handoff e roteiro de teste apagados.
   A spec F5.22 (GPU), que estava suspensa, foi apagada (D-109); a CP14 vale como está.
 - Na segunda máquina dev (i7-8565U, `memory/maquina.md`), sem modelos, sem chaves, sem Rust/`cargo` e sem PyInstaller:
-  após o Lote W3 (`0.26.0`), apenas 4 testes de `tests/test_build_exe.py` falham pelo ambiente (`PackageNotFoundError:
-  pyinstaller` em `write_build_info`, `[fato]`); todos os demais 1.515 testes passam em ~64 s com `-p no:qt`.
+  após o Lote W3 e `D-156`, a suíte inteira roda com **0 falhas** (`1.523 passed, 12 skipped` em ~64 s com `-p no:qt`).
 
 ## Próximos passos
 1. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), fechar o pacote **`0.26.0` sem PySide6**
