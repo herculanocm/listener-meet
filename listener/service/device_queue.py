@@ -3,7 +3,8 @@
 Em produção (`run_service`), a thread principal do processo roda `DeviceQueue.run_forever()` do começo ao fim, acordando
 pelo menos a cada 200 ms para sinais e parada, enquanto o `ThreadingHTTPServer` atende na thread `service-http`. Nos
 testes sem `run_service`, a mesma fila corre numa thread dedicada (`service-devices`). Pedidos vencidos recebem 503 e
-são descartados sem nunca executar depois; pausa, mudo, marcador e parada nunca passam por aqui.
+são descartados sem nunca executar depois; pausa, mudo, marcador e o salvamento da parada (`SAVING`/`Recorder.stop()`)
+nunca passam por aqui (apenas o desligamento de `keep_awake(False)` é agendado via `post()` na mesma thread que o ligou).
 """
 from __future__ import annotations
 
@@ -30,12 +31,13 @@ class DeviceQueueTimeoutError(TimeoutError):
 
 
 class _QueueTask[T]:
-    __slots__ = ("cancelled", "done", "error", "fn", "lock", "result", "started")
+    __slots__ = ("cancelled", "done", "error", "fn", "lock", "log_errors", "result", "started")
 
-    def __init__(self, fn: Callable[[], T]) -> None:
+    def __init__(self, fn: Callable[[], T], *, log_errors: bool = False) -> None:
         self.fn = fn
         self.done = threading.Event()
         self.lock = threading.Lock()
+        self.log_errors = log_errors
         self.started = False
         self.cancelled = False
         self.result: T | None = None
@@ -66,6 +68,8 @@ class _QueueTask[T]:
             self.result = self.fn()
         except BaseException as exc:
             self.error = exc
+            if self.log_errors and isinstance(exc, Exception):
+                log.warning("fila de aparelhos: tarefa agendada falhou (%s)", type(exc).__name__)
         finally:
             self.done.set()
 
@@ -148,7 +152,7 @@ class DeviceQueue:
         return cast(T, task.result)
 
     def post(self, fn: Callable[[], Any], *, wait_s: float = 0.0) -> bool:
-        """Agenda `fn` na thread dos aparelhos sem cancelar no prazo; espera até `wait_s` pela conclusão."""
+        """Agenda `fn` na thread dos aparelhos sem cancelar no prazo; espera até `wait_s` e retorna True só se concluiu sem erro."""
         cur_tid = threading.get_ident()
         task: _QueueTask[Any] | None = None
         with self._lock:
@@ -157,12 +161,16 @@ class DeviceQueue:
             elif self._stop_ev.is_set() or (not self._bound and self._thread is None):
                 return False
             else:
-                task = _QueueTask(fn)
+                task = _QueueTask(fn, log_errors=True)
                 self._q.put(task)
         if task is None:
-            fn()
+            try:
+                fn()
+            except Exception as exc:
+                log.warning("fila de aparelhos: tarefa agendada falhou (%s)", type(exc).__name__)
+                return False
             return True
-        return task.done.wait(timeout=wait_s) if wait_s > 0 else True
+        return bool(task.done.wait(timeout=wait_s) and task.error is None) if wait_s > 0 else True
 
     def _drain_pending(self) -> None:
         err = DeviceQueueTimeoutError("fila de aparelhos encerrada")

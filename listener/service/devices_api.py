@@ -1,6 +1,7 @@
 """Rotas de dispositivos, prévia de monitores, troca em gravação, tela e teste de eco (Lote W1.2, sem Qt)."""
 from __future__ import annotations
 
+import threading
 import time
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
@@ -66,16 +67,67 @@ def monitor_preview_jpeg(rt: ServiceRuntime, monitor_key: str) -> bytes:
 
 
 def _close_test_handles(mic_handle: Any, r_handle: Any) -> None:
-    with suppress(Exception):
-        mic_handle.stop()
+    if mic_handle is not None:
+        with suppress(Exception):
+            mic_handle.stop()
     if r_handle is not None:
         with suppress(Exception):
             r_handle.stop()
 
 
+class _MicTestLease:
+    """Coordena entrega e fechamento único dos handles de `test_mic_and_echo` entre a fila e o chamador."""
+
+    __slots__ = ("_abandoned", "_closed", "_lock", "mic", "r")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._abandoned = False
+        self._closed = False
+        self.mic: Any = None
+        self.r: Any = None
+
+    def attach(self, mic_handle: Any, r_handle: Any) -> bool:
+        """Registra os handles na fila; se o chamador já abandonou por timeout, fecha-os já na thread dos aparelhos."""
+        with self._lock:
+            if self._abandoned or self._closed:
+                self._closed = True
+                close_now = True
+            else:
+                self.mic, self.r = mic_handle, r_handle
+                close_now = False
+        if close_now:
+            _close_test_handles(mic_handle, r_handle)
+            return False
+        return True
+
+    def abandon(self) -> bool:
+        """Marca abandono no chamador; devolve True se os handles já estavam anexados e ainda abertos."""
+        with self._lock:
+            self._abandoned = True
+            return (self.mic is not None or self.r is not None) and not self._closed
+
+    def close_once(self) -> None:
+        """Fecha cada handle no máximo uma vez, mesmo sob corrida entre a fila e o fallback."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            mic_handle, r_handle = self.mic, self.r
+        if mic_handle is not None or r_handle is not None:
+            _close_test_handles(mic_handle, r_handle)
+
+
+def _close_lease(rt: ServiceRuntime, lease: _MicTestLease) -> None:
+    try:
+        rt.device_queue.call(lease.close_once, timeout_s=ACTION_TIMEOUT_S, label="encerrar teste de microfone")
+    except DeviceQueueTimeoutError:
+        lease.close_once()
+
+
 def _open_test_handles(
-    rt: ServiceRuntime, body: dict[str, Any], check_echo: bool, on_audio: Any, on_r: Any,
-) -> tuple[Any, Any]:
+    rt: ServiceRuntime, body: dict[str, Any], check_echo: bool, on_audio: Any, on_r: Any, lease: _MicTestLease,
+) -> None:
     dev = _find_mic_impl(rt, body.get("mic_device_id"))
     mic_handle = rt.platform.open_mic(dev, 16000, on_audio)
     r_handle: Any = None
@@ -92,7 +144,7 @@ def _open_test_handles(
     except BaseException:
         _close_test_handles(mic_handle, r_handle)
         raise
-    return mic_handle, r_handle
+    lease.attach(mic_handle, r_handle)
 
 
 def _evaluate_echo(rt: ServiceRuntime, merged: Any, r_samples: list[Any], r_handle: Any) -> dict[str, Any]:
@@ -138,24 +190,24 @@ def test_mic_and_echo(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any
     def on_r(data: np.ndarray, _ts: float) -> None:
         r_samples.append(np.asarray(data, dtype=np.float32))
 
-    mic_handle, r_handle = rt.device_queue.call(
-        lambda: _open_test_handles(rt, body, check_echo, on_audio, on_r),
-        timeout_s=ACTION_TIMEOUT_S, label="testar microfone",
-    )
+    lease = _MicTestLease()
+    try:
+        rt.device_queue.call(
+            lambda: _open_test_handles(rt, body, check_echo, on_audio, on_r, lease),
+            timeout_s=ACTION_TIMEOUT_S, label="testar microfone",
+        )
+    except BaseException:
+        if lease.abandon() and not rt.device_queue.post(lease.close_once, wait_s=0.2):
+            lease.close_once()
+        raise
     try:
         time.sleep(seconds)
     finally:
-        try:
-            rt.device_queue.call(
-                lambda: _close_test_handles(mic_handle, r_handle),
-                timeout_s=ACTION_TIMEOUT_S, label="encerrar teste de microfone",
-            )
-        except DeviceQueueTimeoutError:
-            _close_test_handles(mic_handle, r_handle)
+        _close_lease(rt, lease)
     merged = np.concatenate(samples) if samples else np.zeros(0, dtype=np.float32)
     level = float(rms(merged)) if len(merged) else 0.0
     peak = float(np.max(np.abs(merged))) if len(merged) else 0.0
-    echo = _evaluate_echo(rt, merged, r_samples, r_handle) if check_echo else None
+    echo = _evaluate_echo(rt, merged, r_samples, lease.r) if check_echo else None
     return {"ok": True, "rms": round(level, 4), "peak": round(peak, 4), "has_signal": level > 0.004, "echo": echo}
 
 
