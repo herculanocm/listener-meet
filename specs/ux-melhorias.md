@@ -223,3 +223,5 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-217 | Aviso na abertura quando uma gravação interrompida por uma queda foi recuperada e entrou na fila, com a contagem e o plural certo | Workspace | F6.5 (D-140) |
 | U-218 | Faixa "Reconectando ao serviço…" no topo do Workspace e na ilha enquanto o serviço não responde; depois de 3 relançamentos sem sucesso, a tela de conexão com o erro | Workspace, Overlays | F6.5 (D-140) |
 | U-219 | Na ilha, a linha de alerta diz qual canal de áudio caiu durante a gravação e some quando ele volta; um `toast` repete o aviso com a ilha recolhida | Overlays | F6.6 (D-144) |
+| U-220 | Toda falha de ação no Workspace mostra "Não foi possível <ação>" com motivo curto e "Tentar de novo" no padrão do `InlineError`; na ilha e nas ações pequenas (tema, velocidade, Split), pelo `toast` | Workspace, Overlays | F6.7 (D-153), a implementar |
+| U-221 | Nas Configurações, um ponto discreto marca a seção com alteração não salva enquanto o rascunho sobrevive às recargas | Configurações | F6.7 (D-153), a implementar |

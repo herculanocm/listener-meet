@@ -59,9 +59,9 @@ Tamanho-alvo: 12 KB.
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
 2. Specs na ordem de execução aceita pelo dono (`D-134`); cada uma traz o briefing por etapas (`D-133`):
    - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: nenhuma em curso.
-   - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`; U-220 e U-221
-     reservadas): erro que aparece, edição que chega às outras janelas, rascunho que fica, modo estreito, teclado e
-     transcrição longa. Aguarda aprovação do dono (`CP13`).
+   - **F6.7, aprovada em 2026-12-03 (`D-153`)** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md),
+     `0.25.0`, `U-220` e `U-221`): erro que aparece, edição que chega às outras janelas, rascunho que fica, modo
+     estreito, teclado e transcrição longa. Em execução (etapas 0 a 6).
 3. Conferir no uso real os demais itens em "Verificar no Windows" (`F6.6`, `F6.5`, `F6.4`, `F6.3`, `F6` Tauri v2,
    `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
 
