@@ -247,7 +247,6 @@ export async function startSeededService(uiDir, tmpBase, extraEnv = {}, opts = {
     PYTHONPATH: REPO_ROOT,
     LISTENER_PIPELINE: "fake",
     LISTENER_LLM: "fake",
-    LISTENER_LIVE: "fake",
     ...extraEnv,
   };
   if (!opts.skipSeed) {

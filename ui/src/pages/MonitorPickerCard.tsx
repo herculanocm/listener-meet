@@ -142,7 +142,7 @@ export function MonitorPickerCard({
             <p className="text-xs leading-4 text-[var(--text-muted)]">Monitores físicos disponíveis no Windows 11.</p>
           )}
           <p className="text-xs leading-4 text-[var(--text-muted)]">
-            Tudo o que aparecer neste monitor fica gravado, inclusive notificações. A bandeja, os avisos e as sugestões do listener-meet não aparecem.
+            Tudo o que aparecer neste monitor fica gravado, inclusive notificações. A ilha e os avisos do listener-meet não aparecem.
           </p>
         </div>
       )}

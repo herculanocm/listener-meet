@@ -158,29 +158,24 @@ function useMeetingResources(meetingId: number, transcriptMode: "revised" | "ori
     `meeting:${meetingId}:chat`,
     (signal) => api.get(`/api/meetings/${meetingId}/chat`, { signal }),
   );
-  const suggestionsRes = useResource<{ suggestions: Record<string, unknown>[] }>(
-    `meeting:${meetingId}:suggestions`,
-    (signal) => api.get(`/api/meetings/${meetingId}/suggestions`, { signal }),
-  );
-  return { detailRes, transcriptRes, timelineRes, reviewRes, chatRes, suggestionsRes };
+  return { detailRes, transcriptRes, timelineRes, reviewRes, chatRes };
 }
 
 function useMeetingReloads(
   res: ReturnType<typeof useMeetingResources>,
   clearChat: () => void,
 ) {
-  const { detailRes, transcriptRes, timelineRes, reviewRes, chatRes, suggestionsRes } = res;
+  const { detailRes, transcriptRes, timelineRes, reviewRes, chatRes } = res;
   const rDetail = detailRes.reload;
   const rTranscript = transcriptRes.reload;
   const rTimeline = timelineRes.reload;
   const rReview = reviewRes.reload;
   const rChat = chatRes.reload;
-  const rSuggestions = suggestionsRes.reload;
 
   const reloadAll = useCallback(() => {
     clearChat();
-    rDetail(); rTranscript(); rTimeline(); rReview(); rChat(); rSuggestions();
-  }, [clearChat, rChat, rDetail, rReview, rSuggestions, rTimeline, rTranscript]);
+    rDetail(); rTranscript(); rTimeline(); rReview(); rChat();
+  }, [clearChat, rChat, rDetail, rReview, rTimeline, rTranscript]);
 
   const reloadSpeakers = useCallback(() => {
     rDetail(); rTranscript(); rReview(); rTimeline();
@@ -226,7 +221,6 @@ export function useMeetingData(meetingId: number, transcriptMode: "revised" | "o
     reviewItems: res.reviewRes.data?.items ?? [],
     chat: chatOverride ?? res.chatRes.data?.messages ?? [],
     setChatOverride,
-    suggestions: res.suggestionsRes.data?.suggestions ?? [],
     speakerColors,
     isDeleted,
     splitRatio,

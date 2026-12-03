@@ -1,9 +1,9 @@
-import { CheckSquare, Edit3, Lightbulb, Play, Save, Sparkles, X } from "lucide-react";
+import { CheckSquare, Edit3, Play, Save, Sparkles, X } from "lucide-react";
 import type { ActionItemRow, ActionProposalItem, MeetingDetail, TimelineData } from "../../api/types";
 import { ActionProposalsBanner } from "../../components/ActionProposalsBanner";
-import { Badge, Button, EmptyState, MarkdownView } from "../../components/Primitives";
+import { Button, EmptyState, MarkdownView } from "../../components/Primitives";
 import { TimelineView } from "../../components/TimelineView";
-import { formatShortDate, formatStamp, formatUsd } from "../../lib/format";
+import { formatShortDate, formatStamp } from "../../lib/format";
 
 function MinutesControls({
   hasMinutes, hasExecutive, editingMinutes, onStartEdit, onCancelEdit, onSaveMinutes, onRequestGen,
@@ -31,14 +31,13 @@ function MinutesControls({
 }
 
 function DocTabHeader(props: {
-  leftTab: "doc" | "timeline" | "suggestions"; onTabChange: (tab: "doc" | "timeline" | "suggestions") => void;
-  detail: MeetingDetail; suggestionsCount: number; editingMinutes: boolean;
+  leftTab: "doc" | "timeline"; onTabChange: (tab: "doc" | "timeline") => void;
+  detail: MeetingDetail; editingMinutes: boolean;
   onStartEdit: () => void; onCancelEdit: () => void; onSaveMinutes: () => void; onRequestGen: (s: "minutes" | "summary") => void;
 }) {
   const tabs = [
     { id: "doc", label: "Resumo & Ata" },
     { id: "timeline", label: "Linha do tempo" },
-    { id: "suggestions", label: `Sugestões (${props.suggestionsCount})` },
   ] as const;
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2">
@@ -185,42 +184,11 @@ function MeetingDocBody(props: {
   );
 }
 
-function MeetingSuggestionsList({ suggestions }: { suggestions: Record<string, unknown>[] }) {
-  if (suggestions.length === 0) {
-    return (
-      <EmptyState
-        icon={<Lightbulb className="h-5 w-5" />} title="Nenhuma sugestão ao vivo nesta reunião"
-        description="As sugestões pedidas durante a gravação ficam registradas aqui com suas avaliações."
-      />
-    );
-  }
-  return (
-    <div className="space-y-3">
-      {suggestions.map((sg) => (
-        <div key={String(sg.id)} className="rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)] p-4">
-          <div className="flex items-center justify-between text-xs leading-4 text-[var(--text-muted)]">
-            <span>Modo: {String(sg.mode)} · até [{formatStamp(Number(sg.t_until_ms || 0))}]</span>
-            <span className="tabular-nums">{formatUsd(Number(sg.cost_usd || 0))}</span>
-          </div>
-          <div className="mt-2 space-y-2">
-            {((sg.options as Record<string, unknown>[]) || []).map((opt) => (
-              <div key={String(opt.id)} className="max-w-[72ch] rounded-[4px] bg-[var(--bg-app)] p-2.5 text-sm leading-5">
-                <Badge tone="accent" className="mb-1">{String(opt.kind)}</Badge>
-                <p className="m-0 text-[var(--text)]">{String(opt.text)}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// Painel esquerdo da reunião: ata/resumo em max-w-[72ch], linha do tempo e sugestões (F6.3, 1F.5, U-215)
+// Painel esquerdo da reunião: ata/resumo em max-w-[72ch] e linha do tempo (F6.3, 1F.5, U-215)
 export function MeetingDocPanel(props: {
-  leftTab: "doc" | "timeline" | "suggestions"; onTabChange: (tab: "doc" | "timeline" | "suggestions") => void;
+  leftTab: "doc" | "timeline"; onTabChange: (tab: "doc" | "timeline") => void;
   detail: MeetingDetail; transcriptCount: number; timeline: TimelineData | null;
-  speakerColors: Map<string, string>; suggestions: Record<string, unknown>[];
+  speakerColors: Map<string, string>;
   editingMinutes: boolean; minutesDraft: string; onStartEdit: () => void; onCancelEdit: () => void;
   onChangeMinutesDraft: (text: string) => void; onSaveMinutes: () => void;
   onRequestGen: (species: "minutes" | "summary") => void; onKickQueue: () => void;
@@ -231,7 +199,7 @@ export function MeetingDocPanel(props: {
     <section className="flex h-full min-h-0 flex-col bg-[var(--bg-layer)]">
       <DocTabHeader
         leftTab={props.leftTab} onTabChange={props.onTabChange} detail={props.detail}
-        suggestionsCount={props.suggestions.length} editingMinutes={props.editingMinutes}
+        editingMinutes={props.editingMinutes}
         onStartEdit={props.onStartEdit} onCancelEdit={props.onCancelEdit}
         onSaveMinutes={props.onSaveMinutes} onRequestGen={props.onRequestGen}
       />
@@ -246,7 +214,6 @@ export function MeetingDocPanel(props: {
           />
         )}
         {props.leftTab === "timeline" && <TimelineView data={props.timeline} speakerColors={props.speakerColors} onSeek={props.onSeek} />}
-        {props.leftTab === "suggestions" && <MeetingSuggestionsList suggestions={props.suggestions} />}
       </div>
     </section>
   );

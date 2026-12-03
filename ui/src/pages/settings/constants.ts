@@ -18,7 +18,6 @@ export const SETTINGS_CATEGORIES = [
   { id: "processing", label: "Processamento", icon: Cpu },
   { id: "llm", label: "Inteligência (IA)", icon: Sparkles },
   { id: "prompts", label: "Prompts", icon: FileText },
-  { id: "live", label: "Ao vivo & Sugestões", icon: Sparkles },
   { id: "search", label: "Busca & Banco", icon: Database },
   { id: "about", label: "Sobre & Apoiar", icon: Heart },
 ] as const;

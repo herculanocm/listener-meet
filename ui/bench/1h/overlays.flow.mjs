@@ -30,10 +30,9 @@ export default async function flow(cdp, ctx) {
   const enc = encodeURIComponent(ctx.token);
   await patchTheme(ctx, "dark");
   const island = await checkOverlayGeometry(cdp, `${ctx.url}/overlay.html#/overlay/island?token=${enc}`, 384, 200);
-  const drawer = await checkOverlayGeometry(cdp, `${ctx.url}/overlay.html#/overlay/drawer?token=${enc}`, 400, 360);
   const prompt = await checkOverlayGeometry(cdp, `${ctx.url}/overlay.html#/overlay/call-prompt?token=${enc}`, 384, 200);
 
-  for (const [name, item] of [["island", island], ["drawer", drawer], ["call-prompt", prompt]]) {
+  for (const [name, item] of [["island", island], ["call-prompt", prompt]]) {
     if (!item.info.transparentBody) throw new Error(`${name} sem body.overlay-transparent`);
     if (item.info.padLeft !== 16) throw new Error(`${name} margem esperada 16px, obtido ${item.info.padLeft}`);
     if (item.info.radius !== "8px") throw new Error(`${name} raio esperado 8px, obtido ${item.info.radius}`);
@@ -46,17 +45,16 @@ export default async function flow(cdp, ctx) {
   await cdp.send("Page.bringToFront", {}, island.tab.sessionId);
   await new Promise((r) => setTimeout(r, 250));
   const islandLight = await cdp.evalJs(island.tab.sessionId, `document.documentElement.getAttribute("data-theme")`);
-  await cdp.send("Page.bringToFront", {}, drawer.tab.sessionId);
+  await cdp.send("Page.bringToFront", {}, prompt.tab.sessionId);
   await new Promise((r) => setTimeout(r, 250));
-  const drawerLight = await cdp.evalJs(drawer.tab.sessionId, `document.documentElement.getAttribute("data-theme")`);
-  if (islandLight !== "light" || drawerLight !== "light") {
-    throw new Error(`settings.changed não atualizou tema: island=${islandLight}, drawer=${drawerLight}`);
+  const promptLight = await cdp.evalJs(prompt.tab.sessionId, `document.documentElement.getAttribute("data-theme")`);
+  if (islandLight !== "light" || promptLight !== "light") {
+    throw new Error(`settings.changed não atualizou tema: island=${islandLight}, call-prompt=${promptLight}`);
   }
 
   const toastReplay = await checkToastReplay(cdp, ctx, enc);
 
   await cdp.closeTab(island.tab.targetId);
-  await cdp.closeTab(drawer.tab.targetId);
   await cdp.closeTab(prompt.tab.targetId);
   return { overlay_html_ok: 1, theme_live_sync_ok: 1, toast_replay_ok: toastReplay };
 }

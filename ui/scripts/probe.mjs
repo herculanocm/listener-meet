@@ -54,7 +54,7 @@ async function runBudget(tmpBase) {
   for (const e of baseEntries) for (const d of collectStaticJsDeps(distDir, e)) overlayBase.add(d);
   const sumKb = (set) => Number(([...set].reduce((s, n) => s + (byName.get(n) || 0), 0) / 1024).toFixed(2));
   const overlayKb = {};
-  for (const [label, prefix] of [["island", "RecordingIslandOverlay-"], ["drawer", "LiveDrawerOverlay-"], ["system_cards", "SystemCardsOverlay-"]]) {
+  for (const [label, prefix] of [["island", "RecordingIslandOverlay-"], ["system_cards", "SystemCardsOverlay-"]]) {
     const chunk = files.find((f) => f.name.startsWith(prefix) && f.name.endsWith(".js"));
     const deps = new Set(overlayBase);
     if (chunk) for (const d of collectStaticJsDeps(distDir, chunk.name)) deps.add(d);
@@ -148,7 +148,7 @@ async function runEvents(tmpBase, browserPath) {
     const enc = encodeURIComponent(svc.token);
     const t1 = await cdp.openTab(`${svc.url}/#token=${enc}`, 1280, 800);
     const t2 = await cdp.openTab(`${svc.url}/overlay.html#/overlay/island?token=${enc}`, 380, 180);
-    const t3 = await cdp.openTab(`${svc.url}/overlay.html#/overlay/drawer?token=${enc}`, 400, 340);
+    const t3 = await cdp.openTab(`${svc.url}/overlay.html#/overlay/call-prompt?token=${enc}`, 384, 200);
     await new Promise((r) => setTimeout(r, 900));
     const statsBefore = await fetchDebugStats(svc);
     if (statsBefore && statsBefore.sse_subscribers !== 1) throw new Error(`sse_subscribers esperado 1, obtido ${statsBefore.sse_subscribers}`);
@@ -267,7 +267,7 @@ async function runShots(tmpBase, browserPath) {
         }
       }
     }
-    for (const overlay of ["island", "drawer", "toast", "call-prompt"]) {
+    for (const overlay of ["island", "toast", "call-prompt"]) {
       for (const bg of ["light", "dark", "checker"]) {
         const tab = await cdp.openTab(`${svc.url}/overlay.html#/overlay/${overlay}?token=${enc}`, 420, 380);
         const cssBg = bg === "light" ? "#f8fafc" : bg === "dark" ? "#0f172a" : "repeating-conic-gradient(#cbd5e1 0% 25%,#94a3b8 0% 50%) 0/16px 16px";

@@ -1,9 +1,7 @@
 import React from "react";
 import { onEvent } from "../../src/api/client";
 import { applyTheme } from "../../src/lib/theme";
-import { LiveDrawerOverlay } from "../../src/overlays/LiveDrawerOverlay";
 import { RecordingIslandOverlay } from "../../src/overlays/RecordingIslandOverlay";
-import { SuggestTabPanel } from "../../src/overlays/SuggestTabPanel";
 import { recordingStore } from "../../src/state/recording";
 import type { BenchContext } from "../harness";
 
@@ -18,8 +16,6 @@ function seedRecording(elapsedS = 0) {
     paused: false,
     muted: false,
     markers: 0,
-    live_status: "live",
-    captions: [{ id: 1, channel: "R", t_start_ms: 1000, t_end_ms: 2500, text: "Legenda de teste", label: "Ana" }],
   });
 }
 
@@ -93,7 +89,6 @@ async function benchIslandTicks(ctx: BenchContext, openedCount: () => number): P
     const clockText = ctx.rootEl.querySelector("[data-testid='island-clock']")?.textContent?.trim() || "";
     const meterBar = ctx.rootEl.querySelector("[role='meter'] > div") as HTMLElement | null;
     const levelVal = Number(meterBar?.style.getPropertyValue("--level") || "0");
-    const drawerBtns = ctx.rootEl.querySelectorAll("button[title*='Legendas']").length;
     prof.unmount();
     prof = null;
 
@@ -104,7 +99,6 @@ async function benchIslandTicks(ctx: BenchContext, openedCount: () => number): P
     if (renders !== 0) throw new Error(`1H.2 falhou: RecordingIslandOverlay re-renderizou ${renders}x nos ticks`);
     if (clockText !== "00:10") throw new Error(`1H.2 falhou: relógio esperado 00:10, obtido ${clockText}`);
     if (!(levelVal > 0)) throw new Error(`1H.2 falhou: --level do medidor esperado > 0, obtido ${levelVal}`);
-    if (drawerBtns !== 1) throw new Error(`U-212 falhou: esperado 1 botão para o drawer, obtido ${drawerBtns}`);
     return {
       island_renders_on_10_ticks: renders,
       island_connection_state_events: connStateEvents,
@@ -115,57 +109,6 @@ async function benchIslandTicks(ctx: BenchContext, openedCount: () => number): P
     offConn?.();
     prof?.unmount();
   }
-}
-
-async function benchDrawerTicks(ctx: BenchContext): Promise<Record<string, number>> {
-  seedRecording(0);
-  const drawerProf = await ctx.mountProfiled("drawer", () => React.createElement(LiveDrawerOverlay));
-  drawerProf.resetStats();
-
-  for (let i = 1; i <= 10; i++) {
-    recordingStore.set((cur) => ({ ...cur, elapsed_s: i, levels: { L: 0.4, R: 0.5 } }));
-  }
-  await ctx.flush();
-  const drawerRenders = drawerProf.renders();
-  const captionEl = ctx.rootEl.querySelector("[title*='marcador']") as HTMLElement | null;
-  const captionFontPx = captionEl ? parseFloat(getComputedStyle(captionEl).fontSize) : 0;
-  drawerProf.unmount();
-
-  if (drawerRenders !== 0) throw new Error(`1H.3 falhou: LiveDrawerOverlay re-renderizou ${drawerRenders}x nos ticks`);
-  if (captionFontPx !== 14) throw new Error(`U-212 falhou: legenda ao vivo esperada 14px, obtido ${captionFontPx}px`);
-  return { drawer_renders_on_10_ticks: drawerRenders, caption_font_px: captionFontPx };
-}
-
-async function benchSuggestPanel(ctx: BenchContext): Promise<Record<string, number>> {
-  const sugMount = await ctx.mount(
-    React.createElement(SuggestTabPanel, {
-      rec: {
-        state: "recording", active: true, live_status: "live",
-        suggest: {
-          active: true, enabled: true, in_flight: false, budget_stopped: null, name_hint: false,
-          screen_visible: true, screen_enabled: true, screen_tip: "", screen_consent_needed: false,
-          screen_provider: "gemini", screen_source: "auto", dossier_chars: 0, streaming_options: [],
-          items: [{
-            id: 42, t_ms: 5000, mode: "fala", status: "done",
-            screen: { status: "ok", source: "auto", app: "Teams", thumb_url: "/api/live/suggestions/42/thumb" },
-            options: [{ idx: 0, kind: "Direta", text: "Sugestão visível primeiro", facts: [], evidence: "ok", screen: true }],
-          }],
-        },
-      },
-      streamOpts: [], streamScreen: null, onRefresh: () => {},
-    }),
-  );
-  await new Promise((r) => setTimeout(r, 40));
-  await ctx.flush();
-  const imgSrc = ctx.rootEl.querySelector("img")?.getAttribute("src") || "";
-  const sugText = Array.from(ctx.rootEl.querySelectorAll("p")).find((el) => el.textContent?.includes("Sugestão visível primeiro"));
-  const askBtn = Array.from(ctx.rootEl.querySelectorAll("button")).find((el) => el.textContent?.includes("Nova sugestão"));
-  const orderOk = Boolean(sugText && askBtn && (sugText.compareDocumentPosition(askBtn) & Node.DOCUMENT_POSITION_FOLLOWING));
-  sugMount.unmount();
-
-  if (!imgSrc.includes("/api/live/suggestions/42/thumb")) throw new Error(`Contrato 14 falhou: src=${imgSrc}`);
-  if (!orderOk) throw new Error("U-212 falhou: sugestões devem aparecer antes dos controles");
-  return { suggest_order_and_thumb_ok: 1 };
 }
 
 function verifyOverlayThemes(): Record<string, number> {
@@ -182,15 +125,13 @@ function verifyOverlayThemes(): Record<string, number> {
   return { theme_switch_ok: 1 };
 }
 
-// Bench 1H: valida zero re-render por tick na ilha/drawer, legenda 14px, ordem/thumb_url em sugestões e tema (F6.3)
+// Bench 1H: valida zero re-render por tick na ilha e alternância de tema dos overlays (F6.3)
 export default async function run(ctx: BenchContext): Promise<Record<string, number>> {
   const esStub = installStaticEventSourceStub();
   try {
     const island = await benchIslandTicks(ctx, esStub.openedCount);
-    const drawer = await benchDrawerTicks(ctx);
-    const suggest = await benchSuggestPanel(ctx);
     const theme = verifyOverlayThemes();
-    return { ...island, ...drawer, ...suggest, ...theme };
+    return { ...island, ...theme };
   } finally {
     esStub.restore();
   }

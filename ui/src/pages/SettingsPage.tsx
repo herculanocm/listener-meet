@@ -158,7 +158,7 @@ function SettingsContentBody(p: SettingsBodyProps) {
           onFlash={p.onFlash}
         />
       )}
-      {!isSearch && (p.cat === "live" || p.cat === "search") && <ModelsCard focus={p.cat === "live" ? "live" : "rag"} />}
+      {!isSearch && p.cat === "search" && <ModelsCard focus="rag" />}
       {!isSearch && p.cat === "search" && <StorageSection storage={p.bundle.storage} />}
       {!isSearch && p.cat === "about" && p.about && <AboutSection about={p.about} />}
       {p.filteredSettings.length > 0 && (

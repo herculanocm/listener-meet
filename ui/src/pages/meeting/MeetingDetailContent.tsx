@@ -153,7 +153,7 @@ interface MeetingLoadedShellProps {
 }
 
 function MeetingLoadedShell(p: MeetingLoadedShellProps) {
-  const [leftTab, setLeftTab] = useState<"doc" | "timeline" | "suggestions">("doc");
+  const [leftTab, setLeftTab] = useState<"doc" | "timeline">("doc");
   const [rightTab, setRightTab] = useState<"transcript" | "chat" | "markers">("transcript");
   const [reviewOpen, setReviewOpen] = useState(false);
   const [enrollDraft, setEnrollDraft] = useState<EnrollDraft | null>(null);
@@ -161,7 +161,7 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
   const leftPane = (
     <MeetingDocPanel
       leftTab={leftTab} onTabChange={setLeftTab} detail={detail} transcriptCount={p.data.transcript.length}
-      timeline={p.data.timeline} speakerColors={p.data.speakerColors} suggestions={p.data.suggestions}
+      timeline={p.data.timeline} speakerColors={p.data.speakerColors}
       editingMinutes={p.minutes.editing} minutesDraft={p.minutes.draft} onStartEdit={p.minutes.startEdit}
       onCancelEdit={p.minutes.cancelEdit} onChangeMinutesDraft={p.minutes.changeDraft} onSaveMinutes={() => void p.saveMinutes()}
       onRequestGen={(sp) => void p.crud.requestGen(sp)} onKickQueue={() => void p.kickQueue()} onAcceptProposal={p.inter.acceptProposal}

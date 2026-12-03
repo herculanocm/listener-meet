@@ -56,11 +56,9 @@ pub(crate) fn default_overlay_pos(
     };
     let margin = (20.0 * s).round() as i32;
     let taskbar = (56.0 * s).round() as i32;
-    let drawer_offset = (164.0 * s).round() as i32;
     let (px, py, pw, ph) = primary;
     let (raw_x, raw_y) = match label {
         "island" => (px + pw - w - margin, py + margin),
-        "drawer" => (px + pw - w - margin, py + margin + drawer_offset),
         "toast" | "call-prompt" => (px + pw - w - margin, py + ph - h - taskbar),
         _ => (px + pw - w - margin, py + margin),
     };
@@ -71,7 +69,6 @@ fn overlay_spec(label: &str) -> Result<(&'static str, f64, f64), String> {
     // F6.3 (Contrato 11): overlays usam o bundle dedicado `overlay.html`.
     match label {
         "island" => Ok(("overlay.html#/overlay/island", 364.0, 128.0)),
-        "drawer" => Ok(("overlay.html#/overlay/drawer", 384.0, 340.0)),
         "toast" => Ok(("overlay.html#/overlay/toast", 364.0, 176.0)),
         "call-prompt" => Ok(("overlay.html#/overlay/call-prompt", 364.0, 146.0)),
         _ => Err(format!("overlay desconhecido: {label}")),
@@ -176,7 +173,7 @@ pub(crate) fn spawn_overlay(app: &AppHandle, label: &str) -> Result<(), String> 
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
-        .resizable(label == "drawer")
+        .resizable(false)
         .inner_size(width, height)
         .build()
         .map_err(|e| e.to_string())?;
@@ -212,7 +209,7 @@ pub(crate) fn toggle_overlay_sync(app: &AppHandle, label: &str) -> Result<(), St
     spawn_overlay(app, label)
 }
 
-/// Oculta `island`/`drawer` mantendo-os vivos e fecha `toast`/`call-prompt` ao esconder (F6.3: 1D.4).
+/// Oculta `island` mantendo-a viva e fecha `toast`/`call-prompt` ao esconder (F6.3: 1D.4).
 pub(crate) fn hide_overlay_sync(app: &AppHandle, label: &str) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(label) {
         if is_transient_overlay(label) {
@@ -287,7 +284,6 @@ mod tests {
         let primary = (0, 0, 2560, 1440);
         for (label, w, h) in [
             ("island", 564, 228),
-            ("drawer", 588, 660),
             ("toast", 564, 390),
             ("call-prompt", 564, 222),
         ] {
@@ -300,12 +296,11 @@ mod tests {
     #[test]
     fn overlay_routes_use_dedicated_bundle_and_transient_flags() {
         assert!(overlay_spec("island").unwrap().0.starts_with("overlay.html#/overlay/island"));
-        assert!(overlay_spec("drawer").unwrap().0.starts_with("overlay.html#/overlay/drawer"));
+        assert!(overlay_spec("drawer").is_err());
         assert!(overlay_spec("toast").unwrap().0.starts_with("overlay.html#/overlay/toast"));
         assert!(overlay_spec("call-prompt").unwrap().0.starts_with("overlay.html#/overlay/call-prompt"));
         assert!(is_transient_overlay("toast"));
         assert!(is_transient_overlay("call-prompt"));
         assert!(!is_transient_overlay("island"));
-        assert!(!is_transient_overlay("drawer"));
     }
 }

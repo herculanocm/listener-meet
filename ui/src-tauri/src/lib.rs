@@ -68,19 +68,14 @@ async fn resize_overlay(app: AppHandle, label: String, width: f64, height: f64) 
 async fn sync_recording_overlays(
     app: AppHandle,
     active: bool,
-    show_drawer: bool,
     state: Option<String>,
 ) -> Result<(), String> {
     run_blocking(move || {
         if active {
             overlays::show_overlay_sync(&app, "island")?;
-            if show_drawer {
-                let _ = overlays::show_overlay_sync(&app, "drawer");
-            }
             let _ = set_tray_state_sync(&app, state.as_deref().unwrap_or("recording"));
         } else {
             let _ = overlays::hide_overlay_sync(&app, "island");
-            let _ = overlays::hide_overlay_sync(&app, "drawer");
             let _ = set_tray_state_sync(&app, "idle");
         }
         Ok(())
@@ -314,7 +309,6 @@ fn window_hwnd(app: &AppHandle, label: &str) -> Option<isize> {
 fn maybe_run_probe(app: &AppHandle) {
     if std::env::var("LISTENER_PROBE_OVERLAYS").ok().as_deref() == Some("1") {
         let _ = overlays::spawn_overlay(app, "island");
-        let _ = overlays::spawn_overlay(app, "drawer");
     }
     if std::env::var("LISTENER_PROBE_PRINT_HANDSHAKE").ok().as_deref() == Some("1") {
         let info = app
@@ -327,7 +321,6 @@ fn maybe_run_probe(app: &AppHandle) {
             "hwnds": {
                 "main": window_hwnd(app, "main"),
                 "island": window_hwnd(app, "island"),
-                "drawer": window_hwnd(app, "drawer"),
             }
         });
         println!("{payload}");

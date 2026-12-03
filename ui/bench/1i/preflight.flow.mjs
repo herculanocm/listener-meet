@@ -31,17 +31,15 @@ async function assertStickyAndNoOverflow(cdp, sessionId, width, height) {
     const r = cta.getBoundingClientRect();
     const primaries = Array.from(document.querySelectorAll("main button"))
       .filter(b => b.getAttribute("role") !== "switch" && b.className.includes("bg-[var(--accent)]")).length;
-    const liveSwitch = document.querySelector('button[role="switch"][aria-label="Legenda ao vivo"]');
     return {
       ok: r.top >= 0 && r.bottom <= window.innerHeight + 1 && Math.round(r.height) === 40 && primaries === 1,
       height: Math.round(r.height),
       visible: r.top >= 0 && r.bottom <= window.innerHeight + 1,
       primaries,
-      liveChecked: liveSwitch?.getAttribute("aria-checked"),
       overflow: document.documentElement.scrollWidth > window.innerWidth,
     };
   })()`);
-  if (!check.ok || check.overflow || check.liveChecked !== "false") {
+  if (!check.ok || check.overflow) {
     throw new Error(`Layout/CTA falhou em ${width}x${height}: ${JSON.stringify(check)}`);
   }
   return check;
@@ -169,7 +167,6 @@ export default async function flow(cdp, ctx) {
       cta_height_px: desktop.height,
       cta_visible_1100x680: desktop.visible,
       cta_visible_640x480: compact.visible,
-      live_default_off: desktop.liveChecked === "false",
       hidden_devices_requests: hiddenDevicesReqs,
       recording_devices_requests: recordingDevicesReqs,
       ...monitorMetrics,

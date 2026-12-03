@@ -10,8 +10,7 @@ function PrepareProgressBox({ prep, onCancel }: { prep: PrepareState; onCancel: 
     <div className="space-y-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--accent-soft)] p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium text-[var(--text)]">
-          Preparando {prep.what === "rag" ? "busca local" : "ao vivo"}
-          {prep.model ? ` (${prep.model})` : ""} · {pct}%
+          Preparando busca local{prep.model ? ` (${prep.model})` : ""} · {pct}%
         </span>
         <Button size="sm" variant="ghost" onClick={onCancel}>
           <X className="h-3.5 w-3.5" /> Cancelar
@@ -55,24 +54,14 @@ function ModelStatusRow({ title, subtitle, badgeText, badgeTone, actionLabel, sh
 
 function ModelsRows({ st, focus, running, busy, onStart }: {
   st: ModelsStatus;
-  focus?: "live" | "rag";
+  focus?: "rag";
   running: boolean;
   busy: boolean;
-  onStart: (what: "live" | "rag") => void;
+  onStart: (what: "rag") => void;
 }) {
   const [showAdvanced, setShowAdvanced] = useState(false);
   return (
     <>
-      <ModelStatusRow
-        title="Legenda ao vivo (Whisper)"
-        subtitle={st.live.status_text}
-        badgeText={st.live.ready ? "Prontos" : "Falta baixar"}
-        badgeTone={st.live.ready ? "success" : "warning"}
-        actionLabel={st.live.ready ? "Verificar / baixar" : `Preparar (${st.live.missing_size_mb || "~600"} MB)`}
-        showAction={!st.live.ready || focus === "live"}
-        disabled={running || busy}
-        onAction={() => onStart("live")}
-      />
       <ModelStatusRow
         title="Busca local por sentido"
         subtitle={st.rag.status_text}
@@ -129,10 +118,10 @@ function useModelsStatus() {
 }
 
 // Cartão de modelos locais via barramento SSE único onEvent e erros com InlineError (F6.3, 1K.1, U-213, U-214)
-export function ModelsCard({ focus }: { focus?: "live" | "rag" }) {
+export function ModelsCard({ focus }: { focus?: "rag" }) {
   const m = useModelsStatus();
 
-  const start = async (what: "live" | "rag") => {
+  const start = async (what: "rag") => {
     m.setBusy(true);
     m.setActionError("");
     try {
@@ -154,7 +143,7 @@ export function ModelsCard({ focus }: { focus?: "live" | "rag" }) {
   return (
     <Card
       title="Modelos na própria máquina (CPU)"
-      subtitle="Baixe antes para usar legenda ao vivo e busca sem rede e sem custo por uso"
+      subtitle="Baixe antes para usar busca local sem rede e sem custo por uso"
       action={<Button size="sm" variant="ghost" onClick={() => void m.load()}><RefreshCw className="h-3.5 w-3.5" /> Atualizar</Button>}
     >
       {m.loadError && !m.st ? (

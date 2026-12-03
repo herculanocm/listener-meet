@@ -6,13 +6,7 @@ export interface PreflightDraftState {
   glossary: string;
   language: string;
   inRoom: boolean;
-  liveEnabled: boolean | null;
-  livePartial: boolean | null;
-  suggestEnabled: boolean | null;
   recordScreen: boolean;
-  touchedLive: boolean;
-  touchedPartial: boolean;
-  touchedSuggest: boolean;
   micId: string;
   sourceKind: "app" | "system";
   sourcePid: number | null;
@@ -29,13 +23,7 @@ function emptyDraft(): PreflightDraftState {
     glossary: "",
     language: "pt-BR",
     inRoom: false,
-    liveEnabled: null,
-    livePartial: null,
-    suggestEnabled: null,
     recordScreen: false,
-    touchedLive: false,
-    touchedPartial: false,
-    touchedSuggest: false,
     micId: "follow",
     sourceKind: "system",
     sourcePid: null,

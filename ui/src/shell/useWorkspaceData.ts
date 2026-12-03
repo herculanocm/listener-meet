@@ -28,30 +28,6 @@ import {
 type ResourceKey = "status" | "meetings" | "people" | "actions" | "settings" | "queue";
 type QueueProgressPatch = Record<number, { step: string; progress: number }>;
 
-export interface PreflightDefaults {
-  liveEnabled: boolean;
-  livePartial: boolean;
-  suggestEnabled: boolean;
-}
-
-function parseBoolSetting(raw: string | undefined, fallback: boolean): boolean {
-  if (raw === undefined) return fallback;
-  const low = raw.trim().toLowerCase();
-  if (low === "1" || low === "true" || low === "sim" || low === "yes" || low === "on") return true;
-  if (low === "0" || low === "false" || low === "não" || low === "nao" || low === "no" || low === "off" || low === "") return false;
-  return fallback;
-}
-
-function extractPreflightDefaults(items: SettingsBundle["settings"] | undefined): PreflightDefaults | undefined {
-  if (!items) return undefined;
-  const byKey = new Map(items.map((item) => [item.key, item.value]));
-  return {
-    liveEnabled: parseBoolSetting(byKey.get("live.enabled"), false),
-    livePartial: parseBoolSetting(byKey.get("live.partial"), false),
-    suggestEnabled: parseBoolSetting(byKey.get("suggest.enabled"), true),
-  };
-}
-
 const COALESCE_MS = 500;
 const EMPTY_QUEUE: QueueSnapshot = { paused_manual: false, active_count: 0, index_active_count: 0, jobs: [] };
 
@@ -107,21 +83,19 @@ function extractProgressMap(data: Record<string, unknown>): QueueProgressPatch {
 
 function useOverlaySync(onRecordingStarted: () => void): void {
   const wasActiveRef = useRef(false);
-  const recKey = useRecording(
-    (s) => `${s.active ? 1 : 0}:${s.state || "idle"}:${s.live_enabled && s.caption_tray !== false ? 1 : 0}`,
-  );
+  const recKey = useRecording((s) => `${s.active ? 1 : 0}:${s.state || "idle"}`);
 
   useEffect(() => {
-    const [activeFlag, state, drawerFlag] = recKey.split(":");
+    const [activeFlag, state] = recKey.split(":");
     const active = activeFlag === "1";
     void invokeTauri("set_tray_state", { state: state || "idle" }).catch(() => {});
     if (active && !wasActiveRef.current) {
       wasActiveRef.current = true;
       onRecordingStarted();
-      void invokeTauri("sync_recording_overlays", { active: true, showDrawer: drawerFlag === "1", state }).catch(() => {});
+      void invokeTauri("sync_recording_overlays", { active: true, state }).catch(() => {});
     } else if (!active && wasActiveRef.current) {
       wasActiveRef.current = false;
-      void invokeTauri("sync_recording_overlays", { active: false, showDrawer: false, state: "idle" }).catch(() => {});
+      void invokeTauri("sync_recording_overlays", { active: false, state: "idle" }).catch(() => {});
     }
   }, [recKey, onRecordingStarted]);
 }
@@ -200,8 +174,6 @@ function handleHotkeyAction(data: Record<string, unknown>, cb: EventCallbacks): 
   } else if (action === "history") {
     cb.onNavigateSection("meetings");
     void invokeTauri("focus_main", { section: "meetings" }).catch(() => {});
-  } else if ((action === "suggest" || action === "suggest_screen") && data.open_drawer) {
-    void invokeTauri("show_overlay", { label: "drawer" }).catch(() => {});
   }
 }
 
@@ -340,13 +312,12 @@ export function useWorkspaceData(onNavigateSection: (section: NavSection) => voi
 
   const pendingCall = pendingCallOverride !== undefined ? pendingCallOverride : (status?.pending_call ?? null);
   const queue = useMemo(() => mergeQueueProgress(queueRes.data ?? status?.queue ?? EMPTY_QUEUE, queueProgress), [queueRes.data, status?.queue, queueProgress]);
-  const preflightDefaults = useMemo(() => extractPreflightDefaults(settingsRes.data?.settings), [settingsRes.data?.settings]);
 
   return {
     status, statusError: statusRes.error, reloadStatus: statusRes.reload,
     tauriServiceError, reconnecting, retryTauriConnection,
     meetings: meetingsRes.data?.meetings ?? [], people: peopleRes.data?.people ?? [],
-    presets: settingsRes.data?.presets ?? [], preflightDefaults, overdueActions: actionsRes.data?.overdue_count ?? 0,
+    presets: settingsRes.data?.presets ?? [], overdueActions: actionsRes.data?.overdue_count ?? 0,
     queue, theme, playbackRate, pendingCall, preflightHint, postSummary,
     setPreflightHint, setPostSummary, setTheme, cycleTheme, changeRate, refreshQueue: queueRes.reload,
     refreshMeetings: () => { invalidate("meetings"); invalidate("actions"); },

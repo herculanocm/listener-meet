@@ -4,20 +4,17 @@ import { Button } from "../../components/Primitives";
 // F6.3 (1I.3, U-210): barra de ação fixa no rodapé com único CTA primário de 40 px
 export function PreflightFooter({
   sourceLabel,
-  liveEnabled,
   recordScreen,
   busy,
   onStart,
 }: {
   sourceLabel: string;
-  liveEnabled: boolean;
   recordScreen: boolean;
   busy: boolean;
   onStart: () => void;
 }) {
   const summaryParts = [
     sourceLabel || "Sistema inteiro",
-    liveEnabled ? "Com legenda ao vivo" : "Sem legenda ao vivo",
     recordScreen ? "Gravando tela" : null,
   ].filter(Boolean);
 

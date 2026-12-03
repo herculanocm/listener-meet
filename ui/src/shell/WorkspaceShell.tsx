@@ -160,7 +160,6 @@ function PreflightSection({
     <PreflightPage
       recording={recording}
       presets={data.presets}
-      savedDefaults={data.preflightDefaults}
       sourceHint={data.preflightHint}
       onConsumeHint={() => data.setPreflightHint(null)}
       onRecordingChange={data.refreshRecording}

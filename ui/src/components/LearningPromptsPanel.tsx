@@ -6,7 +6,6 @@ import { formatDate, plural } from "../lib/format";
 import { Badge, Button, Card, InlineError, Switch } from "./Primitives";
 
 interface MemoEditorProps {
-  kind: "minutes" | "suggest";
   memo: string;
   learn: boolean;
   maxChars: number;
@@ -16,25 +15,21 @@ interface MemoEditorProps {
   onSave: () => void;
 }
 
-function buildMemoSubtitle(kind: "minutes" | "suggest", state: LearningMemoState): string {
+function buildMemoSubtitle(state: LearningMemoState): string {
   if (state.updated_at) {
-    const unit = kind === "minutes" ? plural(state.count, "edição", "edições") : plural(state.count, "avaliação", "avaliações");
-    return `Refeito em ${formatDate(state.updated_at)} com ${unit}.`;
+    return `Refeito em ${formatDate(state.updated_at)} com ${plural(state.count, "edição", "edições")}.`;
   }
-  if (kind === "minutes") {
-    const minEdits = state.min_edits ?? 3;
-    return `Ainda nenhum: entra com ${plural(minEdits, "edição", "edições")} em atas, ações descartadas ou títulos (${state.pending_edits ?? 0}/${minEdits} pendentes).`;
-  }
-  return `Ainda nenhum: entra com ${plural(state.min_ratings ?? 10, "avaliação", "avaliações")} das sugestões ao vivo.`;
+  const minEdits = state.min_edits ?? 3;
+  return `Ainda nenhum: entra com ${plural(minEdits, "edição", "edições")} em atas, ações descartadas ou títulos (${state.pending_edits ?? 0}/${minEdits} pendentes).`;
 }
 
-function MemoEditorBody({ kind, memo, learn, maxChars, saving, dirty, onMemoChange, onSave }: MemoEditorProps) {
+function MemoEditorBody({ memo, learn, maxChars, saving, dirty, onMemoChange, onSave }: MemoEditorProps) {
   const trimmedLen = memo.trim().length;
   const tooLong = trimmedLen > maxChars;
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between text-xs leading-4 text-[var(--text-muted)]">
-        <span>{kind === "minutes" ? "Aprender estilo da ata com suas edições" : "Aprender com as avaliações das sugestões"}</span>
+        <span>Aprender estilo da ata com suas edições</span>
         <Badge tone={learn ? "success" : "neutral"}>{learn ? "Ligado" : "Desligado"}</Badge>
       </div>
       <textarea
@@ -62,8 +57,8 @@ function MemoEditorBody({ kind, memo, learn, maxChars, saving, dirty, onMemoChan
 }
 
 // Painel de aprendizado de estilo e vocabulário (F6.3, 1K.1, U-214 sem jargão e com plurais corretos)
-export function LearningMemoCard({ kind, state, onSaved, onFlash }: {
-  kind: "minutes" | "suggest";
+export function LearningMemoCard({ kind = "minutes", state, onSaved, onFlash }: {
+  kind?: "minutes";
   state: LearningMemoState;
   onSaved: (next: LearningState) => void;
   onFlash: (msg: string) => void;
@@ -93,13 +88,13 @@ export function LearningMemoCard({ kind, state, onSaved, onFlash }: {
 
   return (
     <Card
-      title={kind === "minutes" ? "O que o assistente aprendeu na ata" : "O que o assistente aprendeu"}
-      subtitle={buildMemoSubtitle(kind, state)}
-      action={<Switch checked={learn} onChange={setLearn} label={kind === "minutes" ? "Aprender estilo da ata com suas edições" : "Aprender com avaliações"} />}
+      title="O que o assistente aprendeu na ata"
+      subtitle={buildMemoSubtitle(state)}
+      action={<Switch checked={learn} onChange={setLearn} label="Aprender estilo da ata com suas edições" />}
     >
       <div className="space-y-3">
         {error && <InlineError message={error} onRetry={() => void save()} />}
-        <MemoEditorBody kind={kind} memo={memo} learn={learn} maxChars={state.max_chars} saving={saving} dirty={dirty} onMemoChange={setMemo} onSave={() => void save()} />
+        <MemoEditorBody memo={memo} learn={learn} maxChars={state.max_chars} saving={saving} dirty={dirty} onMemoChange={setMemo} onSave={() => void save()} />
       </div>
     </Card>
   );

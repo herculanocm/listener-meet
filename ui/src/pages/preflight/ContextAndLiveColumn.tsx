@@ -1,4 +1,4 @@
-import { Sliders, Sparkles } from "lucide-react";
+import { Sliders } from "lucide-react";
 import type { DeviceSnapshot, PreMeetingBriefing } from "../../api/types";
 import { PreMeetingBriefingCard } from "../../components/PreMeetingBriefingCard";
 import { Card, Switch } from "../../components/Primitives";
@@ -64,7 +64,7 @@ function ContextCard(props: {
         <PreMeetingBriefingCard briefing={props.briefing} onSuggestGoal={props.onChangeGoal} />
         <label className="block">
           <span className="text-xs leading-4 font-medium text-[var(--text-secondary)]">Meu objetivo nesta reunião</span>
-          <input value={props.goal} onChange={(e) => props.onChangeGoal(e.target.value)} placeholder="Usado pelas sugestões ao vivo" className={INPUT_CLS} />
+          <input value={props.goal} onChange={(e) => props.onChangeGoal(e.target.value)} placeholder="Opcional: foco ou objetivo desta reunião" className={INPUT_CLS} />
         </label>
         <LanguageGlossaryRow
           language={props.language}
@@ -82,41 +82,21 @@ function ContextCard(props: {
   );
 }
 
-interface LiveFeaturesCardProps {
-  liveEnabled: boolean;
-  suggestEnabled: boolean;
-  livePartial: boolean;
+interface RecordingOptionsCardProps {
   inRoom: boolean;
   monitors: DeviceSnapshot["monitors"];
   recordScreen: boolean;
   monitorKey: string;
   active: boolean;
-  onToggleLive: (v: boolean) => void;
-  onToggleSuggest: (v: boolean) => void;
-  onTogglePartial: (v: boolean) => void;
   onToggleInRoom: (v: boolean) => void;
   onToggleScreen: (v: boolean) => void;
   onSelectMonitor: (k: string) => void;
 }
 
-function LiveFeaturesCard(props: LiveFeaturesCardProps) {
+function RecordingOptionsCard(props: RecordingOptionsCardProps) {
   return (
-    <Card title="Recursos ao vivo e tela" subtitle="Tudo configurável sem reiniciar">
+    <Card title="Opções de gravação e tela" subtitle="Tudo configurável sem reiniciar">
       <div className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <span className="flex items-center gap-2 text-sm leading-5 text-[var(--text)]">
-            <Sparkles className="h-4 w-4 shrink-0 text-[var(--accent)]" /> Legenda ao vivo
-          </span>
-          <Switch checked={props.liveEnabled} onChange={props.onToggleLive} label="Legenda ao vivo" />
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-sm leading-5 text-[var(--text-secondary)]">Sugestões ao vivo do que falar</span>
-          <Switch checked={props.suggestEnabled} onChange={props.onToggleSuggest} label="Sugestões ao vivo" />
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-sm leading-5 text-[var(--text-secondary)]">Resumo parcial automático</span>
-          <Switch checked={props.livePartial} onChange={props.onTogglePartial} label="Resumo parcial" />
-        </div>
         <div className="flex items-center justify-between gap-3">
           <span className="flex items-center gap-2 text-sm leading-5 text-[var(--text-secondary)]">
             <Sliders className="h-4 w-4 shrink-0" /> Sala de reunião presencial
@@ -136,7 +116,7 @@ function LiveFeaturesCard(props: LiveFeaturesCardProps) {
   );
 }
 
-// F6.3 (1I.2, 1I.3, U-214): coluna direita do Pré-voo com Contexto e Recursos ao vivo
+// F6.3 (1I.2, 1I.3, U-214): coluna direita do Pré-voo com Contexto e Opções de gravação
 export function ContextAndLiveColumn(props: {
   title: string;
   participants: string;
@@ -146,9 +126,6 @@ export function ContextAndLiveColumn(props: {
   briefing: PreMeetingBriefing | null;
   glossaryBusy: boolean;
   glossaryStatus: string;
-  liveEnabled: boolean;
-  suggestEnabled: boolean;
-  livePartial: boolean;
   inRoom: boolean;
   monitors: DeviceSnapshot["monitors"];
   recordScreen: boolean;
@@ -159,9 +136,6 @@ export function ContextAndLiveColumn(props: {
   onChangeGoal: (v: string) => void;
   onChangeLanguage: (v: string) => void;
   onChangeGlossary: (v: string) => void;
-  onToggleLive: (v: boolean) => void;
-  onToggleSuggest: (v: boolean) => void;
-  onTogglePartial: (v: boolean) => void;
   onToggleInRoom: (v: boolean) => void;
   onToggleScreen: (v: boolean) => void;
   onSelectMonitor: (k: string) => void;
@@ -169,7 +143,7 @@ export function ContextAndLiveColumn(props: {
   return (
     <div className="min-w-0 space-y-4 lg:col-span-5">
       <ContextCard {...props} />
-      <LiveFeaturesCard {...props} />
+      <RecordingOptionsCard {...props} />
     </div>
   );
 }

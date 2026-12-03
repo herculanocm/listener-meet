@@ -44,9 +44,6 @@ function PromptLearningPanels({ task, learning, onSyncLearning, onFlash }: {
       </>
     );
   }
-  if (task === "suggest" || task === "suggest_memo") {
-    return <LearningMemoCard kind="suggest" state={learning.suggest} onSaved={onSyncLearning} onFlash={onFlash} />;
-  }
   return null;
 }
 

@@ -66,7 +66,7 @@ function StepProfile(p: {
         <User className="h-4 w-4 text-[var(--accent)]" /> Seus dados
       </div>
       <p className="text-xs leading-4 text-[var(--text-muted)]">
-        O canal do microfone é sempre você. Nome e cargo aparecem nas legendas, transcrições e atas.
+        O canal do microfone é sempre você. Nome e cargo aparecem nas transcrições e atas.
       </p>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <ProfileField label="Nome *" value={p.name} placeholder="Seu nome completo" span2 autoFocus onChange={p.onName} />

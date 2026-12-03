@@ -141,7 +141,7 @@ export function useSettingsDraft() {
   }, []);
   const setHfToken = useCallback((value: string) => { dirtyHfRef.current = value !== serverHfRef.current; setHfTokenState(value); }, []);
   const syncLearning = useCallback((next: LearningState) => {
-    const updates: Record<string, string> = { "pipeline.glossary": next.glossary, "minutes.learn": next.minutes.learn ? "True" : "False", "suggest.learn": next.suggest.learn ? "True" : "False" };
+    const updates: Record<string, string> = { "pipeline.glossary": next.glossary, "minutes.learn": next.minutes.learn ? "True" : "False" };
     for (const [k, v] of Object.entries(updates)) serverMapRef.current[k] = v;
     setBundle((prev) => (prev ? { ...prev, learning: next, settings: prev.settings.map((s) => (s.key in updates ? { ...s, value: updates[s.key] } : s)) } : prev));
     setDraftState((prev) => applyLearningToState(prev, updates));

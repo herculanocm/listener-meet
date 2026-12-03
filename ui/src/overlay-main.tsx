@@ -6,9 +6,6 @@ import { useOverlayTheme } from "./overlays/overlayTheme";
 const RecordingIslandOverlay = lazy(() =>
   import("./overlays/RecordingIslandOverlay").then((m) => ({ default: m.RecordingIslandOverlay })),
 );
-const LiveDrawerOverlay = lazy(() =>
-  import("./overlays/LiveDrawerOverlay").then((m) => ({ default: m.LiveDrawerOverlay })),
-);
 const SystemCardsOverlay = lazy(() =>
   import("./overlays/SystemCardsOverlay").then((m) => ({ default: m.SystemCardsOverlay })),
 );
@@ -20,7 +17,6 @@ function getOverlayRoute(): string {
 
 function renderRoute(route: string) {
   if (route === "/overlay/island") return <RecordingIslandOverlay />;
-  if (route === "/overlay/drawer") return <LiveDrawerOverlay />;
   if (route === "/overlay/toast") return <SystemCardsOverlay mode="toast" />;
   if (route === "/overlay/call-prompt") return <SystemCardsOverlay mode="call-prompt" />;
   return null;

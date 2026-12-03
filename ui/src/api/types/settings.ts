@@ -75,8 +75,6 @@ export interface PresetItem {
   source_kind: string;
   source_exe: string | null;
   is_in_room: number;
-  live_enabled: number | null;
-  live_names: number | null;
 }
 
 export interface StorageStats {
@@ -98,7 +96,6 @@ export interface LearningMemoState {
   count: number;
   pending_edits?: number;
   min_edits?: number;
-  min_ratings?: number;
   learn: boolean;
   max_chars: number;
 }
@@ -121,7 +118,6 @@ export interface GlossarySuggestResponse {
 
 export interface LearningState {
   minutes: LearningMemoState;
-  suggest: LearningMemoState;
   corrected_terms: CorrectedTermItem[];
   glossary: string;
 }
@@ -141,7 +137,7 @@ export interface SettingsBundle {
 
 export interface PrepareState {
   state: "idle" | "running" | "done" | "error";
-  what: "live" | "rag";
+  what: "rag";
   model: string;
   status: string;
   fraction: number;
@@ -149,7 +145,6 @@ export interface PrepareState {
 }
 
 export interface ModelsStatus {
-  live: { ready: boolean; missing: string[]; missing_size_mb: number; required: string[]; status_text: string };
   rag: { ready: boolean; status_text: string };
   pyannote: { ready: boolean };
   prepare: PrepareState;

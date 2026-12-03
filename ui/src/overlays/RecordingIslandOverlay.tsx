@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { AlertTriangle, Flag, Headphones, MessageSquareText, Mic, MicOff, Monitor, Pause, Play, RotateCcw, Square, Trash2, X } from "lucide-react";
+import { AlertTriangle, Flag, Headphones, Mic, MicOff, Monitor, Pause, Play, RotateCcw, Square, Trash2, X } from "lucide-react";
 import { api, getConnectionState, invokeTauri, onEvent } from "../api/client";
 import type { DeviceSnapshot, RecordingState } from "../api/types";
 import { LevelMeter } from "../components/Primitives";
@@ -138,10 +138,6 @@ function IslandControls({ rec, panel, screenActive, onTogglePanel, onRunAction }
       </button>
       <button type="button" title="Gravar / trocar tela" onClick={() => onTogglePanel("screen")} className={`${ICON_BTN_CLS} ${screenCls}`}>
         <Monitor className="h-4 w-4" />
-      </button>
-      {/* Um único botão para abrir/recolher o drawer de legendas e sugestões (U-212) */}
-      <button type="button" title="Legendas e sugestões ao vivo" onClick={() => void invokeTauri("toggle_overlay", { label: "drawer" }).catch(() => {})} className={`${ICON_BTN_CLS} ${IDLE_CLS}`}>
-        <MessageSquareText className="h-4 w-4" />
       </button>
       <button type="button" title="Parar e salvar"
         onClick={() => onRunAction("parar a gravação", async () => { await api.post("/api/recording/stop"); })}

@@ -40,23 +40,20 @@ export default async function run(ctx: BenchContext): Promise<Record<string, num
     const singleFetch = deviceCalls;
     recMount.unmount();
 
-    // 2) Montagem em idle: legenda ao vivo false, zero jargão "Canal L" / "Whisper"
+    // 2) Montagem em idle: zero jargão "Canal L" / "Whisper"
     deviceCalls = 0;
     const idleMount = await ctx.mount(
       React.createElement(PreflightPage, { recording: IDLE_REC, presets: [], onRecordingChange: () => {}, onOpenMeeting: () => {} }),
     );
     await new Promise((r) => setTimeout(r, 80));
     const text = ctx.rootEl.textContent || "";
-    const liveSwitch = ctx.rootEl.querySelector('button[role="switch"][aria-label="Legenda ao vivo"]');
-    const liveDefaultOff = liveSwitch?.getAttribute("aria-checked") === "false" ? 1 : 0;
     const jargonHits = (/Canal L|16 kHz|Whisper/.test(text) ? 1 : 0);
     idleMount.unmount();
 
     if (singleFetch !== 1) throw new Error(`Esperado 1 fetch ao montar já gravando, obtido ${singleFetch}`);
-    if (liveDefaultOff !== 1) throw new Error("Legenda ao vivo deveria nascer desligada (D-129)");
     if (jargonHits !== 0) throw new Error("Texto principal ainda contém jargão técnico (U-214)");
 
-    return { active_mount_devices_fetches: singleFetch, live_default_off: liveDefaultOff, jargon_hits: jargonHits };
+    return { active_mount_devices_fetches: singleFetch, jargon_hits: jargonHits };
   } finally {
     window.fetch = origFetch;
   }
