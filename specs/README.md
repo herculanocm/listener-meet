@@ -13,6 +13,7 @@ Quando ler: antes de escrever ou alterar qualquer documento. Tamanho-alvo: 8 KB.
 | `llm-contrato.md` | desenho técnico da camada de LLM |
 | `ux-melhorias.md` | catálogo das melhorias de UX (U-nnn) |
 | `features/F<n>-<nome>.md` | uma spec por entrega |
+| `revisor.md` | o roteiro do agente que revisa cada etapa antes do prompt de retorno (D-151) |
 
 Fora desta pasta: `AGENTS.md` (regras e comandos), `ARCHITECTURE.md` (camadas, processos, logs), `CHANGELOG.md`
 (o que cada versão entregou) e `memory/` (fatos do ambiente e achados de revisão já decididos).
@@ -90,6 +91,7 @@ O executor encerra cada etapa devolvendo o **prompt de retorno**, um bloco de te
 6. as dúvidas, cada uma com o padrão que adotaria;
 7. o que conferir primeiro na validação: os pontos de maior risco do diff.
 
+Depois dos sete itens vai anexo o relatório do revisor, pelo roteiro de `revisor.md` (D-151).
 O prompt de retorno é alegação: quem planeja confere o diff contra a lista de arquivos, roda as conferências e só
 então libera a etapa seguinte ou devolve os achados. O fechamento (spec condensada, `backlog.md`, `decisoes.md`,
 `CHANGELOG.md`) é de quem planeja.

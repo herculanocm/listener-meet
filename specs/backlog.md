@@ -62,7 +62,8 @@ Tamanho-alvo: 12 KB.
      `0.24.0`, `D-144`): o serviço não chama a vida dos canais da F5.9. A etapa 0 está validada com os números do
      dono e o fone (`D-148`). A correção da sonda e as etapas 1, 2 e 3 (`D-149`) estão na `main`, validadas
      (`D-150`). A seguir: a medida com o dono e o fone (etapa 4, com a sonda lendo o canal pela regra do serviço)
-     e o fechamento na `0.24.0` (etapa 5).
+     e o fechamento na `0.24.0` (etapa 5). Antes, quem executa monta o revisor de etapa (`D-151`,
+     `specs/revisor.md`) e o calibra na etapa 2.
    - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: nenhuma em curso; os worktrees `f66-e1`,
      `f66-e2` e `f66-e3`, já integrados, saem com o OK do dono.
    - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que

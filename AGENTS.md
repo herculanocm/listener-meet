@@ -91,7 +91,7 @@ Leia só a camada da tarefa.
 | Trabalhar numa feature | `specs/features/F<n>-*.md` · `specs/dados.md` · `specs/llm-contrato.md` · `specs/ux-melhorias.md` (U-nnn) |
 | Planejar | `specs/roadmap.md` · `CHANGELOG.md` |
 | Ambiente e armadilhas do Windows | `memory/maquina.md` |
-| Revisar código | `memory/revisao-codigo.md` (achados já decididos: não reapontar sem fato novo) |
+| Revisar código | `specs/revisor.md` (o roteiro) · `memory/revisao-codigo.md` (achados já decididos: não reapontar sem fato novo) |
 | Escrever documentação | `specs/README.md` (ciclo de vida da spec, modelos, regras de escrita) |
 
 Os comentários do código citam os documentos por ID: `CPn` (cláusula), `D-nnn` (decisão), `U-nnn` (melhoria de UX) e
