@@ -3,6 +3,24 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.26.0 (2026-12-03)
+- `F6` — Lote W3 (`D-153`, `D-155`): remoção completa do PySide6 e de `listener/ui/`.
+  - Core e dependências: removidos `listener/ui/` (187 arquivos), `PySide6`, `shiboken6` e `pytest-qt` de
+    `pyproject.toml` e `requirements/windows.txt`; `listener/__main__.py` manteve todos os subcomandos (`--service`,
+    `--worker`, `--live`, `--screen`, `--hf-check`, `--selftest`, `--check`, `--downgrade`) e devolve código `2` com
+    orientação amigável quando chamado sem subcomando; removidos `PySide6` de `listener/about.py` (`CREDITS`,
+    `support_info`), `listener/log.py` (`log_versions`), `ui_style` de `listener/platform/` e a guarda do app legado em
+    `listener/service/recovery.py` (invariante da F6.5).
+  - Empacotamento e sondas: removidos 13 scripts exclusivos de PySide6; `performance_mask()` e `pin_p_cores()` movidos
+    para `scripts/perf/common.py`; `scripts/build_exe.py` usa `ui/src-tauri/icons/icon.ico`, remove `listener.ui.icons`
+    e `PySide6` e exclui explicitamente `PySide6`/`shiboken6`; `scripts/exe_probe.py` remove `qt()` e adiciona a guarda
+    `pyside6_in_build`; `scripts/probe_f527.py --encode` passa a desenhar os slides sintéticos com Pillow.
+  - Suíte de testes e docs: removidos 69 arquivos de testes/cenários exclusivos de Qt e limpos/migrados 68 arquivos
+    mistos preservando 100 % da cobertura core (`listener.detect.*`, `listener.media.*` com Pillow,
+    `listener.service.*`, `tests/test_audio_source.py`); suíte completa verificada com `pytest -p no:qt -q --tudo -n 4
+    --dist loadgroup` (`1.515 passed, 12 skipped` em 64 s), `ruff` e `mypy` (Windows e Linux, 413 arquivos) zerados e
+    documentação alinhada ao código (`D-109`).
+
 ## 0.25.0 (2026-12-03)
 - `F6.7` (`D-153`, `D-154`, `U-220`, `U-221`): Workspace confiável (erro que aparece, edição que se espalha, rascunho
   que fica, modo estreito, teclado e transcrição longa).

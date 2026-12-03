@@ -4,8 +4,8 @@ Instruções para agentes de código (qualquer LLM) e para quem contribui. `CLAU
 Tamanho-alvo: 10 KB.
 
 ## O projeto
-listener-meet é um app desktop para Windows, de código aberto (MIT): o core em Python 3.12 e SQLite, a interface em
-Tauri v2 e React sobre um serviço local, e a interface PySide6 antiga mantida até o Gate G6. Ele grava qualquer
+listener-meet é um app desktop para Windows, de código aberto (MIT): o core em Python 3.12 e SQLite e a interface em
+Tauri v2 e React sobre um serviço local (`listener/service/`). Ele grava qualquer
 reunião em dois canais (o microfone e o áudio do app da reunião), identifica quem fala por perfil de voz (pyannote),
 transcreve na própria máquina (faster-whisper), mostra legenda ao vivo, gera ata e sugestões com uma LLM trocável
 (Gemini, OpenAI ou Claude) e guarda tudo em SQLite para busca e perguntas. A versão está em `listener/__init__.py`.
@@ -42,7 +42,7 @@ Instalação no Windows, com as versões travadas:
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements\windows.txt
 .venv\Scripts\python.exe -m pip install -e . --no-deps
-.venv\Scripts\python.exe -m listener
+.venv\Scripts\python.exe -m listener --service --open-browser
 ```
 No Linux, sem a stack de ML: `python3 -m venv .venv` e
 `.venv/bin/pip install -c requirements/windows.txt -e ".[dev,llm,docx]"` (a captura pede a `libportaudio2`).
@@ -59,10 +59,10 @@ No Linux, sem a stack de ML: `python3 -m venv .venv` e
 | Relatório de um banco (gravações, ao vivo, índice, sugestões) | `python -m listener --check <pasta do banco>` |
 | Executável e zip (só com o OK do dono) | `gerar-exe.bat` ou `python scripts\build_exe.py --zip` |
 
-No Windows, use os executáveis do venv (`.venv\Scripts\python.exe`, `ruff.exe`, `mypy.exe`). Os testes usam fakes:
-`LISTENER_PIPELINE`, `LISTENER_LLM` e `LISTENER_LIVE` com o valor `fake`, e a interface com
-`QT_QPA_PLATFORM=offscreen`. A saída do pytest vai sempre para um arquivo (um teste preso é derrubado e nomeado por
-`tests/hang_guard.py`). Não rode a suíte inteira nem o build durante uma gravação real: eles disputam a CPU.
+No Windows, use os executáveis do venv (`.venv\Scripts\python.exe`, `ruff.exe`, `python -m mypy`). Os testes usam fakes:
+`LISTENER_PIPELINE`, `LISTENER_LLM` e `LISTENER_LIVE` com o valor `fake`. A saída do pytest vai sempre para um arquivo
+(um teste preso é derrubado e nomeado por `tests/hang_guard.py`). Não rode a suíte inteira nem o build durante uma
+gravação real: eles disputam a CPU.
 
 ## Mapa do repositório
 | Caminho | O que é |
@@ -77,7 +77,6 @@ No Windows, use os executáveis do venv (`.venv\Scripts\python.exe`, `ruff.exe`,
 | `listener/screen_rec/` · `listener/media/` · `listener/detect/` | tela gravada · exportar áudio e vídeo · aviso de reunião |
 | `listener/service/` | serviço local HTTP JSON + SSE (`--service`): o core que a interface nova consome |
 | `ui/` · `ui/src-tauri/` | Workspace em React, TypeScript e Tailwind · casca Tauri v2 em Rust (janelas, bandeja, sidecar) |
-| `listener/ui/` | interface PySide6 antiga, intacta até o Gate G6 (assistente, widget, bandeja, Histórico, reunião) |
 | `listener/config/` | padrões e tipos das configurações |
 | `tests/` · `scripts/` · `requirements/` | suíte pytest · sondas de medição e build · locks do Windows |
 | `specs/` · `memory/` | documentação de produto e de decisão · fatos do ambiente e de revisões |

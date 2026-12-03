@@ -135,6 +135,14 @@ as chamadas sem reunião.
   `probe.mjs` (`LAYOUT_EXPR`); `meetings_api.py` (399 linhas), `PlayerDock.tsx` (396 linhas) e `probe.mjs` (395
   linhas) próximos do teto (dividir ao mexer).
 
+- **Limpeza final do PySide6, F6 Lote W3 (D-155):** revisão independente (`pronto para validação`, 0 bloqueios);
+  corrigidos `if sys.platform != "win32": return 0` em `scripts/perf/common.py:performance_mask()`, comentário obsoleto
+  de `pytest-qt` em `tests/test_log.py` e referência histórica em `scripts/probe_f66_metrics.py`. Aceitos:
+  `recover_startup(rt, db_dir=None)` mantendo o parâmetro com `del db_dir` para não editar `server.py` (398 L);
+  `OpenTarget`, `platform/common/process.open_command` e `win32/jumplist.py` preservados sem chamador após remoção de
+  `--open` em `__main__.py`; `listener/__main__.py` retornando código `2` via `print(..., file=sys.stderr)` seguro
+  também com `stdout=stderr=None` em `--windowed`.
+
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL
 curto na thread da interface; as listas de apps de reunião em `platform.py` e `activity.py`; riscos sem chamador

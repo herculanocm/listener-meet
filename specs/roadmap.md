@@ -4,14 +4,15 @@ Quando ler: ao planejar a próxima entrega. O que já foi entregue está no `CHA
 em `features/`. O estado de cada item está no `backlog.md`. Esforço em dias de foco é [chute]. Tamanho-alvo: 3 KB.
 
 ## Entregue
-F1 a F5.21, F5.25 a F5.28, F6 e F6.1 a F6.7 estão implementadas (versão 0.25.0). Até a F5.15, os gates foram dados por
-cumpridos pelo uso real do app no Windows, sem os números (D-090). Da F5.16 em diante, o aceite de cada spec é
-conferido no uso, e o que falta está em "Verificar no Windows", no backlog.
+F1 a F5.21, F5.25 a F5.28, F6 (incluindo o Lote W3 de remoção completa do PySide6 e `listener/ui/`, `D-155`) e F6.1 a
+F6.7 estão implementadas (versão 0.26.0). Até a F5.15, os gates foram dados por cumpridos pelo uso real do app no
+Windows, sem os números (D-090). Da F5.16 em diante, o aceite de cada spec é conferido no uso, e o que falta está em
+"Verificar no Windows", no backlog.
 
 ## Próximas entregas
 | Fase | Entrega | Gate, medido em uso real | Esforço |
 | --- | --- | --- | --- |
-| G6 e remoção do PySide6 | uma semana de uso diário do pacote sem terminal; depois, sai `listener/ui/` e o PySide6 (`features/F6-playbook-windows.md`) | G6 e o OK do dono | 3 a 4 d |
+| Pacote 0.26.0 e verificação na máquina alvo | limpar `.venv` sem PySide6, rodar `cargo test` + `tauri_probe.py`, gerar pacote `--zip` sem PySide6 após OK do dono e validar `--probe` + uso real (`backlog.md`) | `probe` (`pyside6_in_build: false`) e uso real | 1 d |
 | F7 Linux e macOS | adaptadores em `listener/platform/linux/` e `macos/` e empacotamento por sistema (CP15) | G7: testes de plataforma simulada nos 3 sistemas; 1 reunião real cada | sem estimativa |
 
 ## Ideias avaliadas, sem spec

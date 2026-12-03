@@ -1,8 +1,9 @@
 # F6 — Telas completas, Workspace moderno e casca Tauri v2
 
-Status: implementada · Base PySide6: 0.18.0 (2026-11-22; D-120, D-121, preservada até Gate G6) · Workspace + Tauri v2 + pacote integrado Windows 11: 0.21.0 (2026-11-28; D-126, D-127)
+Status: implementada · Workspace + Tauri v2: 0.21.0 (`D-126`, `D-127`) · Remoção do PySide6: 0.26.0 (`D-155`)
 CPs: CP3, CP5, CP6, CP7, CP8, CP9, CP10, CP11, CP12, CP13, CP14, CP15, CP17
-Quando ler: ao trabalhar no serviço local (`listener/service/`), na nova interface Web (`ui/`), na casca Tauri v2 (`ui/src-tauri/`) ou na base PySide6 mantida durante a transição (`MainWindow`, perfis, configurações, player, manutenção do banco). Tamanho-alvo: 10 KB.
+Quando ler: ao trabalhar no serviço local (`listener/service/`), na interface (`ui/`) ou na casca (`ui/src-tauri/`).
+Tamanho-alvo: 10 KB.
 
 ## Objetivo
 O usuário opera o `listener-meet` inteiro em uma interface moderna, fluida e adaptável (Workspace único + Ilha de gravação
@@ -48,26 +49,13 @@ unificada + cartões discretos), sem terminal, com gestão completa de perfis de
      `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` e `WS_EX_NOACTIVATE`.
    - Sonda de go/no-go para o Windows 11 medir CPU/RAM, foco e exclusão de captura no Teams antes de aposentar o PySide6.
 
-## Base PySide6 (0.18.0, D-120, D-121 — mantida durante a transição)
-1. **Janela principal unificada (`MainWindow`, `U-191`)**: `listener/ui/main_window.py`, `main_host.py`,
-   `queue_indicator.py` (barra lateral Fluent com `Gravar`, `Histórico`, `Perfis`, `Configurações` e indicador vivo da
-   fila); `WarmupPane` (`warmup_pane.py`) rolável a 150 % DPI; `WarmupDialog` (`warmup.py`) não-modal fora da captura;
-   `SummaryDialog` sem bloqueio modal.
-2. **Perfis de voz completos (`ProfilesPage`, `EMBED_RANGE`, `U-007`)**: `listener/pipeline/profile_ops.py` (`merge_people`,
-   `split_profile`, `suggest_split_groups`, `delete_person` mantendo ou apagando nomes em v12), `embed_range.py`,
-   `unknown_voices.py` + `unknown_voices_view.py` e `profiles_page.py` + `profiles_actions.py`.
-3. **Reunião unificada, player avançado e busca local (`U-188`, `U-189`, `U-190`)**: `VoicesPane` (`voices_pane.py`) como
-   aba `"Vozes"` na `MeetingWindow` (`ReviewDialog` fachada), `player_speed.py` (WSOLA em `numpy`, `1x`–`2x`) com scrubber
-   clicável e `find_bar.py` (`Ctrl+F`).
-4. **Configurações totais (`CP8`), tema manual (`U-014`), manutenção do banco (`U-010`) e assistente (`U-013`)**:
-   `SettingsPane` (`settings_min.py`), captura de atalhos (`settings_hotkeys.py`), presets editáveis (`settings_presets.py`),
-   `ui.theme` em tempo real, `listener/store/maintenance.py` (`project_storage`, `backup_db`, `move_db`),
-   `bootstrap.write_db_dir` atômico e `wizard_app.py`. Suíte da entrega `0.18.0` fechada com 2.140 testes verdes, `ruff` e
-   `mypy` (Windows/Linux) limpos e 9 correções da revisão independente (`D-121`).
+## Base PySide6 (0.18.0, D-120, D-121 — removida na 0.26.0, D-155)
+As regras de negócio introduzidas na `0.18.0` permanecem no core (`listener/pipeline/profile_ops.py`, `embed_range.py`,
+`unknown_voices.py`, `listener/store/maintenance.py`, `bootstrap.write_db_dir`, `ui.theme` e `ui.playback_rate`),
+expostas pela API do serviço e pelo Workspace Tauri v2. A camada `listener/ui/` e a dependência `PySide6` foram
+removidas no Lote W3 (`0.26.0`, `D-155`).
 
 ## Fora de escopo
-- Remover `listener/ui/` (PySide6) antes de a sonda e o uso real no Windows 11 fecharem o aceite (os testes existentes
-  seguem verdes).
 - Mudar o esquema do SQLite (v12 continua intacto) ou a arquitetura dos workers (`--worker`, `--live`, `--screen`).
 - Empacotamento Linux/macOS (F7).
 

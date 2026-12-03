@@ -4,71 +4,61 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-03)
-- Versão 0.25.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
-  redesign Workspace moderno em React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2
-  `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`), F6.1 (`0.19.0`), F6.2 (`0.20.0`),
-  F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md);
-  correção `0.22.1` da revisão independente no Windows, `D-132`), F6.4 (`0.22.2`, `D-134` a `D-139`,
-  [F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md)), F6.5 (`0.23.0`, `D-140` a `D-147`,
-  [F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md)), F6.6 (`0.24.0`, `D-144`,
-  `D-148` a `D-152`, [F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md)) e F6.7 (`0.25.0`, `D-153`,
-  `D-154`, `U-220`, `U-221`, [F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md)) implementadas
-  (`CHANGELOG.md`); F7 é futuro.
+- Versão 0.26.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (Workspace moderno em React/Tailwind + serviço
+  local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`,
+  `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6` fechado em `0.26.0`, `D-155`), F6.1
+  (`0.19.0`), F6.2 (`0.20.0`), F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`,
+  [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md); correção `0.22.1`, `D-132`), F6.4 (`0.22.2`,
+  `D-134` a `D-139`, [F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md)), F6.5 (`0.23.0`, `D-140` a
+  `D-147`, [F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md)), F6.6 (`0.24.0`,
+  `D-144`, `D-148` a `D-152`, [F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md)) e F6.7 (`0.25.0`,
+  `D-153`, `D-154`, `U-220`, `U-221`, [F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md))
+  implementadas (`CHANGELOG.md`); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
   legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.2+33991d0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
   `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`): 750,6 s, 4.703 arquivos,
-  897,4 MB; o `--probe` passou (`build: 33991d0`, `tests_in_build: false`). É o pacote do Gate G6. A `origin/main`
-  recebeu tudo até o fechamento da F6.4 (o push é do dono). Antes: pacotes `0.22.1` (`D-132`) e `0.21.0` (`D-127`).
+  897,4 MB; o `--probe` passou (`build: 33991d0`, `tests_in_build: false`). A `origin/main` recebeu tudo até o
+  fechamento da F6.4 (o push é do dono); as entregas `0.23.0` (F6.5), `0.24.0` (F6.6), `0.25.0` (F6.7) e `0.26.0`
+  (Lote W3 sem PySide6) estão commitadas localmente aguardando validação na máquina alvo, pacote `0.26.0` e `git push`.
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
 - Documentação reestruturada em 15/11 (D-108): specs implementadas condensadas, handoff e roteiro de teste apagados.
   A spec F5.22 (GPU), que estava suspensa, foi apagada (D-109); a CP14 vale como está.
-- A F5.26 e a F5.27 foram feitas numa máquina nova (i7-8565U, `memory/maquina.md`), sem os modelos, sem as chaves e
-  sem o PyInstaller: nela, 6 testes falham já no commit de antes da F5.26, com a mesma asserção no fim (3 do
-  `test_build_exe`, pelo PyInstaller ausente [fato]; `test_keys_ui` e 2 do `test_llm_request_*` da caixa do parcial,
-  pelos modelos do ao vivo ou pelas chaves ausentes [chute]). A régua foi nenhuma falha nova.
+- Na segunda máquina dev (i7-8565U, `memory/maquina.md`), sem modelos, sem chaves, sem Rust/`cargo` e sem PyInstaller:
+  após o Lote W3 (`0.26.0`), apenas 4 testes de `tests/test_build_exe.py` falham pelo ambiente (`PackageNotFoundError:
+  pyinstaller` em `write_build_info`, `[fato]`); todos os demais 1.515 testes passam em ~64 s com `-p no:qt`.
 
 ## Próximos passos
-1. No Windows 11, fechar a F6.3 e a transição da F6 (`D-126`, `D-127`, `D-128`, roteiro de retomada em
-   [F6-playbook-windows.md](features/F6-playbook-windows.md)):
-   - **Concluídos na F6 (`D-126`, `D-127`)**: Lotes **W0**, **W1** (`W1.1`–`W1.5`), **W2** (`W2.1`–`W2.2`), decisão
-     **GO 100 % Tauri v2**, correções pós-teste (fila de vozes `--worker --db` + `QueueWatcher` + `POST /api/queue/kick`,
-     transparência real `rgba(0,0,0,0)` + `ResizeObserver` + densidade de layout) e **Lote W3 — empacotamento
-     integrado** (`build/exe/dist/listener-meet/listener-meet.exe` + `listener-meet-core.exe` +
-     `listener-meet-0.21.0-win64.zip`).
-   - **Pendente para a F6.3 e Gate G6**:
-     - **Pacote `0.22.2`** gerado e com o `--probe` aprovado (`D-140`): seguir o G6 nele e conferir no uso os
-       itens da F6.4 em "Verificar no Windows".
-     - Feitos em 2026-12-01 (`D-132`): `cargo test` (12 passam), `tauri_probe.py --tauri --http --sse --shots`
-       (critérios 2, 11, 12 e 26 aprovados; o 24 fechou na F6.4, `D-139`), revisão independente e pacote `0.22.1`.
-       Falta o `tauri_probe.py --record 1800` (critério 25: grava 30 min de microfone real; rodar com o dono ausente
-       da chamada) e o teste à mão do critério 23.
-     - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado sem terminal (Teams/Meet/Zoom,
-       fila/ata, revisão, busca, exportação, troca de tema, backup e configurações). Conta no `0.22.2` que o dono
-       já usa (`D-144`); F6.5 (`0.23.0`), F6.6 (`0.24.0`, `D-152`) e F6.7 (`0.25.0`, `D-154`) estão fechadas e
-       prontas para `cargo test`, `tauri_probe.py` e geração do pacote `0.25.0` na máquina alvo quando o dono der OK.
-     - **Lote W3 — limpeza final do PySide6 (F6.5, F6.6 e F6.7 prontas; autorizado na sequência em `D-153`, `CP13`,
-       `D-134`)**: remover `listener/ui/` e
-       `PySide6` (`pyproject.toml`, `requirements/windows.txt`), migrar/limpar `121` arquivos de teste dependentes de Qt e
-       `17` scripts de sonda (`scripts/build_exe.py` trocar `ICON_PROBE` Qt por `ui/src-tauri/icons/icon.ico`; remover
-       bloco `qt()` de `scripts/exe_probe.py`), atualizar `ARCHITECTURE.md`/`CHANGELOG.md` e regerar o `--zip` (redução
-       estimada ~150–200 MB `[chute]`).
-     - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
-2. Specs na ordem de execução aceita pelo dono (`D-134`):
-   - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: nenhuma em curso.
-   - **Próximo na fila**: Lote W3 (remoção do PySide6, autorizado em `D-153`), depois `F7` (Linux e macOS,
-     `specs/roadmap.md`).
-3. Conferir no uso real os demais itens em "Verificar no Windows" (`F6.7`, `F6.6`, `F6.5`, `F6.4`, `F6.3`, `F6`
-   Tauri v2, `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e anteriores) e depois seguir para `F7` (Linux e macOS,
-   `specs/roadmap.md`).
+1. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), fechar o pacote **`0.26.0` sem PySide6**
+   (`D-155`, roteiro em [F6-playbook-windows.md](features/F6-playbook-windows.md)):
+   - **Concluídos na F6 (`D-126`, `D-127`, `D-155`)**: Lotes **W0**, **W1** (`W1.1`–`W1.5`), **W2** (`W2.1`–`W2.2`),
+     decisão **GO 100 % Tauri v2**, F6.3–F6.7 e **Lote W3 — remoção completa do PySide6 e `listener/ui/`** (`0.26.0`,
+     ~62,7 mil linhas removidas, `ruff`/`mypy` win e linux 0 em 413 arquivos, `1.515 passed` com `-p no:qt`).
+   - **Pendente na máquina alvo**:
+     - Recriar/limpar `.venv` com o novo `requirements/windows.txt` (sem `PySide6`, `shiboken6`, `pytest-qt`) e rodar
+       `pytest -q --tudo -n 4 --dist loadgroup` + `cargo test` (em `ui/src-tauri/`).
+     - Rodar `tauri_probe.py --tauri --http --sse --shots --recovery` (e `--record 1800` fora de chamada para critério
+       25 da F6.3).
+     - Após OK explícito do dono (`CP13`), instalar `requirements/build-windows.txt`, gerar o pacote limpo
+       `scripts/build_exe.py --zip` (`0.26.0`, redução esperada ~150–200 MB `[chute]`), conferir
+       `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`), testar a
+       subida isolada sem `.venv` e fazer `git push`.
+2. **Próxima fase (`specs/roadmap.md`)**: `F7` (Linux e macOS — adaptadores em `listener/platform/linux/` e `macos/` e
+   empacotamento por sistema, `CP15`), após validar no uso real os itens pendentes em "Verificar no Windows" abaixo.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **Lote W3 (`0.26.0`, `D-155`, remoção do PySide6)**: na máquina alvo (Core Ultra 5 235U), limpar/recriar `.venv` pelo
+  novo `requirements/windows.txt` (sem `PySide6`, `shiboken6`, `pytest-qt`), rodar `cargo test`, gerar o pacote
+  `scripts/build_exe.py --zip` após OK do dono, conferir `listener-meet-core.exe --probe` (`ok: true`,
+  `pyside6_in_build: false`, `tests_in_build: false`), testar a subida isolada de `listener-meet.exe` sem `.venv` e
+  validar `scripts/perf/common.py::cpu_mask()`/`pin_p_cores()` na CPU híbrida P/E (e opcionalmente
+  `scripts/probe_f527.py --encode --minutes 1`).
 - **F6.7 (`0.25.0`, `D-153`, `D-154`, `U-220`, `U-221`)**: na máquina alvo com a casca Tauri/WebView2 real, rodar
   `cargo test` (em `ui/src-tauri/`) e conferir: (a) redimensionamento da ilha ao exibir `IslandActionError` sem cortar
   `"Tentar de novo"` nem vazar transparência; (b) sincronização `<= 1 s` entre janela principal e janela avulsa
@@ -80,10 +70,9 @@ só o Windows confirma.
   `device_back` <= 10 s e nenhum buraco > 1 s; plug no critério 4; troca entre 2 microfones no critério 5) e conferir o
   `toast` U-219 na casca real com a ilha escondida e o Workspace minimizado; rodar `scripts/tauri_probe.py --recovery`
   e confirmar com `powercfg /requests` que `SetThreadExecutionState` some ao parar/cancelar uma gravação.
-- **F6.5 (`0.23.0`, `D-140` a `D-147`)**: com o app antigo aberto na pasta real, o serviço registra no log que
-  pulou a recuperação (a consulta da trava só foi provada com a plataforma de teste e com um mutex de teste); sair
-  do app gravando com a tela ligada deixa a reunião `gravada` (os 30 s e os 25 s da parada saem de conta, não de
-  medida); encerrar a casca à força, gravando, deixa a reunião `gravada` e o app reabre na pasta (`D-144`).
+- **F6.5 (`0.23.0`, `D-140` a `D-147`)**: sair do app gravando com a tela ligada deixa a reunião `gravada` (os 30 s e
+  os 25 s da parada saem de conta, não de medida); encerrar a casca à força, gravando, deixa a reunião `gravada` e o
+  app reabre na pasta (`D-144`).
 - **F6.4 (`0.22.2`, `D-134` a `D-139`)**: os doze critérios foram medidos pelas sondas em 2026-12-01, no código da
   `main`. Falta no uso real, no pacote `0.22.2`: uma ata, um chat ou uma exportação longa terminando sem erro de
   prazo; a tela de conexão guardando o que foi digitado quando o serviço demora; o Pré-voo abrindo com a legenda, o
@@ -231,9 +220,8 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Acessibilidade: o medidor e a linha do tempo não têm leitor de tela.
 - Os textos são fixos em pt-BR (`specs/roadmap.md`).
 - No log, o "Windows fatal exception: code 0x8001010d" é o faulthandler registrando uma exceção COM já tratada: ruído.
-- Workspace (revisão da F6.3, D-132): o `.catch(() => {})` de "Gravar agora", tema, velocidade e Split não mostra
-  erro; excluir outra reunião recarrega a aberta; o `MeetingExportMenu` pode vazar um ouvinte no StrictMode; "Concluir
-  revisão" e "É X" são dois primários.
+- **Workspace (revisão da F6.3, D-132)**: itens de erro/sync/rascunho/revisão resolvidos na F6.7 (`D-154`); resta
+  conferir `MeetingExportMenu` em StrictMode se aparecer sintoma.
 - Casca e serviço (D-132): o LRU do áudio conta janelas, não bytes (a 48 kHz passa dos 60 MB); o snapshot da gravação
   lê os BLOBs das miniaturas só para montar `thumb_url`; destruir o `toast` quando é a última janela fecha o app; se o
   handshake estoura, só o lançador do venv morre e, com a vigia (D-143), o neto segura a trava e o relançamento sai
@@ -241,34 +229,27 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
   graciosa espera o `SAVING` até 25 s, com aviso aos 10 s, e depois disso registra o erro e fecha o banco por baixo.
 
 **Testes**
-- Instáveis sob carga, passam sozinhos: dois testes de `test_call_watch.py`
-  (`test_failures_degrade_with_one_warning_and_recover_with_one_info` e
-  `test_the_app_exits_with_code_0_with_the_sensor_stuck_in_the_audio_system`) e, uma vez,
-  `test_rag_ui.py::test_the_system_loopback_never_opens_with_the_player_playing`.
-- A suíte inteira leva ~140 s com `-n 4 --dist loadgroup` e a rápida ~62 s (a meta era 8 s); mais processos pioram
-  numa máquina com 2 núcleos de desempenho.
+- A suíte inteira (`1.515` testes após o Lote W3 sem PySide6) leva ~64 s com `-n 4 --dist loadgroup` na 2ª máquina dev.
 - Testes e sondas deixam pastas `listener-*` na pasta temporária: passar os testes para o `tmp_path`.
-- O `mypy` sobre `scripts/` (fora do gate do `pyproject`) acusa 54 erros; o `pyproject` não liga o `C901`, e o limite
-  de complexidade 10 é só convenção.
-- Testes do PySide6 antigo, a conferir só se voltarem a falhar (`D-141`): dez criam o `Controller` sem
-  `emergency_stop()` nem `quit()` (`test_about_ui`, `test_call_watch`, `test_devices_panel`, três do
-  `test_donate_ui`, `test_instance`, `test_rag_local_ui`, `test_screen_ui`, `test_suggest_ui`);
-  `test_llm_request_ui.py` grava com provedor pronto e sem `LISTENER_LLM=fake`, o que importaria o SDK real se o ao
-  vivo nascesse ligado. O `tests/hang_guard.py` não cobre o controlador do xdist: worker caído ainda trava a rodada.
+- O `mypy` sobre `scripts/` (fora do gate do `pyproject`) acusa erros pré-existentes; o `pyproject` não liga o `C901`,
+  e o limite de complexidade 10 é só convenção.
+- O `tests/hang_guard.py` não cobre o controlador do xdist: worker caído ainda trava a rodada.
 - `tauri_probe.py`: erro passageiro `0x800700AA` do WebView2 ao reusar a pasta `wv2` entre as duas sessões (1 vez em
   mais de 35 execuções); se voltar, uma pasta por sessão.
-- `npm run probe` (o `all`) aborta no bench `1f` quando a montagem de 3.000 falas passa de 150 ms (critério 13 da
-  F6.3, previsto na F6.7) e não roda o resto: até lá, usar os subcomandos.
+- `ui/scripts/probe.mjs` (`runLayout`): usa atraso fixo de `500 ms` após `openTab`; em máquina carregada ao fim de
+  `probe.mjs all`, `#/meetings/1` a `640x480` pode não ter terminado o fetch inicial (passa isoladamente). Trocar por
+  espera explícita de `[data-meeting-header]` ao mexer em `probe.mjs`.
 - Serviço, só visto com filhos de teste, que caem na hora: se o ao vivo relançado cai antes de `_spawn_live`
   terminar, o estado volta a `starting` depois do `crashed` (`listener/service/live_controller.py`); na tela, o
   `EXIT` que chega antes de a sessão ser registrada é ignorado (`listener/service/screen_controller.py`).
 
-**Partida do serviço e convivência com o app antigo (inventário da F6.5, `D-141`)**
-- A partida do serviço não faz o que `Controller.start` faz e a F6.5 não traz: adotar o idioma antigo, o relatório
-  de órfãos, o aviso de reuniões sem revisão, a limpeza de vínculos com pessoa apagada, `local_embed.configure`, a
-  varredura do índice e o espaço pendente de exclusão.
-- O app antigo, ao abrir, marca como interrompida a gravação que o serviço faz na mesma pasta: a correção pede
-  `listener/ui/` e some com a remoção do PySide6. Até lá, não abrir o app antigo com o Workspace gravando.
+**Partida do serviço (inventário da F6.5, `D-141`)**
+- A partida do serviço ainda não incorpora rotinas legadas que eram do `Controller.start`: adotar o idioma antigo, o
+  relatório de órfãos, o aviso de reuniões sem revisão, a limpeza de vínculos com pessoa apagada,
+  `local_embed.configure`, a varredura do índice e o espaço pendente de exclusão.
+- `OpenTarget` (`listener/model.py`), `open_command` (`listener/platform/common/process.py`) e `win32/jumplist.py`
+  ficaram sem chamador após remover `--open` em `__main__.py` (`D-155`): decidir se a casca Tauri adotará Jump List
+  ou se saem em limpeza futura.
 
 **Achados da leitura do código de 2026-12-01, a conferir antes de corrigir**
 - Serviço: `POST /api/ask/query` roda o SQL do corpo do pedido na sandbox sem os filtros da pergunta (a interface
@@ -297,11 +278,10 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
   se ler.
 
 **Tamanho do código**
-- Acima de 400 linhas, dividir ao mexer: `ui/controller.py`, `live/proc.py`, `ui/player.py`, `capture/recorder.py`,
-  `pipeline/llm_steps.py`, `store/rag.py`, `ui/warmup.py` (555), `store/core.py`. Perto do limite: `rag/agent.py`,
-  `ui/history_ask.py`, `rag/sandbox.py`, `tests/test_win32_devices.py`, `ui/screen_rec_host.py` (400),
-  `platform/base.py` (397), `ui/media_save.py` (387, com `save_video` em 47 linhas).
-  Funções longas: `MeetingWindow.__init__` (~88 linhas) e `ProviderTab.__init__` (68).
+- Acima de 400 linhas, dividir ao mexer: `live/proc.py`, `capture/recorder.py`, `pipeline/llm_steps.py`, `store/rag.py`,
+  `store/core.py`, `platform/win32/platform.py` (612), `tests/test_runner.py` (579). Perto do limite: `rag/agent.py`,
+  `rag/sandbox.py`, `service/server.py` (398), `service/meetings_api.py` (399), `ui/src/pages/meeting/PlayerDock.tsx`
+  (396), `ui/scripts/probe.mjs` (395), `tests/test_win32_devices.py`.
 
 **Stack**
 - CP17: subir o piso e o teto do `requires-python` quando o WhisperX e o torch aceitarem o Python 3.14.

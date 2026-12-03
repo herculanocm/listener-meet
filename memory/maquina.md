@@ -13,8 +13,9 @@ código; fato com data ou fonte; nenhum segredo; o que for superado é apagado. 
 - **Windows 11, segunda máquina (2026-11-20, F5.26 e F5.27).** Intel i7-8565U (4 núcleos, 8 threads), 16 GB, dois
   monitores de 1920 x 1080 físicos, um a 125 % (1536 x 864 lógicos). Só tinha o Python 3.15: o 3.12.10 veio do
   `pymanager install 3.12` e convive com ele (`py -3.12`). O `.venv` foi criado pelo lock em 2026-11-20. Sem modelos em
-  `%LOCALAPPDATA%\listener-meet\models`, sem chaves e sem PyInstaller: 6 testes falham pelo ambiente (3 do
-  `test_build_exe`, `test_keys_ui` e 2 do `test_llm_request_*`). Números medidos nela não valem para a máquina alvo.
+  `%LOCALAPPDATA%\listener-meet\models`, sem chaves, sem Rust/`cargo` e sem PyInstaller: após o Lote W3 (`0.26.0`, sem
+  PySide6), apenas 4 testes falham pelo ambiente (`tests/test_build_exe.py`, por `PackageNotFoundError: pyinstaller`).
+  Números medidos nela não valem para a máquina alvo.
 - **Linux de desenvolvimento.** Ubuntu 24.04 nativo ou WSL, sem PortAudio, sem PyInstaller e sem sudo. Venv com
   `pip install -c requirements/windows.txt -e ".[dev,llm,docx]"`, sem o extra `[pipeline]`. A suíte inteira tem ~13
   falhas do ambiente (o build do `.exe`, o widget 1 px mais alto no offscreen, os tempos dos avisos e do cartão de
@@ -25,7 +26,7 @@ código; fato com data ou fonte; nenhum segredo; o que for superado é apagado. 
   público. O dono faz o push.
 
 ## Versões travadas (lock do Windows)
-torch 2.8.0+cpu · faster-whisper 1.2.1 · ctranslate2 4.8.3 · pyannote.audio 4.0.7 · onnxruntime 1.31.0 · PySide6 6.12.0
+torch 2.8.0+cpu · faster-whisper 1.2.1 · ctranslate2 4.8.3 · pyannote.audio 4.0.7 · onnxruntime 1.31.0
 · SQLite 3.49.1 com FTS5 · proc-tap 1.1.1 · sounddevice 0.5.6 · soundfile 0.14.0 · PyAudioWPatch 0.2.12.9 ·
 pycaw 20260927 · pynput 1.8.2 · google-genai 2.33.0 · openai 3.37.0 · anthropic 2.3.0. Importar os SDKs a quente:
 google.genai 0,8 s, openai 0,9 s, anthropic 4,0 s.
@@ -55,6 +56,8 @@ google.genai 0,8 s, openai 0,9 s, anthropic 4,0 s.
 - `os.replace` sobre um arquivo aberto por outro processo (o Word, por exemplo) dá WinError 5.
 - Um aperto de mão TLS já ficou preso 52 min dentro da verificação de certificado do Windows (truststore), de forma
   pontual. O vigia do laço corta em 120 s (D-058).
+- Um processo Python no Windows lê monitores com escala em pixels lógicos (1536 x 864 num 1080p a 125 %) até chamar
+  `SetProcessDpiAwarenessContext(PMv2)` (`Platform.use_physical_pixels`, F5.27).
 
 ## Modelos e bibliotecas
 - O cache do Hugging Face usa symlink e falha no Windows sem o Modo de Desenvolvedor (WinError 1314): baixe com
@@ -64,23 +67,7 @@ google.genai 0,8 s, openai 0,9 s, anthropic 4,0 s.
   `{"waveform": tensor (1, N), "sample_rate": 16000}` e, ao Whisper, numpy float32 (D-025).
 - O WhisperX carrega em 18 s; o faster-whisper direto, em 3,5 s.
 - O model card do pyannote community-1 é restrito: sem o token, nada vem.
-- O Python 3.14 instala a captura, mas o WhisperX exige menos que 3.14 e o torch ~2.8. O PySide6 6.12 tem wheel abi3.
-
-## Interface (Qt)
-- A plataforma `offscreen` não tem as fontes do sistema (cai num "Sans Serif" cerca de duas vezes mais largo): meça
-  layout só com a plataforma real. Num script no Windows, ela desenha o texto como quadradinhos: para conferir os
-  quadros de um vídeo exportado, rode com `QT_QPA_PLATFORM=windows`.
-- Um processo sem Qt lê um monitor com escala em pixels lógicos (1536 x 864 num 1080p a 125 %) até chamar
-  `SetProcessDpiAwarenessContext(PMv2)` (`Platform.use_physical_pixels`, F5.27); o Qt faz isso sozinho no app. Uma caixa
-  modal aberta no `closeEvent` trava o encerramento do teste.
-- Para capturar uma tela no DPI real sem aparecer para o usuário: janela em (-10000, -10000) com
-  `WA_ShowWithoutActivating` e `grab()` (`scripts/win_probe.py shots`). Com `WA_DontShowOnScreen`, o diálogo sai em
-  DPR 1.
-- A área de transferência só sobrevive à saída quando o app sai pelo laço de eventos.
-- Um diálogo num ciclo de referências, coletado pelo GC em outra thread, derruba o processo: `deleteLater()` no
-  código e `gc.collect()` nos testes. Um `QMimeData` criado pelo Python derrubava o app na saída: ele nasce no C++.
-- Um widget sem dono, preso por um lambda com `self` numa conexão, derruba a saída do processo (0xC0000409): use
-  método, não lambda (D-062).
+- O Python 3.14 instala a captura, mas o WhisperX exige menos que 3.14 e o torch ~2.8.
 
 ## Atalhos
 - `Ctrl+Shift+M` muta o Teams; `Ctrl+Shift+R` recarrega a aba nos navegadores; `Ctrl+Alt+letra` é AltGr+letra no

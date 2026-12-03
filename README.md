@@ -51,7 +51,9 @@ ajudam. Obrigado de verdade!
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements\windows.txt
 .venv\Scripts\python.exe -m pip install -e . --no-deps
-.venv\Scripts\python.exe -m listener
+# compilar a interface uma vez (ou usar a casca Tauri em ui/src-tauri/) e abrir pelo navegador local:
+cd ui && npm install && npm run build && cd ..
+.venv\Scripts\python.exe -m listener --service --open-browser
 ```
 
 Sem a stack de ML (só captura, fila e LLM): `pip install -e .[dev,win32,llm]`; a busca local e o .docx (F5.1) pedem
