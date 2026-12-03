@@ -29,7 +29,7 @@ decisões que a etapa cita, `memory/revisao-codigo.md` e `memory/maquina.md`. Na
 1. **Diff antes do retorno.** Leia a spec e o diff e anote os achados antes de abrir o rascunho do retorno: o
    retorno diz o que quem executa acha que fez; o diff diz o que ele fez.
 2. **Escopo.** `git diff --stat <base>..<cabeça>` contra a lista de arquivos da etapa. Arquivo fora da lista sem
-   desvio declarado no item 5 bloqueia. Bloqueiam sempre: `listener/ui/`, dependência nova (`requirements/`,
+   desvio declarado no item 5 do retorno bloqueia. Bloqueiam sempre: `listener/ui/`, dependência nova (`requirements/`,
    `package.json`, `Cargo.toml`), esquema ou migração, arquivo apagado, `*.db`, executável ou zip.
 3. **Premissas.** Cada premissa da etapa conferida no código, com `arquivo:linha`.
 4. **Leitura do diff**, commit por commit, com a tabela "O que procurar".
@@ -74,7 +74,7 @@ decisões que a etapa cita, `memory/revisao-codigo.md` e `memory/maquina.md`. Na
 | Classe | Quando | Efeito |
 | --- | --- | --- |
 | bloqueia | caminho concreto de dano no uso real (perda de dado, queda, travamento, erro visível); cláusula quebrada; arquivo fora do escopo; critério falho ou não medido sem motivo | quem executa corrige e chama o revisor de novo antes do retorno |
-| corrigir | defeito sem dano imediato, teste que não prova, limite de tamanho, comentário falso | corrige na etapa ou declara no item 5 |
+| corrigir | defeito sem dano imediato, teste que não prova, limite de tamanho, comentário falso | corrige na etapa ou declara no item 5 do retorno |
 | aceito | escolha defensável que alguém desfaria | vai como proposta para quem planeja registrar em `memory/revisao-codigo.md` |
 | pré-existente | já falhava antes da etapa, provado na base | só relatado; nada fora do escopo é corrigido |
 
