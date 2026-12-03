@@ -6,9 +6,9 @@ quando o banco não responde. Comandos (`abrir`, `pausar`, `parar`) entram na me
 A interface lê um snapshot imutável (`CaptureSnapshot`) substituído por referência. Nenhum pedaço é descartado: na
 falha definitiva o FLAC fica retido e o resumo lista os `idx` não gravados (CP3). Eventos e marcadores são gravados por
 quem chama (thread da interface), com a conexão dessa thread.
-F4: `set_live_tap(fn)` liga o desvio ao vivo; cada bloco escrito pelo chunker (depois do preenchimento de buracos, na
-thread de trabalho) vai para `fn` em O(1), com pausa e mudo marcados (`TapFlag.SILENCED`) em vez de zeros como fala; uma
-exceção do desvio nunca sobe para a gravação (contada e logada uma vez).
+`set_tap(name, fn)` liga desvios de áudio (como a vigia de eco); cada bloco escrito pelo chunker (depois do preenchimento de
+buracos, na thread de trabalho) vai para os desvios em O(1), com pausa e mudo marcados (`TapFlag.SILENCED`) em vez de zeros
+como fala; uma exceção de um desvio nunca sobe para a gravação (contada e logada uma vez).
 F5 R8-01: `before_system_loopback` é chamado logo antes de abrir o loopback do sistema inteiro, por qualquer caminho (a
 fonte pedida, a troca automática quando o loopback do app não abre, no começo, na troca de fonte e na reabertura): quem
 cria o gravador cala ali o som que o próprio app toca (o player entraria no canal R). Uma falha do gancho nunca impede a
@@ -666,12 +666,8 @@ class Recorder(ReopenMixin):
     def stopped(self) -> bool:
         return self._stopped
 
-    def set_live_tap(self, fn: Tap | None) -> None:
-        """F4: liga (ou desliga, com None) o desvio ao vivo; vale a partir do próximo bloco da thread de trabalho."""
-        self._taps.set("live", fn)
-
     def set_tap(self, name: str, fn: Tap | None) -> None:
-        """F5.9 (item 7): outro consumidor do mesmo desvio (a vigia de eco), pelo nome; None o desliga."""
+        """F5.9 (item 7): consumidor do desvio de áudio (ex.: vigia de eco), pelo nome; None o desliga."""
         self._taps.set(name, fn)
 
     def _tap(self, channel: str, start_frame: int, rate: int, block: np.ndarray, flags: int) -> None:
@@ -684,7 +680,7 @@ class Recorder(ReopenMixin):
         except Exception:
             self.tap_errors += 1
             if self.tap_errors == 1:
-                log.exception("reunião %s: desvio ao vivo falhou (a gravação segue; as próximas falhas só são contadas)",
+                log.exception("reunião %s: desvio de áudio falhou (a gravação segue; as próximas falhas só são contadas)",
                               self.meeting_id)
 
     def _stop_handles(self) -> None:

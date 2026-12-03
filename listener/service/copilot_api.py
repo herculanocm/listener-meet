@@ -1,5 +1,5 @@
 """Recursos de copiloto contínuo no serviço local (Lote W1.5, F6.1/F6.2): briefing pré-reunião (U-192),
-reconciliação de ações abertas (U-193), aprendizado da ata/sugestões e promoção ao glossário (U-195, CP3)."""
+reconciliação de ações abertas (U-193), aprendizado da ata e promoção ao glossário (U-195, CP3)."""
 from __future__ import annotations
 
 import sqlite3
@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 log = get_logger("service.copilot")
 
 MEMO_MAX = 600
-SUGGEST_MEMO_MIN_RATINGS = 10
 
 
 def _resolve_person_ids(rt: ServiceRuntime, participants: str, raw_ids: Any) -> list[int]:
@@ -149,7 +148,7 @@ def ignore_action_proposal(rt: ServiceRuntime, meeting_id: int, action_id: int) 
 
 
 def get_learning_state(rt: ServiceRuntime) -> dict[str, Any]:
-    """Retorna estado dos memorandos de ata/sugestões, termos corrigidos sugeridos e glossário vigente (U-195)."""
+    """Retorna estado do memorando de estilo da ata, termos corrigidos sugeridos e glossário vigente (U-195)."""
     from ..config.defaults import SPECS
     from ..llm.feedback_learn import MINUTES_MEMO_MIN_EDITS, count_edits_since, extract_corrected_terms
 
@@ -166,15 +165,6 @@ def get_learning_state(rt: ServiceRuntime) -> dict[str, Any]:
             "learn": bool(rt.store.get(SPECS["minutes.learn"])),
             "max_chars": MEMO_MAX,
         },
-        "suggest": {
-            "key": "suggest.memo",
-            "memo": str(rt.store.get(SPECS["suggest.memo"])),
-            "updated_at": str(rt.store.get(SPECS["suggest.memo_at"])),
-            "count": int(rt.store.get(SPECS["suggest.memo_ratings"])),
-            "min_ratings": SUGGEST_MEMO_MIN_RATINGS,
-            "learn": bool(rt.store.get(SPECS["suggest.learn"])),
-            "max_chars": MEMO_MAX,
-        },
         "corrected_terms": [
             {"term": s.term, "replaced": s.replaced, "count": s.count}
             for s in extract_corrected_terms(rt.store)
@@ -184,8 +174,8 @@ def get_learning_state(rt: ServiceRuntime) -> dict[str, Any]:
 
 
 def update_learning_memo(rt: ServiceRuntime, kind: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Atualiza texto e/ou toggle `learn` de `minutes.memo` ou `suggest.memo`."""
-    if kind not in ("minutes", "suggest"):
+    """Atualiza texto e/ou toggle `learn` de `minutes.memo`."""
+    if kind != "minutes":
         raise KeyError("memorando desconhecido")
     changed: list[str] = []
     if "memo" in body:

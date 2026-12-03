@@ -1,7 +1,7 @@
 """Embedder local da F5.1 (D-021, D-051; A-02 a A-04, A-09, A-10): `intfloat/multilingual-e5-small` int8 em ONNX, na CPU,
 sem chave, sem rede e sem custo (CP2, CP14). Repositório, revisão, arquivos e sha256 fixados aqui; os arquivos ficam em
 `<pasta de modelos>/multilingual-e5-small/` (a do `rag_probe e5`) com a marca `.ready` (JSON com repositório, revisão e
-sha256), gravada pelo preparo (`--live --prepare --what rag`, `llm/local_prepare.py`) depois de conferir cada arquivo.
+sha256), gravada pelo preparo (`--prepare-rag`, `llm/local_prepare.py`) depois de conferir cada arquivo.
 
 Pronto = o extra `local` instalado (`find_spec`, sem importar; uma vez por processo) e a marca desta revisão com os arquivos
 no lugar. Prefixos `query:` e `passage:`, corte em 512 tokens (os cortes vão para o log), pooling médio com a máscara e L2
@@ -78,8 +78,7 @@ class LocalEmbedError(ProviderUnavailableError):
 # ---------------------------------------------------------------- pasta e estado
 def model_dir(models_dir_setting: str = "") -> Path:
     """`<pasta de modelos>/multilingual-e5-small/`: a pasta da F2 (`pipeline.models_dir`; vazio = `<dados do sistema>/models`)."""
-    root = Path(models_dir_setting).expanduser() if models_dir_setting else paths.data_dir_suggestion() / "models"
-    return root / MODEL
+    return paths.models_dir(models_dir_setting) / MODEL
 
 
 @cache

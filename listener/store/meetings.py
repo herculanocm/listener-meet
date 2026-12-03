@@ -39,7 +39,7 @@ class MeetingRow(TypedDict, total=False):
     language: str | None               # F5.3: código do Whisper (pt ou en), escolhido no warm-up (A-01)
     glossary: str | None               # F3: termos prováveis do warm-up (LLM, editados pelo usuário)
     expected_people_json: str | None   # F3: ids de `people` casados com os participantes esperados
-    goal: str | None                   # F5.20 (U-156): "Meu objetivo nesta reunião", lido pelas sugestões ao vivo
+    goal: str | None                   # F6.1: "Meu objetivo nesta reunião" (pré-voo e gravação)
     screen_file: str | None            # F5.27: o arquivo mensal da tela (nulo: reunião sem tela)
 
 
@@ -53,8 +53,6 @@ class PresetRow(TypedDict, total=False):
     sample_rate: int
     is_in_room: int
     updated_at: str
-    live_enabled: int | None           # F4: caixas do warm-up guardadas no preset (nulo = padrão das Configurações)
-    live_names: int | None
 
 
 class EventRow(TypedDict, total=False):
@@ -93,20 +91,15 @@ class MeetingsRepo:
         return cast(PresetRow, dict(rows[0])) if rows else None
 
     def upsert_preset(self, name: str, mic_device_id: str | None, mic_device_name: str | None, source_kind: str,
-                      source_exe: str | None, sample_rate: int = 16000, is_in_room: bool = False, *,
-                      live_enabled: bool | None = None, live_names: bool | None = None) -> int:
-        """F4: `live_enabled` e `live_names` são as caixas do warm-up; None grava nulo (padrão das Configurações) num preset
-        novo e mantém o valor guardado num preset existente."""
-        flags = tuple(None if v is None else int(bool(v)) for v in (live_enabled, live_names))
+                      source_exe: str | None, sample_rate: int = 16000, is_in_room: bool = False) -> int:
         with self.core.transaction():
             self.core.execute(
-                "INSERT INTO presets(name, mic_device_id, mic_device_name, source_kind, source_exe, sample_rate, is_in_room, live_enabled, "
-                "live_names, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET "
+                "INSERT INTO presets(name, mic_device_id, mic_device_name, source_kind, source_exe, sample_rate, is_in_room, "
+                "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET "
                 "mic_device_id = excluded.mic_device_id, mic_device_name = excluded.mic_device_name, source_kind = excluded.source_kind, "
                 "source_exe = excluded.source_exe, sample_rate = excluded.sample_rate, is_in_room = excluded.is_in_room, "
-                "live_enabled = COALESCE(excluded.live_enabled, live_enabled), live_names = COALESCE(excluded.live_names, live_names), "
                 "updated_at = excluded.updated_at",
-                (name, mic_device_id, mic_device_name, str(source_kind), source_exe, int(sample_rate), int(bool(is_in_room)), *flags,
+                (name, mic_device_id, mic_device_name, str(source_kind), source_exe, int(sample_rate), int(bool(is_in_room)),
                  _now()))
             return int(self.core.q("SELECT id FROM presets WHERE name = ?", (name,))[0]["id"])
 
@@ -179,7 +172,7 @@ class MeetingsRepo:
 
     def set_in_room(self, meeting_id: int, in_room: bool) -> bool:
         """F5.9 (item 7, pergunta 2): liga ou desliga "Sala de reunião" na reunião em curso; o runner lê a reunião no começo
-        do job, então vale para o pipeline final (o ao vivo segue como começou). True quando a reunião existe."""
+        do job, então vale para o pipeline final. True quando a reunião existe."""
         return self.core.execute("UPDATE meetings SET is_in_room = ? WHERE id = ?", (int(bool(in_room)), meeting_id)) > 0
 
     def set_status(self, meeting_id: int, status: MeetingStatus) -> None:
@@ -238,7 +231,7 @@ class MeetingsRepo:
         return True
 
     def set_goal(self, meeting_id: int, goal: str | None, author: str = "usuario") -> bool:
-        """F5.20 (U-156): o "Meu objetivo nesta reunião" trocado durante a gravação ("Objetivo…" no cartão), com `revisions`;
+        """F6.1: o "Meu objetivo nesta reunião" trocado durante a gravação, com `revisions`;
         vazio vira nulo; False quando a reunião não existe ou o objetivo já era esse."""
         m = self.get_meeting(meeting_id)
         if m is None:

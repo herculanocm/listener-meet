@@ -15,7 +15,6 @@ THEME_MODES = ("system", "light", "dark")                    # F6 (U-014): siste
 WHISPER_MODELS = ("large-v3-turbo", "small", "medium")       # F2 Q4: turbo padrão
 TRANSCRIBERS = ("whisper", "llm")                            # F3 item 9: "llm" habilitado quando o modelo rápido tem áudio
 HF_PROVIDER_ID = "huggingface"
-LIVE_MODELS = ("small", "base")                              # F4 Q4: `small` padrão, `base` na degradação
 # F5.15: os padrões das referências de voz medidos no L0 (o corte, o teto e a variante do limiar), num lugar só. Moram aqui e
 # não em `store/profiles.py` (que os reexporta) porque o `store` importa o `config`: o contrário seria import circular
 REF_COS, MAX_REFS, THRESHOLD_VARIANT = 0.80, 5, "P"
@@ -103,19 +102,10 @@ SPECS: dict[str, SettingSpec] = {s.key: s for s in (
     SettingSpec("hotkeys.mark", "ctrl+alt+shift+m", _NOW, "Atalho: marcador", _text),
     SettingSpec("hotkeys.mute", "ctrl+alt+shift+u", _NOW, "Atalho: mudo", _text),
     SettingSpec("hotkeys.history", "ctrl+alt+shift+h", _NOW, "Atalho: abrir o Histórico (cursor na busca)", _text, phase="F5"),  # U-028
-    SettingSpec("hotkeys.suggest", "ctrl+alt+shift+d", _NOW, "Atalho: sugerir o que falar", _text, phase="F5.20"),  # U-153
-    SettingSpec("hotkeys.suggest_screen", "ctrl+alt+shift+t", _NOW, "Atalho: sugerir com a tela", _text, phase="F5.21"),  # U-164
     SettingSpec("log.path", "", _NOW, "Arquivo de log", _text),                 # vazio = <pasta do banco>/logs/listener.log
     SettingSpec("log.level", "INFO", _NOW, "Nível de log", _upper, choices=frozenset(LOG_LEVELS)),
     SettingSpec("ui.widget_pos", "", _NOW, "Posição do widget", _text),
     SettingSpec("ui.widget_size", "320x96", _NOW, "Tamanho do widget", _text),
-    SettingSpec("ui.live_geometry", "", _NOW, "Posição e tamanho da janela Ao vivo", _text, phase="F4"),     # "x,y,largura,altura"
-    SettingSpec("ui.live_on_top", True, _NOW, "Janela Ao vivo sempre visível", _bool, phase="F4"),
-    # F5.17 (U-140, U-142, U-146): a bandeja de legendas; "x,y,largura,altura" da aberta, o encosto no widget ("acima,<px>",
-    # "abaixo,<px>" ou "solta") e o recolhido valem para a próxima gravação
-    SettingSpec("ui.caption_tray_geometry", "", _NOW, "Posição e tamanho da bandeja de legendas", _text, phase="F5.17"),
-    SettingSpec("ui.caption_tray_dock", "acima,0", _NOW, "Encosto da bandeja de legendas no widget", _text, phase="F5.17"),
-    SettingSpec("ui.caption_tray_collapsed", False, _NOW, "Bandeja de legendas recolhida", _bool, phase="F5.17"),
     SettingSpec("ui.history_geometry", "", _NOW, "Posição e tamanho da janela Histórico", _text, phase="F5"),     # "x,y,largura,altura"
     SettingSpec("ui.meeting_geometry", "", _NOW, "Posição e tamanho da janela da reunião", _text, phase="F5"),
     SettingSpec("ui.history_filters", "{}", _NOW, "Filtros do Histórico (pessoa e período)", _text, phase="F5", internal=True),
@@ -154,7 +144,7 @@ SPECS: dict[str, SettingSpec] = {s.key: s for s in (
                 advanced=True),
     SettingSpec("pipeline.margin", 0.05, _NOW, "Margem entre os dois melhores perfis (0,01 a 0,20)", float, low=0.01, high=0.20,
                 phase="F2", advanced=True),
-    # F5.15 (item 8): as referências de voz; o worker lê no próximo job, o ao vivo na próxima gravação e a revisão a cada ação
+    # F5.15 (item 8): as referências de voz; o worker lê no próximo job e a revisão a cada ação
     SettingSpec("pipeline.ref_cos", REF_COS, _NOW, "Semelhança para juntar amostras numa referência de voz (0,60 a 0,95)", float,
                 low=0.60, high=0.95, phase="F5.15", advanced=True),
     SettingSpec("pipeline.max_refs", MAX_REFS, _NOW, "Referências de voz por pessoa (1 a 10)", int, low=1, high=10, phase="F5.15",
@@ -192,39 +182,7 @@ SPECS: dict[str, SettingSpec] = {s.key: s for s in (
     # F5.6 L1b (U-089, A-19, A-47): a última escolha das caixas "Gerar ata e ações" e "Gerar resumo" (ao parar e na troca de
     # idioma), fora do preset; espécies separadas por vírgula, vazio = nenhuma (o padrão da primeira vez)
     SettingSpec("llm.ask_last", "", _NOW, "Última escolha de ata e resumo ao parar a gravação", _text, phase="F5.6", internal=True),
-    # F4 (item 10): grupo "Ao vivo"; vale na próxima gravação, salvo o intervalo do resumo parcial, que vale em uso (CP8)
-    SettingSpec("live.enabled", False, _NEXT, "Legenda ao vivo ligada (padrão do warm-up)", _bool, phase="F4"),  # D-129
-    SettingSpec("live.names", True, _NEXT, "Nomes ao vivo (padrão do warm-up)", _bool, phase="F4"),
-    SettingSpec("live.model", "small", _NEXT, "Modelo da legenda ao vivo", _text, choices=frozenset(LIVE_MODELS), phase="F4"),
-    SettingSpec("live.threads", 2, _NEXT, "Threads de CPU da legenda ao vivo", int, low=1, high=8, phase="F4"),
-    SettingSpec("live.summary_interval_min", 5, _NOW, "Intervalo do resumo parcial (min; 0 desliga)", int, low=0, high=60,
-                phase="F4"),                                   # 0: sem o custo do parcial, a ata segue (desvio do orquestrador, L5)
-    # F5.17 (U-140): a legenda numa bandeja própria, como chat; com ela, a linha do widget sai (a `live.in_widget` vale sem ela)
-    SettingSpec("live.caption_tray", True, _NEXT, "Bandeja de legendas ao gravar (como chat, fora do widget)", _bool,
-                phase="F5.17"),
-    SettingSpec("live.in_widget", True, _NEXT, "Última legenda no widget (com a bandeja desligada)", _bool, phase="F4"),
-    # F5.6 (A-21, P-06): o resumo parcial automático é escolha da gravação (fora do preset); "Atualizar resumo agora" vale sempre
-    SettingSpec("live.partial", False, _NEXT, "Resumo parcial automático (padrão do \"Antes de gravar\")", _bool, phase="F5.6"),
-    # F5.20: as sugestões ao vivo do que falar (grupo "Sugestões" na página Ao vivo). Valem em uso (CP8, pergunta 13), salvo o
-    # dossiê, montado ao começar a gravar; as três internas são o memorando do que o usuário prefere (U-158) e quando saiu
-    SettingSpec("suggest.enabled", True, _NOW, "Sugestões ao vivo (o botão Sugerir na bandeja de legendas e no widget)", _bool,
-                phase="F5.20"),
-    SettingSpec("suggest.learn", True, _NOW, "Aprender com as avaliações (o memorando do que você prefere)", _bool, phase="F5.20"),
-    SettingSpec("suggest.options", 3, _NOW, "Opções por sugestão", int, low=2, high=4, phase="F5.20"),
-    SettingSpec("suggest.window_min", 8, _NOW, "Minutos de legenda por pedido, no máximo", int, low=3, high=30, phase="F5.20"),
-    SettingSpec("suggest.dossier", True, _NEXT, "Dossiê dos participantes no pedido (ações abertas e últimas reuniões)", _bool,
-                phase="F5.20"),
-    SettingSpec("suggest.name_hint", True, _NOW, "Destacar o botão quando falarem o seu nome (sem chamar a IA)", _bool, phase="F5.20"),
-    # F5.21 (U-164, U-165): a tela nas sugestões; `screen_source` é "auto", "cursor" ou "monitor:<chave>" (A-30)
-    SettingSpec("suggest.screen", True, _NOW, "A tela nas sugestões (o print da reunião, só a pedido)", _bool, phase="F5.21"),
-    SettingSpec("suggest.screen_source", "auto", _NOW, "Qual tela vai nas sugestões", _text, phase="F5.21"),
-    SettingSpec("suggest.screen_keep", True, _NOW, "Guardar uma cópia menor da tela enviada (para ver na reunião)", _bool,
-                phase="F5.21"),
-    SettingSpec("suggest.screen_consent", "", _NOW, "Os provedores que já receberam a tela", _text, phase="F5.21", internal=True),
-    SettingSpec("suggest.memo", "", _NOW, "O que o assistente aprendeu", _text, phase="F5.20", internal=True),
-    SettingSpec("suggest.memo_at", "", _NOW, "Quando o memorando foi refeito", _text, phase="F5.20", internal=True),
-    SettingSpec("suggest.memo_ratings", 0, _NOW, "Avaliações usadas no último memorando", int, low=0, phase="F5.20", internal=True),
-    # F6.2 (D-124, U-195): aprendizado de estilo da ata com edições humanas (espelha `suggest.memo`)
+    # F6.2 (D-124, U-195): aprendizado de estilo da ata com edições humanas
     SettingSpec("minutes.learn", True, _NOW, "Aprender estilo da ata com suas edições", _bool, phase="F6.2"),
     SettingSpec("minutes.memo", "", _NOW, "Memorando de estilo da ata", _text, phase="F6.2", internal=True),
     SettingSpec("minutes.memo_at", "", _NOW, "Data da última atualização do memorando da ata", _text, phase="F6.2", internal=True),
@@ -270,8 +228,6 @@ CAPTURE_KEYS = tuple(k for k in SPECS if k.startswith("capture."))
 HOTKEY_KEYS = tuple(k for k in SPECS if k.startswith("hotkeys."))
 PIPELINE_KEYS = tuple(k for k, s in SPECS.items() if k.startswith("pipeline.") and not s.internal)
 LLM_KEYS = tuple(k for k, s in SPECS.items() if k.startswith("llm.") and not s.internal)
-LIVE_KEYS = tuple(k for k, s in SPECS.items() if k.startswith("live.") and not s.internal)
-SUGGEST_KEYS = tuple(k for k, s in SPECS.items() if k.startswith("suggest.") and not s.internal)   # F5.20: o grupo "Sugestões"
 RAG_KEYS = tuple(k for k, s in SPECS.items() if k.startswith("rag.") and not k.startswith("rag.sql_") and not s.internal)
 RAG_SQL_KEYS = tuple(k for k, s in SPECS.items() if k.startswith("rag.sql_") and not s.internal)     # F5.10: "Perguntar à base"
 

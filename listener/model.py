@@ -36,10 +36,6 @@ class EventType(StrEnum):
     JOB_ERROR = "job_error"
     JOB_CANCEL = "job_cancel"
     PROFILE_CONFIRM = "profile_confirm"
-    LIVE_STARTED = "live_started"  # F4: processo ao vivo (gravados por ele, salvo `live_cpu`, que o app grava)
-    LIVE_DEGRADED = "live_degraded"
-    LIVE_CPU = "live_cpu"
-    LIVE_STOPPED = "live_stopped"
     LLM_DEFERRED = "llm_deferred"  # U-042 (F5.2): a ata espera a identificação das vozes (job pai e tarefas)
     LLM_RELEASED = "llm_released"  # U-042: as tarefas adiadas entraram na fila (job criado e o motivo)
     LLM_REQUESTED = "llm_requested"  # F5.6 (A-11): ata ou resumo pedido (tarefas, modo, origem, job a que fica preso)
@@ -253,7 +249,6 @@ class EmbeddingSource(StrEnum):
 
 class SegmentSource(StrEnum):
     FINAL = "final"
-    LIVE = "live"                  # F4
 
 
 class Attribution(StrEnum):
@@ -267,7 +262,6 @@ class SummaryKind(StrEnum):
     PRE_SUMMARY = "pre_summary"    # F3: título vai em `meetings.title_llm`, não aqui (F3A-05)
     MINUTES = "minutes"
     EXECUTIVE = "executive"
-    PARTIAL = "partial"            # F4: resumo parcial ao vivo
 
 
 class SummaryStatus(StrEnum):
@@ -300,62 +294,6 @@ class LlmCallStatus(StrEnum):
 class ChatRole(StrEnum):
     USER = "user"
     ASSISTANT = "assistant"
-
-
-class SuggestMode(StrEnum):
-    """F5.20: o modo de uma sugestão ao vivo (`suggestions.mode`)."""
-    SPEAK = "fala"                 # as opções do que falar
-    ORIENT = "situar"              # "Me situar": o assunto, o decidido e o pendente
-
-
-class SuggestStatus(StrEnum):
-    """F5.20: como terminou o pedido de uma sugestão (`suggestions.status`)."""
-    OK = "ok"
-    ERROR = "erro"
-    CANCELLED = "cancelada"
-
-
-class ScreenStatus(StrEnum):
-    """F5.21: o que houve com a tela de um pedido (`suggestion_screens.status`)."""
-    SENT = "enviada"
-    EMPTY = "vazia"                # preta ou de uma cor só (conteúdo protegido): não foi
-    FAILED = "falhou"              # o print falhou ou a janela sumiu: não foi
-
-
-class ScreenSource(StrEnum):
-    """F5.21: de onde saiu a tela (`suggestion_screens.source`)."""
-    WINDOW = "janela"              # a janela do app da reunião, recortada
-    FOREGROUND = "primeiro_plano"  # o monitor da janela em primeiro plano
-    CURSOR = "cursor"              # o monitor do cursor
-    MONITOR = "monitor"            # o monitor fixo das Configurações
-
-
-class Evidence(StrEnum):
-    """F5.20: a opção cita ao menos uma legenda que existe no pedido (a regra da evidência da F3); F5.21: ou se apoia na tela."""
-    OK = "ok"
-    NONE = "sem_evidencia"
-
-
-class SuggestKind(StrEnum):
-    """F5.20: o tipo de cada opção; os cinco primeiros no modo fala, os três últimos no "Me situar"."""
-    ASK = "Perguntar"
-    POSITION = "Posicionar"
-    NEXT_STEP = "Propor o próximo passo"
-    ALIGN = "Alinhar o decidido"
-    PAUSE = "Pedir tempo"
-    TOPIC = "Assunto"
-    DECIDED = "Decidido"
-    PENDING = "Pendente"
-
-
-class RatingReason(StrEnum):
-    """F5.20 (U-155): o motivo do "Ruim" de uma opção."""
-    TOO_LONG = "longa demais"
-    TONE = "tom errado"
-    OFF_TOPIC = "fora do assunto"
-    ALREADY_SAID = "já foi dito"
-    GENERIC = "genérica"
-    WRONG_FACTS = "errou os fatos"
 
 
 class ChunkKind(StrEnum):

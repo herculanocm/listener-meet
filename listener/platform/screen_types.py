@@ -1,7 +1,4 @@
-"""F5.21 (A-10): os tipos da tela das sugestões ao vivo que a plataforma devolve, fora do `base.py` (que passa de 370
-linhas). Tudo em pixels físicos do sistema (A-03): a interface só recorta, escala e codifica; nada aqui casa monitor pelo nome
-do Qt, que no Windows é o nome amigável e repete em monitores iguais (A-01). Nenhum título de janela: o rótulo é o
-executável ou o serviço reconhecido (A-06)."""
+"""Tipos da captura de tela que a plataforma devolve (F5.27), fora do `base.py`. Tudo em pixels físicos do sistema."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -34,21 +31,13 @@ class Monitor:
 
 
 @dataclass(frozen=True, slots=True)
-class MeetingWindow:
-    rect: ScreenRect             # o retângulo visível da janela, cortado no monitor dela
-    monitor: Monitor
-    covered: tuple[ScreenRect, ...]   # as janelas de outros apps por cima, cortadas no retângulo (saem pretas, A-09)
-    app: str                     # o executável ("ms-teams.exe") ou o serviço reconhecido ("Google Meet"); nunca o título
-
-
-@dataclass(frozen=True, slots=True)
 class Frame:
     """O print de um retângulo: BGRA de 32 bits, de cima para baixo (o alfa do BitBlt é indefinido, A-02). No Windows, o buffer
-    gravável copiado uma vez da memória do BitBlt sem o GIL (R-06 da revisão do L2: o preparo pinta e lê nele, sem outra cópia)."""
+    gravável copiado uma vez da memória do BitBlt sem o GIL (R-06)."""
     data: bytes | bytearray | memoryview
     width: int
     height: int
     stride: int
 
 
-__all__ = ["Frame", "MeetingWindow", "Monitor", "ScreenRect"]
+__all__ = ["Frame", "Monitor", "ScreenRect"]

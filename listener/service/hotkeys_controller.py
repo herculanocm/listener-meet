@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 log = get_logger("service.hotkeys")
 
-HOTKEY_ACTIONS = ("start", "pause", "stop", "mark", "mute", "history", "suggest", "suggest_screen")
+HOTKEY_ACTIONS = ("start", "pause", "stop", "mark", "mute", "history")
 MUTE_POLL_S = 2.0
 
 
@@ -93,9 +93,6 @@ class HotkeysController:
         if action == "history":
             self._rt.bus.publish("hotkey.action", {"action": "history", "section": "meetings", "focus_search": True})
             return
-        if action in ("suggest", "suggest_screen"):
-            self._dispatch_suggest(action)
-            return
         if self._rt.state not in (AppState.RECORDING, AppState.PAUSED):
             return
         if action == "pause":
@@ -116,20 +113,6 @@ class HotkeysController:
                 self._rt.calls.record_call(pending.exe, via="atalho")
                 return
         self._rt.bus.publish("hotkey.action", {"action": "start", "section": "preflight"})
-
-    def _dispatch_suggest(self, action: str) -> None:
-        if self._rt.state not in (AppState.RECORDING, AppState.PAUSED):
-            self._rt.bus.publish("toast", {"kind": "info", "text": "Sugestões ao vivo só funcionam durante uma gravação."})
-            return
-        try:
-            res = self._rt.live.suggest.request({"mode": "fala", "screen": action == "suggest_screen"})
-        except ValueError as e:
-            self._rt.bus.publish("toast", {"kind": "info", "text": str(e)})
-            return
-        if res.get("needs_consent"):
-            self._rt.bus.publish("hotkey.action", {"action": action, "open_drawer": True, "needs_consent": True})
-        elif res.get("ok"):
-            self._rt.bus.publish("hotkey.action", {"action": action, "open_drawer": True})
 
     # ---------------------------------------------------------------- mudo do sistema
     def skip_next_mute_read(self) -> None:

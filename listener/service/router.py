@@ -106,7 +106,6 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         return _dispatch_config(rt, method, head, rest, body)
     routes: dict[str, Callable[[], Any]] = {
         "recording": lambda: _dispatch_recording(rt, method, rest, body),
-        "live": lambda: _dispatch_live(rt, method, rest),
         "calls": lambda: _dispatch_calls(rt, method, rest, body),
         "exports": lambda: _dispatch_exports(rt, method, rest),
         "models": lambda: _dispatch_models(rt, method, rest, body),
@@ -123,9 +122,7 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
 
 
 def _set_recording_goal(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
-    res = rt.live.suggest.set_goal(str(body.get("goal") or ""))
-    rt.bus.publish("recording.state", rt.recording_snapshot())
-    return res
+    return rt.set_session_goal(str(body.get("goal") or ""))
 
 
 def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
@@ -148,26 +145,11 @@ def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: 
         "devices": lambda: devices_api.switch_recording_devices(rt, body),
         "glossary": lambda: copilot_api.request_preflight_glossary(rt, body),
         "briefing": lambda: copilot_api.get_preflight_briefing(rt, body),
-        "partial": lambda: rt.live.request_partial(manual=True),
-        "suggest": lambda: rt.live.suggest.request(body),
-        "suggest/rate": lambda: rt.live.suggest.rate(body),
-        "suggest/cancel": rt.live.suggest.cancel,
         "goal": lambda: _set_recording_goal(rt, body),
     }
     if action not in routes:
         raise KeyError(f"ação de gravação desconhecida: {action}")
     return routes[action]()
-
-
-def _dispatch_live(rt: ServiceRuntime, method: str, rest: list[str]) -> tuple[str, bytes]:
-    # F6.3 (Contrato 14): miniatura JPEG de uma sugestão servida por URL
-    if method == "GET" and len(rest) == 3 and rest[0] == "suggestions" and rest[2] == "thumb":
-        sid = _parse_int(rest[1])
-        thumb = rt.store.suggestions.screen_thumbs([sid]).get(sid)
-        if not thumb:
-            raise KeyError("miniatura não encontrada")
-        return ("image/jpeg", bytes(thumb))
-    raise KeyError("rota ao vivo inválida")
 
 
 def _dispatch_calls(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
@@ -199,7 +181,7 @@ def _dispatch_models(rt: ServiceRuntime, method: str, rest: list[str], body: dic
     if rest == ["status"] and method == "GET":
         return rt.models.status()
     if rest == ["prepare"] and method == "POST":
-        return rt.models.start_prepare(str(body.get("what") or "live"))
+        return rt.models.start_prepare(str(body.get("what") or "rag"))
     if rest == ["cancel"] and method == "POST":
         return rt.models.cancel_prepare()
     raise KeyError("rota de modelos inválida")
@@ -250,7 +232,6 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
         ("GET", "timeline"): lambda: meetings_api.get_timeline(rt, mid),
         ("POST", "generate"): lambda: meetings_api.request_generation(rt, mid, body),
         ("POST", "markers"): lambda: meetings_api.add_meeting_marker(rt, mid, body),
-        ("GET", "suggestions"): lambda: meetings_api.get_suggestions(rt, mid),
         ("GET", "chat"): lambda: meetings_api.get_meeting_chat(rt, mid),
         ("POST", "chat"): lambda: meetings_api.post_meeting_chat(rt, mid, body),
         ("GET", "export-options"): lambda: rt.exports.options(mid),

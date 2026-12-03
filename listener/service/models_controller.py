@@ -1,7 +1,8 @@
-"""Teste do token Hugging Face (`--hf-check`) e preparo de modelos (`--live --prepare`) no serviço (Lote W1.4, sem Qt)."""
+"""Teste do token Hugging Face (`--hf-check`) e preparo do modelo local (`--prepare-rag`) no serviço (sem Qt)."""
 from __future__ import annotations
 
 import json
+import os
 import threading
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
@@ -15,8 +16,7 @@ if TYPE_CHECKING:
 
 log = get_logger("service.models")
 
-LIVE, RAG = "live", "rag"
-LIVE_SIZES_MB = {"small": 486, "base": 148}
+RAG = "rag"
 HF_DEADLINE_S = 20.0
 EXIT_WAIT_S = 10.0
 USER_CANCELED = "download cancelado"
@@ -39,8 +39,18 @@ def _kill_proc(proc: ChildProcess | None) -> None:
             proc.kill()
 
 
+def _decode_json_line(raw: bytes) -> dict[str, Any]:
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        raise ValueError("linha vazia")
+    msg = json.loads(text)
+    if not isinstance(msg, dict):
+        raise TypeError("mensagem JSON não é objeto")
+    return msg
+
+
 class ModelsController:
-    """Gerencia teste do token Hugging Face em filho e preparo de modelos com progresso SSE."""
+    """Gerencia teste do token Hugging Face em filho e preparo do modelo local (`e5-small`) com progresso SSE."""
 
     def __init__(self, runtime: ServiceRuntime, *, hf_deadline_s: float = HF_DEADLINE_S) -> None:
         self._rt = runtime
@@ -49,8 +59,8 @@ class ModelsController:
         self._prep_proc: ChildProcess | None = None
         self._hf_proc: ChildProcess | None = None
         self._closed = False
-        self._what = LIVE
-        self._state: dict[str, Any] = {"state": "idle", "what": LIVE, "model": "", "status": "", "fraction": 0.0, "message": ""}
+        self._what = RAG
+        self._state: dict[str, Any] = {"state": "idle", "what": RAG, "model": "", "status": "", "fraction": 0.0, "message": ""}
         self._error = ""
         self._done = False
 
@@ -60,25 +70,18 @@ class ModelsController:
             return self._prep_proc is not None
 
     def status(self) -> dict[str, Any]:
-        from ..config.defaults import SPECS
-        from ..live.client import is_fake, live_models_dir, required_models, whisper_model_dir
         from ..llm import local_embed
         from ..pipeline.hf_check import pyannote_ready
+        from ..platform.common.paths import models_dir
 
         mdir_raw = self._rt.store.get_setting("pipeline.models_dir")
-        req = required_models(self._rt.store.get(SPECS["live.model"]))
-        mdir = live_models_dir(mdir_raw)
-        missing = [] if is_fake() else [m for m in req if not (whisper_model_dir(mdir, m) / "model.bin").exists()]
+        mdir = models_dir(mdir_raw)
         loc_ok, loc_reason = local_embed.status(mdir_raw)
-        py_ok = True if is_fake() else pyannote_ready(mdir)
+        fake_pipeline = os.environ.get("LISTENER_PIPELINE", "").strip().lower() == "fake"
+        py_ok = True if fake_pipeline else pyannote_ready(mdir)
         with self._lock:
             prep = dict(self._state)
         return {
-            "live": {
-                "ready": not missing, "missing": missing,
-                "missing_size_mb": sum(LIVE_SIZES_MB.get(m, 0) for m in missing), "required": list(req),
-                "status_text": ("faltam: " + ", ".join(missing)) if missing else ("prontos (" + " e ".join(req) + ")"),
-            },
             "rag": {
                 "ready": bool(loc_ok),
                 "status_text": ("pronta (e5-small na pasta de modelos; sem custo e sem rede)" if loc_ok
@@ -162,13 +165,13 @@ class ModelsController:
         return {"ok": st == Status.OK, "status": st, "badge": badge, "tone": tone,
                 "message": describe(found), "repo": str(found.get("repo") or "")}
 
-    # ---------------------------------------------------------------- preparo (--live --prepare)
-    def start_prepare(self, what: str = LIVE) -> dict[str, Any]:
+    # ---------------------------------------------------------------- preparo (--prepare-rag)
+    def start_prepare(self, what: str = RAG) -> dict[str, Any]:
         from ..platform.common import process
 
-        target_what = str(what or LIVE).strip().lower()
-        if target_what not in (LIVE, RAG):
-            raise ValueError("informe 'live' ou 'rag'")
+        target_what = str(what or RAG).strip().lower()
+        if target_what != RAG:
+            raise ValueError("informe 'rag'")
         with self._lock:
             if self._prep_proc is not None:
                 return {"ok": False, "blocked": "running", **dict(self._state)}
@@ -176,8 +179,8 @@ class ModelsController:
                 return {"ok": False, "blocked": "recording", "message": "Pare a gravação antes de baixar modelos."}
             self._what, self._error, self._done = target_what, "", False
             try:
-                proc = self._rt.platform.spawn_child(process.live_prepare_command(self._rt.store.base_dir, target_what),
-                                                     process.live_env(1))
+                proc = self._rt.platform.spawn_child(process.rag_prepare_command(self._rt.store.base_dir),
+                                                     process.worker_env(1))
             except Exception as e:
                 state = self._set_state_locked({"state": "error", "message": f"não consegui iniciar: {e}"})
                 return {"ok": False, **state}
@@ -195,8 +198,6 @@ class ModelsController:
         return {"ok": True, **state}
 
     def _read_prepare(self, proc: ChildProcess) -> None:
-        from ..live.protocol import decode_line
-
         stdout = proc.stdout
         try:
             while stdout is not None:
@@ -204,8 +205,8 @@ class ModelsController:
                 if not raw:
                     break
                 try:
-                    msg = decode_line(raw)
-                except ValueError:
+                    msg = _decode_json_line(raw)
+                except (ValueError, TypeError):
                     continue
                 self._apply_prepare_msg(proc, msg)
         except (OSError, ValueError):

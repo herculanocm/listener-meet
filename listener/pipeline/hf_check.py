@@ -2,7 +2,7 @@
 nível do módulo (a interface lê as constantes; o filho importa o hub só no teste). `pipeline/models.py` usa as mesmas
 mensagens ao baixar os modelos (`classify`), e a tela do teste também, sem o prefixo do dono dos repositórios.
 
-`python -m listener --hf-check [--db DIR]`, no molde do `--live --prepare`: o token chega pelo stdin, numa linha (nunca na
+`python -m listener --hf-check [--db DIR]`, no molde do `--prepare-rag`: o token chega pelo stdin, numa linha (nunca na
 linha de comando nem no log); o ambiente é o do worker (o app lança com `process.worker_env`, e o `HF_HOME` fica na pasta de
 modelos do banco, sem o modo offline e sem telemetria); o filho faz `whoami` e o `auth_check` dos dois repositórios, com prazo
 próprio de `DEADLINE_S`, escreve uma linha JSON (`{"type": "result", "status", "message", "repo"}`) e sai. O app mata o filho
@@ -155,7 +155,7 @@ def serve(stdin: BinaryIO, stdout: BinaryIO, deadline_s: float = DEADLINE_S) -> 
 
 def _models_dir(db: str | None) -> Path:
     """A pasta de modelos do banco (só leitura), ou a padrão."""
-    from ..live.client import live_models_dir
+    from ..platform.common.paths import models_dir
 
     setting = ""
     if db:
@@ -166,7 +166,7 @@ def _models_dir(db: str | None) -> Path:
                 setting = store.get_setting("pipeline.models_dir")
         except Exception:  # sem o banco, a pasta padrão (o teste não depende dela)
             setting = ""
-    return live_models_dir(setting)
+    return models_dir(setting)
 
 
 def main(argv: list[str] | None = None) -> int:

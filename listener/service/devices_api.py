@@ -1,6 +1,7 @@
 """Rotas de dispositivos, prévia de monitores, troca em gravação, tela e teste de eco (Lote W1.2, sem Qt)."""
 from __future__ import annotations
 
+import io
 import threading
 import time
 from contextlib import suppress
@@ -8,11 +9,11 @@ from typing import TYPE_CHECKING, Any
 
 from ..config.defaults import SPECS
 from ..model import DeviceReason, SourceKind
-from . import screen_capture
 from .device_queue import ACTION_TIMEOUT_S, READ_TIMEOUT_S, DeviceQueueTimeoutError
 
 if TYPE_CHECKING:
     from ..platform.base import AudioDevice
+    from ..platform.screen_types import Frame
     from .runtime import ServiceRuntime
 
 
@@ -56,6 +57,20 @@ def find_mic(rt: ServiceRuntime, device_id: str | None, *, allow_follow_none: bo
     )
 
 
+def frame_to_jpeg(frame: Frame, width: int = 320, height: int = 180, quality: int = 72) -> bytes:
+    """Converte um `Frame` BGRA em miniatura JPEG (prévia de monitor da F5.27)."""
+    import numpy as np
+    from PIL import Image
+
+    w, h = frame.width, frame.height
+    raw = np.frombuffer(frame.data, dtype=np.uint8).reshape(h, frame.stride)[:, :w * 4].reshape(h, w, 4)
+    img = Image.fromarray(np.ascontiguousarray(raw[..., 2::-1]), "RGB")
+    img.thumbnail((max(1, width), max(1, height)), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=quality)
+    return buf.getvalue()
+
+
 def monitor_preview_jpeg(rt: ServiceRuntime, monitor_key: str) -> bytes:
     mon = next((m for m in rt.platform.monitors() if m.key == monitor_key), None)
     if mon is None:
@@ -63,7 +78,7 @@ def monitor_preview_jpeg(rt: ServiceRuntime, monitor_key: str) -> bytes:
     frame = rt.platform.grab_screen(mon.rect)
     if frame is None:
         raise KeyError("prévia indisponível")
-    return screen_capture.frame_to_jpeg(frame, 320, 180, 72)
+    return frame_to_jpeg(frame, 320, 180, 72)
 
 
 def _close_test_handles(mic_handle: Any, r_handle: Any) -> None:

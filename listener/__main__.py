@@ -4,8 +4,7 @@
 Flags de filhos e diagnóstico:
   --selftest [--seconds N] [--app EXE] [--db DIR]   grava N s sem interface, imprime estatísticas e continuidade
   --check DIR [--meeting ID]                        relatório de continuidade, deriva (F1.1 A7) e alinhamento L/R (U-016),
-                                                    pedaços órfãos e arquivos de áudio ausentes; bloco `live` com a medição
-                                                    do G4 (F4: atraso, CPU, nome, parciais); bloco `rag` por reunião e um
+                                                    pedaços órfãos e arquivos de áudio ausentes; bloco `rag` por reunião e um
                                                     objeto `rag` geral no fim com a medição do G5 (F5: índice, vetores,
                                                     buscas por palavra, U-027, custo); bloco `identity` por reunião e no
                                                     resumo final com a medição do G3 (`decision_source`, F6.2); abre o
@@ -13,10 +12,7 @@ Flags de filhos e diagnóstico:
   --worker [--db DIR] [--once] [--light]            worker da fila de processamento (F2): o app o lança sozinho; à mão
                                                     serve para testes (LISTENER_PIPELINE=fake) e diagnóstico; `--light` é
                                                     o worker leve da F3 (só jobs de LLM, sem torch; LISTENER_LLM=fake)
-  --live --db DIR --meeting ID                      processo ao vivo (F4): o app o lança ao gravar e conversa por stdin e
-                                                    stdout (LISTENER_LIVE=fake nos testes)
-  --live --prepare [--what live|rag] [--db DIR]     baixa os modelos do ao vivo (small e base, `live`, o padrão) ou o e5-small
-                                                    da busca local (`rag`, F5.1), progresso em linhas JSON
+  --prepare-rag [--db DIR]                          baixa o modelo e5-small da busca local (`rag`, F5.1), progresso em linhas JSON
   --screen --db DIR --meeting ID                    filho da gravação da tela (F5.27): o app o lança ao gravar a tela e
                                                     conversa por stdin e stdout (LISTENER_SCREEN=fake nos testes)
   --hf-check [--db DIR]                             testa o token do Hugging Face lido do stdin (F5.11, A-29): o "Testar"
@@ -139,18 +135,6 @@ def meeting_report(store: Store, meeting_id: int) -> dict[str, Any]:
     out["drift"] = (stop or {}).get("data", {}).get("drift") if stop else None
     out["unsaved"] = (stop or {}).get("data", {}).get("unsaved") if stop else None
     out["alignment"] = alignment(store, meeting_id)
-    try:                                                     # F4 item 11: medição do G4, só leitura
-        from .live.report import live_report
-
-        out["live"] = live_report(store, meeting_id, events, channels)
-    except Exception as e:                                   # o bloco do ao vivo nunca derruba o relatório da F1
-        out["live"] = {"error": f"{type(e).__name__}: {e}"}
-    try:                                                     # F5.20 (C14): as sugestões ao vivo, só leitura
-        from .live.report import suggestions_report
-
-        out["suggestions"] = suggestions_report(store, meeting_id)
-    except Exception as e:                                   # o bloco das sugestões também nunca derruba o relatório
-        out["suggestions"] = {"error": f"{type(e).__name__}: {e}"}
     try:                                                     # F5 item 13: o índice da reunião (G5), só leitura
         from .rag.report import meeting_rag
 
@@ -222,7 +206,7 @@ def downgrade(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Despacha o papel do processo (app, worker, ao vivo, diagnóstico). Na saída, de qualquer papel, a fila do log esvazia
+    """Despacha o papel do processo (serviço, worker, tela, preparo, diagnóstico). Na saída, de qualquer papel, a fila do log esvazia
     e o arquivo fecha: a thread do listener é daemon, e as últimas linhas ("app encerrado", "job N concluído") se perdiam
     quando o processo terminava antes dela. F5.8: a exceção que escapa vai para o log antes do `shutdown` (o `excepthook` só
     roda depois, já sem handler); segue adiante, e no `.exe` sem console o PyInstaller a mostra numa caixa de erro."""
@@ -242,10 +226,10 @@ def main(argv: list[str] | None = None) -> int:
 def _dispatch(argv: list[str] | None) -> int:
     _utf8()
     argv = list(sys.argv[1:] if argv is None else argv)
-    if "--live" in argv:                                     # o processo ao vivo tem o seu próprio parser e log (F4)
-        from .live.proc import main as live_main
+    if "--prepare-rag" in argv:                              # F5.1 (D-157): download do e5-small em filho isolado
+        from .llm.local_prepare import main as prepare_rag_main
 
-        return live_main([a for a in argv if a != "--live"])
+        return prepare_rag_main([a for a in argv if a != "--prepare-rag"])
     if "--screen" in argv:                                   # F5.27: o filho da tela tem o seu próprio parser e log
         from .screen_rec.proc import main as screen_main
 

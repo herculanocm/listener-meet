@@ -1,6 +1,5 @@
 """Fachada `Store`: os repositórios por domínio (`settings`, `meetings`, `audio`, `people`; F2: `jobs`, `profiles`,
-`segments`; F3: `providers`, `summaries`, `actions`, `llm_calls`, `chat`; F4: `captions`; F5: `rag`; F5.20: `suggestions`;
-F5.27: `screen`)
+`segments`; F3: `providers`, `summaries`, `actions`, `llm_calls`, `chat`; F5: `rag`; F5.27: `screen`)
 atrás dos nomes de método da F1. Uma conexão por thread (M-02/M-18); `with Store(dir) as s:` fecha ao sair;
 `Store.open_readonly(dir)` para o `--check`; `Store.open_worker(dir)` para o worker da F2 (`StoreRole`)."""
 from __future__ import annotations
@@ -16,7 +15,6 @@ from ..model import EventType, MeetingStatus, StoreRole
 from . import floors, space
 from .actions import ActionsRepo
 from .audio import AudioRepo, ChannelStats, ChunkData, ChunkMeta, ContinuityIssue
-from .captions import CaptionsRepo
 from .chat import ChatRepo
 from .core import LEGACY_AUDIO_FILE, MAIN_FILE, Core, with_offset
 from .jobs import JobsRepo
@@ -29,7 +27,6 @@ from .rag import RagRepo
 from .screen import ScreenRepo
 from .segments import SegmentsRepo
 from .settings import SettingsRepo
-from .suggestions import SuggestionsRepo
 from .summaries import SummariesRepo
 
 if TYPE_CHECKING:
@@ -56,8 +53,6 @@ class Store:
         self.actions = ActionsRepo(self.core)
         self.llm_calls = LlmCallsRepo(self.core)
         self.chat = ChatRepo(self.core)
-        self.captions = CaptionsRepo(self.core)
-        self.suggestions = SuggestionsRepo(self.core)       # F5.20: as sugestões ao vivo e as avaliações
         self.screen = ScreenRepo(self.core)                 # F5.27: a tela gravada, nos arquivos mensais da tela
         self.rag = RagRepo(self.core)
         if role == StoreRole.APP:
@@ -167,10 +162,8 @@ class Store:
         return self.meetings.get_preset(preset_id)
 
     def upsert_preset(self, name: str, mic_device_id: str | None, mic_device_name: str | None, source_kind: str,
-                      source_exe: str | None, sample_rate: int = 16000, is_in_room: bool = False, *,
-                      live_enabled: bool | None = None, live_names: bool | None = None) -> int:
-        return self.meetings.upsert_preset(name, mic_device_id, mic_device_name, source_kind, source_exe, sample_rate, is_in_room,
-                                           live_enabled=live_enabled, live_names=live_names)
+                      source_exe: str | None, sample_rate: int = 16000, is_in_room: bool = False) -> int:
+        return self.meetings.upsert_preset(name, mic_device_id, mic_device_name, source_kind, source_exe, sample_rate, is_in_room)
 
     def delete_preset(self, preset_id: int) -> bool:
         return self.meetings.delete_preset(preset_id)

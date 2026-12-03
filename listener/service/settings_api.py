@@ -25,8 +25,6 @@ CATEGORY_OF = {
     "pipeline": "processing",
     "llm": "llm",
     "minutes": "llm",
-    "live": "live",
-    "suggest": "live",
     "screen_rec": "capture",
     "rag": "search",
     "log": "data",
@@ -41,9 +39,6 @@ PROMPT_LABELS: dict[str, str] = {
     "minutes": "Ata e ações",
     "minutes_memo": "Memorando da ata",
     "executive": "Resumo executivo",
-    "partial": "Resumo parcial ao vivo",
-    "suggest": "Sugestões ao vivo",
-    "suggest_memo": "Memorando do assistente",
     "chat": "Chat da reunião",
     "rag_sql": "Consultas à base (SQL)",
     "rag_answer": "Resposta sobre a base",
@@ -257,8 +252,6 @@ def upsert_preset(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
         source_exe=body.get("source_exe"),
         sample_rate=int(body.get("sample_rate") or 16000),
         is_in_room=bool(body.get("is_in_room", False)),
-        live_enabled=body.get("live_enabled"),
-        live_names=body.get("live_names"),
     )
     return {"id": pid, "presets": [dict(p) for p in rt.store.list_presets()]}
 

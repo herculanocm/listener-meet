@@ -32,6 +32,11 @@ def data_dir_suggestion() -> Path:
     return base / APP
 
 
+def models_dir(setting: str = "") -> Path:
+    """Pasta dos modelos locais (F2/F5.1): o caminho configurado ou `<dados>/models`."""
+    return Path(setting).expanduser() if setting else data_dir_suggestion() / "models"
+
+
 def synced_folder_name(path: Path | str) -> str | None:
     """Nome do serviço de sincronização se o caminho estiver dentro de uma pasta sincronizada."""
     for part in Path(path).parts:

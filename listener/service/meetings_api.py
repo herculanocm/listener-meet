@@ -325,15 +325,6 @@ def add_meeting_marker(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]
     return {"id": mid, "meeting_id": meeting_id, "t_ms": t_ms, "note": note}
 
 
-def get_suggestions(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
-    out = [{
-        **dict(s),
-        "options": [{**dict(o), "facts": _parse_json(o.get("facts_json"), [])}
-                    for o in rt.store.suggestions.options_for(int(s["id"]))],
-    } for s in rt.store.suggestions.list_for_meeting(meeting_id)]
-    return {"meeting_id": meeting_id, "suggestions": out}
-
-
 def get_meeting_chat(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
     return {
         "meeting_id": meeting_id,

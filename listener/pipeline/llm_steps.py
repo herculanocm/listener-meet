@@ -8,7 +8,7 @@ tarefa a tarefa, só depois de o `Completion` chegar; o provedor nasce e fecha d
 hora e nunca entra em `config_json`, eventos ou erros (redação). Modo hierárquico por tokens (60 % da janela) ou quando o
 provedor devolve "request too large". Custo estimado antes de rodar: acima de `llm.cost_alert_usd`, as tarefas opcionais
 (executivo e transcrição revisada) ficam de fora no job automático e a revisão oferece gerá-las (P5). O alerta é da reunião:
-soma o que ela já gastou fora deste job (resumo parcial ao vivo, glossário, chat, jobs anteriores; F4 Q6).
+soma o que ela já gastou fora deste job (glossário, chat, jobs anteriores).
 F5.3 (A-02, A-06): toda saída sai no idioma da reunião (`build_context`); depois de uma troca de idioma (o job pai com
 `reason = language`), o núcleo entra como pedido manual, sem o corte do alerta de custo. F5.6 (A-05): sozinho, só o núcleo
 (identidade, título, revisada); ata, executivo e pré-resumo só a pedido (`llm_requests`, que passa `requested`). F5.6 L2: o
@@ -107,7 +107,6 @@ class Context:
     candidates: tuple[Person, ...]
     marker_notes: dict[int, str]
     raw_lines: tuple[Line, ...] = ()            # F5.28: texto bruto do Whisper só para `_task_revise`
-    screens: tuple[tuple[int, str], ...] = ()   # F6.1: resumos das telas vistas na reunião
     open_actions: tuple[OpenActionRef, ...] = ()  # F6.1 (U-193): ações abertas anteriores dos participantes
     minutes_memo: str | None = None             # F6.2: memorando de estilo da ata (`minutes.memo`)
     discarded_actions: tuple[str, ...] = ()     # F6.2: anti-padrões de ações descartadas pelo usuário
@@ -358,7 +357,7 @@ def build_context(store: Store, meeting_id: int, parent_job_id: int) -> Context:
                                            exclude_meeting_id=meeting_id)
     minutes_memo, discarded, title_ex = _learning_signals(store)
     return Context(meeting, ctx, segments, clusters, people, tuple(lines), tuple(identify), by_id, tuple(ranked),
-                   {m.id: m.note for m in markers}, tuple(raw_lines), tuple(store.suggestions.all_screen_summaries(meeting_id)),
+                   {m.id: m.note for m in markers}, tuple(raw_lines),
                    load_open_actions(store, meeting_id, anchor_ids), minutes_memo, discarded, title_ex)
 
 
@@ -649,7 +648,7 @@ class LlmJobRunner(BaseJobRunner):
 
         per_task = estimate_steps(tokens, self.tasks, price_of)
         total = sum(est or 0.0 for est in per_task.values())
-        # F4 Q6: o alerta é da reunião; o que ela já gastou fora deste job (parcial ao vivo, glossário, chat) entra na conta
+        # O alerta é da reunião: o que ela já gastou fora deste job (glossário, chat) entra na conta
         # (as chamadas das tentativas anteriores deste job já estão na estimativa, por isso saem do gasto)
         spent = max(0.0, (self.store.llm_calls.cost_for_meeting(self.meeting_id)[0] or 0.0) - self.cost_usd)
         if self.auto and text and spent + total * 2.0 > self.config.cost_alert_usd:
@@ -835,7 +834,7 @@ class LlmJobRunner(BaseJobRunner):
         if direct:
             try:
                 mctx = prompts.minutes.MinutesCtx(
-                    ctx.meeting_ctx, ctx.lines, people, screens=ctx.screens, open_actions=ctx.open_actions,
+                    ctx.meeting_ctx, ctx.lines, people, open_actions=ctx.open_actions,
                     memo=ctx.minutes_memo, discarded_actions=ctx.discarded_actions,
                 )
                 msgs = self.config.build(LlmTask.MINUTES, mctx)

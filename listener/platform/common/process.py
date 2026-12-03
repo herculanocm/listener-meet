@@ -1,7 +1,8 @@
 """Processos, portável (F2 item 2, CP15): lançar o worker solto do app, baixar a própria prioridade, medir a memória e
 montar o comando e o ambiente do worker. O win32 sobrescreve `spawn_detached`, `spawn_child`, `lower_own_priority` e
 `memory_rss` em `platform/win32/`; aqui fica o que serve a posix (e ao Windows sem a camada, como fallback). Nunca
-`preexec_fn` (não é seguro num processo com threads): o filho ao vivo da F4 é rebaixado pelo pai logo depois de nascer."""
+`preexec_fn` (não é seguro num processo com threads): filhos (`--screen`, `--prepare-rag`, `--hf-check`) são rebaixados
+pelo pai logo depois de nascer."""
 from __future__ import annotations
 
 import os
@@ -14,7 +15,7 @@ NICE_STEP = 10
 NICE_MAX = 19
 WORKER_FLAG = "--worker"
 LIGHT_FLAG = "--light"           # F3: worker leve (só jobs `llm`, sem torch)
-LIVE_FLAG = "--live"             # F4: processo ao vivo (legendas), preso à gravação
+PREPARE_RAG_FLAG = "--prepare-rag"  # F5.1 (D-157): preparo do modelo e5-small da busca local
 SCREEN_FLAG = "--screen"         # F5.27: o filho da gravação da tela, preso à tela da reunião
 OPEN_FLAG = "--open"             # F5.13: a tela pedida ao app (o ícone fixado, o Jump List)
 
@@ -28,27 +29,17 @@ def worker_command(light: bool = False, db_dir: str | Path | None = None) -> lis
     return [sys.executable, "-m", "listener", *flags]
 
 
-def live_command(db_dir: str | Path, meeting_id: int) -> list[str]:
-    """`python -m listener --live --db DIR --meeting ID` no venv; `listener-meet.exe --live ...` empacotado (F4, F5.8)."""
-    flags = [LIVE_FLAG, "--db", str(db_dir), "--meeting", str(int(meeting_id))]
-    if getattr(sys, "frozen", False):
-        return [sys.executable, *flags]
-    return [sys.executable, "-m", "listener", *flags]
-
-
 def screen_command(db_dir: str | Path, meeting_id: int) -> list[str]:
-    """F5.27: `python -m listener --screen --db DIR --meeting ID` no venv; `listener-meet.exe --screen ...` empacotado, pelo
-    mesmo caminho do `--live`."""
+    """F5.27: `python -m listener --screen --db DIR --meeting ID` no venv; `listener-meet.exe --screen ...` empacotado."""
     flags = [SCREEN_FLAG, "--db", str(db_dir), "--meeting", str(int(meeting_id))]
     if getattr(sys, "frozen", False):
         return [sys.executable, *flags]
     return [sys.executable, "-m", "listener", *flags]
 
 
-def live_prepare_command(db_dir: str | Path | None = None, what: str = "live") -> list[str]:
-    """`--live --prepare [--what rag] [--db DIR]`: baixa `small` e `base` (o padrão, `live`) ou o e5-small da busca local
-    (`rag`, F5.1 A-08) fora da gravação, com progresso em linhas JSON no stdout."""
-    flags = [LIVE_FLAG, "--prepare", *(("--what", what) if what != "live" else ()), *(("--db", str(db_dir)) if db_dir else ())]
+def rag_prepare_command(db_dir: str | Path | None = None) -> list[str]:
+    """`--prepare-rag [--db DIR]`: baixa o e5-small da busca local (F5.1) com progresso em linhas JSON no stdout."""
+    flags = [PREPARE_RAG_FLAG, *(("--db", str(db_dir)) if db_dir else ())]
     if getattr(sys, "frozen", False):
         return [sys.executable, *flags]
     return [sys.executable, "-m", "listener", *flags]
@@ -89,14 +80,9 @@ def spawn_detached(argv: list[str], env: Mapping[str, str] | None = None) -> int
     return int(p.pid)
 
 
-def live_env(threads: int, base: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Ambiente do processo ao vivo: as threads do Whisper (`live.threads`) também limitam OpenMP e MKL antes da carga."""
-    return worker_env(threads, base)
-
-
 def spawn_child(argv: list[str], env: Mapping[str, str] | None = None) -> subprocess.Popen[bytes]:
-    """F4: filho com stdin e stdout binários e stderr descartado, na sessão do app (morre com a gravação); no posix, `nice
-    +10` aplicado pelo pai logo depois de nascer (`setpriority`, o equivalente seguro do `preexec_fn`)."""
+    """Filho com stdin e stdout binários e stderr descartado, na sessão do app (`--screen`, `--prepare-rag`, `--hf-check`);
+    no posix, `nice +10` aplicado pelo pai logo depois de nascer (`setpriority`, o equivalente seguro do `preexec_fn`)."""
     p = subprocess.Popen(argv, env=dict(env) if env is not None else None, stdin=subprocess.PIPE,  # noqa: S603
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True)
     lower_priority_of(p.pid)

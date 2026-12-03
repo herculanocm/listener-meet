@@ -26,7 +26,7 @@ _TERMINAL_STATUSES = frozenset({str(JobStatus.DONE), str(JobStatus.ERROR), str(J
 
 
 def write_lease(rt: ServiceRuntime) -> None:
-    if not rt.live.has_live_child() and not rt.store.get(SPECS["pipeline.pause_on_record"]):
+    if not rt.store.get(SPECS["pipeline.pause_on_record"]):
         return
     until = (datetime.now().astimezone() + timedelta(seconds=LEASE_S)).isoformat(timespec="milliseconds")
     with suppress(Exception):

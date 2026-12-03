@@ -1,10 +1,8 @@
 """Respostas padrão do `FakeProvider` por tarefa, derivadas do próprio pedido (contrato "Testes sem rede"): `identify` devolve
 a pessoa cujo nome aparece na transcrição com a citação literal; `minutes` cita segmentos reais e os marcadores; `revise`
-devolve os segmentos do bloco com pontuação; `glossary`, `title`, `executive`, `pre_summary`, `transcribe` e `chat` têm saídas
-estáveis; `partial` (F4) mantém os itens do parcial anterior e acrescenta uma decisão na primeira legenda nova e uma ação na
-última; `rag_chat` (F5) cita as primeiras falas dos trechos enviados por apelido; `suggest` (F5.20) devolve as opções que a
-linha do modo pede, citando as primeiras legendas, e `suggest_memo` um memorando fixo. Tudo válido nos esquemas do projeto, para os
-testes do runner e o worker leve com `LISTENER_LLM=fake`."""
+devolve os segmentos do bloco com pontuação; `glossary`, `title`, `executive`, `pre_summary`, `transcribe`, `minutes_memo` e `chat`
+têm saídas estáveis; `rag_chat` (F5) cita as primeiras falas dos trechos enviados por apelido. Tudo válido nos esquemas do projeto,
+para os testes do runner e o worker leve com `LISTENER_LLM=fake`."""
 from __future__ import annotations
 
 import json
@@ -152,62 +150,10 @@ def transcribe(req: Request) -> dict[str, Any]:
                                              {"start_s": round(seconds / 2, 2), "end_s": round(seconds, 2), "text": "quatro cinco seis"}]}
 
 
-def partial(req: Request) -> dict[str, Any]:
-    text = _user_text(req)
-    lines = parse_lines(_after(text, "Legendas novas (formato: #caption_id [mm:ss] falante: texto):\n"))
-    try:
-        previous = json.loads(_after(text, "Resumo parcial anterior (JSON):\n").split("\n\nLegendas novas", 1)[0])
-    except ValueError:
-        previous = {}
-    previous = previous if isinstance(previous, dict) else {}
-    decisions = list(previous.get("decisions") or [])
-    actions = list(previous.get("actions") or [])
-    if lines:
-        decisions.append({"text": f"Decidido: {lines[0].text}"[:300], "caption_id": lines[0].segment_id})
-        owner = lines[-1].speaker if lines[-1].speaker not in ("Participante",) else None
-        actions.append({"text": f"Retomar: {lines[-1].text}"[:300], "caption_id": lines[-1].segment_id, "owner": owner})
-    news = f"{len(lines)} {'legenda nova' if len(lines) == 1 else 'legendas novas'}"
-    summary = (str(previous.get("summary") or "") + f" Parcial simulado com {news}.").strip()
-    return {"summary": summary[-1000:], "decisions": decisions[-15:], "actions": actions[-15:]}
-
-
 def chat(req: Request) -> str:
     lines = _lines(req)
     stamp = lines[0].stamp if lines else "00:00"
     return f"Resposta simulada com citação [{stamp}] e outra fora da transcrição [59:59]."
-
-
-MODE_RE = re.compile(r"^Modo: (fala), (\d+) opções\.$|^Modo: (situar), 3 itens\.$", re.MULTILINE)
-SPEAK_KINDS = ("Perguntar", "Posicionar", "Propor o próximo passo", "Alinhar o decidido", "Pedir tempo")
-ORIENT_KINDS = ("Assunto", "Decidido", "Pendente")
-
-
-def suggest(req: Request) -> dict[str, Any]:
-    """F5.20: o número de opções da última linha do pedido ("Modo: fala, N opções."; 3 no "Me situar"), de tipos distintos,
-    cada uma citando os dois primeiros `caption_id` das legendas do pedido; o fio diz quantas legendas leu."""
-    text = _user_text(req)
-    m = MODE_RE.search(text)
-    orient = bool(m and m.group(3))
-    n = 3 if orient or m is None else max(1, min(4, int(m.group(2))))
-    kinds = ORIENT_KINDS if orient else SPEAK_KINDS
-    lines = _lines(req)
-    facts = [ln.segment_id for ln in lines[:2]]
-    options: list[dict[str, Any]] = [{"kind": kinds[i % len(kinds)], "facts": facts,
-                                      "text": f"Opção simulada {i + 1}: {kinds[i % len(kinds)].lower()} sobre o que foi dito."}
-                                     for i in range(n)]
-    out: dict[str, Any] = {"options": options,
-                           "thread_summary": f"Fio simulado com {len(lines)} {'legenda' if len(lines) == 1 else 'legendas'}."}
-    if "screen_summary" in ((req.json_schema or {}).get("properties") or {}):     # F5.21: o esquema com a tela
-        images = req.image_count
-        for i, opt in enumerate(options):
-            opt["screen"] = images > 0 and i == 0                                 # a primeira opção usa a tela anexa
-        out["screen_summary"] = f"Tela simulada com {images} {'imagem' if images == 1 else 'imagens'}." if images else ""
-    return out
-
-
-def suggest_memo(req: Request) -> dict[str, Any]:
-    del req
-    return {"memo": "Prefere opções curtas e em pergunta."}
 
 
 def minutes_memo(req: Request) -> dict[str, Any]:
@@ -238,7 +184,6 @@ def rag_chat(req: Request) -> str:
 DEFAULTS: dict[LlmTask, Callable[[Request], Any]] = {
     LlmTask.IDENTIFY: identify, LlmTask.MINUTES: minutes, LlmTask.EXECUTIVE: summary_text("Resumo executivo simulado:", 1500),
     LlmTask.PRE_SUMMARY: summary_text("Pré-resumo simulado:", 600), LlmTask.TITLE: title, LlmTask.REVISE: revise,
-    LlmTask.GLOSSARY: glossary, LlmTask.TRANSCRIBE: transcribe, LlmTask.CHAT: chat, LlmTask.PARTIAL: partial,
-    LlmTask.RAG_CHAT: rag_chat, LlmTask.SUGGEST: suggest, LlmTask.SUGGEST_MEMO: suggest_memo,
-    LlmTask.MINUTES_MEMO: minutes_memo,
+    LlmTask.GLOSSARY: glossary, LlmTask.TRANSCRIBE: transcribe, LlmTask.CHAT: chat,
+    LlmTask.RAG_CHAT: rag_chat, LlmTask.MINUTES_MEMO: minutes_memo,
 }

@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from .audio_types import (KIND_BROWSER, KIND_MEETING, NAME_ID_PREFIX, TEXT_SCALE_PERCENT, AppAudio, AudioActivity, AudioDevice,
                           Endpoint, Endpoints, PlayingApp, TaskbarTask, WatchedApp, log_id, pick_device, text_scale_from_percent)
-from .screen_types import Frame, MeetingWindow, Monitor, ScreenRect
+from .screen_types import Frame, Monitor, ScreenRect
 
 import numpy as np
 
@@ -16,7 +16,7 @@ __all__ = [
     "KIND_BROWSER", "KIND_MEETING", "NAME_ID_PREFIX", "TEXT_SCALE_PERCENT",
     "AppAudio", "AudioActivity", "AudioCallback", "AudioDevice", "ByteSink", "ByteSource", "CaptureHandle",
     "ChildProcess", "Endpoint", "Endpoints", "ErrorCallback", "Frame", "Hotkeys",
-    "MeetingWindow", "MicMute", "MicWatch", "Monitor", "OutputStream", "OutputUnknownError",
+    "MicMute", "MicWatch", "Monitor", "OutputStream", "OutputUnknownError",
     "Platform", "PlayingApp", "ProcessExitWaiter", "ScreenRect", "TaskbarTask", "WatchedApp", "log_id",
     "pick_device", "text_scale_from_percent",
 ]
@@ -101,7 +101,7 @@ class ByteSource(Protocol):
 
 
 class ChildProcess(Protocol):
-    """Filho com pipes (F4, `spawn_child`): o que o cliente do ao vivo usa de um `subprocess.Popen` em modo binário."""
+    """Filho com pipes (`spawn_child`): o que o cliente da tela, do preparo e do teste HF usa de um `subprocess.Popen` binário."""
     @property
     def pid(self) -> int: ...
     @property
@@ -158,19 +158,9 @@ class Platform(Protocol):
     def pin_hint(self) -> str | None:
         return None
 
-    # F5.21 (A-10): a tela das sugestões ao vivo, em pixels físicos (os tipos em `platform/screen_types.py`). A janela do app
-    # da reunião (o pid da fonte da gravação, o executável e depois os `apps`, R-03), os monitores, o monitor em uso (o
-    # da janela em primeiro plano, senão o do cursor) e o print de um retângulo; todos rodam em qualquer thread e nunca levam
-    # título no retorno nem no log. Sem tela nesta plataforma (até a F7): nada, e a chave fica apagada
-    def meeting_window(self, pid: int | None, exe: str, apps: Sequence[str] = ()) -> MeetingWindow | None:
-        del pid, exe, apps
-        return None
-
+    # F5.27: monitores e captura de retângulo em pixels físicos (os tipos em `platform/screen_types.py`)
     def monitors(self) -> tuple[Monitor, ...]:
         return ()
-
-    def active_monitor(self) -> Monitor | None:
-        return None
 
     def grab_screen(self, rect: ScreenRect) -> Frame | None:
         del rect
@@ -234,10 +224,10 @@ class Platform(Protocol):
     # processos
     def root_pid(self, exe: str) -> int | None: ...
     def spawn_detached(self, argv: list[str], env: Mapping[str, str] | None = None) -> int: ...   # worker da F2 solto do app; pid
-    # F4: processo ao vivo preso ao app, com stdin e stdout binários (stderr descartado), prioridade abaixo do normal e,
-    # no Windows, sem janela e com o EcoQoS desligado; morre com a gravação
+    # Filho preso ao app (`--screen`, `--prepare-rag`, `--hf-check`), com stdin e stdout binários (stderr descartado),
+    # prioridade abaixo do normal e, no Windows, sem janela e com o EcoQoS desligado
     def spawn_child(self, argv: list[str], env: Mapping[str, str] | None = None) -> ChildProcess: ...
-    # F4, chamados pelo próprio filho ao vivo ao nascer: num venv do Windows o pid do `Popen` é o do lançador, então o
+    # Chamados pelo próprio filho ao nascer (e pelo build): num venv do Windows o pid do `Popen` é o do lançador, então o
     # EcoQoS se desliga de dentro; e, depois do `dup2` do fd 1, o handle padrão do SO passa a seguir o fd
     def disable_own_power_throttling(self) -> bool: ...
     def sync_stdout_handle(self) -> None: ...

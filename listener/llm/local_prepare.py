@@ -1,4 +1,4 @@
-"""Preparo da busca local da F5.1 (A-09, comportamento 2): `--live --prepare --what rag` baixa o e5-small na revisão fixada
+"""Preparo da busca local da F5.1 (A-09, comportamento 2): `--prepare-rag` baixa o e5-small na revisão fixada
 (`local_embed.REPO`, `REVISION`, `FILES`) para `<pasta de modelos>/multilingual-e5-small/`, confere o sha256 de cada arquivo e
 grava a marca `.ready` (JSON, atômica) no fim. Arquivo presente só é conferido; com o sha256 diferente, sai e é baixado de
 novo; baixado e diferente, sai e o preparo falha sem a marca. A marca antiga sai antes: um preparo que falha deixa "não
@@ -11,14 +11,17 @@ na próxima vez, com o Xet desligado pelo filho (`HF_HUB_DISABLE_XET`, R10-02). 
 os testes trocam o download (`prepare(..., download=...)`)."""
 from __future__ import annotations
 
+import argparse
 import errno
 import hashlib
 import json
 import os
+import sys
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from ..log import get_logger
 from . import local_embed
@@ -189,4 +192,58 @@ def prepare(folder: Path, emit: Emit, *, download: Download | None = None) -> in
     return 0
 
 
-__all__ = ["download_error", "file_error", "hub_download", "offline_env", "prepare", "sha256_of", "write_ready"]
+HUB_ENV = {"HF_HUB_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_SYMLINKS_WARNING": "1",
+           "HF_HUB_DISABLE_XET": "1"}     # R10-02: pelo Xet, o `.incomplete` não retoma; pelo HTTP, retoma
+
+
+def _emit_line(out: BinaryIO, msg: dict[str, Any]) -> None:
+    out.write((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
+    out.flush()
+
+
+def _is_fake() -> bool:
+    return os.environ.get("LISTENER_LLM", "").strip().lower() == "fake"
+
+
+def prepare_rag(db_dir: Path | None, out: BinaryIO) -> int:
+    """Baixa o e5-small da busca local (F5.1) emitindo JSON por linha; `LISTENER_LLM=fake` simula sem rede."""
+    from ..log import attach_file
+    from ..store import Store
+    from ..store.core import MAIN_FILE
+
+    setting = ""
+    if db_dir is not None and (db_dir / MAIN_FILE).exists():
+        try:
+            with Store.open_readonly(db_dir) as store:
+                setting = store.get_setting("pipeline.models_dir")
+                with suppress(Exception):
+                    attach_file(store.default_log_path(), store.get_setting("log.level"))
+        except Exception as e:
+            log.warning("busca local: não li a pasta de modelos (%s); usando a padrão", type(e).__name__)
+    folder = local_embed.model_dir(setting)
+    if _is_fake():
+        names = list(local_embed.FILES)
+        for i, name in enumerate(names):
+            _emit_line(out, _progress(local_embed.LABELS.get(name, name), "pronto", (i + 1) / len(names)))
+        _emit_line(out, {"type": "done", "models_dir": str(folder)})
+        return 0
+    os.environ.update({"HF_HOME": str(folder.parent / "hf"), **HUB_ENV})
+    code = prepare(folder, lambda msg: _emit_line(out, msg))
+    if code == 0:
+        _emit_line(out, {"type": "done", "models_dir": str(folder)})
+    return code
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI `--prepare-rag [--db DIR]`: baixa o e5-small da busca local com progresso em linhas JSON."""
+    from ..log import setup
+
+    setup("INFO")
+    ap = argparse.ArgumentParser(prog="listener --prepare-rag", description="Prepara o modelo e5-small da busca local (F5.1)")
+    ap.add_argument("--db", help="Pasta do banco SQLite")
+    args = ap.parse_args(argv)
+    return prepare_rag(Path(args.db) if args.db else None, sys.stdout.buffer)
+
+
+__all__ = ["HUB_ENV", "download_error", "file_error", "hub_download", "main", "offline_env", "prepare", "prepare_rag",
+           "sha256_of", "write_ready"]

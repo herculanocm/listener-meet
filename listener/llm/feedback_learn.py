@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from ..config.defaults import SPECS
@@ -26,13 +27,27 @@ from .jobconfig import LlmJobConfig
 from .prompts.minutes_memo import MAX_MEMO, MinutesMemoCtx
 from .registry import RetryingProvider, build_provider
 from .schema import SchemaError, parse_json_text, schema_hash, validate
-from .suggest_ctx import CANCELLED, NO_PROVIDER, POLL_S, TIMEOUT_S, Outcome
 from .types import TASK_REASONING, Completion, LlmTask, Request, Usage
 
 if TYPE_CHECKING:
     from ..store import Store
 
 log = get_logger("llm.feedback")
+
+TIMEOUT_S = 30.0
+POLL_S = 0.2
+NO_PROVIDER = "sem provedor de IA com chave (Configurações, Chaves de acesso)"
+CANCELLED = "cancelado"
+
+
+class Outcome(StrEnum):
+    DONE = "done"
+    NO_PROVIDER = "no_provider"
+    BUDGET = "budget"
+    ERROR = "error"
+    CANCELLED = "cancelled"
+    GONE = "gone"
+
 
 MINUTES_MEMO_MIN_EDITS = 3
 MINUTES_MEMO_MAX_ITEMS = 12

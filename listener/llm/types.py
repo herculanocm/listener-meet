@@ -10,13 +10,11 @@ from typing import Any
 
 import numpy as np
 
-from ..model import (ActionStatus, ChatRole, DecisionSource, Evidence, LlmCallStatus, RatingReason, SuggestKind, SuggestMode,
-                     SuggestStatus, SummaryKind, SummaryStatus)
+from ..model import ActionStatus, ChatRole, DecisionSource, LlmCallStatus, SummaryKind, SummaryStatus
 
 __all__ = ["LLM_JOB_TASKS", "TASK_CLASS", "TASK_REASONING", "ActionStatus", "AudioPart", "Capability", "ChatRole", "Completion",
-           "ConnectionTest", "DecisionSource", "EmbedTask", "Embeddings", "Evidence", "ImagePart", "LlmCallStatus", "LlmTask", "Message",
-           "ModelClass", "ModelInfo", "ProviderKind", "RatingReason", "Reasoning", "Request", "Role", "SuggestKind", "SuggestMode",
-           "SuggestStatus", "SummaryKind", "SummaryStatus", "Usage"]
+           "ConnectionTest", "DecisionSource", "EmbedTask", "Embeddings", "ImagePart", "LlmCallStatus", "LlmTask", "Message",
+           "ModelClass", "ModelInfo", "ProviderKind", "Reasoning", "Request", "Role", "SummaryKind", "SummaryStatus", "Usage"]
 
 
 class Role(StrEnum):
@@ -29,7 +27,7 @@ class Capability(StrEnum):
     TEXT = "text"
     JSON = "json"
     AUDIO_IN = "audio_in"
-    IMAGE_IN = "image_in"          # F5.21: imagem na entrada (a tela das sugestões ao vivo)
+    IMAGE_IN = "image_in"          # imagem na entrada (capacidade do modelo nos adaptadores)
     EMBEDDINGS = "embeddings"
     STREAMING = "streaming"
     COUNT_TOKENS = "count_tokens"
@@ -47,13 +45,10 @@ class LlmTask(StrEnum):
     TRANSCRIBE = "transcribe"
     CHAT = "chat"
     TEST = "test"
-    PARTIAL = "partial"            # F4: resumo parcial ao vivo
     RAG_EMBED = "rag_embed"        # F5: embeddings do índice (um registro em `llm_calls` por lote)
     RAG_CHAT = "rag_chat"          # F5: chat sobre todas as reuniões
     RAG_SQL = "rag_sql"            # F5.10: cada rodada de "Perguntar à base" (consultas SQL e buscas, em JSON)
     RAG_ANSWER = "rag_answer"      # F5.10: a resposta de "Perguntar à base", em streaming
-    SUGGEST = "suggest"            # F5.20: as sugestões ao vivo do que falar, a pedido, em streaming
-    SUGGEST_MEMO = "suggest_memo"  # F5.20: o memorando do que o usuário prefere nas sugestões, ao parar a gravação
     MINUTES_MEMO = "minutes_memo"  # F6.2 (D-124): o memorando do que o usuário prefere nas atas e títulos
 
 
@@ -84,9 +79,8 @@ class ModelClass(StrEnum):
 TASK_CLASS: dict[LlmTask, ModelClass] = {
     LlmTask.GLOSSARY: ModelClass.FAST, LlmTask.TITLE: ModelClass.FAST, LlmTask.PRE_SUMMARY: ModelClass.FAST,
     LlmTask.REVISE: ModelClass.FAST, LlmTask.TRANSCRIBE: ModelClass.FAST, LlmTask.CHAT: ModelClass.FAST, LlmTask.TEST: ModelClass.FAST,
-    LlmTask.PARTIAL: ModelClass.FAST, LlmTask.RAG_EMBED: ModelClass.FAST, LlmTask.RAG_CHAT: ModelClass.FAST,   # F5 Q11: o rápido
+    LlmTask.RAG_EMBED: ModelClass.FAST, LlmTask.RAG_CHAT: ModelClass.FAST,      # F5 Q11: o rápido
     LlmTask.RAG_SQL: ModelClass.FAST, LlmTask.RAG_ANSWER: ModelClass.FAST,      # F5.10 (D-073): o forte nas rodadas, por opção
-    LlmTask.SUGGEST: ModelClass.FAST, LlmTask.SUGGEST_MEMO: ModelClass.FAST,     # F5.20: o rápido (a latência manda)
     LlmTask.MINUTES_MEMO: ModelClass.FAST,                                       # F6.2: memorando de estilo da ata
     LlmTask.IDENTIFY: ModelClass.STRONG, LlmTask.MINUTES: ModelClass.STRONG, LlmTask.EXECUTIVE: ModelClass.STRONG,
 }

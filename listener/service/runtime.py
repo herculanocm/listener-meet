@@ -9,7 +9,6 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ..config.defaults import SPECS
 from ..log import get_logger
 from ..model import AppState
 from . import devices_api, media_storage, queue_ops, recording_setup
@@ -19,7 +18,6 @@ from .device_queue import ACTION_TIMEOUT_S, DeviceQueue
 from .events import EventBus
 from .export_controller import ExportController
 from .hotkeys_controller import HotkeysController
-from .live_controller import LiveController
 from .media_storage import compute_waveform, pcm_to_wav_bytes
 from .models_controller import PREPARE_INTERRUPTED, ModelsController
 from .screen_controller import ScreenController, session_t0
@@ -45,10 +43,8 @@ class ActiveSession:
     recorder: Recorder
     meeting_id: int
     title: str
-    live_enabled: bool
-    partial_enabled: bool
-    suggest_enabled: bool
     screen_monitor: str | None
+    goal: str = ""
 
 
 class ServiceRuntime:
@@ -58,7 +54,6 @@ class ServiceRuntime:
         self.store = store
         self.platform = platform
         self.bus = bus or EventBus()
-        self.live = LiveController(store, platform, self.bus)
         self.screen = ScreenController(store, platform, self.bus)
         self.hotkeys = HotkeysController(self)
         self.calls = CallController(self)
@@ -118,6 +113,18 @@ class ServiceRuntime:
             if self._session is not None:
                 self._session.screen_monitor = key
 
+    def set_session_goal(self, goal: str) -> dict[str, Any]:
+        clean = goal.strip()
+        with self._lock:
+            sess = self._session
+            if sess is None or self._state == AppState.SAVING:
+                raise ValueError("nenhuma gravação ativa")
+            mid = sess.meeting_id
+            self.store.meetings.set_goal(mid, clean or None)
+            sess.goal = clean
+        self.bus.publish("recording.state", self.recording_snapshot())
+        return {"ok": True, "meeting_id": mid, "goal": clean}
+
     def recording_snapshot(self) -> dict[str, Any]:
         with self._lock:
             sess, st, last = self._session, self._state, self._last_summary
@@ -126,21 +133,9 @@ class ServiceRuntime:
         return {
             "state": str(st), "active": True, **self._rec_fields(sess),
             "title": sess.title, "source_label": sess.recorder.source.label,
-            "live_enabled": sess.live_enabled, "partial_enabled": sess.partial_enabled,
-            "suggest_enabled": sess.suggest_enabled,
-            "caption_tray": bool(self.store.get(SPECS["live.caption_tray"])),
-            "captions": [dict(r) for r in self.store.captions.list_recent(sess.meeting_id, 80)],
-            "partial": self._latest_partial(sess.meeting_id),
-            **self.live.snapshot(sess.meeting_id),
+            "goal": sess.goal,
             **self.screen.snapshot(),
         }
-
-    def _latest_partial(self, meeting_id: int) -> dict[str, Any] | None:
-        row = self.store.summaries.current(meeting_id, "partial")
-        if row is None:
-            return None
-        return {"id": row["id"], "t_until_ms": row.get("t_until_ms"), "text": self.store.summaries.display_text(row),
-                "data_json": row.get("data_json"), "created_at": row.get("created_at")}
 
     # ---------------------------------------------------------------- dispositivos & pré-voo
     def list_devices(self) -> dict[str, Any]:
@@ -186,18 +181,12 @@ class ServiceRuntime:
                 with suppress(Exception):
                     self.platform.mic_mute().set_device(None)
                 raise
-            live_on = bool(payload.get("live_enabled", self.store.get(SPECS["live.enabled"])))
-            live_names = bool(payload.get("live_names", self.store.get(SPECS["live.names"])))
-            partial_on = bool(payload.get("live_partial", self.store.get(SPECS["live.partial"])))
-            suggest_on = bool(payload.get("suggest_enabled", self.store.get(SPECS["suggest.enabled"])))
             self._session = ActiveSession(
-                recorder=rec, meeting_id=mid, title=title or f"Reunião {mid}", live_enabled=live_on,
-                partial_enabled=partial_on, suggest_enabled=suggest_on,
+                recorder=rec, meeting_id=mid, title=title or f"Reunião {mid}",
                 screen_monitor=str(payload["screen_monitor"]) if payload.get("screen_monitor") else None,
+                goal=str(payload.get("goal") or "").strip(),
             )
             self._state, self._last_summary = AppState.RECORDING, None
-            self.live.start_for_session(rec, mid, live_enabled=live_on, live_names=live_names,
-                                        partial_enabled=partial_on, suggest_enabled=suggest_on)
             t0 = session_t0(rec)
             self.screen.attach_meeting(mid, t0)
             if self._session.screen_monitor:
@@ -262,7 +251,6 @@ class ServiceRuntime:
         self.bus.publish("recording.state", self.recording_snapshot())
         self.device_liveness.stop()
         self._stop_tick_loop()
-        self.live.stop(sess.recorder, cancel=False)
         self.screen.stop()
         stats = sess.recorder.stop()
         self.screen.wait_closed()
@@ -292,7 +280,6 @@ class ServiceRuntime:
             self._state = AppState.SAVING
         self.device_liveness.stop()
         self._stop_tick_loop()
-        self.live.stop(sess.recorder, cancel=True)
         self.screen.cancel()
         sess.recorder.cancel()
         self._release_controls(sess.recorder)
@@ -341,7 +328,6 @@ class ServiceRuntime:
             if tick is None:
                 break
             self.bus.publish("recording.tick", tick)
-            self.live.tick_partial(int(tick["meeting_id"]))
             if time.monotonic() - lease_at >= 60.0:
                 self._write_lease()
                 lease_at = time.monotonic()
@@ -383,7 +369,6 @@ class ServiceRuntime:
         self.queue_watcher.stop()
         self.calls.shutdown()
         self.hotkeys.shutdown()
-        self.live.shutdown()
         self.screen.shutdown()
         self.bus.close()
         self.device_queue.stop()
