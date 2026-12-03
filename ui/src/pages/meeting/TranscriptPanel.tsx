@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AudioLines, Play, Search } from "lucide-react";
 import type { TranscriptRow } from "../../api/types";
 import { InlineError, Skeleton } from "../../components/Primitives";
-import { playerTimeStore, type PlayerTimeStore, useIsSegmentActive } from "./playerTimeStore";
+import { playerTimeStore, type PlayerTimeStore, useActiveSegmentId, useIsSegmentActive } from "./playerTimeStore";
+import { useVirtualRows } from "./useVirtualRows";
 
 export interface EnrollDraft {
   startSec: number;
@@ -28,16 +29,15 @@ const ROW_VISIBILITY_STYLE: React.CSSProperties = {
   contain: "layout style",
 };
 
-// Linha compacta de transcrição em React.memo: mínimo de nós DOM e zero handlers por linha (F6.3, 1F.3, U-208)
-export const TranscriptRowItem = React.memo(function TranscriptRowItem({
-  row, color, timeStore,
+const TranscriptRowView = React.memo(function TranscriptRowView({
+  row, color, active, virtualRow = true,
 }: {
-  row: TranscriptRow; color: string; timeStore: PlayerTimeStore;
+  row: TranscriptRow; color: string; active: boolean; virtualRow?: boolean;
 }) {
-  const active = useIsSegmentActive(row.segment_id, timeStore);
   return (
     <div
-      role="button" tabIndex={0} data-segment-id={row.segment_id} data-active={active ? "true" : "false"} style={ROW_VISIBILITY_STYLE}
+      role="button" tabIndex={0} data-segment-id={row.segment_id} data-active={active ? "true" : "false"}
+      data-virtual-row={virtualRow ? "true" : undefined} style={ROW_VISIBILITY_STYLE}
       className={`block w-full rounded-[4px] border-l-2 px-2.5 py-1.5 text-left cursor-pointer ${
         active ? "border-[var(--accent)] bg-[var(--bg-selected)]" : "border-transparent hover:bg-[var(--bg-hover)]"
       }`}
@@ -51,6 +51,16 @@ export const TranscriptRowItem = React.memo(function TranscriptRowItem({
       <p className="m-0 mt-0.5 text-sm leading-5 text-[var(--text-secondary)]">{row.text}</p>
     </div>
   );
+});
+
+// Linha compacta de transcrição em React.memo: mínimo de nós DOM e zero handlers por linha (F6.3, 1F.3, U-208)
+export const TranscriptRowItem = React.memo(function TranscriptRowItem({
+  row, color, timeStore,
+}: {
+  row: TranscriptRow; color: string; timeStore: PlayerTimeStore;
+}) {
+  const active = useIsSegmentActive(row.segment_id, timeStore);
+  return <TranscriptRowView row={row} color={color} active={active} />;
 });
 
 function useContextDismiss(onClose: () => void): void {
@@ -167,28 +177,55 @@ function useTranscriptDelegation(rows: TranscriptRow[], onSeek: (tMs: number) =>
   };
 }
 
-// Lista de transcrição pura com botão único de hover e delegação de eventos (F6.3, 1F.3)
+// Lista de transcrição virtualizada sem biblioteca externa, com hover único e delegação (F6.3, F6.7 F, CP14)
 export const TranscriptList = React.memo(function TranscriptList({
   rows, speakerColors, timeStore = playerTimeStore, onSeek, onEnroll,
 }: {
   rows: TranscriptRow[]; speakerColors: Map<string, string>; timeStore?: PlayerTimeStore;
   onSeek: (tMs: number) => void; onEnroll: (draft: EnrollDraft) => void;
 }) {
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const del = useTranscriptDelegation(rows, onSeek, onEnroll);
+  const activeSegmentId = useActiveSegmentId(timeStore);
+  const virt = useVirtualRows(rows.length, listEl);
+  const indexById = useMemo(() => {
+    const map = new Map<number, number>();
+    for (let i = 0; i < rows.length; i++) map.set(rows[i].segment_id, i);
+    return map;
+  }, [rows]);
   useEffect(() => { timeStore.setSegments(rows); }, [rows, timeStore]);
 
   if (rows.length === 0) {
     return <p className="p-4 text-center text-xs leading-4 text-[var(--text-muted)]">Nenhuma fala encontrada.</p>;
   }
+  const visibleRows = virt.virtualized ? rows.slice(virt.start, virt.end) : rows;
+  const activeIdx = activeSegmentId != null ? (indexById.get(activeSegmentId) ?? -1) : -1;
+  const extraActive = virt.virtualized && activeIdx >= 0 && (activeIdx < virt.start || activeIdx >= virt.end) ? rows[activeIdx] : null;
+
   return (
     <div
+      ref={setListEl}
+      style={virt.virtualized ? { paddingTop: virt.paddingTop, paddingBottom: virt.paddingBottom } : undefined}
       className="relative space-y-1"
       onMouseOver={del.onMouseOver} onMouseLeave={del.onMouseLeave}
       onClick={del.onClick} onKeyDown={del.onKeyDown} onContextMenu={del.onContextMenu}
     >
-      {rows.map((row) => (
-        <TranscriptRowItem key={row.segment_id} row={row} color={speakerColors.get(row.name) ?? "var(--speaker-0)"} timeStore={timeStore} />
+      {visibleRows.map((row) => (
+        <TranscriptRowView
+          key={row.segment_id} row={row}
+          color={speakerColors.get(row.name) ?? "var(--speaker-0)"}
+          active={row.segment_id === activeSegmentId}
+        />
       ))}
+      {extraActive && (
+        <div style={{ position: "absolute", top: activeIdx * virt.rowHeight, left: 0, right: 0 }}>
+          <TranscriptRowView
+            key={extraActive.segment_id} row={extraActive}
+            color={speakerColors.get(extraActive.name) ?? "var(--speaker-0)"}
+            active virtualRow={false}
+          />
+        </div>
+      )}
       <button
         ref={del.enrollBtnRef} type="button" onClick={del.triggerHoverEnroll} style={{ display: "none" }}
         title="Cadastrar voz deste trecho livre"

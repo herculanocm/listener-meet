@@ -17,6 +17,7 @@ export interface PlayerTimeStore {
   setTime: (ms: number) => void;
   reset: () => void;
   subscribe: (listener: () => void) => () => void;
+  subscribeActive: (listener: () => void) => () => void;
   subscribeSegment: (segmentId: number, listener: () => void) => () => void;
 }
 
@@ -73,6 +74,7 @@ export function createPlayerTimeStore(): PlayerTimeStore {
   let snapshot: PlayerTimeSnapshot = { currentMs: 0, activeSegmentId: null };
   let segments: readonly SegmentSpan[] = [];
   const listeners = new Set<() => void>();
+  const activeListeners = new Set<() => void>();
   const segmentListeners = new Map<number, Set<() => void>>();
 
   const updateActive = (ms: number) => {
@@ -83,6 +85,7 @@ export function createPlayerTimeStore(): PlayerTimeStore {
     if (prevId !== nextId) {
       notifySegmentSet(segmentListeners, prevId);
       notifySegmentSet(segmentListeners, nextId);
+      for (const fn of [...activeListeners]) fn();
     }
     for (const fn of [...listeners]) fn();
   };
@@ -96,6 +99,10 @@ export function createPlayerTimeStore(): PlayerTimeStore {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
+    subscribeActive: (listener) => {
+      activeListeners.add(listener);
+      return () => { activeListeners.delete(listener); };
+    },
     subscribeSegment: (segmentId, listener) => addSegmentListener(segmentListeners, segmentId, listener),
   };
 }
@@ -105,6 +112,11 @@ export const playerTimeStore = createPlayerTimeStore();
 export function usePlayerTime(store: PlayerTimeStore = playerTimeStore): number {
   const subscribe = useCallback((cb: () => void) => store.subscribe(cb), [store]);
   return useSyncExternalStore(subscribe, () => store.get().currentMs);
+}
+
+export function useActiveSegmentId(store: PlayerTimeStore = playerTimeStore): number | null {
+  const subscribe = useCallback((cb: () => void) => store.subscribeActive(cb), [store]);
+  return useSyncExternalStore(subscribe, () => store.get().activeSegmentId);
 }
 
 export function useIsSegmentActive(segmentId: number, store: PlayerTimeStore = playerTimeStore): boolean {
