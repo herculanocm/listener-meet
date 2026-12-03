@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +99,15 @@ class _ScreenFakeChild:
         self.kill()
 
 
+def _wait_cmd(child: _ScreenFakeChild, pred: Callable[[dict[str, Any]], bool], timeout: float = 1.5) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if any(pred(cmd) for cmd in list(child.commands)):
+            return True
+        time.sleep(0.01)
+    return any(pred(cmd) for cmd in list(child.commands))
+
+
 @pytest.fixture
 def svc_screen(
     store: Store, tmp_path: Path,
@@ -169,9 +178,9 @@ def test_screen_starts_tracks_events_switches_pauses_and_stops(svc_screen: Any, 
     assert _wait_event(sub, "screen.state", lambda d: d.get("screen_state") == "recording")["screen_label"] == "Monitor 1"
 
     assert _req(server, "POST", "/api/recording/pause")[0] == 200
-    assert any(cmd.get("type") == sc.PAUSE for cmd in c0.commands)
+    assert _wait_cmd(c0, lambda cmd: cmd.get("type") == sc.PAUSE)
     assert _req(server, "POST", "/api/recording/pause")[0] == 200
-    assert any(cmd.get("type") == sc.RESUME for cmd in c0.commands)
+    assert _wait_cmd(c0, lambda cmd: cmd.get("type") == sc.RESUME)
 
     c0.push({"type": sc.LOST, "monitor": 1, "t_ms": 300})
     assert _wait_event(sub, "screen.state", lambda d: d.get("screen_state") == "lost")["screen_alert"]
@@ -183,7 +192,7 @@ def test_screen_starts_tracks_events_switches_pauses_and_stops(svc_screen: Any, 
     assert _wait_event(sub, "screen.state", lambda d: d.get("screen_label") == "Monitor 2")["screen_monitor"] == "DISPLAY2"
 
     assert _req(server, "PATCH", "/api/settings", {"settings": {"screen_rec.fps": "2"}})[0] == 200
-    assert any(cmd.get("type") == sc.PARAMS and cmd.get("fps") == 2 for cmd in c0.commands)
+    assert _wait_cmd(c0, lambda cmd: cmd.get("type") == sc.PARAMS and cmd.get("fps") == 2)
 
     assert _req(server, "POST", "/api/recording/stop")[0] == 200
     types = [e["type"] for e in store.list_events(mid)]

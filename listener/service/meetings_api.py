@@ -1,5 +1,5 @@
 """Rotas de reuniões do serviço local (F6, D-126): listagem, detalhe, transcrição, linha do tempo, resumos/ata/ações,
-marcadores, sugestões, chat da reunião, exportação (.md/.docx) e áudio WAV/waveform."""
+marcadores, chat da reunião, exportação (.md/.docx) e áudio WAV/waveform."""
 from __future__ import annotations
 
 import json

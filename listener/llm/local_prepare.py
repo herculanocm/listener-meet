@@ -205,6 +205,11 @@ def _is_fake() -> bool:
     return os.environ.get("LISTENER_LLM", "").strip().lower() == "fake"
 
 
+def _prepare_log_path(store: Any) -> Path:
+    base = Path(store.get_setting("log.path") or store.default_log_path())
+    return base.with_name(f"{base.stem}-prepare{base.suffix or '.log'}")
+
+
 def prepare_rag(db_dir: Path | None, out: BinaryIO) -> int:
     """Baixa o e5-small da busca local (F5.1) emitindo JSON por linha; `LISTENER_LLM=fake` simula sem rede."""
     from ..log import attach_file
@@ -217,7 +222,7 @@ def prepare_rag(db_dir: Path | None, out: BinaryIO) -> int:
             with Store.open_readonly(db_dir) as store:
                 setting = store.get_setting("pipeline.models_dir")
                 with suppress(Exception):
-                    attach_file(store.default_log_path(), store.get_setting("log.level"))
+                    attach_file(_prepare_log_path(store), store.get_setting("log.level") or "INFO")
         except Exception as e:
             log.warning("busca local: não li a pasta de modelos (%s); usando a padrão", type(e).__name__)
     folder = local_embed.model_dir(setting)
@@ -236,13 +241,16 @@ def prepare_rag(db_dir: Path | None, out: BinaryIO) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI `--prepare-rag [--db DIR]`: baixa o e5-small da busca local com progresso em linhas JSON."""
+    from ..config import bootstrap
     from ..log import setup
+    from ..platform.common import paths
 
     setup("INFO")
     ap = argparse.ArgumentParser(prog="listener --prepare-rag", description="Prepara o modelo e5-small da busca local (F5.1)")
     ap.add_argument("--db", help="Pasta do banco SQLite")
     args = ap.parse_args(argv)
-    return prepare_rag(Path(args.db) if args.db else None, sys.stdout.buffer)
+    db_dir = Path(args.db) if args.db else bootstrap.read_db_dir(paths.config_dir())
+    return prepare_rag(db_dir, sys.stdout.buffer)
 
 
 __all__ = ["HUB_ENV", "download_error", "file_error", "hub_download", "main", "offline_env", "prepare", "prepare_rag",

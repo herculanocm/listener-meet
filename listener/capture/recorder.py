@@ -324,7 +324,7 @@ class Recorder(ReopenMixin):
         self._failures = 0
         self._retry_at: float | None = None
         self._zeros = np.zeros(48000, np.float32)
-        # F4: desvio ao vivo (ligado pela interface, lido pela thread de trabalho); F5.9: um fanout, para a vigia de eco
+        # F5.9: fanout de desvios de áudio em tempo real (ex.: vigia de eco), lido pela thread de trabalho
         self._taps = TapFanout()
         self.tap_errors = 0
 
@@ -425,7 +425,7 @@ class Recorder(ReopenMixin):
     def switch_mic(self, device: AudioDevice | None, *, reason: str = DeviceReason.USER, strict: bool = True) -> DeviceSwitch:
         """F5.3 (A-17): troca o microfone sem parar a gravação, na thread da interface; `device` None acompanha o padrão do
         Windows (A-20). Com `strict=False`, o pedido que não está abre o padrão e segue pedido (A-16). Falhou, o anterior
-        volta; o buraco vira silêncio pelo chunker e chega ao ao vivo como `GAP`."""
+        volta; o buraco vira silêncio pelo chunker e chega aos desvios de áudio como `GAP`."""
         with self._lock:
             if self._stopped:
                 return DeviceSwitch(False, message=STOPPED_TEXT)
@@ -616,8 +616,7 @@ class Recorder(ReopenMixin):
             log.info("reunião %s: microfone %s em %d ms (pelo %s)", self.meeting_id, "mudo" if muted else "de volta", self._ms(), source)
 
     def mark(self, note: str = "", t_ms: int | None = None, origin: str | None = None) -> int:
-        """Marcador agora ou num instante já gravado (F4 U-022 e U-023: `t_ms` da legenda ou do item do resumo parcial, com a
-        `origin` no evento); o mesmo sink e o mesmo evento `marker` que a ata da F3 lê."""
+        """Marcador agora ou num instante já gravado (com `origin` opcional no evento); mesmo sink/evento lido pela ata."""
         t_ms = self._ms() if t_ms is None else max(0, int(t_ms))
         marker_id = self.sink.add_marker(self.meeting_id, t_ms, note)
         data: dict[str, Any] = {"note": note, "marker_id": marker_id}

@@ -225,3 +225,23 @@ def test_prepare_rag_fake_writes_nothing_and_real_marks_ready(tmp_path, monkeypa
     assert os.environ["HF_HUB_DISABLE_XET"] == "1"                                                       # R10-02: o HTTP retoma
     argv = process.rag_prepare_command(db)
     assert argv[-3:] == ["--prepare-rag", "--db", str(db)] and "--db" not in process.rag_prepare_command()
+
+
+def test_prepare_rag_uses_dedicated_log_and_bootstrap_fallback(tmp_path, monkeypatch):
+    from listener import log as applog
+    from listener.config import bootstrap
+
+    db, models, custom_log = tmp_path / "db", tmp_path / "modelos_boot", tmp_path / "logs" / "custom.log"
+    with Store(db) as s:
+        s.set_setting("pipeline.models_dir", str(models))
+        s.set_setting("log.path", str(custom_log))
+        s.set_setting("log.level", "DEBUG")
+    attached: list[tuple[Path, str]] = []
+    monkeypatch.setattr(applog, "attach_file", lambda p, level="INFO": attached.append((Path(p), str(level))))
+    monkeypatch.setattr(bootstrap, "read_db_dir", lambda _cfg: db)
+    monkeypatch.setenv("LISTENER_LLM", "fake")
+    out = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=out))
+    assert local_prepare.main([]) == 0
+    assert _lines(out)[-1] == {"type": "done", "models_dir": str(models / "multilingual-e5-small")}
+    assert attached == [(custom_log.with_name("custom-prepare.log"), "DEBUG")]
