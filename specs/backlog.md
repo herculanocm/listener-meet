@@ -4,7 +4,7 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-03)
-- Versão 0.28.0, esquema do banco v12. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+- Versão 0.29.0, esquema do banco v12. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -13,15 +13,17 @@ Tamanho-alvo: 12 KB.
   [F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md)), F6.5 (`0.23.0`, `D-140` a `D-147`,
   [F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md)), F6.6 (`0.24.0`, `D-144`,
   `D-148` a `D-152`, [F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md)), F6.7 (`0.25.0`, `D-153`,
-  `D-154`, `U-220`, `U-221`, [F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md)) e F6.8 (`0.28.0`,
-  `D-158`, [F6.8-reproducao-da-tela.md](features/F6.8-reproducao-da-tela.md)) implementadas (`CHANGELOG.md`). Legenda
-  ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na `0.27.0`
-  (`D-157`), preservando o esquema SQLite v12 (`CP3`); F7 é futuro.
+  `D-154`, `U-220`, `U-221`, [F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md)), F6.8 (`0.28.0`,
+  `D-158`, [F6.8-reproducao-da-tela.md](features/F6.8-reproducao-da-tela.md)) e F6.12 (`0.29.0`, `D-159`, `U-222`,
+  `U-223`, [F6.12-reidentificacao-retroativa-e-saude-de-vozes.md](features/F6.12-reidentificacao-retroativa-e-saude-de-vozes.md))
+  implementadas (`CHANGELOG.md`). Em curso no pacote liberado pelo dono (`287ef79`): F6.10, F6.11, F6.9 e F6.13.
+  Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na
+  `0.27.0` (`D-157`), preservando o esquema SQLite v12 (`CP3`); F7 é futuro.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.2+33991d0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
   `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`). A `origin/main` recebeu
-  tudo até `f51e619` (`0.27.0`, `D-157` + correção da troca de fone na gravação e no player); a `0.28.0` (`F6.8`,
-  `D-158`) aguarda `git push` e o pacote `0.28.0` (com OK do dono).
+  tudo até a `0.28.0` (`2d29d24`, `F6.8`, `D-158`); a `0.29.0` (`F6.12`, `D-159`) segue na `main` local enquanto o
+  pacote F6.10–F6.13 é fechado.
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
@@ -29,31 +31,32 @@ Tamanho-alvo: 12 KB.
   A spec F5.22 (GPU) e as specs removidas na `D-157` (`F4`, `F5.17`, `F5.20`, `F5.21`) foram apagadas; o git guarda o
   histórico.
 - Na segunda máquina dev (i7-8565U, `memory/maquina.md`), sem modelos, sem chaves, sem Rust/`cargo` e sem PyInstaller:
-  na `0.28.0` (`D-158`), a suíte inteira roda com **0 falhas** (`1.370 passed, 11 skipped` em `62,23 s` com `-p no:qt`)
-  e `node scripts/probe.mjs all` fecha 100 % verde (`9/9` flows incl. `f68`).
+  na `0.29.0` (`D-159`), a suíte inteira roda com **0 falhas** (`1.378 passed, 10 skipped` com `-p no:qt`).
 
 ## Próximos passos
-1. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), fechar o pacote **`0.28.0`**
-   (`D-155` a `D-158`, roteiro em [F6-playbook-windows.md](features/F6-playbook-windows.md)):
-   - **Concluídos**: F6 (`D-126`, `D-127`), F6.3–F6.8, Lote W3 sem PySide6 (`0.26.0`, `D-155`), otimização do build
-     (`D-156`), remoção de legenda/parcial/sugestões ao vivo (`0.27.0`, `D-157`), correção de troca de fone na gravação
-     e no player (`f51e619`) e reprodução da tela gravada na aba **Tela** (`0.28.0`, `D-158`).
-   - **Pendente na máquina alvo**:
-     - Recriar/limpar `.venv` com o novo `requirements/windows.txt` (sem `PySide6`, `shiboken6`, `pytest-qt`) e rodar
-       `pytest -q --tudo -n 4 --dist loadgroup` + `cargo test` (em `ui/src-tauri/`).
-     - Testar em uso real na casca Tauri/WebView2: abertura da Ilha sem `drawer`, reprodução da tela gravada na aba
-       **Tela** com **Tela cheia** nativa (`F6.8`), preparo do `e5-small` via `--prepare-rag` em `Configurações ->
-       Busca & Banco` (progresso SSE + `listener-prepare.log`) e `tauri_probe.py --tauri --http --sse --shots
-       --recovery` (e `--record 1800` fora de chamada).
-     - Após OK explícito do dono (`CP13`), instalar `requirements/build-windows.txt`, gerar o pacote limpo
-       `scripts/build_exe.py --zip` (`0.28.0`), conferir `listener-meet-core.exe --probe` (`ok: true`,
-       `pyside6_in_build: false`, `tests_in_build: false`) e testar a subida isolada sem `.venv`.
-2. **Próxima fase (`specs/roadmap.md`)**: `F7` (Linux e macOS — adaptadores em `listener/platform/linux/` e `macos/` e
+1. Fechar as fases restantes do pacote liberado pelo dono (`287ef79`): **F6.10** (`0.30.0`, modelos de ata) → **F6.11**
+   (`0.31.0`, séries/projetos) → **F6.9** (`0.32.0`, capítulos e contexto visual na ata) → **F6.13** (`0.33.0`, recorte
+   e print para compartilhar).
+2. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), validar e empacotar após OK explícito do dono
+   (`CP13`, roteiro em [F6-playbook-windows.md](features/F6-playbook-windows.md)):
+   - Recriar/limpar `.venv` com o novo `requirements/windows.txt` (sem `PySide6`, `shiboken6`, `pytest-qt`) e rodar
+     `pytest -q --tudo -n 4 --dist loadgroup` + `cargo test` (em `ui/src-tauri/`).
+   - Testar em uso real na casca Tauri/WebView2 os itens de "Verificar no Windows" e `tauri_probe.py --tauri --http
+     --sse --shots --recovery`.
+   - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
+     `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
+     subida isolada sem `.venv`.
+3. **Próxima fase (`specs/roadmap.md`)**: `F7` (Linux e macOS — adaptadores em `listener/platform/linux/` e `macos/` e
    empacotamento por sistema, `CP15`), após validar no uso real os itens pendentes em "Verificar no Windows" abaixo.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.12 (`0.29.0`, `D-159`, re-identificação retroativa e saúde de vozes)**: no banco real e na casca Tauri/WebView2,
+  abrir **Pessoas & Vozes → Reaplicar vozes**, clicar **Ouvir** (áudio WAV real de 5 s) e confirmar uma voz retroativa;
+  conferir no banco real se os limiares de amostra suspeita (`0,55` / `max(0,48, media - 0,18)` / `+0,05`) não geram
+  falsos alertas sobre embeddings reais do pyannote, clicar **Ouvir** e **Invalidar** no selo de amostra suspeita e
+  conferir os chips *"Mais parecidas pela voz"* na revisão inline.
 - **F6.8 (`0.28.0`, `D-158`, reprodução da tela gravada)**: na casca Tauri/WebView2 real, assistir a uma reunião real
   gravada com tela (`F5.27`, `--screen`, `libx264`, múltiplos pedaços de 60 s e intervalo sem tela) conferindo
   sincronia áudio/vídeo em `1×` e `1,5×`, troca de pedaço, cliques na transcrição, atalhos **Trecho anterior** /
@@ -261,8 +264,8 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 **Tamanho do código**
 - Acima de 400 linhas, dividir ao mexer: `capture/recorder.py`, `pipeline/llm_steps.py`, `store/rag.py`,
   `store/core.py`, `platform/win32/platform.py` (612), `tests/test_runner.py` (579), `tests/test_store.py` (837). Perto
-  do limite: `rag/agent.py`, `rag/sandbox.py`, `service/router.py` (400), `service/server.py` (398),
-  `service/runtime.py` (396), `service/meetings_api.py` (390), `ui/scripts/probe.mjs` (395),
+  do limite: `rag/agent.py`, `rag/sandbox.py`, `service/server.py` (398), `service/runtime.py` (396),
+  `store/segments.py` (396), `service/meetings_api.py` (390), `ui/scripts/probe.mjs` (395),
   `tests/test_win32_devices.py`.
 
 **Stack**

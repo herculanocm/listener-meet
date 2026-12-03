@@ -3,6 +3,21 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.29.0 (2026-12-03)
+- `F6.12` (`D-159`, `U-222`, `U-223`): re-identificação retroativa de vozes e alerta de referência ruim:
+  - Core (`listener/pipeline/voice_reid.py`, `voice_health.py`): varredura retroativa em CPU pura sobre embeddings já
+    salvos no SQLite (sem re-rodar pyannote), atualização de sugestões pendentes sob guarda SQL atômica (`CP3`/`CP11`),
+    confirmação explícita em lote liberando atas adiadas `Mode.NAMES`, diagnóstico de amostras suspeitas (cosseno médio
+    *leave-one-out*, limiar relativo `>= 3` e colisão entre perfis) e invalidação não-destrutiva (`source='invalidado'`
+    + `revisions`).
+  - Serviço (`listener/service/voice_health_api.py`, `router_sub.py`, `review_people_api.py`): rotas
+    `/api/people/retroactive*`, `/api/people/voice-health` (preservando `<= 5` SQL em `GET /api/people`) e
+    `/api/people/{pid}/samples/{eid}/invalidate`; unificação de `/api/people/unknown` em `list_unknown_groups` e
+    exposição de `voice_ranking`/`learn_hint` na revisão inline; extração de `router_sub.py` (`router.py` em 333 L).
+  - Interface (`ui/`): modal **Reaplicar vozes** (`RetroactiveVoiceModal`), selo clicável de amostras suspeitas em
+    `PeopleList`, motivo + botão **Invalidar** em `SplitProfileModal` e chips *"Mais parecidas pela voz"* no
+    `PickerSubPanel`; fluxo CDP `ui/bench/f612/voice_health.flow.mjs` registrado no `probe.mjs`.
+
 ## 0.28.0 (2026-12-03)
 - `F6.8` (`D-158`): reprodução sincronizada da tela gravada (`F5.27`) diretamente na página da reunião:
   - Serviço local (`listener/service/`): novas rotas autenticadas `GET /api/meetings/{id}/screen/chunks` (metadados

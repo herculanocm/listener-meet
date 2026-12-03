@@ -107,8 +107,9 @@ def finish_review(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
     return get_meeting_review(rt, meeting_id)
 
 
-def _release_deferred(rt: ServiceRuntime, meeting_id: int, *, force: bool = False) -> None:
-    job_id = llm_requests.release(rt.store, meeting_id, "revisão no workspace", force=force)
+def _release_deferred(rt: ServiceRuntime, meeting_id: int, *, force: bool = False,
+                      origin: str = "revisão no workspace") -> None:
+    job_id = llm_requests.release(rt.store, meeting_id, origin, force=force)
     if job_id is not None:
         rt.launch_worker(light=True)
 

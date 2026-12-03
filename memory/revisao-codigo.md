@@ -158,6 +158,15 @@ as chamadas sem reunião.
   em `stream_meeting_screen_chunk`; `router.py` em 400 L exatas (dividir ao mexer); `verifyResyncRenewal` validando
   `v.load()` + recarga de `/screen/chunks` + `playbackRate` sem exigir novo GET de `/chunks/1` quando o token não muda
   no mock (MultiBuffer em RAM do Blink).
+- **Re-identificação retroativa e saúde de vozes, F6.12 (0.29.0, D-159):** revisão independente (`revisor-etapa`, 2ª
+  rodada: `pronto para validação`, 0 bloqueios); corrigidos após a 1ª rodada (`0d74757`): inicialização de
+  `RetroactiveVoiceModal` aguardando `!loading && !error` + interseção de `validSelected` (`B1`/`C6-r2`), cosseno médio
+  *leave-one-out* + regra relativa `>= 3` em `voice_health.py` (`B2`), guarda SQL atômica em `voice_reid.py` (`B3`),
+  liberação de atas adiadas via `review_people_api._release_deferred` (`B4`), `--warning`, `_batch_clip_ranges` sem
+  `words_json` e extração de `RetroModalFooter` (`<= 50` L). Aceitos: `list_unknown_clusters` usando job vigente
+  `COALESCE(MAX(DONE), MAX(ACTIVE))` alinhado a `current_job_id`; `router.py` dividido com `router_sub.py` (333 L / 109
+  L); `bench 1j` contabilizando `/api/people` + `/api/people/voice-health` preservando `GET /api/people <= 5` SQL e
+  carga preguiçosa de `/api/people/unknown`.
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL
