@@ -152,7 +152,8 @@ class DeviceQueue:
         return cast(T, task.result)
 
     def post(self, fn: Callable[[], Any], *, wait_s: float = 0.0) -> bool:
-        """Agenda `fn` na thread dos aparelhos sem cancelar no prazo; espera até `wait_s` e retorna True só se concluiu sem erro."""
+        """Agenda `fn` na thread dos aparelhos sem cancelar no prazo; com `wait_s > 0` (ou na thread dona), retorna True
+        só se concluiu sem erro; com `wait_s <= 0` fora da thread dona, retorna True ao enfileirar."""
         cur_tid = threading.get_ident()
         task: _QueueTask[Any] | None = None
         with self._lock:
