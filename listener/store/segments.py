@@ -265,13 +265,15 @@ class SegmentsRepo:
         return self._cluster(rows[0]) if rows else None
 
     def list_unknown_clusters(self) -> list[ClusterRow]:
-        """F6 (U-007): clusters `sem_nome` e `ambíguo` do último job concluído de cada reunião, com centroide e sem mescla."""
+        """F6 (U-007) / F6.12: clusters `sem_nome` e `ambíguo` do job vigente de cada reunião, com centroide e sem mescla."""
         rows = self.core.q(
-            "SELECT c.* FROM clusters c JOIN (SELECT meeting_id, MAX(id) AS job_id FROM processing_jobs "
-            "WHERE status = ? AND kind IN (?, ?) GROUP BY meeting_id) j ON j.meeting_id = c.meeting_id AND j.job_id = c.job_id "
+            "SELECT c.* FROM clusters c JOIN ("
+            "SELECT meeting_id, COALESCE(MAX(CASE WHEN status = ? THEN id END), "
+            "MAX(CASE WHEN status IN (?, ?, ?) THEN id END)) AS job_id FROM processing_jobs "
+            "WHERE kind IN (?, ?) GROUP BY meeting_id) j ON j.meeting_id = c.meeting_id AND j.job_id = c.job_id "
             "WHERE c.status IN (?, ?) AND c.merged_into IS NULL AND c.centroid IS NOT NULL "
             "AND NOT (c.channel = 'L' AND c.cluster IN ('L', 'ME')) ORDER BY c.meeting_id, c.speech_ms DESC, c.id",
-            (str(JobStatus.DONE), *PIPELINE_JOB_KINDS, str(ClusterStatus.UNNAMED), str(ClusterStatus.AMBIGUOUS)),
+            (str(JobStatus.DONE), *ACTIVE, *PIPELINE_JOB_KINDS, str(ClusterStatus.UNNAMED), str(ClusterStatus.AMBIGUOUS)),
         )
         return [self._cluster(r) for r in rows]
 

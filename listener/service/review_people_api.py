@@ -6,14 +6,11 @@ from typing import Any
 import numpy as np
 
 from ..model import ClusterStatus, JobKind
-from ..pipeline import llm_requests, profile_ops, review
+from ..pipeline import llm_requests, profile_ops, review, review_suggest, unknown_voices, voice_health
 from ..pipeline.embed_range import MIN_RANGE_MS, VALID_CHANNELS
 from ..pipeline.voices import voice_names
 from ..store.meetings import effective_title
-from ..store.profiles import from_blob, normalize
 from .runtime import ServiceRuntime, pcm_to_wav_bytes
-
-UNKNOWN_COS_MIN = 0.72
 
 
 # ---------------------------------------------------------------- revisão inline
@@ -21,9 +18,16 @@ def get_meeting_review(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
     items = review.review_items(rt.store, meeting_id)
     names = voice_names(rt.store, meeting_id)
     pending = review.pending(items)
+    hints = review_suggest.learn_hints(rt.store, meeting_id, items)
+    people_names = {int(p["id"]): str(p.get("name") or "") for p in rt.store.people.list_people()}
     serialized: list[dict[str, Any]] = []
     for it in items:
         cid = it.cluster_id
+        ranking = [
+            {"person_id": pid, "person_name": people_names.get(pid, f"Pessoa #{pid}"), "similarity": round(float(sim), 4)}
+            for pid, sim in review_suggest.voice_ranking(rt.store, cid)[:5]
+        ] if it.has_centroid and it.merged_into is None else []
+        hint = hints.get(cid)
         serialized.append({
             "cluster_id": cid,
             "label": it.label,
@@ -46,6 +50,8 @@ def get_meeting_review(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
             "llm_text": it.llm_text(),
             "llm_evidence": [{"segment_id": sid, "quote": q, "t_start_ms": t_ms} for sid, q, t_ms in it.llm_evidence],
             "summary": it.summary(),
+            "voice_ranking": ranking,
+            "learn_hint": {"new_ref": hint.new_ref, "total": hint.total} if hint is not None else None,
         })
     return {"meeting_id": meeting_id, "pending_count": len(pending), "items": serialized}
 
@@ -238,18 +244,20 @@ def _sample_play_info(rt: ServiceRuntime, sample: Any) -> dict[str, Any] | None:
 
 
 def get_person_samples(rt: ServiceRuntime, person_id: int) -> dict[str, Any]:
-    """Amostras ativas de voz e subgrupos sugeridos para separar perfil (F6 / W2.2)."""
+    """Amostras ativas de voz, alertas de saúde (F6.12) e subgrupos sugeridos para separar perfil."""
     if rt.store.people.get_person(person_id) is None:
         raise KeyError(f"pessoa {person_id} não encontrada")
     samples = rt.store.profiles.list_samples(person_id)
     titles = rt.store.meetings.titles_for(int(m) for s in samples if (m := s.get("meeting_id")) is not None)
     suggested = profile_ops.suggest_split_groups(rt.store, person_id)
+    alerts_by_eid = {a.embedding_id: a.to_dict() for a in voice_health.scan_voice_health(rt.store, person_id=person_id)}
     out: list[dict[str, Any]] = []
     for s in samples:
         mid = s.get("meeting_id")
         meta = titles.get(int(mid), {}) if mid is not None else {}
+        eid = int(s["id"])
         out.append({
-            "id": int(s["id"]),
+            "id": eid,
             "profile_id": int(s["profile_id"]),
             "model": str(s.get("model") or ""),
             "meeting_id": int(mid) if mid is not None else None,
@@ -257,6 +265,7 @@ def get_person_samples(rt: ServiceRuntime, person_id: int) -> dict[str, Any]:
             "source": str(s.get("source") or ""),
             "created_at": s.get("created_at"),
             "play": _sample_play_info(rt, s),
+            "alert": alerts_by_eid.get(eid),
         })
     return {"person_id": person_id, "samples": out, "suggested_groups": suggested}
 
@@ -310,35 +319,29 @@ def enroll_voice_range(rt: ServiceRuntime, person_id: int, body: dict[str, Any])
 
 
 def list_unknown_voices(rt: ServiceRuntime) -> dict[str, Any]:
-    """U-007 (F6): caixa de vozes desconhecidas de todas as reuniões, agrupadas por similaridade de cosseno."""
-    rows = rt.store._q(
-        "SELECT c.id, c.meeting_id, c.cluster, c.speech_ms, c.centroid, c.model, m.title, m.title_llm, m.started_at "
-        "FROM clusters c JOIN meetings m ON m.id = c.meeting_id "
-        "WHERE c.status IN (?, ?) AND c.merged_into IS NULL AND c.person_id IS NULL "
-        "ORDER BY c.speech_ms DESC LIMIT 200",
-        (str(ClusterStatus.UNNAMED), str(ClusterStatus.AMBIGUOUS)),
-    )
+    """U-007 (F6) / F6.12: caixa de vozes desconhecidas unificada via `unknown_voices.list_unknown_groups`."""
+    grouped = unknown_voices.list_unknown_groups(rt.store)
+    mids = {mid for g in grouped for mid in g.meeting_ids}
+    started_by_mid: dict[int, Any] = {}
+    if mids:
+        ids = sorted(mids)
+        marks = ",".join("?" * len(ids))
+        for r in rt.store._q(f"SELECT id, started_at FROM meetings WHERE id IN ({marks})", tuple(ids)):  # noqa: S608
+            started_by_mid[int(r["id"])] = r["started_at"]
     groups: list[dict[str, Any]] = []
-    reps: list[np.ndarray] = []
-    for r in rows:
-        vec = normalize(from_blob(r["centroid"]))
-        entry = {
-            "cluster_id": int(r["id"]),
-            "meeting_id": int(r["meeting_id"]),
-            "meeting_title": effective_title(dict(r)) or f"Reunião {r['meeting_id']}",
-            "started_at": r["started_at"],
-            "label": str(r["cluster"]),
-            "speech_ms": int(r["speech_ms"] or 0),
-        }
-        placed = False
-        if vec.size:
-            for idx, rep in enumerate(reps):
-                if rep.size == vec.size and float(np.dot(rep, vec)) >= UNKNOWN_COS_MIN:
-                    groups[idx]["clusters"].append(entry)
-                    groups[idx]["total_speech_ms"] += entry["speech_ms"]
-                    placed = True
-                    break
-        if not placed:
-            reps.append(vec)
-            groups.append({"group_id": len(groups) + 1, "total_speech_ms": entry["speech_ms"], "clusters": [entry]})
-    return {"groups": groups, "total_clusters": len(rows)}
+    total = 0
+    for g in grouped:
+        clusters = [
+            {
+                "cluster_id": c.cluster_id,
+                "meeting_id": c.meeting_id,
+                "meeting_title": c.meeting_title,
+                "started_at": started_by_mid.get(c.meeting_id),
+                "label": c.label,
+                "speech_ms": c.speech_ms,
+            }
+            for c in g.clusters
+        ]
+        total += len(clusters)
+        groups.append({"group_id": g.group_id, "total_speech_ms": g.total_speech_ms, "clusters": clusters})
+    return {"groups": groups, "total_clusters": total}

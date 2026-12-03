@@ -137,6 +137,8 @@ export interface ReviewVoiceItem {
   llm_text: string;
   llm_evidence: { segment_id: number; quote: string; t_start_ms: number }[];
   summary: string;
+  voice_ranking?: { person_id: number; person_name: string; similarity: number }[];
+  learn_hint?: { new_ref: boolean; total: number } | null;
 }
 
 export interface ChatMessageRow {

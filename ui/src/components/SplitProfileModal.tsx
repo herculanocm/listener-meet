@@ -1,41 +1,73 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Play, Scissors, X } from "lucide-react";
+import { AlertTriangle, Ban, Play, Scissors, X } from "lucide-react";
 import { api, authMediaUrl } from "../api/client";
-import type { PersonItem, PersonSampleItem, PersonSamplePlay, PersonSamplesResponse } from "../api/types";
+import type { PersonItem, PersonSampleItem, PersonSamplePlay, PersonSamplesResponse, SampleAlertItem } from "../api/types";
 import { playAudioClip } from "../lib/audioOutput";
 import { plural } from "../lib/format";
 import { useDialogA11y } from "../lib/keyboard";
-import { useResource } from "../lib/useResource";
+import { invalidate, useResource } from "../lib/useResource";
 import { Badge, Button, InlineError, Skeleton } from "./Primitives";
 
 const CONTROL_CLS = "h-8 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-2.5 text-xs text-[var(--text)]";
+
+function alertText(a: SampleAlertItem): string {
+  const selfPct = Math.round(a.self_similarity * 100);
+  if (a.reason === "mais_proxima_de_outra" && a.other_person_name) {
+    const otherPct = Math.round((a.other_similarity ?? 0) * 100);
+    return `Mais parecida com ${a.other_person_name} (${otherPct}% vs ${selfPct}%)`;
+  }
+  return `Baixa semelhança com o perfil (${selfPct}%)`;
+}
 
 interface SampleListProps {
   loading: boolean;
   samples: PersonSampleItem[];
   selected: number[];
+  invalidatingId: number | null;
   onToggle: (id: number) => void;
   onPlay: (play: PersonSamplePlay) => void;
+  onInvalidate: (id: number) => void;
 }
 
-function SampleList({ loading, samples, selected, onToggle, onPlay }: SampleListProps) {
+function SampleList({ loading, samples, selected, invalidatingId, onToggle, onPlay, onInvalidate }: SampleListProps) {
   if (loading) return <Skeleton lines={4} className="p-2" />;
   if (samples.length === 0) return <p className="p-3 text-xs text-[var(--text-muted)]">Nenhuma amostra ativa encontrada.</p>;
 
   return (
     <>
       {samples.map((s) => (
-        <div key={s.id} className="flex items-center justify-between gap-2 rounded-[4px] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]">
-          <label className="flex min-w-0 flex-1 items-center gap-2.5 text-xs cursor-pointer">
-            <input type="checkbox" checked={selected.includes(s.id)} onChange={() => onToggle(s.id)} className="h-4 w-4 accent-[var(--accent)]" />
-            <span className="truncate text-[var(--text)]"><strong>#{s.id}</strong> · {s.meeting_title}</span>
-            <Badge tone="neutral">{s.source}</Badge>
+        <div key={s.id} className="flex items-start justify-between gap-2 rounded-[4px] px-2.5 py-1.5 hover:bg-[var(--bg-hover)]">
+          <label className="flex min-w-0 flex-1 items-start gap-2.5 text-xs cursor-pointer">
+            <input type="checkbox" checked={selected.includes(s.id)} onChange={() => onToggle(s.id)} className="mt-0.5 h-4 w-4 accent-[var(--accent)]" />
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-1.5">
+                <span className="truncate text-[var(--text)]"><strong>#{s.id}</strong> · {s.meeting_title}</span>
+                <Badge tone="neutral">{s.source}</Badge>
+              </span>
+              {s.alert && (
+                <span className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--warning)]">
+                  <AlertTriangle className="h-3 w-3 shrink-0" /> {alertText(s.alert)}
+                </span>
+              )}
+            </span>
           </label>
-          {s.play && (
-            <Button size="sm" variant="ghost" onClick={() => onPlay(s.play!)}>
-              <Play className="h-4 w-4" /> Ouvir
+          <div className="flex shrink-0 items-center gap-1">
+            {s.play && (
+              <Button size="sm" variant="ghost" data-testid={`play-sample-${s.id}`} onClick={() => onPlay(s.play!)}>
+                <Play className="h-4 w-4" /> Ouvir
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid={`invalidate-sample-${s.id}`}
+              disabled={invalidatingId === s.id}
+              title="Invalidar amostra (não apaga do banco)"
+              onClick={() => onInvalidate(s.id)}
+            >
+              <Ban className="h-3.5 w-3.5 text-[var(--warning)]" /> {invalidatingId === s.id ? "…" : "Invalidar"}
             </Button>
-          )}
+          </div>
         </div>
       ))}
     </>
@@ -149,11 +181,23 @@ function useSplitState(person: PersonItem, onDone: (msg: string) => void) {
   const [role, setRole] = useState("");
   const [company, setCompany] = useState("");
   const [busy, setBusy] = useState(false);
+  const [invalidatingId, setInvalidatingId] = useState<number | null>(null);
   const [submitErr, setSubmitErr] = useState("");
   const samplesRes = useResource<PersonSamplesResponse>(`people:samples:${person.id}`, (signal) =>
     api.get<PersonSamplesResponse>(`/api/people/${person.id}/samples`, { signal }),
   );
   const playSample = useSplitAudio(setSubmitErr);
+
+  const invalidateSample = async (sampleId: number) => {
+    setInvalidatingId(sampleId); setSubmitErr("");
+    try {
+      await api.post(`/api/people/${person.id}/samples/${sampleId}/invalidate`, {});
+      setSelected((prev) => prev.filter((x) => x !== sampleId));
+      invalidate("people:");
+    } catch (e) {
+      setSubmitErr(e instanceof Error ? e.message : "Não foi possível invalidar a amostra");
+    } finally { setInvalidatingId(null); }
+  };
 
   const submit = async () => {
     if (selected.length === 0) return setSubmitErr("Selecione ao menos uma amostra para separar.");
@@ -169,7 +213,7 @@ function useSplitState(person: PersonItem, onDone: (msg: string) => void) {
   return {
     selected, setSelected, groupIdx, setGroupIdx, destId, setDestId,
     newName, setNewName, role, setRole, company, setCompany,
-    busy, submitErr, samplesRes, playSample, submit,
+    busy, invalidatingId, submitErr, samplesRes, playSample, invalidateSample, submit,
   };
 }
 
@@ -210,7 +254,8 @@ export function SplitProfileModal({ person, people, onDone, onClose }: SplitProf
         <div className="max-h-52 space-y-1 overflow-y-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-app)] p-2">
           <SampleList
             loading={st.samplesRes.loading && !st.samplesRes.data} samples={st.samplesRes.data?.samples ?? []}
-            selected={st.selected} onToggle={toggleSample} onPlay={st.playSample}
+            selected={st.selected} invalidatingId={st.invalidatingId}
+            onToggle={toggleSample} onPlay={st.playSample} onInvalidate={(id) => void st.invalidateSample(id)}
           />
         </div>
         <SplitDestination

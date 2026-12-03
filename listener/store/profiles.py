@@ -274,6 +274,17 @@ class ProfilesRepo:
             self.refresh(profile_id, ref_cos, max_refs)
         return n
 
+    def invalidate_embedding(self, profile_id: int, embedding_id: int, ref_cos: float = REF_COS,
+                             max_refs: int | None = MAX_REFS) -> bool:
+        """F6.12: invalida uma única amostra ativa (`invalidado`, CP3) e refaz o espelho do perfil."""
+        n = self.core.execute(
+            "UPDATE voice_embeddings SET source = ? WHERE id = ? AND profile_id = ? AND source IN (?, ?)",
+            (EmbeddingSource.INVALID, embedding_id, profile_id, EmbeddingSource.CONFIRM, EmbeddingSource.ENROLL),
+        )
+        if n:
+            self.refresh(profile_id, ref_cos, max_refs)
+        return n > 0
+
     def unlink_meeting(self, meeting_id: int) -> int:
         """F5.6 (A-34): a reunião excluída deixa as amostras dela nos perfis (o vetor, a fonte, o perfil e o `meeting_id`, que o
         piso nunca reaproveita), sem o vínculo de voz e de fala: os ids de `clusters` e `segments` voltam em outras reuniões, e

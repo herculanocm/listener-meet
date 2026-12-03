@@ -63,6 +63,21 @@ export interface PersonSamplePlay {
   t1_ms: number;
 }
 
+export interface SampleAlertItem {
+  embedding_id: number;
+  profile_id: number;
+  person_id: number;
+  person_name: string;
+  model: string;
+  meeting_id: number | null;
+  meeting_title: string;
+  reason: "baixa_coesao" | "mais_proxima_de_outra" | string;
+  self_similarity: number;
+  other_person_id: number | null;
+  other_person_name: string | null;
+  other_similarity: number | null;
+}
+
 export interface PersonSampleItem {
   id: number;
   profile_id: number;
@@ -72,10 +87,44 @@ export interface PersonSampleItem {
   source: string;
   created_at: string | null;
   play: PersonSamplePlay | null;
+  alert?: SampleAlertItem | null;
 }
 
 export interface PersonSamplesResponse {
   person_id: number;
   samples: PersonSampleItem[];
   suggested_groups: number[][];
+}
+
+export interface VoiceHealthResponse {
+  total: number;
+  alerts: SampleAlertItem[];
+  counts_by_person: Record<string, number>;
+}
+
+export interface RetroactiveMatchItem {
+  cluster_id: number;
+  meeting_id: number;
+  meeting_title: string;
+  started_at: string | null;
+  channel: string;
+  label: string;
+  speech_ms: number;
+  status: string;
+  current_person_id: number | null;
+  suggested_person_id: number;
+  suggested_person_name: string;
+  similarity: number;
+  margin: number;
+  threshold: number;
+  above_threshold: boolean;
+  t_start_ms: number | null;
+  t_end_ms: number | null;
+}
+
+export interface RetroactivePreviewResponse {
+  scanned: number;
+  total: number;
+  above_threshold_count: number;
+  matches: RetroactiveMatchItem[];
 }

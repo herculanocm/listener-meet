@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, authMediaUrl, onEvent } from "../../api/client";
-import type { PersonItem, UnknownVoiceGroup } from "../../api/types";
+import type { PersonItem, UnknownVoiceGroup, VoiceHealthResponse } from "../../api/types";
 import { playAudioClip } from "../../lib/audioOutput";
 import { plural } from "../../lib/format";
 import { invalidate, useResource } from "../../lib/useResource";
@@ -55,34 +55,27 @@ export function usePeopleData(initialPeople: PersonItem[], onChanged: () => void
   const [splitTarget, setSplitTarget] = useState<PersonItem | null>(null);
   const [enrollTarget, setEnrollTarget] = useState<PersonItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PersonItem | null>(null);
+  const [retroOpen, setRetroOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
   const [form, setForm] = useState<PersonFormState>(EMPTY_FORM);
 
   usePeopleEventSync();
   const playClip = useVoiceClipPlayer(setActionError);
-
-  const peopleRes = useResource<{ people: PersonItem[] }>(
-    "people:list",
-    (signal) => api.get<{ people: PersonItem[] }>("/api/people", { signal }),
-  );
+  const peopleRes = useResource<{ people: PersonItem[] }>("people:list", (signal) => api.get<{ people: PersonItem[] }>("/api/people", { signal }));
+  const healthRes = useResource<VoiceHealthResponse>("people:health", (signal) => api.get<VoiceHealthResponse>("/api/people/voice-health", { signal }));
   // 1J.1: só busca /api/people/unknown quando a aba "Vozes desconhecidas" está aberta
   const unknownRes = useResource<{ groups: UnknownVoiceGroup[] }>(
     tab === "unknown" ? "people:unknown" : null,
     (signal) => api.get<{ groups: UnknownVoiceGroup[] }>("/api/people/unknown", { signal }),
   );
-
-  const notifyMutation = useCallback(() => {
-    invalidate("people:");
-    onChanged();
-  }, [onChanged]);
+  const notifyMutation = useCallback(() => { invalidate("people:"); onChanged(); }, [onChanged]);
 
   return {
-    tab, setTab, query, setQuery, adding, setAdding, editing, setEditing,
-    mergeSource, setMergeSource, mergeTargetId, setMergeTargetId,
-    splitTarget, setSplitTarget, enrollTarget, setEnrollTarget,
-    deleteTarget, setDeleteTarget, notice, setNotice, actionError, setActionError,
-    form, setForm, people: peopleRes.data?.people ?? initialPeople,
+    tab, setTab, query, setQuery, adding, setAdding, editing, setEditing, mergeSource, setMergeSource,
+    mergeTargetId, setMergeTargetId, splitTarget, setSplitTarget, enrollTarget, setEnrollTarget,
+    deleteTarget, setDeleteTarget, retroOpen, setRetroOpen, notice, setNotice, actionError, setActionError,
+    form, setForm, people: peopleRes.data?.people ?? initialPeople, healthCounts: healthRes.data?.counts_by_person ?? {},
     peopleLoading: peopleRes.loading, peopleError: peopleRes.error, reloadPeople: peopleRes.reload,
     unknownGroups: unknownRes.data?.groups ?? [], unknownLoaded: unknownRes.data !== undefined,
     unknownLoading: unknownRes.loading, unknownError: unknownRes.error, reloadUnknown: unknownRes.reload,

@@ -68,7 +68,7 @@ def _valid_clusters(clusters: list[ClusterRow]) -> list[tuple[ClusterRow, np.nda
 
 
 def list_unknown_groups(store: Store, *, ref_cos: float | None = None) -> list[UnknownVoiceGroup]:
-    """Agrupa clusters `sem_nome` e `ambíguo` do último job concluído de cada reunião por `(model, dim)` usando
+    """Agrupa clusters `sem_nome` e `ambíguo` do job vigente de cada reunião por `(model, dim)` usando
     `group_samples(vectors, ref_cos, max_refs=None)`, ordenando pelos grupos com mais reuniões e mais tempo de fala."""
     rc = float(ref_cos) if ref_cos is not None else voice_settings(store)[0]
     valid = _valid_clusters(store.segments.list_unknown_clusters())

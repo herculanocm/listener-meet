@@ -16,11 +16,25 @@ interface PickerProps {
 function PickerSubPanel({ current, people, pickerQuery, onPickerQueryChange, onConfirm }: PickerProps) {
   const q = pickerQuery.trim().toLowerCase();
   const filtered = q ? people.filter((p) => `${p.name} ${p.role} ${p.company}`.toLowerCase().includes(q)) : people;
+  const ranked = !q ? (current.voice_ranking ?? []) : [];
 
   return (
     <div className="space-y-2 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-app)] p-2.5">
       <input autoFocus value={pickerQuery} onChange={(e) => onPickerQueryChange(e.target.value)}
         placeholder="Filtrar por nome, cargo ou empresa…" className={`w-full ${INPUT_CLS}`} />
+      {ranked.length > 0 && (
+        <div className="space-y-1 border-b border-[var(--border)] pb-2">
+          <div className="px-1 text-[11px] font-medium text-[var(--text-muted)]">Mais parecidas pela voz</div>
+          <div className="flex flex-wrap gap-1.5">
+            {ranked.map((r) => (
+              <button key={r.person_id} type="button" onClick={() => onConfirm({ cluster_id: current.cluster_id, person_id: r.person_id })}
+                className="rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2 py-1 text-xs text-[var(--text)] hover:bg-[var(--bg-hover)] cursor-pointer">
+                {r.person_name} <span className="text-[var(--text-muted)]">({Math.round(r.similarity * 100)}%)</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="max-h-32 overflow-y-auto divide-y divide-[var(--border)]">
         {filtered.map((p) => (
           <button key={p.id} type="button" onClick={() => onConfirm({ cluster_id: current.cluster_id, person_id: p.id })}

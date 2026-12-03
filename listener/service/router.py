@@ -8,6 +8,13 @@ from urllib.parse import unquote
 from weakref import WeakKeyDictionary
 
 from ..config.defaults import SPECS
+from .router_sub import (
+    dispatch_meeting_proposals,
+    dispatch_meeting_screen,
+    dispatch_people,
+    dispatch_review,
+    parse_int as _parse_int,
+)
 
 if TYPE_CHECKING:
     from .runtime import ServiceRuntime
@@ -15,12 +22,6 @@ if TYPE_CHECKING:
 _UNHANDLED = object()
 _DEVICES_LOCK = threading.Lock()
 _DEVICES_REQUESTS: WeakKeyDictionary[ServiceRuntime, int] = WeakKeyDictionary()
-
-
-def _parse_int(value: str) -> int:
-    if not value.isdigit():
-        raise ValueError(f"identificador inválido: {value}")
-    return int(value)
 
 
 def _inc_devices_requests(rt: ServiceRuntime) -> None:
@@ -112,7 +113,7 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         "meetings": lambda: _dispatch_meetings(rt, method, rest, query, body),
         "actions": lambda: _dispatch_actions(rt, method, rest, query, body),
         "ask": lambda: _dispatch_ask(rt, method, rest, body),
-        "people": lambda: _dispatch_people(rt, method, rest, query, body),
+        "people": lambda: dispatch_people(rt, method, rest, query, body),
         "queue": lambda: _dispatch_queue(rt, method, rest),
         "learning": lambda: _dispatch_learning(rt, method, rest, body),
     }
@@ -216,11 +217,11 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
     if sub == "waveform" and method == "GET":
         return media_stream.get_meeting_waveform(rt, mid, query)
     if sub == "screen":
-        return _dispatch_meeting_screen(rt, method, mid, rest[2:])
+        return dispatch_meeting_screen(rt, method, mid, rest[2:])
     if sub == "review":
-        return _dispatch_review(rt, method, mid, rest[2:], body)
+        return dispatch_review(rt, method, mid, rest[2:], body)
     if sub == "proposals":
-        return _dispatch_meeting_proposals(rt, method, mid, rest[2:], body)
+        return dispatch_meeting_proposals(rt, method, mid, rest[2:], body)
     if sub == "summaries" and len(rest) == 3 and method == "PUT":
         return meetings_api.edit_summary(rt, mid, rest[2], body)
     table: dict[tuple[str, str], Callable[[], Any]] = {
@@ -238,50 +239,6 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
     if handler := table.get((method, sub)):
         return handler()
     raise KeyError(f"sub-rota de reunião desconhecida: {sub}")
-
-
-def _dispatch_meeting_proposals(rt: ServiceRuntime, method: str, mid: int, rest: list[str], body: dict[str, Any]) -> Any:
-    from . import copilot_api
-
-    if not rest and method == "GET":
-        return {"meeting_id": mid, "proposals": copilot_api.list_action_proposals(rt, mid)}
-    if len(rest) == 2 and rest[1] == "accept" and method == "POST":
-        return copilot_api.accept_action_proposal(rt, mid, _parse_int(rest[0]), body)
-    if len(rest) == 2 and rest[1] == "ignore" and method == "POST":
-        return copilot_api.ignore_action_proposal(rt, mid, _parse_int(rest[0]))
-    raise KeyError("sub-rota de propostas desconhecida")
-
-
-def _dispatch_meeting_screen(rt: ServiceRuntime, method: str, mid: int, rest: list[str]) -> Any:
-    from . import media_stream, meetings_api
-
-    if not rest and method == "DELETE":
-        return meetings_api.delete_meeting_screen(rt, mid)
-    if rest == ["chunks"] and method == "GET":
-        return media_stream.list_meeting_screen_chunks(rt, mid)
-    if len(rest) == 2 and rest[0] == "chunks" and method == "GET":
-        return media_stream.stream_meeting_screen_chunk(rt, mid, _parse_int(rest[1]))
-    raise KeyError("sub-rota de tela desconhecida")
-
-
-def _dispatch_review(rt: ServiceRuntime, method: str, mid: int, rest: list[str], body: dict[str, Any]) -> Any:
-    from . import review_people_api
-
-    if not rest and method == "GET":
-        return review_people_api.get_meeting_review(rt, mid)
-    if len(rest) == 2 and rest[0] == "sample" and method == "GET":
-        return ("audio/wav", review_people_api.get_review_sample_wav(rt, mid, _parse_int(rest[1])))
-    if len(rest) == 1 and method == "POST":
-        action = rest[0]
-        if action == "confirm":
-            return review_people_api.confirm_voice(rt, mid, body)
-        if action == "merge":
-            return review_people_api.merge_voice(rt, mid, body)
-        if action == "ignore":
-            return review_people_api.ignore_voice(rt, mid, body)
-        if action == "finish":
-            return review_people_api.finish_review(rt, mid)
-    raise KeyError("ação de revisão desconhecida")
 
 
 def _dispatch_actions(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
@@ -312,30 +269,6 @@ def _dispatch_ask(rt: ServiceRuntime, method: str, rest: list[str], body: dict[s
     if rest == ["query"] and method == "POST":
         return search_queue_api.replay_ask_query(rt, body)
     raise KeyError("rota de perguntas à base inválida")
-
-
-def _dispatch_people(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
-    from . import review_people_api
-
-    if not rest:
-        return review_people_api.list_people(rt) if method == "GET" else review_people_api.create_person(rt, body)
-    if rest == ["unknown"] and method == "GET":
-        return review_people_api.list_unknown_voices(rt)
-    if rest == ["merge"] and method == "POST":
-        return review_people_api.merge_people(rt, body)
-    pid = _parse_int(rest[0])
-    if len(rest) == 2 and rest[1] == "samples" and method == "GET":
-        return review_people_api.get_person_samples(rt, pid)
-    if len(rest) == 2 and rest[1] == "split" and method == "POST":
-        return review_people_api.split_person_profile(rt, pid, body)
-    if len(rest) == 2 and rest[1] == "enroll-range" and method == "POST":
-        return review_people_api.enroll_voice_range(rt, pid, body)
-    if len(rest) == 1 and method == "PATCH":
-        return review_people_api.update_person(rt, pid, body)
-    if len(rest) == 1 and method == "DELETE":
-        keep = query.get("keep_names") in ("1", "true", "True") or bool(body.get("keep_names"))
-        return review_people_api.delete_person(rt, pid, keep_names=keep)
-    raise KeyError("rota de pessoas inválida")
 
 
 def _dispatch_queue(rt: ServiceRuntime, method: str, rest: list[str]) -> Any:

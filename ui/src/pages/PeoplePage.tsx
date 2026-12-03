@@ -1,7 +1,8 @@
-import { UserPlus } from "lucide-react";
+import { Sparkles, UserPlus } from "lucide-react";
 import type { MeetingItem, PersonItem } from "../api/types";
 import { EnrollRangeModal } from "../components/EnrollRangeModal";
 import { Button, InlineError } from "../components/Primitives";
+import { RetroactiveVoiceModal } from "../components/RetroactiveVoiceModal";
 import { SplitProfileModal } from "../components/SplitProfileModal";
 import { DeletePersonCard, MergePersonCard, PersonFormCard } from "./people/PeopleForms";
 import { PeopleList } from "./people/PeopleList";
@@ -20,10 +21,11 @@ interface PeopleHeaderProps {
   unknownCount: number;
   unknownLoaded: boolean;
   onSelectTab: (next: "profiles" | "unknown") => void;
+  onRetroactive: () => void;
   onNewPerson: () => void;
 }
 
-function PeopleHeader({ tab, peopleCount, unknownCount, unknownLoaded, onSelectTab, onNewPerson }: PeopleHeaderProps) {
+function PeopleHeader({ tab, peopleCount, unknownCount, unknownLoaded, onSelectTab, onRetroactive, onNewPerson }: PeopleHeaderProps) {
   const tabCls = (active: boolean) =>
     `rounded-[4px] px-3 py-1 font-medium cursor-pointer ${active ? "bg-[var(--bg-selected)] text-[var(--accent)]" : "text-[var(--text-secondary)]"}`;
   return (
@@ -43,6 +45,9 @@ function PeopleHeader({ tab, peopleCount, unknownCount, unknownLoaded, onSelectT
             {unknownLoaded ? `Vozes desconhecidas (${unknownCount})` : "Vozes desconhecidas"}
           </button>
         </div>
+        <Button variant="secondary" data-testid="retroactive-open-btn" onClick={onRetroactive}>
+          <Sparkles className="h-4 w-4" /> Reaplicar vozes
+        </Button>
         <Button variant="primary" onClick={onNewPerson}>
           <UserPlus className="h-4 w-4" /> Nova pessoa
         </Button>
@@ -134,6 +139,7 @@ function PeopleTabContent({
   return (
     <PeopleList
       people={st.people}
+      healthCounts={st.healthCounts}
       query={st.query}
       onQueryChange={st.setQuery}
       loading={st.peopleLoading}
@@ -153,9 +159,24 @@ function PeopleTabContent({
   );
 }
 
-function PeopleModals({ st, meetings }: { st: ReturnType<typeof usePeopleData>; meetings?: MeetingItem[] }) {
+function PeopleModals({
+  st,
+  meetings,
+  onOpenMeeting,
+}: {
+  st: ReturnType<typeof usePeopleData>;
+  meetings?: MeetingItem[];
+  onOpenMeeting: (id: number) => void;
+}) {
   return (
     <>
+      {st.retroOpen && (
+        <RetroactiveVoiceModal
+          onOpenMeeting={onOpenMeeting}
+          onClose={() => st.setRetroOpen(false)}
+          onDone={(msg) => { st.setRetroOpen(false); st.setNotice(msg); st.notifyMutation(); }}
+        />
+      )}
       {st.splitTarget && (
         <SplitProfileModal
           person={st.splitTarget}
@@ -177,7 +198,7 @@ function PeopleModals({ st, meetings }: { st: ReturnType<typeof usePeopleData>; 
   );
 }
 
-// Fachada fina de Pessoas & Vozes mantendo props originais (F6.3, 1J.1, 1J.2, U-207, U-213, U-214)
+// Fachada fina de Pessoas & Vozes mantendo props originais (F6.3, 1J.1, 1J.2, U-207, U-213, U-214, F6.12 U-222/U-223)
 export function PeoplePage({
   people,
   meetings,
@@ -199,6 +220,7 @@ export function PeoplePage({
         unknownCount={st.unknownGroups.length}
         unknownLoaded={st.unknownLoaded}
         onSelectTab={st.setTab}
+        onRetroactive={() => st.setRetroOpen(true)}
         onNewPerson={() => {
           st.setEditing(null);
           st.setForm({ name: "", role: "", company: "", email: "" });
@@ -214,7 +236,7 @@ export function PeoplePage({
           Os perfis de voz usam embeddings locais do motor pyannote (CP5), armazenados apenas no SQLite do aplicativo e refinados a cada confirmação.
         </p>
       </details>
-      <PeopleModals st={st} meetings={meetings} />
+      <PeopleModals st={st} meetings={meetings} onOpenMeeting={onOpenMeeting} />
     </div>
   );
 }

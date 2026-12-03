@@ -1,10 +1,11 @@
-import { AudioLines, GitMerge, Pencil, Play, Scissors, Search, Trash2, Users } from "lucide-react";
+import { AlertTriangle, AudioLines, GitMerge, Pencil, Play, Scissors, Search, Trash2, Users } from "lucide-react";
 import type { PersonItem } from "../../api/types";
 import { Badge, Button, EmptyState, InlineError, ListRow, Skeleton } from "../../components/Primitives";
 import { initials, plural, speakerColor } from "../../lib/format";
 
 interface PersonRowProps {
   person: PersonItem;
+  alertCount: number;
   hasMeetings: boolean;
   onPlay: (meetingId: number, clusterId: number) => void;
   onEnroll: (p: PersonItem) => void;
@@ -14,8 +15,9 @@ interface PersonRowProps {
   onDelete: (p: PersonItem) => void;
 }
 
-interface PeopleListProps extends Omit<PersonRowProps, "person"> {
+interface PeopleListProps extends Omit<PersonRowProps, "person" | "alertCount"> {
   people: PersonItem[];
+  healthCounts: Record<string, number>;
   query: string;
   onQueryChange: (q: string) => void;
   loading: boolean;
@@ -59,7 +61,7 @@ function PersonRowActions({ person, hasMeetings, onPlay, onEnroll, onSplit, onEd
 }
 
 function PersonRow(props: PersonRowProps) {
-  const { person } = props;
+  const { person, alertCount, onSplit } = props;
   const roleCompany = [person.role, person.company].filter(Boolean).join(" · ") || "Sem cargo cadastrado";
   const meetingsLabel = plural(person.meetings_count, "reunião", "reuniões");
   const samplesLabel = plural(person.samples_count, "amostra de voz", "amostras de voz");
@@ -79,6 +81,18 @@ function PersonRow(props: PersonRowProps) {
         <span className="flex items-center gap-2">
           <span className="truncate">{person.name}</span>
           {person.is_me && <Badge tone="accent">Você</Badge>}
+          {alertCount > 0 && (
+            <button
+              type="button"
+              data-testid={`voice-health-badge-${person.id}`}
+              onClick={() => onSplit(person)}
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--warning)] hover:opacity-90 cursor-pointer"
+              title="Revisar amostras de voz suspeitas"
+            >
+              <AlertTriangle className="h-3 w-3" />
+              {plural(alertCount, "amostra suspeita", "amostras suspeitas")}
+            </button>
+          )}
         </span>
       }
       subtitle={`${roleCompany} · ${meetingsLabel}`}
@@ -92,9 +106,9 @@ function PersonRow(props: PersonRowProps) {
   );
 }
 
-// Lista densa de perfis de voz em ListRow com divisórias (F6.3, U-207, U-213, U-214)
+// Lista densa de perfis de voz em ListRow com divisórias (F6.3, U-207, U-213, U-214, F6.12 U-223)
 export function PeopleList(props: PeopleListProps) {
-  const { people, query, onQueryChange, loading, error, onRetry } = props;
+  const { people, healthCounts, query, onQueryChange, loading, error, onRetry } = props;
   const q = query.trim().toLowerCase();
   const filtered = q ? people.filter((p) => `${p.name} ${p.role} ${p.company} ${p.email}`.toLowerCase().includes(q)) : people;
 
@@ -123,7 +137,7 @@ export function PeopleList(props: PeopleListProps) {
       ) : (
         <div className="overflow-hidden rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)]">
           {filtered.map((p) => (
-            <PersonRow key={p.id} {...props} person={p} />
+            <PersonRow key={p.id} {...props} person={p} alertCount={healthCounts[String(p.id)] ?? 0} />
           ))}
         </div>
       )}
