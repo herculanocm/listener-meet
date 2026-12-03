@@ -33,6 +33,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from listener.platform.base import log_id  # noqa: E402
+from listener.service.device_liveness import _extract_channel  # noqa: E402
 from listener.store import Store  # noqa: E402
 from scripts import probe_f66_metrics as pm  # noqa: E402
 
@@ -99,7 +100,7 @@ def _read_meeting_device_events(db_dir: Path, meeting_id: int) -> list[dict[str,
             out.append({
                 "type": et,
                 "t_ms": ev.get("t_ms"),
-                "channel": data.get("channel"),
+                "channel": _extract_channel(data) or None,
                 "reason": data.get("reason"),
                 "endpoint_id": log_id(str(data["endpoint_id"])) if data.get("endpoint_id") else None,
             })
