@@ -4,54 +4,58 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-03)
-- Versão 0.26.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (Workspace moderno em React/Tailwind + serviço
-  local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`,
-  `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6` fechado em `0.26.0`, `D-155`), F6.1
-  (`0.19.0`), F6.2 (`0.20.0`), F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`,
-  [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md); correção `0.22.1`, `D-132`), F6.4 (`0.22.2`,
-  `D-134` a `D-139`, [F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md)), F6.5 (`0.23.0`, `D-140` a
-  `D-147`, [F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md)), F6.6 (`0.24.0`,
-  `D-144`, `D-148` a `D-152`, [F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md)) e F6.7 (`0.25.0`,
-  `D-153`, `D-154`, `U-220`, `U-221`, [F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md))
-  implementadas (`CHANGELOG.md`); F7 é futuro.
-- A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
-  na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
-  legenda ao vivo, a bandeja de legendas, o resumo parcial e as sugestões ao vivo ficam no produto.
+- Versão 0.27.0, esquema do banco v12. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+  React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
+  `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
+  fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
+  (`0.20.0`), F6.3 (`0.22.0`, `D-128`, `D-131`, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md);
+  correção `0.22.1`, `D-132`), F6.4 (`0.22.2`, `D-134` a `D-139`,
+  [F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md)), F6.5 (`0.23.0`, `D-140` a `D-147`,
+  [F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md)), F6.6 (`0.24.0`, `D-144`,
+  `D-148` a `D-152`, [F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md)) e F6.7 (`0.25.0`, `D-153`,
+  `D-154`, `U-220`, `U-221`, [F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md)) implementadas
+  (`CHANGELOG.md`). Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por
+  decisão do dono na `0.27.0` (`D-157`), preservando o esquema SQLite v12 (`CP3`); F7 é futuro.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.2+33991d0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
-  `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`): 750,6 s, 4.703 arquivos,
-  897,4 MB; o `--probe` passou (`build: 33991d0`, `tests_in_build: false`). A `origin/main` recebeu tudo até o
-  fechamento da F6.4 (o push é do dono); as entregas `0.23.0` (F6.5), `0.24.0` (F6.6), `0.25.0` (F6.7) e `0.26.0`
-  (Lote W3 sem PySide6) estão commitadas localmente aguardando validação na máquina alvo, pacote `0.26.0` e `git push`.
+  `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`). A `origin/main` recebeu
+  tudo até `c5c0c24` (`0.26.0`, `D-155`, `D-156`); a entrega `0.27.0` (`D-157`) está commitada localmente aguardando
+  validação na máquina alvo, pacote `0.27.0` (com OK do dono) e `git push`.
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
 - Documentação reestruturada em 15/11 (D-108): specs implementadas condensadas, handoff e roteiro de teste apagados.
-  A spec F5.22 (GPU), que estava suspensa, foi apagada (D-109); a CP14 vale como está.
+  A spec F5.22 (GPU) e as specs removidas na `D-157` (`F4`, `F5.17`, `F5.20`, `F5.21`) foram apagadas; o git guarda o
+  histórico.
 - Na segunda máquina dev (i7-8565U, `memory/maquina.md`), sem modelos, sem chaves, sem Rust/`cargo` e sem PyInstaller:
-  após o Lote W3 e `D-156`, a suíte inteira roda com **0 falhas** (`1.523 passed, 12 skipped` em ~64 s com `-p no:qt`).
+  na `0.27.0` (`D-157`), a suíte inteira roda com **0 falhas** (`1.363 passed, 11 skipped` em ~59 s com `-p no:qt`) e
+  `node scripts/probe.mjs all` fecha 100 % verde.
 
 ## Próximos passos
-1. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), fechar o pacote **`0.26.0` sem PySide6**
-   (`D-155`, roteiro em [F6-playbook-windows.md](features/F6-playbook-windows.md)):
-   - **Concluídos na F6 (`D-126`, `D-127`, `D-155`)**: Lotes **W0**, **W1** (`W1.1`–`W1.5`), **W2** (`W2.1`–`W2.2`),
-     decisão **GO 100 % Tauri v2**, F6.3–F6.7 e **Lote W3 — remoção completa do PySide6 e `listener/ui/`** (`0.26.0`,
-     ~62,7 mil linhas removidas, `ruff`/`mypy` win e linux 0 em 413 arquivos, `1.515 passed` com `-p no:qt`).
+1. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), fechar o pacote **`0.27.0`**
+   (`D-155` a `D-157`, roteiro em [F6-playbook-windows.md](features/F6-playbook-windows.md)):
+   - **Concluídos**: F6 (`D-126`, `D-127`), F6.3–F6.7, Lote W3 sem PySide6 (`0.26.0`, `D-155`), otimização do build
+     (`D-156`) e remoção de legenda ao vivo, resumo parcial e sugestões ao vivo (`0.27.0`, `D-157`).
    - **Pendente na máquina alvo**:
      - Recriar/limpar `.venv` com o novo `requirements/windows.txt` (sem `PySide6`, `shiboken6`, `pytest-qt`) e rodar
        `pytest -q --tudo -n 4 --dist loadgroup` + `cargo test` (em `ui/src-tauri/`).
-     - Rodar `tauri_probe.py --tauri --http --sse --shots --recovery` (e `--record 1800` fora de chamada para critério
-       25 da F6.3).
+     - Testar em uso real na casca Tauri/WebView2: abertura da Ilha sem `drawer`, preparo do `e5-small` via
+       `--prepare-rag` em `Configurações -> Busca & Banco` (progresso SSE + `listener-prepare.log`) e
+       `tauri_probe.py --tauri --http --sse --shots --recovery` (e `--record 1800` fora de chamada).
      - Após OK explícito do dono (`CP13`), instalar `requirements/build-windows.txt`, gerar o pacote limpo
-       `scripts/build_exe.py --zip` (`0.26.0`, redução esperada ~150–200 MB `[chute]`), conferir
-       `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`), testar a
-       subida isolada sem `.venv` e fazer `git push`.
+       `scripts/build_exe.py --zip` (`0.27.0`), conferir `listener-meet-core.exe --probe` (`ok: true`,
+       `pyside6_in_build: false`, `tests_in_build: false`), testar a subida isolada sem `.venv` e fazer `git push`.
 2. **Próxima fase (`specs/roadmap.md`)**: `F7` (Linux e macOS — adaptadores em `listener/platform/linux/` e `macos/` e
    empacotamento por sistema, `CP15`), após validar no uso real os itens pendentes em "Verificar no Windows" abaixo.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **Remoção ao vivo/sugestões (`0.27.0`, `D-157`)**: na máquina alvo, rodar `cargo test` em `ui/src-tauri/` (confirmando
+  `overlay_spec("drawer").is_err()` e `sync_recording_overlays(app, active, state)`), gravar na casca Tauri real
+  confirmando que apenas a Ilha abre (sem `drawer`), bandeja/`toast`/`call-prompt` funcionam normalmente, e testar
+  `"Preparar busca local"` (`--prepare-rag`) em `Configurações -> Busca & Banco` confirmando progresso SSE, `.ready` e
+  `listener-prepare.log` separado de `listener.log`.
 - **Lote W3 (`0.26.0`, `D-155`, remoção do PySide6)**: na máquina alvo (Core Ultra 5 235U), limpar/recriar `.venv` pelo
   novo `requirements/windows.txt` (sem `PySide6`, `shiboken6`, `pytest-qt`), rodar `cargo test`, gerar o pacote
   `scripts/build_exe.py --zip` após OK do dono, conferir `listener-meet-core.exe --probe` (`ok: true`,
@@ -105,60 +109,33 @@ só o Windows confirma.
 - **F6.2** (uso real após edições humanas e reunião com provedor de áudio): após 3 edições de ata/título/ação
   descartada, conferir atualização de `minutes.memo`, promoção em 1 clique em `Prompts -> Ata` (`U-195`) e segunda
   opinião por áudio em clusters pendentes (`CP11`) + bloco `identity` no `--check`.
-- **F6.1** (três reuniões reais com histórico no banco): Micro-RAG local ao vivo trazendo trechos `[R<id> dd/mm/aaaa]`
-  relevantes sem atrasar a 1ª opção; dossiê vivo atualizando ao reconhecer novos falantes; `"Me situar"` cobrindo o
-  início sem parcial; cartão de briefing pré-reunião (`U-192`) com `"Sugerir objetivo"`; resumos de tela e propostas de
-  reconciliação de ações (`U-193`) na ata/aba Ações; agente "Perguntar à base" com aviso lexical (`U-194`).
-- **F6 (PySide6, 0.18.0 — uso diário sem terminal até a troca para Tauri v2, G6)**: `MainWindow` com navegação Fluent
-  (`Gravar`, `Histórico`, `Perfis`, `Configurações`) e indicador vivo da fila; `WarmupPane` a 150 % DPI com `"Gravar"`
-  sempre visível; tema claro/escuro manual em tempo real (`U-014`); backup online e mover banco com progresso
-  (`U-010`); `ProfilesPage` (cartão Você, amostras tocáveis, `EMBED_RANGE`, mesclar, separar, apagar mantendo/removendo
-  nomes e "Vozes desconhecidas" `U-007`); reunião aberta com aba `Vozes`, scrubber clicável, velocidade `1x`–`2x`
-  (qualidade do áudio WSOLA) e `Ctrl+F`.
-- **F5.28** (três reuniões reais): 1ª sugestão no Claude sem os 4,0 s de import frio após 5 s de gravação; `U-185`,
-  `U-186` e `U-187` ("Legendas | Parcial" e "Direcionar" na bandeja fora da captura); `MarkerPopup` fora da captura e
-  dentro do monitor; MP4 offline em máquina livre (>= 1,8x mais rápido que a base da F5.19/F5.27).
+- **F6.1** (três reuniões reais com histórico no banco): cartão de briefing pré-reunião (`U-192`) com `"Sugerir
+  objetivo"`, glossário histórico, propostas de reconciliação de ações (`U-193`) na ata/aba Ações e agente "Perguntar à
+  base" com aviso lexical (`U-194`).
+- **F5.28** (três reuniões reais): MP4 offline em máquina livre (>= 1,8x mais rápido que a base da F5.19/F5.27).
 - **F5.27** (três reuniões com tela compartilhada, máquina de referência): o lote 0 num monitor 4K a 150 % (CPU do
-  filho e ciclo p95 no `--check`) e o atraso p95 da legenda ao vivo com a tela gravando (D-114); o BitBlt com escala
-  dentro do filho; o `--screen` no `.exe` congelado (pipes num build `--windowed`, a prioridade abaixo do normal no
-  neto); o widget e o menu fora do vídeo; o U-183 em até 6 s com um monitor desligado; Win+L, UAC e EDR (o aviso de
-  falha e a volta); a saída do app com a tela gravando; a parada com o banco preso por mais de 10 s; a sincronia com
-  um cronômetro lido em voz alta; a planilha legível a 75 % em 1080p; o MP4 no player do Windows e no celular; o
-  "Antes de gravar" com a tela ligada no notebook a 150 % (629 px com a faixa "Falta configurar", o "Gravar" pode
-  sair da tela); a prévia num 4K; o menu do widget e o foco ao fechar; o caminho A-34 (a exclusão da captura
-  falhando); o disco por hora no banco real; "Apagar a tela" devolvendo o disco.
+  filho e ciclo p95 no `--check`, D-114); o BitBlt com escala dentro do filho; o `--screen` no `.exe` congelado (pipes
+  num build `--windowed`, prioridade abaixo do normal no neto); a ilha e os avisos fora do vídeo; o U-183 em até 6 s
+  com um monitor desligado; Win+L, UAC e EDR (aviso de falha e volta); a saída do app com a tela gravando; a parada com
+  o banco preso por mais de 10 s; a sincronia com um cronômetro lido em voz alta; a planilha legível a 75 % em 1080p; o
+  MP4 no player do Windows e no celular; a prévia num 4K; o disco por hora no banco real; "Apagar a tela" devolvendo o
+  disco.
 - **F5.26**: a guarda com 1 voz pendente numa reunião real (até 2 cliques depois de decidir); a faixa de texto em
   dobro sobre a legenda desenhada no player do Windows e no celular (se dobrar, o padrão da caixa vira desmarcada,
   D-115); o player liga e desliga a faixa.
 - **F5.25** (três reuniões revisadas): toda escolha por "Outra pessoa…" sai sem rolar a lista; o tempo de abertura
   no banco real (o plano B da spec, guardar as referências entre aberturas, só se passar de 150 ms).
-- **F5.21** (três reuniões com a tela compartilhada): `scripts/win_probe.py shots` nos temas claro e escuro, com as
-  fotos `f521-*` sem `cortados` nem `pequenos`, e a linha `f521_tempos`; `scripts/win_probe.py tela` nos monitores
-  reais (tempos do print e do preparo, a janela excluída da captura, a janela de outro processo por cima em preto, o
-  contexto de DPI) e `tela --guardar PASTA` com uma planilha no 4K, para julgar se o texto pequeno se lê; a janela da
-  reunião achada no Teams novo, no Zoom e no Meet do Chrome, também com a fonte "sistema inteiro"; monitores com
-  escalas diferentes; o conteúdo protegido, que não vai, e o slide escuro, que vai; o atalho `ctrl+alt+shift+t`; a
-  primeira opção com a tela nos três provedores; o bloco `screen` do `--check`; o Teams compartilhando a tela sem a
-  miniatura nem a janela maior.
-- **F5.20** (três reuniões com headset): `win_probe.py shots` com as fotos `f520-*` e a linha `f520_tempos`; o Teams
-  compartilhando a tela sem o cartão nem os popups; os cliques no cartão sem tirar o foco do app de reunião; o atalho
-  `ctrl+alt+shift+d`; a primeira opção com a LLM real no Gemini (JSON em streaming) e numa família do Claude de
-  ferramenta forçada; os números do `--check` (parcela útil, evidência, compactação, custo por pedido); o memorando
-  depois de 10 avaliações.
 - **F5.19**: salvar o MP3 e o MP4 de uma reunião processada e abrir no player do Windows e num celular; fechar a
   janela no meio; começar a gravar com uma exportação em curso (a faixa diz "Na espera").
 - **F5.18** (com os modelos): o `pausado dentro da janela` em até 13 s no `listener-worker.log`; o worker "Ociosa" no
-  Gerenciador de Tarefas durante a gravação e o filho `--live` em "Normal"; três reuniões reprocessadas; o texto do L
-  numa reunião sem headset com o gate de eco; o atraso p95 do R com o nome sobreposto; o banco real aberto com
-  `mmap_size` de 256 MB; a primeira varredura do índice migrando os hashes sem refazer vetor.
-- **F5.17**: a bandeja aberta, recolhida, fechada e reaberta numa reunião; a roda do mouse, as dicas e o clique
-  direito; o Teams compartilhando a tela sem a bandeja; dois monitores com escalas diferentes.
+  Gerenciador de Tarefas durante a gravação; três reuniões reprocessadas; o texto do L numa reunião sem headset com o
+  gate de eco; o banco real aberto com `mmap_size` de 256 MB; a primeira varredura do índice migrando os hashes sem
+  refazer vetor.
 - **F5.16**: uma reunião processada sem o token do Hugging Face.
-- **`.exe` 0.14.0**: a sonda `--probe`.
 
 ## Perguntas abertas ao dono (o padrão entre parênteses só vale com a resposta dele)
-- F5.21: as miniaturas da aba "Sugestões" ficam na janela da reunião, que aparece na captura quando é compartilhada
-  (padrão: ficam, como o resto da reunião; a cópia maior abre fora da captura).
+- `specs/01-clausulas.md`: após `D-157`, alinhar o texto de `CP3`, `CP8`, `CP11` e exceção `D-102` (que ainda citam
+  legenda ao vivo, resumo parcial e sugestões ao vivo; só o dono altera cláusulas).
 - F5.19: o .docx loga o caminho inteiro do arquivo salvo, contra a regra de privacidade do log (D-053); o .md e a
   exportação de mídia logam só a pasta (padrão: alinhar o .docx).
 - Limpeza: apagar o venv antigo do preparo (F0) e as duas entradas vazias no cache do Hugging Face (padrão: apagar).
@@ -170,8 +147,7 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - A morte da thread de trabalho da captura não marca a reunião.
 - A saúde dos canais começa "ok" por até 10 s sem sinal, e o R não avisa antes (D-050).
 - A deriva de relógio entre os canais só é medida (P22).
-- O eco é medido no "Testar 3 s" e depois de trocar o microfone, não de forma contínua. O ao vivo usa o limiar do
-  aviso (`capture.echo_corr_min`, 0,25): calibrar se o eco vazar sem headset.
+- O eco é medido no "Testar 3 s" e depois de trocar o microfone, não de forma contínua.
 - O loopback por processo cai calado no sistema inteiro em caminhos de falha (`is_process_specific()` diz quando) e
   somaria o sistema inteiro no canal do app sem aviso; o pedido de saída ambíguo (nome repetido no loopback) não fica
   no handle; a vigia pode pedir a volta ao app de novo a cada mudança de assinatura dos aparelhos.
@@ -179,8 +155,7 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Dois dispositivos com o mesmo nome caem no índice, com aviso.
 
 **Processamento e perfis de voz**
-- O worker pesado carrega o CTranslate2 antes do torch; se aparecer "OMP: Error #15", importar o torch antes, como o
-  ao vivo faz.
+- O worker pesado carrega o CTranslate2 antes do torch; se aparecer "OMP: Error #15", importar o torch antes.
 - Durante um reprocessamento, a revisão mostra o job concluído anterior.
 - Dois workers leves podem nascer no mesmo segundo (D-056): o segundo não acha job e sai. Inofensivo.
 - No preset de sala, `R/SPK_0` e `L/SPK_0` chegam à identidade com o mesmo rótulo, e só um recebe a sugestão.
@@ -193,7 +168,6 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - O chat em streaming não tem retentativa antes do primeiro pedaço, e o cancelado é gravado como `OK` sem custo.
 - Corridas de leitura e escrita fora da transação, com janela abaixo de 1 ms: a sugestão da LLM num cluster
   recém-confirmado, a ação superada que volta e o `upsert_me`.
-- O preparo do ao vivo não tem prazo no `repo_info` nem Cancelar.
 - "Perguntar à base": o `--downgrade` com o app aberto faz o chat falhar até reabrir (nada se perde); a
   `memory_rss` do Windows mede o working set, que o sistema pode encolher.
 - Os preços da geração 3 do Gemini não estão nas sementes: a estimativa usa os da 2.5 [chute]. Conferir com a fatura
@@ -221,14 +195,14 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - No log, o "Windows fatal exception: code 0x8001010d" é o faulthandler registrando uma exceção COM já tratada: ruído.
 - **Workspace (revisão da F6.3, D-132)**: itens de erro/sync/rascunho/revisão resolvidos na F6.7 (`D-154`); resta
   conferir `MeetingExportMenu` em StrictMode se aparecer sintoma.
-- Casca e serviço (D-132): o LRU do áudio conta janelas, não bytes (a 48 kHz passa dos 60 MB); o snapshot da gravação
-  lê os BLOBs das miniaturas só para montar `thumb_url`; destruir o `toast` quando é a última janela fecha o app; se o
-  handshake estoura, só o lançador do venv morre e, com a vigia (D-143), o neto segura a trava e o relançamento sai
-  com 75 (só no desenvolvimento); a parada forçada pela casca não deixa rastro (a casca não tem log); a parada
-  graciosa espera o `SAVING` até 25 s, com aviso aos 10 s, e depois disso registra o erro e fecha o banco por baixo.
+- Casca e serviço (D-132): o LRU do áudio conta janelas, não bytes (a 48 kHz passa dos 60 MB); destruir o `toast`
+  quando é a última janela fecha o app; se o handshake estoura, só o lançador do venv morre e, com a vigia (D-143), o
+  neto segura a trava e o relançamento sai com 75 (só no desenvolvimento); a parada forçada pela casca não deixa rastro
+  (a casca não tem log); a parada graciosa espera o `SAVING` até 25 s, com aviso aos 10 s, e depois disso registra o
+  erro e fecha o banco por baixo.
 
 **Testes**
-- A suíte inteira (`1.515` testes após o Lote W3 sem PySide6) leva ~64 s com `-n 4 --dist loadgroup` na 2ª máquina dev.
+- A suíte inteira (`1.363` testes na `0.27.0`, `D-157`) leva ~59 s com `-n 4 --dist loadgroup` na 2ª máquina dev.
 - Testes e sondas deixam pastas `listener-*` na pasta temporária: passar os testes para o `tmp_path`.
 - O `mypy` sobre `scripts/` (fora do gate do `pyproject`) acusa erros pré-existentes; o `pyproject` não liga o `C901`,
   e o limite de complexidade 10 é só convenção.
@@ -238,9 +212,8 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - `ui/scripts/probe.mjs` (`runLayout`): usa atraso fixo de `500 ms` após `openTab`; em máquina carregada ao fim de
   `probe.mjs all`, `#/meetings/1` a `640x480` pode não ter terminado o fetch inicial (passa isoladamente). Trocar por
   espera explícita de `[data-meeting-header]` ao mexer em `probe.mjs`.
-- Serviço, só visto com filhos de teste, que caem na hora: se o ao vivo relançado cai antes de `_spawn_live`
-  terminar, o estado volta a `starting` depois do `crashed` (`listener/service/live_controller.py`); na tela, o
-  `EXIT` que chega antes de a sessão ser registrada é ignorado (`listener/service/screen_controller.py`).
+- Serviço, só visto com filhos de teste que caem na hora: na tela, o `EXIT` que chega antes de a sessão ser registrada
+  é ignorado (`listener/service/screen_controller.py`).
 
 **Partida do serviço (inventário da F6.5, `D-141`)**
 - A partida do serviço ainda não incorpora rotinas legadas que eram do `Controller.start`: adotar o idioma antigo, o
@@ -259,7 +232,7 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Pipeline: no reprocessamento, a voz `ignorada` ou mesclada transportada para um cluster novo `auto` não limpa a
   pessoa já gravada nos segmentos [chute]; o heartbeat bate sem olhar o progresso; sem chave ao fim do job, as
   tarefas automáticas da LLM não rodam sozinhas depois.
-- Log: a pasta dos modelos e a do banco aparecem em `pipeline/whisper.py`, `live/proc.py`, `llm/local_embed.py` e
+- Log: a pasta dos modelos e a do banco aparecem em `pipeline/whisper.py`, `llm/local_embed.py` e
   `llm/local_prepare.py`, contra a regra de privacidade.
 - CP15: `media/pil_frames.py` tem o caminho das fontes do Windows fora de `listener/platform/`.
 - A versão mora em quatro lugares sem sincronia (`listener/__init__.py`, `ui/package.json`, `tauri.conf.json`,
@@ -277,10 +250,10 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
   se ler.
 
 **Tamanho do código**
-- Acima de 400 linhas, dividir ao mexer: `live/proc.py`, `capture/recorder.py`, `pipeline/llm_steps.py`, `store/rag.py`,
-  `store/core.py`, `platform/win32/platform.py` (612), `tests/test_runner.py` (579). Perto do limite: `rag/agent.py`,
-  `rag/sandbox.py`, `service/server.py` (398), `service/meetings_api.py` (399), `ui/src/pages/meeting/PlayerDock.tsx`
-  (396), `ui/scripts/probe.mjs` (395), `tests/test_win32_devices.py`.
+- Acima de 400 linhas, dividir ao mexer: `capture/recorder.py`, `pipeline/llm_steps.py`, `store/rag.py`,
+  `store/core.py`, `platform/win32/platform.py` (612), `tests/test_runner.py` (579), `tests/test_store.py` (837). Perto
+  do limite: `rag/agent.py`, `rag/sandbox.py`, `service/server.py` (398), `service/meetings_api.py` (390),
+  `ui/src/pages/meeting/PlayerDock.tsx` (396), `ui/scripts/probe.mjs` (395), `tests/test_win32_devices.py`.
 
 **Stack**
 - CP17: subir o piso e o teto do `requires-python` quando o WhisperX e o torch aceitarem o Python 3.14.

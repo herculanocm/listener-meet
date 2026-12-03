@@ -11,7 +11,8 @@ com a LLM que você escolher (Gemini, Claude ou GPT). Tudo fica num banco SQLite
   esquece de gravar, o app avisa.
 - **Quem falou.** A diarização é do pyannote, e cada pessoa ganha um perfil de voz que melhora a cada confirmação: você
   confirma uma vez e, nas próximas reuniões, ele reconhece a voz.
-- **Transcrição local.** Whisper (faster-whisper) só com CPU, sem placa de vídeo, e legenda ao vivo durante a chamada.
+- **Transcrição local.** Whisper (faster-whisper) só com CPU, sem placa de vídeo, processando em segundo plano ao fim da
+  reunião.
 - **Ata com evidência.** Decisões, ações (com dono e prazo) e destaques. Cada item aponta o trecho e o minuto da fala
   que o sustenta, e o item sem citação válida fica marcado como sem evidência.
 - **Perguntar às reuniões.** Perguntas sobre todas as reuniões, respondidas com links para a reunião e o minuto. A
@@ -40,7 +41,7 @@ ajudam. Obrigado de verdade!
 
 ## O que você precisa
 - Windows 11, onde o app é desenvolvido e testado. Linux e macOS estão no plano (F7).
-- Python 3.12 e uma CPU comum; a legenda ao vivo liga sozinha com 8 núcleos ou mais.
+- Python 3.12 e uma CPU comum (sem necessidade de GPU dedicada).
 - O token gratuito do Hugging Face, para o pyannote identificar quem fala, e a chave da LLM, para a ata. O assistente
   da primeira abertura mostra onde conseguir os dois.
 
@@ -66,7 +67,7 @@ Na primeira vez abre o assistente (seus dados, pasta do banco, chaves e teste do
 todas as reuniões; a reunião aberta tem a linha do tempo por falante e salva .docx). Gravar mostra o widget flutuante
 (pausar, marcador com nota, mudo global, parar, cancelar). O log fica no arquivo escolhido na primeira abertura, com o
 nível editável nas Configurações. Para o desenvolvimento: `--selftest` (grava alguns segundos sem interface) e
-`--check <pasta do banco>` (relatório de continuidade de cada gravação, do ao vivo e do índice da busca).
+`--check <pasta do banco>` (relatório de continuidade de cada gravação, tela, índice da busca e identidade).
 
 ## Gerar o executável e o zip (Windows)
 O pacote integrado sai numa pasta (`--onedir`), montado por `scripts/build_exe.py` + `scripts/build_tauri.py` (D-069,

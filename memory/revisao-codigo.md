@@ -13,7 +13,6 @@ dizer conferido por experimento. Tamanho-alvo: 9 KB.
 | `Core.attach()` sem conferir `in_tx` | nenhum chamador em transação: a exclusão apaga o áudio numa conexão própria antes |
 | `diar_overlap_s` e `whisper_overlap_s` não lidos das configurações | não são configuração (nem em `SPECS` nem em tela) |
 | `JOB_DONE` gravado depois do `finish` com a reunião excluída | a cascata já levou o job; o `_event` engole o erro da FK |
-| `ValueError` de `encode_audio` tratado como pipe quebrado (`live/client.py`) | o desvio entrega bloco mono 1-D; o `ValueError` ali é o do arquivo fechado |
 | `done` de `Task` ou `StreamTask` ligado a lambda ou `partial` | roda na thread da interface (provado no PySide6 6.12) |
 | `QTimer.singleShot(3000, self._finish_test)` sem contexto (`warmup.py`) | o método de QObject vira o contexto: fechado antes, nada dispara (provado) |
 | Cancelar do assistente deixa o microfone aberto | o Cancelar encerra o app na hora |
@@ -142,6 +141,14 @@ as chamadas sem reunião.
   `OpenTarget`, `platform/common/process.open_command` e `win32/jumplist.py` preservados sem chamador após remoção de
   `--open` em `__main__.py`; `listener/__main__.py` retornando código `2` via `print(..., file=sys.stderr)` seguro
   também com `stdout=stderr=None` em `--windowed`.
+- **Remoção do ao vivo, parcial e sugestões (0.27.0, D-157):** revisão independente (`pronto para validação`, 0
+  bloqueios); corrigidos (`48b2859`): arquivo de log dedicado `*-prepare.log` (respeitando `log.path`) e fallback
+  `bootstrap.read_db_dir` em `listener/llm/local_prepare.py`, 97 `.pyc` órfãos limpos, comentários residuais em
+  `meetings_api.py`/`recorder.py` e espera determinística em `tests/test_service_screen.py`. Aceitos: esquema SQLite
+  permanece v12 (`captions`, `suggestions`, `suggestion_options`, `suggestion_screens` e `presets.live_*` preservados
+  por `CP3`, com cascata/desvínculo mantidos); `MinutesCtx.screens` mantido vazio em `prompts/minutes.py` para preservar
+  `minutes/2.2` e snapshots; `summaries_map` aceita `kind='partial'` legado; badge `"Ao vivo · MM:SS"` em
+  `ActiveRecordingView.tsx` é estado visual da gravação.
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL

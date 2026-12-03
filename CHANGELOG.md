@@ -3,6 +3,29 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.27.0 (2026-12-03)
+- Remoção completa de **Legenda ao vivo**, **Resumo parcial ao vivo** e **Sugestões ao vivo do que falar** (`D-157`):
+  - Core e serviço (`listener/`): removidos `listener/live/` (9 módulos), `partial_task.py`, `suggest_*.py`, prompts
+    `partial`/`suggest`/`suggest_memo`, `LiveController`, `SuggestController`, `screen_capture.py`, repositórios Python
+    `captions`/`suggestions`, busca de janela (`meeting_window`/`active_monitor`) em `Win32Screen`, atalhos
+    `suggest`/`suggest_screen`, chaves `live.*`/`suggest.*` e rotas `/api/live`, `/api/recording/{partial,suggest*}` e
+    `/api/meetings/{id}/suggestions`.
+  - Interface e casca Tauri (`ui/`, `ui/src-tauri/`): removidos o overlay `drawer`, `LiveDrawerOverlay`,
+    `SuggestControls`, `SuggestTabPanel`, aba de sugestões na reunião, categoria `Ao vivo & Sugestões` nas
+    Configurações, controles ao vivo no pré-voo e referências nos benchmarks/sondas.
+  - Funcionalidades preservadas 100 % intactas: esquema SQLite v12 sem `DROP TABLE` (`CP3`, cascata/desvínculo mantidos
+    para bancos existentes), preparo da busca local `e5-small` via `python -m listener --prepare-rag [--db DIR]` com log
+    dedicado (`*-prepare.log`), gravação de tela (`F5.27`, `--screen`, `MonitorPickerCard`), briefing pré-reunião +
+    `meetings.goal` + `POST /api/recording/goal` + reconciliação de ações (`F6.1`), aprendizado de estilo da ata
+    (`F6.2`, `minutes.memo`, `CorrectedTermsCard`) e Ilha de gravação / `toast` / `call-prompt`.
+  - Suíte, revisão e sondas: removidos `scripts/perf/{m_live,m_priority,replay}.py`, `tests/fake_live.py` e 14 arquivos
+    de testes exclusivos, migrando toda a cobertura core (`test_taps.py`, `test_llm_cost_budget.py`,
+    `test_frozen_mode.py`, `test_adapters.py`, `test_store_v9.py`, `test_service_api.py`, `test_local_prepare.py`,
+    `test_screen_win32.py`); revisado por `revisor-etapa` (`pronto para validação`, 0 bloqueios); `ruff`, `mypy`
+    win/linux (374 arquivos), `tsc`, `vite build`, `probe.mjs all` (`budget: 270,14 KB`, `contrast: 252/252`,
+    `events: 1 SSE`, 3 layouts, 8 benches, 8 flows) e `pytest -p no:qt -q --tudo -n 4 --dist loadgroup`
+    (`1.363 passed, 11 skipped`, 0 falhas).
+
 ## 0.26.0 (2026-12-03)
 - `F6` — Lote W3 (`D-153`, `D-155`): remoção completa do PySide6 e de `listener/ui/`.
   - Core e dependências: removidos `listener/ui/` (187 arquivos), `PySide6`, `shiboken6` e `pytest-qt` de

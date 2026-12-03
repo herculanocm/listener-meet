@@ -8,20 +8,17 @@ código; fato com data ou fonte; nenhum segredo; o que for superado é apagado. 
 - **Windows 11 (o alvo).** Corporativo, com EDR. Intel Core Ultra 5 235U (12 núcleos, 14 threads, 2 de desempenho),
   31,5 GB de RAM. GPU: só a Intel Graphics integrada e a NPU; sem NVIDIA e sem CUDA (`torch.cuda.is_available()`
   falso; onnxruntime só com `CPUExecutionProvider`). Python 3.12.10 pelo `py -3.12`; o venv do projeto fica em `.venv`,
-  no checkout, instalado pelo lock. Modelos em `%LOCALAPPDATA%\listener-meet\models` (large-v3-turbo, `small`, `base`).
+  no checkout, instalado pelo lock. Modelos em `%LOCALAPPDATA%\listener-meet\models` (`large-v3-turbo`, `e5-small`).
   Monitores mudam com o lugar (4K a 150 %, 1080p a 100 %, notebook a 150 %). O terminal padrão é o Windows Terminal.
 - **Windows 11, segunda máquina (2026-11-20, F5.26 e F5.27).** Intel i7-8565U (4 núcleos, 8 threads), 16 GB, dois
   monitores de 1920 x 1080 físicos, um a 125 % (1536 x 864 lógicos). Só tinha o Python 3.15: o 3.12.10 veio do
   `pymanager install 3.12` e convive com ele (`py -3.12`). O `.venv` foi criado pelo lock em 2026-11-20. Sem modelos em
-  `%LOCALAPPDATA%\listener-meet\models`, sem chaves, sem Rust/`cargo` e sem PyInstaller: após o Lote W3 e `D-156`
-  (`0.26.0`, sem PySide6), a suíte inteira fecha com 0 falhas (`1.523 passed, 12 skipped` com `-p no:qt`).
+  `%LOCALAPPDATA%\listener-meet\models`, sem chaves, sem Rust/`cargo` e sem PyInstaller: na `0.27.0` (`D-157`), a suíte
+  inteira fecha com 0 falhas (`1.363 passed, 11 skipped` em ~59 s com `-p no:qt`).
   Números medidos nela não valem para a máquina alvo.
 - **Linux de desenvolvimento.** Ubuntu 24.04 nativo ou WSL, sem PortAudio, sem PyInstaller e sem sudo. Venv com
-  `pip install -c requirements/windows.txt -e ".[dev,llm,docx]"`, sem o extra `[pipeline]`. A suíte inteira tem ~13
-  falhas do ambiente (o build do `.exe`, o widget 1 px mais alto no offscreen, os tempos dos avisos e do cartão de
-  chamada, as cores do estilo, o cabeçalho dos preços cortado, o app que sai com o sensor preso): a régua de cada
-  lote é nenhuma falha nova. Para medir o Whisper ou o `--live` de verdade, use um venv à parte com
-  `faster-whisper==1.2.1 soundfile scipy`, sem torch.
+  `pip install -c requirements/windows.txt -e ".[dev,llm,docx]"`, sem o extra `[pipeline]`. Para medir o Whisper de
+  verdade sem torch, use um venv à parte com `faster-whisper==1.2.1 soundfile scipy`.
 - **Git.** Branch `main`; o remoto `origin` é um repositório público no GitHub: tudo o que entra num commit vira
   público. O dono faz o push.
 

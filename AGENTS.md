@@ -7,7 +7,7 @@ Tamanho-alvo: 10 KB.
 listener-meet é um app desktop para Windows, de código aberto (MIT): o core em Python 3.12 e SQLite e a interface em
 Tauri v2 e React sobre um serviço local (`listener/service/`). Ele grava qualquer
 reunião em dois canais (o microfone e o áudio do app da reunião), identifica quem fala por perfil de voz (pyannote),
-transcreve na própria máquina (faster-whisper), mostra legenda ao vivo, gera ata e sugestões com uma LLM trocável
+transcreve na própria máquina (faster-whisper), gera ata e resumos com uma LLM trocável
 (Gemini, OpenAI ou Claude) e guarda tudo em SQLite para busca e perguntas. A versão está em `listener/__init__.py`.
 
 ## Regras inegociáveis
@@ -56,11 +56,11 @@ No Linux, sem a stack de ML: `python3 -m venv .venv` e
 | Interface nova (dentro de `ui/`) | `npm run typecheck` · `npm run build` · `npm run probe` (sondas do front) |
 | Casca (dentro de `ui/src-tauri/`) | `cargo test`, com o ambiente MSVC de `memory/maquina.md` |
 | Gravar alguns segundos sem interface | `python -m listener --selftest` |
-| Relatório de um banco (gravações, ao vivo, índice, sugestões) | `python -m listener --check <pasta do banco>` |
+| Relatório de um banco (gravações, tela, índice, identidade) | `python -m listener --check <pasta do banco>` |
 | Executável e zip (só com o OK do dono) | `gerar-exe.bat` ou `python scripts\build_exe.py --zip` |
 
 No Windows, use os executáveis do venv (`.venv\Scripts\python.exe`, `ruff.exe`, `python -m mypy`). Os testes usam fakes:
-`LISTENER_PIPELINE`, `LISTENER_LLM` e `LISTENER_LIVE` com o valor `fake`. A saída do pytest vai sempre para um arquivo
+`LISTENER_PIPELINE` e `LISTENER_LLM` com o valor `fake`. A saída do pytest vai sempre para um arquivo
 (um teste preso é derrubado e nomeado por `tests/hang_guard.py`). Não rode a suíte inteira nem o build durante uma
 gravação real: eles disputam a CPU.
 
@@ -70,7 +70,6 @@ gravação real: eles disputam a CPU.
 | `listener/platform/` | tudo o que depende do sistema operacional, atrás de `base.py` (`win32/`, `common/`) |
 | `listener/capture/` | gravação em dois canais num relógio único; pedaços FLAC no SQLite |
 | `listener/pipeline/` | pós-reunião: diarização, identificação por perfil de voz, transcrição, etapas da LLM |
-| `listener/live/` | processo filho da legenda ao vivo |
 | `listener/llm/` | contrato único de provedor, adaptadores (Gemini, OpenAI, Claude, local), prompts, custo |
 | `listener/rag/` | índice (FTS5 e vetores), busca híbrida, chat com citações, "perguntar à base" |
 | `listener/store/` | esquema, migrações, repositórios e fila de jobs no SQLite |

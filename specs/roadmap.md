@@ -4,15 +4,16 @@ Quando ler: ao planejar a próxima entrega. O que já foi entregue está no `CHA
 em `features/`. O estado de cada item está no `backlog.md`. Esforço em dias de foco é [chute]. Tamanho-alvo: 3 KB.
 
 ## Entregue
-F1 a F5.21, F5.25 a F5.28, F6 (incluindo o Lote W3 de remoção completa do PySide6 e `listener/ui/`, `D-155`) e F6.1 a
-F6.7 estão implementadas (versão 0.26.0). Até a F5.15, os gates foram dados por cumpridos pelo uso real do app no
-Windows, sem os números (D-090). Da F5.16 em diante, o aceite de cada spec é conferido no uso, e o que falta está em
-"Verificar no Windows", no backlog.
+F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (100 % Tauri v2 + React + serviço local após Lote W3, `D-155`) e
+F6.1 a F6.7 estão implementadas (versão `0.27.0`; legenda ao vivo, resumo parcial e sugestões ao vivo removidos por
+decisão do dono em `D-157`). Até a F5.15, os gates foram dados por cumpridos pelo uso real do app no Windows, sem os
+números (D-090). Da F5.16 em diante, o aceite de cada spec é conferido no uso, e o que falta está em "Verificar no
+Windows", no backlog.
 
 ## Próximas entregas
 | Fase | Entrega | Gate, medido em uso real | Esforço |
 | --- | --- | --- | --- |
-| Pacote 0.26.0 e verificação na máquina alvo | limpar `.venv` sem PySide6, rodar `cargo test` + `tauri_probe.py`, gerar pacote `--zip` sem PySide6 após OK do dono e validar `--probe` + uso real (`backlog.md`) | `probe` (`pyside6_in_build: false`) e uso real | 1 d |
+| Pacote 0.27.0 e verificação na máquina alvo | limpar `.venv` sem PySide6, rodar `cargo test` + `tauri_probe.py`, testar `--prepare-rag`, gerar pacote `--zip` após OK do dono e validar `--probe` + uso real (`backlog.md`) | `probe` (`pyside6_in_build: false`) e uso real | 1 d |
 | F7 Linux e macOS | adaptadores em `listener/platform/linux/` e `macos/` e empacotamento por sistema (CP15) | G7: testes de plataforma simulada nos 3 sistemas; 1 reunião real cada | sem estimativa |
 
 ## Ideias avaliadas, sem spec
