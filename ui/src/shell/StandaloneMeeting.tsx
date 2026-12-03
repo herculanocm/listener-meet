@@ -18,6 +18,7 @@ function useStandaloneSync(theme: AppStatus["theme"] | undefined, onReconnectCha
 
   useEffect(() => {
     const offPeople = onEvent("people.changed", () => invalidate("people"));
+    const offMeetings = onEvent("meetings.changed", (d) => { if (d.person_id != null) invalidate("people"); });
     const offSettings = onEvent("settings.changed", () => invalidate("status"));
     const offConn = onEvent("connection.state", (d) => onReconnectChange(d.connected === false));
     const offResync = onEvent("resync", () => {
@@ -32,6 +33,7 @@ function useStandaloneSync(theme: AppStatus["theme"] | undefined, onReconnectCha
     mq?.addEventListener?.("change", onSys);
     return () => {
       offPeople();
+      offMeetings();
       offSettings();
       offConn();
       offResync();

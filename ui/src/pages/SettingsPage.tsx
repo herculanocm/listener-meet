@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { RotateCcw, Save, Search } from "lucide-react";
 import { api } from "../api/client";
 import type { AboutInfo, LearningState, SettingsBundle, ThemeMode } from "../api/types";
 import { ModelsCard } from "../components/ModelsCard";
 import { Badge, Button, InlineError, Skeleton } from "../components/Primitives";
+import { formatActionError } from "../lib/actionError";
 import { applyTheme } from "../lib/format";
 import { SETTINGS_CATEGORIES } from "./settings/constants";
 import { KeysSection } from "./settings/KeysSection";
 import { PreferencesCard } from "./settings/PreferencesCard";
 import { PromptsSection } from "./settings/PromptsSection";
 import { AboutSection, StorageSection } from "./settings/StorageAboutSection";
+import { useSettingsDraft } from "./settings/useSettingsDraft";
 
-function SettingsSidebar({ cat, search, onSearch, onSelectCategory }: {
-  cat: string; search: string; onSearch: (next: string) => void; onSelectCategory: (id: string) => void;
+function SettingsSidebar({ cat, search, dirtyCategories, onSearch, onSelectCategory }: {
+  cat: string; search: string; dirtyCategories: Set<string>;
+  onSearch: (next: string) => void; onSelectCategory: (id: string) => void;
 }) {
   return (
     <aside className="flex flex-col border-b border-[var(--border)] bg-[var(--bg-layer-alt)] p-3 md:col-span-4 md:border-r md:border-b-0 lg:col-span-3">
@@ -30,6 +33,7 @@ function SettingsSidebar({ cat, search, onSearch, onSelectCategory }: {
           <button
             key={id}
             type="button"
+            data-settings-cat={id}
             onClick={() => { onSearch(""); onSelectCategory(id); }}
             className={`flex shrink-0 items-center gap-2.5 rounded-[4px] px-2.5 py-2 text-left text-xs leading-4 font-medium cursor-pointer md:w-full ${
               !search && cat === id ? "bg-[var(--bg-selected)] text-[var(--accent)]" : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
@@ -37,6 +41,14 @@ function SettingsSidebar({ cat, search, onSearch, onSelectCategory }: {
           >
             <Icon className="h-4 w-4 shrink-0" />
             <span className="whitespace-nowrap">{label}</span>
+            {dirtyCategories.has(id) && (
+              <span
+                data-testid={`settings-dirty-${id}`}
+                aria-label="Alterações não salvas"
+                title="Alterações não salvas"
+                className="ml-auto h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]"
+              />
+            )}
           </button>
         ))}
       </nav>
@@ -62,52 +74,14 @@ function SettingsHeader({ title, notice, saving, onReset, onSave }: {
   );
 }
 
-function useSettingsData() {
-  const [bundle, setBundle] = useState<SettingsBundle | null>(null);
-  const [about, setAbout] = useState<AboutInfo | null>(null);
-  const [draft, setDraft] = useState<Record<string, string>>({});
-  const [hfToken, setHfToken] = useState("");
-  const [selectedPrompt, setSelectedPrompt] = useState("");
-  const [promptDraft, setPromptDraft] = useState("");
-  const [loadError, setLoadError] = useState("");
-
-  const applyBundle = useCallback((b: SettingsBundle) => {
-    setBundle(b);
-    const map: Record<string, string> = {};
-    for (const s of b.settings) map[s.key] = s.value;
-    setDraft(map);
-    setHfToken(b.hf_token || "");
-    setSelectedPrompt((prev) => {
-      if (prev || b.prompts.length === 0) return prev;
-      setPromptDraft(b.prompts[0].text);
-      return b.prompts[0].task;
-    });
-  }, []);
-
-  const load = useCallback(async () => {
-    setLoadError("");
-    try {
-      const [b, ab] = await Promise.all([api.get<SettingsBundle>("/api/settings"), api.get<AboutInfo>("/api/about")]);
-      setAbout(ab);
-      applyBundle(b);
-    } catch (e) {
-      setLoadError(e instanceof Error ? e.message : "Não foi possível carregar as configurações");
-    }
-  }, [applyBundle]);
-
-  useEffect(() => { void load(); }, [load]);
-
-  return { bundle, setBundle, about, draft, setDraft, hfToken, setHfToken, selectedPrompt, setSelectedPrompt, promptDraft, setPromptDraft, loadError, load, applyBundle };
-}
-
 function useSettingsActions(
-  st: ReturnType<typeof useSettingsData>,
+  st: ReturnType<typeof useSettingsDraft>,
   filteredSettings: SettingsBundle["settings"],
   onThemeChange: (t: ThemeMode) => void,
 ) {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
-  const [actionError, setActionError] = useState("");
+  const [actionError, setActionError] = useState<{ message: string; retry?: () => void } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   useEffect(() => () => { if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current); }, []);
   const flash = (msg: string) => {
@@ -116,22 +90,19 @@ function useSettingsActions(
     noticeTimerRef.current = window.setTimeout(() => { noticeTimerRef.current = null; setNotice(""); }, 3200);
   };
 
-  const syncLearning = (next: LearningState) => {
-    st.setBundle((prev) => (prev ? { ...prev, learning: next } : prev));
-    st.setDraft((prev) => ({
-      ...prev, "pipeline.glossary": next.glossary,
-      "minutes.learn": next.minutes.learn ? "True" : "False", "suggest.learn": next.suggest.learn ? "True" : "False",
-    }));
-  };
-
   const saveAll = async () => {
-    setSaving(true); setActionError("");
+    const { payload, changedKeys, hfChanged } = st.buildPatchPayload();
+    if (changedKeys.length === 0 && !hfChanged) { flash("Nenhuma alteração pendente"); return; }
+    setSaving(true); setActionError(null);
     try {
-      const updated = await api.patch<SettingsBundle>("/api/settings", { settings: st.draft, hf_token: st.hfToken });
-      st.setBundle(updated);
-      const t = (st.draft["ui.theme"] || "system") as ThemeMode;
-      applyTheme(t); onThemeChange(t); flash("Configurações salvas");
-    } catch (e) { setActionError(e instanceof Error ? e.message : "Erro ao salvar configurações"); }
+      const updated = await api.patch<SettingsBundle>("/api/settings", payload);
+      st.applyBundle(updated, { clearSavedKeys: changedKeys, clearSavedHf: hfChanged });
+      if ("ui.theme" in payload.settings) {
+        const t = (payload.settings["ui.theme"] || "system") as ThemeMode;
+        applyTheme(t); onThemeChange(t);
+      }
+      flash("Configurações salvas");
+    } catch (e) { setActionError({ message: formatActionError("salvar as configurações", e), retry: () => void saveAll() }); }
     finally { setSaving(false); }
   };
 
@@ -139,14 +110,15 @@ function useSettingsActions(
     // Lista vazia no serviço restaura TODAS as configurações: seção sem itens (Chaves, Prompts, busca vazia) não pede nada (0.22.1)
     if (filteredSettings.length === 0) { flash("Nada a restaurar nesta seção"); return; }
     if (!window.confirm("Restaurar valores padrão das configurações desta seção?")) return;
-    setActionError("");
+    setActionError(null);
     try {
-      st.applyBundle(await api.post<SettingsBundle>("/api/settings/reset", { keys: filteredSettings.map((s) => s.key) }));
+      const keys = filteredSettings.map((s) => s.key);
+      st.applyBundle(await api.post<SettingsBundle>("/api/settings/reset", { keys }), { resetKeys: keys });
       flash("Padrões restaurados");
-    } catch (e) { setActionError(e instanceof Error ? e.message : "Erro ao restaurar padrões"); }
+    } catch (e) { setActionError({ message: formatActionError("restaurar padrões", e), retry: () => void resetSection() }); }
   };
 
-  return { saving, notice, actionError, flash, syncLearning, saveAll, resetSection };
+  return { saving, notice, actionError, flash, saveAll, resetSection };
 }
 
 interface SettingsBodyProps {
@@ -196,9 +168,9 @@ function SettingsContentBody(p: SettingsBodyProps) {
   );
 }
 
-// Fachada fina de Configurações (F6.3, 1K.1, 1K.2, U-213, U-214, CP8)
+// Fachada fina de Configurações com preservação de rascunho e ponto U-221 (F6.3, F6.7, CP8)
 export function SettingsPage({ onThemeChange }: { onThemeChange: (t: ThemeMode) => void }) {
-  const st = useSettingsData();
+  const st = useSettingsDraft();
   const [cat, setCat] = useState("keys");
   const [search, setSearch] = useState("");
 
@@ -218,17 +190,17 @@ export function SettingsPage({ onThemeChange }: { onThemeChange: (t: ThemeMode) 
 
   return (
     <div className="grid h-full grid-cols-1 overflow-hidden md:grid-cols-12">
-      <SettingsSidebar cat={cat} search={search} onSearch={setSearch} onSelectCategory={setCat} />
+      <SettingsSidebar cat={cat} search={search} dirtyCategories={st.dirtyCategories} onSearch={setSearch} onSelectCategory={setCat} />
       <section className="flex min-h-0 flex-1 flex-col md:col-span-8 lg:col-span-9">
         <SettingsHeader title={title} notice={act.notice} saving={act.saving} onReset={() => void act.resetSection()} onSave={() => void act.saveAll()} />
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-          {act.actionError && <InlineError message={act.actionError} />}
+          {act.actionError && <InlineError message={act.actionError.message} onRetry={act.actionError.retry} />}
           <SettingsContentBody
             cat={cat} search={search} bundle={st.bundle} about={st.about} draft={st.draft} hfToken={st.hfToken}
             selectedPrompt={st.selectedPrompt} promptDraft={st.promptDraft} filteredSettings={filteredSettings}
-            onHfTokenChange={st.setHfToken} onDraftChange={(k, v) => st.setDraft((prev) => ({ ...prev, [k]: v }))}
+            onHfTokenChange={st.setHfToken} onDraftChange={st.setDraftField}
             onSelectPrompt={(t, txt) => { st.setSelectedPrompt(t); st.setPromptDraft(txt); }}
-            onPromptDraftChange={st.setPromptDraft} onReload={st.load} onSyncLearning={act.syncLearning} onFlash={act.flash}
+            onPromptDraftChange={st.setPromptDraft} onReload={st.load} onSyncLearning={st.syncLearning} onFlash={act.flash}
           />
         </div>
       </section>

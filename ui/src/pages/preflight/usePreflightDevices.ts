@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { DeviceSnapshot } from "../../api/types";
 import { usePolling } from "../../lib/usePolling";
+import { getPreflightDraft, patchPreflightDraft } from "./preflightDraft";
 
 const EMPTY_DEVICES: DeviceSnapshot = { mics: [], outputs: [], apps: [], monitors: [] };
 
@@ -78,21 +79,33 @@ export function usePreflightDevices({
   sourceHint?: { exe: string; label?: string } | null;
   onConsumeHint?: () => void;
 }) {
+  const initial = getPreflightDraft();
   const [devices, setDevices] = useState<DeviceSnapshot>(EMPTY_DEVICES);
   const [devicesError, setDevicesError] = useState("");
-  const [micId, setMicId] = useState("follow");
-  const [sourceKind, setSourceKind] = useState<"app" | "system">("system");
-  const [sourcePid, setSourcePid] = useState<number | null>(null);
-  const [sourceExe, setSourceExe] = useState("");
-  const [sourceLabel, setSourceLabel] = useState("Sistema inteiro");
-  const [monitorKey, setMonitorKey] = useState("");
+  const [micId, setMicIdState] = useState(initial.micId);
+  const [sourceKind, setSourceKindState] = useState<"app" | "system">(initial.sourceKind);
+  const [sourcePid, setSourcePidState] = useState<number | null>(initial.sourcePid);
+  const [sourceExe, setSourceExeState] = useState(initial.sourceExe);
+  const [sourceLabel, setSourceLabelState] = useState(initial.sourceLabel);
+  const [monitorKey, setMonitorKeyState] = useState(initial.monitorKey);
+
+  const setMicId = useCallback((v: string) => { patchPreflightDraft({ micId: v }); setMicIdState(v); }, []);
+  const setSourceKind = useCallback((v: "app" | "system") => { patchPreflightDraft({ sourceKind: v }); setSourceKindState(v); }, []);
+  const setSourcePid = useCallback((v: number | null) => { patchPreflightDraft({ sourcePid: v }); setSourcePidState(v); }, []);
+  const setSourceExe = useCallback((v: string) => { patchPreflightDraft({ sourceExe: v }); setSourceExeState(v); }, []);
+  const setSourceLabel = useCallback((v: string) => { patchPreflightDraft({ sourceLabel: v }); setSourceLabelState(v); }, []);
+  const setMonitorKey = useCallback((v: string) => { patchPreflightDraft({ monitorKey: v }); setMonitorKeyState(v); }, []);
 
   const handleLoaded = useCallback((d: DeviceSnapshot) => {
     setDevices(d);
     setDevicesError("");
     if (d.monitors.length > 0) {
       const fallback = (d.monitors.find((m) => m.primary) || d.monitors[0]).key;
-      setMonitorKey((prev) => prev || fallback);
+      setMonitorKeyState((prev) => {
+        const next = prev || fallback;
+        if (!prev) patchPreflightDraft({ monitorKey: next });
+        return next;
+      });
     }
   }, []);
 
@@ -103,7 +116,7 @@ export function usePreflightDevices({
     setSourcePid(pid);
     setSourceExe(exe);
     setSourceLabel(label);
-  }, []);
+  }, [setSourceExe, setSourceKind, setSourceLabel, setSourcePid]);
 
   useSourceHintEffect(sourceHint, devicesLoaded, devices.apps, applyHint, onConsumeHint);
 

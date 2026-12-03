@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { MicTestResult, PresetItem } from "../../api/types";
+import { formatActionError } from "../../lib/actionError";
 import type { PreflightDefaults } from "../../shell/useWorkspaceData";
+import { getPreflightDraft, patchPreflightDraft, resetPreflightDraft } from "./preflightDraft";
 import { useBriefingPreview, useGlossarySuggest } from "./usePreflightBriefing";
 
 export interface PreflightActionError {
@@ -33,7 +35,7 @@ function usePreflightActions(params: {
       });
       setMicTest(res);
     } catch (e) {
-      setActionError({ message: e instanceof Error ? e.message : "Falha ao testar microfone e eco", retry: () => void latest.current?.runMicTest() });
+      setActionError({ message: formatActionError("testar o microfone", e), retry: () => void latest.current?.runMicTest() });
     } finally {
       setTesting(false);
     }
@@ -44,9 +46,10 @@ function usePreflightActions(params: {
     setActionError(null);
     try {
       await api.post("/api/recording/start", params.startPayload);
+      resetPreflightDraft();
       params.onRecordingChange();
     } catch (e) {
-      setActionError({ message: e instanceof Error ? e.message : "Não foi possível iniciar a gravação", retry: () => void latest.current?.start() });
+      setActionError({ message: formatActionError("iniciar a gravação", e), retry: () => void latest.current?.start() });
     } finally {
       setBusy(false);
     }
@@ -68,23 +71,49 @@ interface PreflightFormOpts {
   onApplyPresetDevices: (p: PresetItem) => void;
 }
 
-// F6.4 (B2, D-134) / F6.3 (D-129): legenda, parcial e sugestões nascem dos valores salvos sem sobrescrever edições locais
+// F6.4 (B2, D-134) / F6.7 (C): rascunho em memória sobrevive a trocas de seção sem sobrescrever edições locais
 export function usePreflightForm(opts: PreflightFormOpts) {
-  const [title, setTitle] = useState("");
-  const [participants, setParticipants] = useState("");
-  const [goal, setGoal] = useState("");
-  const [glossary, setGlossary] = useState("");
-  const [language, setLanguage] = useState("pt-BR");
-  const [inRoom, setInRoom] = useState(false);
-  const [liveEnabled, setLiveEnabledState] = useState(opts.savedDefaults?.liveEnabled ?? false);
-  const [livePartial, setLivePartialState] = useState(opts.savedDefaults?.livePartial ?? false);
-  const [suggestEnabled, setSuggestEnabledState] = useState(opts.savedDefaults?.suggestEnabled ?? true);
-  const [recordScreen, setRecordScreen] = useState(false);
-  const touchedRef = useRef({ live: false, partial: false, suggest: false });
+  const initial = getPreflightDraft();
+  const [title, setTitleState] = useState(initial.title);
+  const [participants, setParticipantsState] = useState(initial.participants);
+  const [goal, setGoalState] = useState(initial.goal);
+  const [glossary, setGlossaryState] = useState(initial.glossary);
+  const [language, setLanguageState] = useState(initial.language);
+  const [inRoom, setInRoomState] = useState(initial.inRoom);
+  const [liveEnabled, setLiveEnabledState] = useState(initial.liveEnabled ?? opts.savedDefaults?.liveEnabled ?? false);
+  const [livePartial, setLivePartialState] = useState(initial.livePartial ?? opts.savedDefaults?.livePartial ?? false);
+  const [suggestEnabled, setSuggestEnabledState] = useState(initial.suggestEnabled ?? opts.savedDefaults?.suggestEnabled ?? true);
+  const [recordScreen, setRecordScreenState] = useState(initial.recordScreen);
+  const touchedRef = useRef({ live: initial.touchedLive, partial: initial.touchedPartial, suggest: initial.touchedSuggest });
 
-  const setLiveEnabled = useCallback((v: boolean) => { touchedRef.current.live = true; setLiveEnabledState(v); }, []);
-  const setLivePartial = useCallback((v: boolean) => { touchedRef.current.partial = true; setLivePartialState(v); }, []);
-  const setSuggestEnabled = useCallback((v: boolean) => { touchedRef.current.suggest = true; setSuggestEnabledState(v); }, []);
+  const setTitle = useCallback((v: string) => { patchPreflightDraft({ title: v }); setTitleState(v); }, []);
+  const setParticipants = useCallback((v: string) => { patchPreflightDraft({ participants: v }); setParticipantsState(v); }, []);
+  const setGoal = useCallback((v: string) => { patchPreflightDraft({ goal: v }); setGoalState(v); }, []);
+  const setGlossary = useCallback((v: string | ((prev: string) => string)) => {
+    setGlossaryState((prev) => {
+      const next = typeof v === "function" ? v(prev) : v;
+      patchPreflightDraft({ glossary: next });
+      return next;
+    });
+  }, []);
+  const setLanguage = useCallback((v: string) => { patchPreflightDraft({ language: v }); setLanguageState(v); }, []);
+  const setInRoom = useCallback((v: boolean) => { patchPreflightDraft({ inRoom: v }); setInRoomState(v); }, []);
+  const setRecordScreen = useCallback((v: boolean) => { patchPreflightDraft({ recordScreen: v }); setRecordScreenState(v); }, []);
+  const setLiveEnabled = useCallback((v: boolean) => {
+    touchedRef.current.live = true;
+    patchPreflightDraft({ liveEnabled: v, touchedLive: true });
+    setLiveEnabledState(v);
+  }, []);
+  const setLivePartial = useCallback((v: boolean) => {
+    touchedRef.current.partial = true;
+    patchPreflightDraft({ livePartial: v, touchedPartial: true });
+    setLivePartialState(v);
+  }, []);
+  const setSuggestEnabled = useCallback((v: boolean) => {
+    touchedRef.current.suggest = true;
+    patchPreflightDraft({ suggestEnabled: v, touchedSuggest: true });
+    setSuggestEnabledState(v);
+  }, []);
 
   useEffect(() => {
     const saved = opts.savedDefaults;
@@ -100,11 +129,8 @@ export function usePreflightForm(opts: PreflightFormOpts) {
   const applyPreset = useCallback((p: PresetItem) => {
     opts.onApplyPresetDevices(p);
     setInRoom(Boolean(p.is_in_room));
-    if (p.live_enabled != null) {
-      touchedRef.current.live = true;
-      setLiveEnabledState(Boolean(p.live_enabled));
-    }
-  }, [opts.onApplyPresetDevices]);
+    if (p.live_enabled != null) setLiveEnabled(Boolean(p.live_enabled));
+  }, [opts.onApplyPresetDevices, setInRoom, setLiveEnabled]);
 
   const actions = usePreflightActions({
     micId: opts.micId,

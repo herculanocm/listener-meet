@@ -57,23 +57,27 @@ function ProviderFields({ p, onSaveField }: {
   p: ProviderItem;
   onSaveField: (field: "api_key" | "fast_model" | "strong_model" | "base_url", value: string) => void;
 }) {
+  const commit = (field: "api_key" | "fast_model" | "strong_model" | "base_url", value: string) => {
+    // Só dispara PUT e recarga quando o valor realmente mudou (F6.7, C)
+    if (value !== (p[field] || "")) onSaveField(field, value);
+  };
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
       <label className="sm:col-span-3">
         <span className="text-xs leading-4 text-[var(--text-secondary)]">Chave de API</span>
-        <input defaultValue={p.api_key} onBlur={(e) => onSaveField("api_key", e.target.value)} className="mt-1 h-9 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-3 font-mono text-xs leading-4" />
+        <input defaultValue={p.api_key} onBlur={(e) => commit("api_key", e.target.value)} className="mt-1 h-9 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-3 font-mono text-xs leading-4" />
       </label>
       <label>
         <span className="text-xs leading-4 text-[var(--text-secondary)]">Modelo rápido</span>
-        <input defaultValue={p.fast_model} onBlur={(e) => onSaveField("fast_model", e.target.value)} className="mt-1 h-8 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-2.5 text-xs leading-4" />
+        <input defaultValue={p.fast_model} onBlur={(e) => commit("fast_model", e.target.value)} className="mt-1 h-8 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-2.5 text-xs leading-4" />
       </label>
       <label>
         <span className="text-xs leading-4 text-[var(--text-secondary)]">Modelo forte</span>
-        <input defaultValue={p.strong_model} onBlur={(e) => onSaveField("strong_model", e.target.value)} className="mt-1 h-8 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-2.5 text-xs leading-4" />
+        <input defaultValue={p.strong_model} onBlur={(e) => commit("strong_model", e.target.value)} className="mt-1 h-8 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-2.5 text-xs leading-4" />
       </label>
       <label>
         <span className="text-xs leading-4 text-[var(--text-secondary)]">URL base (opcional)</span>
-        <input defaultValue={p.base_url} onBlur={(e) => onSaveField("base_url", e.target.value)} className="mt-1 h-8 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-2.5 text-xs leading-4" />
+        <input defaultValue={p.base_url} onBlur={(e) => commit("base_url", e.target.value)} className="mt-1 h-8 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-2.5 text-xs leading-4" />
       </label>
     </div>
   );

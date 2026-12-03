@@ -16,6 +16,7 @@ const DEFAULT_SPLIT = 0.58;
 const MIN_SPLIT = 0.35;
 const MAX_SPLIT = 0.75;
 const SPLIT_SAVE_DELAY_MS = 300;
+const SSE_COOLDOWN_MS = 500;
 
 export function clampSplitRatio(value: number | undefined): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_SPLIT;
@@ -70,15 +71,51 @@ function useMeetingSseSync(
   useEffect(() => {
     let alive = true;
     let unsub: (() => void) | null = null;
+    let timer: number | null = null;
+    let microQueued = false;
+    let pending: "none" | "speakers" | "all" = "none";
+    let lastRunAt = 0;
+
+    const flush = () => {
+      const runKind = pending;
+      pending = "none";
+      if (!alive || runKind === "none") return;
+      lastRunAt = Date.now();
+      if (runKind === "all") reloadAll();
+      else reloadSpeakers();
+    };
+
+    // Dispara imediato na borda de subida (sem sofrer throttle de setTimeout em aba oculta) e coalesce rajadas em 500 ms (F6.7, critério 3)
+    const schedule = (kind: "speakers" | "all") => {
+      if (kind === "all" || pending === "none") pending = kind;
+      if (timer !== null || microQueued) return;
+      const elapsed = Date.now() - lastRunAt;
+      if (elapsed >= SSE_COOLDOWN_MS) {
+        microQueued = true;
+        queueMicrotask(() => {
+          microQueued = false;
+          flush();
+        });
+        return;
+      }
+      timer = window.setTimeout(() => {
+        timer = null;
+        flush();
+      }, SSE_COOLDOWN_MS - elapsed);
+    };
+
     subscribeEvents((name, data) => {
       if (!alive) return;
       if (name === "meetings.changed") {
-        if (Number(data.deleted_id) === meetingId) onDeleted();
-        else if (data.meeting_id == null || Number(data.meeting_id) === meetingId) reloadAll();
+        if (data.deleted_id != null) {
+          if (Number(data.deleted_id) === meetingId) onDeleted();
+          return;
+        }
+        if (data.meeting_id == null || Number(data.meeting_id) === meetingId) schedule("all");
       } else if (name === "people.changed") {
-        reloadSpeakers();
+        schedule("speakers");
       } else if (name === "resync") {
-        reloadAll();
+        schedule("all");
       } else if (name === "settings.changed") {
         const keys = Array.isArray(data.keys) ? (data.keys as unknown[]) : [];
         if (data.key === "ui.meeting_split") {
@@ -90,6 +127,7 @@ function useMeetingSseSync(
     }).then((fn) => (alive ? (unsub = fn) : fn()));
     return () => {
       alive = false;
+      if (timer !== null) window.clearTimeout(timer);
       unsub?.();
     };
   }, [applyRemoteSplit, meetingId, onDeleted, reloadAll, reloadSpeakers]);
