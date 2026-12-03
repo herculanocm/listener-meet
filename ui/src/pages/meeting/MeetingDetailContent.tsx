@@ -158,7 +158,23 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [enrollDraft, setEnrollDraft] = useState<EnrollDraft | null>(null);
   const detail = p.data.detail!;
-
+  const leftPane = (
+    <MeetingDocPanel
+      leftTab={leftTab} onTabChange={setLeftTab} detail={detail} transcriptCount={p.data.transcript.length}
+      timeline={p.data.timeline} speakerColors={p.data.speakerColors} suggestions={p.data.suggestions}
+      editingMinutes={p.minutes.editing} minutesDraft={p.minutes.draft} onStartEdit={p.minutes.startEdit}
+      onCancelEdit={p.minutes.cancelEdit} onChangeMinutesDraft={p.minutes.changeDraft} onSaveMinutes={() => void p.saveMinutes()}
+      onRequestGen={(sp) => void p.crud.requestGen(sp)} onKickQueue={() => void p.kickQueue()} onAcceptProposal={p.inter.acceptProposal}
+      onIgnoreProposal={p.inter.ignoreProposal} onSetActionStatus={(id, st) => void p.inter.setActionStatus(id, st)} onSeek={p.seek}
+    />
+  );
+  const rightPane = (
+    <MeetingRightPane
+      rightTab={rightTab} transcriptMode={p.transcriptMode} data={p.data} chatBusy={p.inter.chatBusy}
+      onTabChange={setRightTab} onToggleMode={p.onToggleTranscriptMode} onSendChat={p.inter.sendChat}
+      onAddMarker={p.inter.addMarker} onSeek={p.seek} onEnroll={setEnrollDraft}
+    />
+  );
   return (
     <div ref={p.onRootEl} className="flex h-full min-w-0 flex-col overflow-hidden">
       <MeetingHeader
@@ -175,35 +191,37 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
       )}
       <MeetingLoadedModals
         meetingId={p.meetingId} detail={detail} people={p.people} reviewOpen={reviewOpen} reviewItems={p.data.reviewItems}
-        enrollDraft={enrollDraft} onReload={p.data.reloadAll} onCloseReview={() => setReviewOpen(false)}
+        enrollDraft={enrollDraft} onReload={p.data.reloadAfterMutation} onCloseReview={() => setReviewOpen(false)}
         onCloseEnroll={() => setEnrollDraft(null)} onFlash={p.flash}
       />
-      <MeetingWorkspaceBody
-        isCompact={p.isCompact} splitRatio={p.data.splitRatio} onSplitChange={p.data.onSplitChange}
-        leftPane={
-          <MeetingDocPanel
-            leftTab={leftTab} onTabChange={setLeftTab} detail={detail} transcriptCount={p.data.transcript.length}
-            timeline={p.data.timeline} speakerColors={p.data.speakerColors} suggestions={p.data.suggestions}
-            editingMinutes={p.minutes.editing} minutesDraft={p.minutes.draft} onStartEdit={p.minutes.startEdit}
-            onCancelEdit={p.minutes.cancelEdit} onChangeMinutesDraft={p.minutes.changeDraft} onSaveMinutes={() => void p.saveMinutes()}
-            onRequestGen={(sp) => void p.crud.requestGen(sp)} onKickQueue={() => void p.kickQueue()} onAcceptProposal={p.inter.acceptProposal}
-            onIgnoreProposal={p.inter.ignoreProposal} onSetActionStatus={(id, st) => void p.inter.setActionStatus(id, st)} onSeek={p.seek}
-          />
-        }
-        rightPane={
-          <MeetingRightPane
-            rightTab={rightTab} transcriptMode={p.transcriptMode} data={p.data} chatBusy={p.inter.chatBusy}
-            onTabChange={setRightTab} onToggleMode={p.onToggleTranscriptMode} onSendChat={p.inter.sendChat}
-            onAddMarker={p.inter.addMarker} onSeek={p.seek} onEnroll={setEnrollDraft}
-          />
-        }
-      />
+      <MeetingWorkspaceBody isCompact={p.isCompact} splitRatio={p.data.splitRatio} onSplitChange={p.data.onSplitChange} leftPane={leftPane} rightPane={rightPane} />
       <PlayerDock
         meetingId={p.meetingId} durationMs={detail.duration_ms || 0} seekToMs={p.seekTarget.ms} seekNonce={p.seekTarget.nonce}
         playbackRate={p.playbackRate} onChangeRate={p.onChangeRate} shortcutsEnabled={!reviewOpen && !p.minutes.editing && !enrollDraft}
       />
     </div>
   );
+}
+
+function useMeetingMinutesAndQueue(
+  meetingId: number, minutes: ReturnType<typeof useMinutesEditor>, reloadAfterMutation: () => void,
+  flash: (msg: string) => void, reportError: ReportActionError, clearError: () => void,
+) {
+  const saveMinutes = useCallback(async () => {
+    clearError();
+    try {
+      await api.put(`/api/meetings/${meetingId}/summaries/minutes`, { text: minutes.draft });
+      minutes.markSaved(); flash("Ata atualizada"); reloadAfterMutation();
+    } catch (e) { reportError("salvar a ata", e, () => void saveMinutes()); }
+  }, [clearError, flash, meetingId, minutes, reloadAfterMutation, reportError]);
+
+  const kickQueue = useCallback(async () => {
+    clearError();
+    try { await api.post("/api/queue/kick"); flash("Processamento disparado na fila"); }
+    catch (e) { reportError("disparar o processamento", e, () => void kickQueue()); }
+  }, [clearError, flash, reportError]);
+
+  return { saveMinutes, kickQueue };
 }
 
 // Visão principal da reunião aberta com SplitPane persistente e player desacoplado (F6.3, F6.7, U-209)
@@ -223,33 +241,14 @@ export function MeetingDetailContent(props: MeetingDetailViewProps) {
   });
   const data = useMeetingData(props.meetingId, transcriptMode);
   const minutes = useMinutesEditor(props.meetingId, data.detail?.summaries.minutes?.text || "");
-  const crud = useMeetingCrudActions(props.meetingId, data.detail, data.reloadAll, flash, props.onDeleted, reportError, clearError);
-  const inter = useMeetingInteractionActions(props.meetingId, data.reloadAll, flash, data.setChatOverride, reportError, clearError);
+  const crud = useMeetingCrudActions(props.meetingId, data.detail, data.reloadAfterMutation, flash, props.onDeleted, reportError, clearError);
+  const inter = useMeetingInteractionActions(props.meetingId, data.reloadAfterMutation, flash, data.setChatOverride, reportError, clearError);
+  const { saveMinutes, kickQueue } = useMeetingMinutesAndQueue(props.meetingId, minutes, data.reloadAfterMutation, flash, reportError, clearError);
   const seek = useCallback((ms: number) => setSeekTarget((prev) => ({ ms, nonce: prev.nonce + 1 })), []);
-  const reloadAll = data.reloadAll;
-  const saveMinutes = useCallback(async () => {
-    clearError();
-    try {
-      await api.put(`/api/meetings/${props.meetingId}/summaries/minutes`, { text: minutes.draft });
-      minutes.markSaved(); flash("Ata atualizada"); reloadAll();
-    } catch (e) {
-      reportError("salvar a ata", e, () => void saveMinutes());
-    }
-  }, [clearError, flash, minutes, props.meetingId, reloadAll, reportError]);
-  const kickQueue = useCallback(async () => {
-    clearError();
-    try {
-      await api.post("/api/queue/kick"); flash("Processamento disparado na fila");
-    } catch (e) {
-      reportError("disparar o processamento", e, () => void kickQueue());
-    }
-  }, [clearError, flash, reportError]);
 
-  if (data.isDeleted) return <MeetingStateView mode="deleted" onRetry={reloadAll} onBack={props.onBack} />;
-  if (data.detailError && !data.detail) {
-    return <MeetingStateView mode="error" errorMessage={data.detailError.message} onRetry={reloadAll} onBack={props.onBack} />;
-  }
-  if (!data.detail) return <MeetingStateView mode="loading" onRetry={reloadAll} onBack={props.onBack} />;
+  if (data.isDeleted) return <MeetingStateView mode="deleted" onRetry={data.reloadAll} onBack={props.onBack} />;
+  if (data.detailError && !data.detail) return <MeetingStateView mode="error" errorMessage={data.detailError.message} onRetry={data.reloadAll} onBack={props.onBack} />;
+  if (!data.detail) return <MeetingStateView mode="loading" onRetry={data.reloadAll} onBack={props.onBack} />;
 
   return (
     <MeetingLoadedShell

@@ -74,7 +74,7 @@ export function StandaloneMeeting({ meetingId }: { meetingId: number }) {
     setRateOverride(r);
     void api.patch("/api/settings", { settings: { "ui.playback_rate": String(r) } }).catch((err) => {
       setRateOverride(prev);
-      pushErrorToast("salvar a velocidade", err);
+      pushErrorToast("salvar a velocidade", err, () => changeRate(r));
     });
   }, [currentRate]);
 

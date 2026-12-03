@@ -69,64 +69,58 @@ function useDevicesFetcher(
   return { devicesLoaded, loadDevices };
 }
 
-// F6.3 (1I.1, critério 15 e 16): estado de dispositivos preservando escolha de monitor
-export function usePreflightDevices({
-  recordingActive,
-  sourceHint,
-  onConsumeHint,
-}: {
-  recordingActive: boolean;
-  sourceHint?: { exe: string; label?: string } | null;
-  onConsumeHint?: () => void;
-}) {
+function useDeviceDraftSelection() {
   const initial = getPreflightDraft();
-  const [devices, setDevices] = useState<DeviceSnapshot>(EMPTY_DEVICES);
-  const [devicesError, setDevicesError] = useState("");
   const [micId, setMicIdState] = useState(initial.micId);
   const [sourceKind, setSourceKindState] = useState<"app" | "system">(initial.sourceKind);
   const [sourcePid, setSourcePidState] = useState<number | null>(initial.sourcePid);
   const [sourceExe, setSourceExeState] = useState(initial.sourceExe);
   const [sourceLabel, setSourceLabelState] = useState(initial.sourceLabel);
   const [monitorKey, setMonitorKeyState] = useState(initial.monitorKey);
+  const monitorRef = useRef(monitorKey);
+  monitorRef.current = monitorKey;
 
   const setMicId = useCallback((v: string) => { patchPreflightDraft({ micId: v }); setMicIdState(v); }, []);
   const setSourceKind = useCallback((v: "app" | "system") => { patchPreflightDraft({ sourceKind: v }); setSourceKindState(v); }, []);
   const setSourcePid = useCallback((v: number | null) => { patchPreflightDraft({ sourcePid: v }); setSourcePidState(v); }, []);
   const setSourceExe = useCallback((v: string) => { patchPreflightDraft({ sourceExe: v }); setSourceExeState(v); }, []);
   const setSourceLabel = useCallback((v: string) => { patchPreflightDraft({ sourceLabel: v }); setSourceLabelState(v); }, []);
-  const setMonitorKey = useCallback((v: string) => { patchPreflightDraft({ monitorKey: v }); setMonitorKeyState(v); }, []);
+  const setMonitorKey = useCallback((v: string) => { monitorRef.current = v; patchPreflightDraft({ monitorKey: v }); setMonitorKeyState(v); }, []);
+  const ensureMonitor = useCallback((fallback: string) => { if (!monitorRef.current) setMonitorKey(fallback); }, [setMonitorKey]);
+
+  return {
+    micId, setMicId, sourceKind, setSourceKind, sourcePid, setSourcePid,
+    sourceExe, setSourceExe, sourceLabel, setSourceLabel, monitorKey, setMonitorKey, ensureMonitor,
+  };
+}
+
+// F6.3 (1I.1, critério 15 e 16): estado de dispositivos preservando escolha de monitor e rascunho em memória (F6.7)
+export function usePreflightDevices({
+  recordingActive, sourceHint, onConsumeHint,
+}: {
+  recordingActive: boolean; sourceHint?: { exe: string; label?: string } | null; onConsumeHint?: () => void;
+}) {
+  const [devices, setDevices] = useState<DeviceSnapshot>(EMPTY_DEVICES);
+  const [devicesError, setDevicesError] = useState("");
+  const sel = useDeviceDraftSelection();
 
   const handleLoaded = useCallback((d: DeviceSnapshot) => {
     setDevices(d);
     setDevicesError("");
-    if (d.monitors.length > 0) {
-      const fallback = (d.monitors.find((m) => m.primary) || d.monitors[0]).key;
-      setMonitorKeyState((prev) => {
-        const next = prev || fallback;
-        if (!prev) patchPreflightDraft({ monitorKey: next });
-        return next;
-      });
-    }
-  }, []);
+    if (d.monitors.length > 0) sel.ensureMonitor((d.monitors.find((m) => m.primary) || d.monitors[0]).key);
+  }, [sel.ensureMonitor]);
 
   const { devicesLoaded, loadDevices } = useDevicesFetcher(recordingActive, handleLoaded, setDevicesError);
-
   const applyHint = useCallback((kind: "app" | "system", pid: number | null, exe: string, label: string) => {
-    setSourceKind(kind);
-    setSourcePid(pid);
-    setSourceExe(exe);
-    setSourceLabel(label);
-  }, [setSourceExe, setSourceKind, setSourceLabel, setSourcePid]);
+    sel.setSourceKind(kind); sel.setSourcePid(pid); sel.setSourceExe(exe); sel.setSourceLabel(label);
+  }, [sel.setSourceExe, sel.setSourceKind, sel.setSourceLabel, sel.setSourcePid]);
 
   useSourceHintEffect(sourceHint, devicesLoaded, devices.apps, applyHint, onConsumeHint);
 
   return {
     devices, devicesError, loadDevices,
-    micId, setMicId,
-    sourceKind, setSourceKind,
-    sourcePid, setSourcePid,
-    sourceExe, setSourceExe,
-    sourceLabel, setSourceLabel,
-    monitorKey, setMonitorKey,
+    micId: sel.micId, setMicId: sel.setMicId, sourceKind: sel.sourceKind, setSourceKind: sel.setSourceKind,
+    sourcePid: sel.sourcePid, setSourcePid: sel.setSourcePid, sourceExe: sel.sourceExe, setSourceExe: sel.setSourceExe,
+    sourceLabel: sel.sourceLabel, setSourceLabel: sel.setSourceLabel, monitorKey: sel.monitorKey, setMonitorKey: sel.setMonitorKey,
   };
 }

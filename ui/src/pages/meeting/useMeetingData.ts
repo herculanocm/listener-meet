@@ -47,7 +47,7 @@ function useSplitPreference() {
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
       api.patch("/api/settings", { settings: { "ui.meeting_split": String(clamped) } }).catch((err) => {
-        pushErrorToast("salvar a divisão do painel", err);
+        pushErrorToast("salvar a divisão do painel", err, () => onSplitChange(clamped));
       });
     }, SPLIT_SAVE_DELAY_MS);
   }, []);
@@ -61,76 +61,80 @@ function useSplitPreference() {
   return { splitRatio, onSplitChange, applyRemoteSplit };
 }
 
+function createSseCoalescer(
+  isAlive: () => boolean,
+  reloadAll: () => void,
+  reloadSpeakers: () => void,
+) {
+  let timer: number | null = null;
+  let microQueued = false;
+  let pending: "none" | "speakers" | "all" = "none";
+  let lastRunAt = 0;
+
+  const flush = () => {
+    const runKind = pending;
+    pending = "none";
+    if (!isAlive() || runKind === "none") return;
+    lastRunAt = Date.now();
+    if (runKind === "all") reloadAll();
+    else reloadSpeakers();
+  };
+
+  // Dispara imediato na borda de subida (sem throttle de aba oculta) e coalesce rajadas em 500 ms (F6.7, critério 3)
+  const schedule = (kind: "speakers" | "all") => {
+    if (kind === "all" || pending === "none") pending = kind;
+    if (timer !== null || microQueued) return;
+    const elapsed = Date.now() - lastRunAt;
+    if (elapsed >= SSE_COOLDOWN_MS) {
+      microQueued = true;
+      queueMicrotask(() => { microQueued = false; flush(); });
+      return;
+    }
+    timer = window.setTimeout(() => { timer = null; flush(); }, SSE_COOLDOWN_MS - elapsed);
+  };
+
+  return { schedule, dispose: () => { if (timer !== null) window.clearTimeout(timer); } };
+}
+
 function useMeetingSseSync(
   meetingId: number,
   reloadAll: () => void,
   reloadSpeakers: () => void,
   onDeleted: () => void,
   applyRemoteSplit: (raw: unknown) => void,
+  syncRef: React.RefObject<{ suppressUntil: number; lastSseAt: number }>,
 ): void {
   useEffect(() => {
     let alive = true;
     let unsub: (() => void) | null = null;
-    let timer: number | null = null;
-    let microQueued = false;
-    let pending: "none" | "speakers" | "all" = "none";
-    let lastRunAt = 0;
-
-    const flush = () => {
-      const runKind = pending;
-      pending = "none";
-      if (!alive || runKind === "none") return;
-      lastRunAt = Date.now();
-      if (runKind === "all") reloadAll();
-      else reloadSpeakers();
-    };
-
-    // Dispara imediato na borda de subida (sem sofrer throttle de setTimeout em aba oculta) e coalesce rajadas em 500 ms (F6.7, critério 3)
-    const schedule = (kind: "speakers" | "all") => {
-      if (kind === "all" || pending === "none") pending = kind;
-      if (timer !== null || microQueued) return;
-      const elapsed = Date.now() - lastRunAt;
-      if (elapsed >= SSE_COOLDOWN_MS) {
-        microQueued = true;
-        queueMicrotask(() => {
-          microQueued = false;
-          flush();
-        });
-        return;
-      }
-      timer = window.setTimeout(() => {
-        timer = null;
-        flush();
-      }, SSE_COOLDOWN_MS - elapsed);
-    };
+    const runSseAll = () => { syncRef.current.lastSseAt = Date.now(); reloadAll(); };
+    const coal = createSseCoalescer(() => alive, runSseAll, reloadSpeakers);
 
     subscribeEvents((name, data) => {
       if (!alive) return;
       if (name === "meetings.changed") {
-        if (data.deleted_id != null) {
-          if (Number(data.deleted_id) === meetingId) onDeleted();
-          return;
+        if (data.deleted_id != null) { if (Number(data.deleted_id) === meetingId) onDeleted(); return; }
+        if (data.meeting_id == null || Number(data.meeting_id) === meetingId) {
+          if (Number(data.meeting_id) === meetingId && Date.now() <= syncRef.current.suppressUntil) {
+            syncRef.current.suppressUntil = 0;
+            return;
+          }
+          coal.schedule("all");
         }
-        if (data.meeting_id == null || Number(data.meeting_id) === meetingId) schedule("all");
       } else if (name === "people.changed") {
-        schedule("speakers");
+        coal.schedule("speakers");
       } else if (name === "resync") {
-        schedule("all");
+        coal.schedule("all");
       } else if (name === "settings.changed") {
         const keys = Array.isArray(data.keys) ? (data.keys as unknown[]) : [];
-        if (data.key === "ui.meeting_split") {
-          applyRemoteSplit(data.value);
-        } else if (keys.includes("ui.meeting_split")) {
+        if (data.key === "ui.meeting_split") applyRemoteSplit(data.value);
+        else if (keys.includes("ui.meeting_split")) {
           api.get<AppStatus>("/api/status").then((st) => applyRemoteSplit(st.meeting_split)).catch(() => {});
         }
       }
     }).then((fn) => (alive ? (unsub = fn) : fn()));
-    return () => {
-      alive = false;
-      if (timer !== null) window.clearTimeout(timer);
-      unsub?.();
-    };
-  }, [applyRemoteSplit, meetingId, onDeleted, reloadAll, reloadSpeakers]);
+    return () => { alive = false; coal.dispose(); unsub?.(); };
+  }, [applyRemoteSplit, meetingId, onDeleted, reloadAll, reloadSpeakers, syncRef]);
 }
 
 function useMeetingResources(meetingId: number, transcriptMode: "revised" | "original") {
@@ -195,8 +199,15 @@ export function useMeetingData(meetingId: number, transcriptMode: "revised" | "o
   const { splitRatio, onSplitChange, applyRemoteSplit } = useSplitPreference();
   const clearChat = useCallback(() => setChatOverride(null), []);
   const { reloadAll, reloadSpeakers, reloadTranscript } = useMeetingReloads(res, clearChat);
+  const syncRef = useRef({ suppressUntil: 0, lastSseAt: 0 });
+  const reloadAfterMutation = useCallback(() => {
+    const now = Date.now();
+    if (now - syncRef.current.lastSseAt < 400) return;
+    syncRef.current.suppressUntil = now + 450;
+    reloadAll();
+  }, [reloadAll]);
   const markDeleted = useCallback(() => setDeletedByEvent(true), []);
-  useMeetingSseSync(meetingId, reloadAll, reloadSpeakers, markDeleted, applyRemoteSplit);
+  useMeetingSseSync(meetingId, reloadAll, reloadSpeakers, markDeleted, applyRemoteSplit, syncRef);
 
   const transcript = res.transcriptRes.data?.rows ?? [];
   const speakerColors = useMemo(() => speakerColorsByOrder(transcript.map((r) => r.name)), [transcript]);
@@ -221,5 +232,6 @@ export function useMeetingData(meetingId: number, transcriptMode: "revised" | "o
     splitRatio,
     onSplitChange,
     reloadAll,
+    reloadAfterMutation,
   };
 }

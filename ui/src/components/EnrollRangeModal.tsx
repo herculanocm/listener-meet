@@ -122,7 +122,22 @@ interface EnrollRangeModalProps {
   onClose: () => void;
 }
 
-// Modal de cadastro de perfil de voz a partir de trecho livre (F6.3, 1G, U-213, U-214)
+function useEnrollPreviewAudio(onError: (msg: string) => void) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => audioRef.current?.pause(), []);
+  return async (meetingId: string, channel: "R" | "L", startSec: number, endSec: number) => {
+    if (!meetingId || endSec <= startSec) return;
+    onError("");
+    try {
+      const t0 = Math.max(0, Math.round(startSec * 1000));
+      const url = await authMediaUrl(`/api/meetings/${meetingId}/audio?channel=${channel}&t0_ms=${t0}&t1_ms=${Math.max(t0 + 500, Math.round(endSec * 1000))}`);
+      if (!audioRef.current) audioRef.current = new Audio();
+      audioRef.current.pause(); audioRef.current.src = url; await audioRef.current.play();
+    } catch (e) { onError(e instanceof Error ? e.message : "Não foi possível reproduzir o trecho"); }
+  };
+}
+
+// Modal de cadastro de perfil de voz a partir de trecho livre (F6.3, F6.7, U-213, U-214)
 export function EnrollRangeModal({
   people, meetings, fixedPerson, fixedMeeting, initialStartSec = 0, initialEndSec = 5, initialChannel = "R", onEnqueued, onClose,
 }: EnrollRangeModalProps) {
@@ -136,20 +151,8 @@ export function EnrollRangeModal({
   const [error, setError] = useState("");
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => () => audioRef.current?.pause(), []);
   useDialogA11y(dialogRef, onClose);
-
-  const listen = async () => {
-    if (!meetingId || endSec <= startSec) return;
-    setError("");
-    try {
-      const t0 = Math.max(0, Math.round(startSec * 1000));
-      const url = await authMediaUrl(`/api/meetings/${meetingId}/audio?channel=${channel}&t0_ms=${t0}&t1_ms=${Math.max(t0 + 500, Math.round(endSec * 1000))}`);
-      if (!audioRef.current) audioRef.current = new Audio();
-      audioRef.current.pause(); audioRef.current.src = url; await audioRef.current.play();
-    } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível reproduzir o trecho"); }
-  };
+  const playPreview = useEnrollPreviewAudio(setError);
 
   const submit = async () => {
     setBusy(true); setError("");
@@ -170,7 +173,7 @@ export function EnrollRangeModal({
           newPersonName={newPersonName} meetingId={meetingId} channel={channel} startSec={startSec} endSec={endSec} onPersonChange={setPersonId}
           onNewPersonNameChange={setNewPersonName} onMeetingChange={setMeetingId} onChannelChange={setChannel} onStartSecChange={setStartSec} onEndSecChange={setEndSec} />
         <div className="flex items-center justify-between gap-2 pt-1">
-          <Button size="sm" variant="secondary" disabled={!meetingId || endSec <= startSec} onClick={() => void listen()}><Play className="h-4 w-4" /> Ouvir trecho</Button>
+          <Button size="sm" variant="secondary" disabled={!meetingId || endSec <= startSec} onClick={() => void playPreview(meetingId, channel, startSec, endSec)}><Play className="h-4 w-4" /> Ouvir trecho</Button>
           <div className="flex gap-2"><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={busy || !meetingId} onClick={() => void submit()}>{busy ? "Enfileirando…" : "Enfileirar cadastro"}</Button></div>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 const FOCUSABLE_SELECTOR = [
   "button:not([disabled])",
@@ -26,38 +26,38 @@ function listDialogFocusables(container: HTMLElement): HTMLElement[] {
   );
 }
 
-// Acessibilidade de modal: foco inicial, foco preso em Tab/Shift+Tab, Esc fecha e restaura foco ao sair (F6.7, E)
+function trapDialogTab(dialog: HTMLElement, e: KeyboardEvent): void {
+  const items = listDialogFocusables(dialog);
+  if (items.length === 0) {
+    e.preventDefault();
+    dialog.focus();
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const inside = Boolean(active && dialog.contains(active));
+  if (e.shiftKey) {
+    if (!inside || active === first || active === dialog) { e.preventDefault(); last.focus(); }
+  } else if (!inside || active === last) {
+    e.preventDefault(); first.focus();
+  }
+}
+
+// Acessibilidade de modal: foco inicial sem roubo em re-renders do pai, Tab preso, Esc fecha e restaura foco (F6.7, E)
 export function useDialogA11y(dialogRef: RefObject<HTMLElement | null>, onClose: () => void): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const initial = listDialogFocusables(dialog)[0] ?? dialog;
-    initial.focus();
+    (listDialogFocusables(dialog)[0] ?? dialog).focus();
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-        return;
-      }
-      if (e.key !== "Tab") return;
-      const items = listDialogFocusables(dialog);
-      if (items.length === 0) {
-        e.preventDefault();
-        dialog.focus();
-        return;
-      }
-      const first = items[0];
-      const last = items[items.length - 1];
-      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const inside = Boolean(active && dialog.contains(active));
-      if (e.shiftKey) {
-        if (!inside || active === first || active === dialog) { e.preventDefault(); last.focus(); }
-      } else if (!inside || active === last) {
-        e.preventDefault(); first.focus();
-      }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onCloseRef.current(); return; }
+      if (e.key === "Tab") trapDialogTab(dialog, e);
     };
 
     window.addEventListener("keydown", onKeyDown, true);
@@ -65,5 +65,5 @@ export function useDialogA11y(dialogRef: RefObject<HTMLElement | null>, onClose:
       window.removeEventListener("keydown", onKeyDown, true);
       if (prevFocus && prevFocus.isConnected) prevFocus.focus();
     };
-  }, [dialogRef, onClose]);
+  }, [dialogRef]);
 }

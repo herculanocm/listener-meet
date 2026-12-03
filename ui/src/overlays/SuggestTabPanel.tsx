@@ -182,6 +182,40 @@ function SuggestConsentCard({ provider, onAccept, onDecline }: { provider: strin
   );
 }
 
+function useSuggestActions(opts: {
+  active: boolean; mode: "fala" | "situar"; withScreen: boolean; chips: string[]; nudge: string; goalDraft: string;
+  onRefresh: () => void; setConsentProvider: (p: string | null) => void; setReasonOpenFor: (id: number | null) => void;
+}) {
+  const [err, setErr] = useState<{ message: string; retry?: () => void } | null>(null);
+  const sendSuggest = async (confirmScreen = false, forceScreen?: boolean) => {
+    setErr(null); opts.setConsentProvider(null);
+    try {
+      const res = await api.post<{ ok: boolean; needs_consent?: boolean; provider?: string }>("/api/recording/suggest", {
+        mode: opts.mode, screen: forceScreen ?? opts.withScreen, confirm_screen: confirmScreen, chips: opts.chips, nudge: opts.nudge,
+      });
+      if (res.needs_consent) opts.setConsentProvider(res.provider || "provedor ativo");
+      else opts.onRefresh();
+    } catch (e) { setErr({ message: formatActionError("pedir sugestão", e), retry: () => void sendSuggest(confirmScreen, forceScreen) }); }
+  };
+  const rateOption: RateHandler = async (optionId, payload) => {
+    setErr(null);
+    try { await api.post("/api/recording/suggest/rate", { option_id: optionId, ...payload }); opts.setReasonOpenFor(null); opts.onRefresh(); }
+    catch (e) { setErr({ message: formatActionError("avaliar a sugestão", e), retry: () => void rateOption(optionId, payload) }); }
+  };
+  const saveGoal = () => {
+    if (!opts.active) return;
+    setErr(null);
+    void api.post("/api/recording/goal", { goal: opts.goalDraft }).then(opts.onRefresh)
+      .catch((e) => setErr({ message: formatActionError("salvar o objetivo", e), retry: saveGoal }));
+  };
+  const cancelSuggest = () => {
+    setErr(null);
+    void api.post("/api/recording/suggest/cancel").then(opts.onRefresh)
+      .catch((e) => setErr({ message: formatActionError("cancelar a sugestão", e), retry: cancelSuggest }));
+  };
+  return { err, sendSuggest, rateOption, saveGoal, cancelSuggest };
+}
+
 export function SuggestTabPanel({ rec, streamOpts, streamScreen, onRefresh }: {
   rec: RecordingState; streamOpts: SuggestOptionItem[]; streamScreen: ScreenPreviewState | null; onRefresh: () => void;
 }) {
@@ -192,55 +226,32 @@ export function SuggestTabPanel({ rec, streamOpts, streamScreen, onRefresh }: {
   const [goalDraft, setGoalDraft] = useState(rec.goal || "");
   const [consentProvider, setConsentProvider] = useState<string | null>(null);
   const [reasonOpenFor, setReasonOpenFor] = useState<number | null>(null);
-  const [err, setErr] = useState("");
   useEffect(() => { setGoalDraft(rec.goal || ""); }, [rec.goal]);
 
   const sug = rec.suggest;
   const liveReady = ["starting", "restarting", "live", "degraded", "skipping"].includes(rec.live_status || "");
   const inFlight = Boolean(sug?.in_flight);
   const canAsk = Boolean(rec.active && sug?.active && sug?.enabled && liveReady && !sug?.budget_stopped && !inFlight);
-
-  const sendSuggest = async (confirmScreen = false, forceScreen?: boolean) => {
-    setErr(""); setConsentProvider(null);
-    try {
-      const res = await api.post<{ ok: boolean; needs_consent?: boolean; provider?: string }>("/api/recording/suggest", { mode, screen: forceScreen ?? withScreen, confirm_screen: confirmScreen, chips, nudge });
-      if (res.needs_consent) setConsentProvider(res.provider || "provedor ativo");
-      else onRefresh();
-    } catch (e) { setErr(formatActionError("pedir sugestão", e)); }
-  };
-
-  const rateOption: RateHandler = async (optionId, payload) => {
-    setErr("");
-    try {
-      await api.post("/api/recording/suggest/rate", { option_id: optionId, ...payload });
-      setReasonOpenFor(null); onRefresh();
-    } catch (e) { setErr(formatActionError("avaliar a sugestão", e)); }
-  };
-
-  const saveGoal = () => {
-    if (!rec.active) return;
-    setErr("");
-    void api.post("/api/recording/goal", { goal: goalDraft }).then(onRefresh).catch((e) => setErr(formatActionError("salvar o objetivo", e)));
-  };
-
-  const cancelSuggest = () => {
-    setErr("");
-    void api.post("/api/recording/suggest/cancel").then(onRefresh).catch((e) => setErr(formatActionError("cancelar a sugestão", e)));
-  };
-
+  const act = useSuggestActions({ active: rec.active, mode, withScreen, chips, nudge, goalDraft, onRefresh, setConsentProvider, setReasonOpenFor });
   const items: LiveSuggestionItem[] = [...(sug?.items || [])].reverse();
+
   return (
     <div className="space-y-3">
-      {consentProvider && <SuggestConsentCard provider={consentProvider} onAccept={() => void sendSuggest(true, true)} onDecline={() => { setWithScreen(false); void sendSuggest(false, false); }} />}
+      {consentProvider && <SuggestConsentCard provider={consentProvider} onAccept={() => void act.sendSuggest(true, true)} onDecline={() => { setWithScreen(false); void act.sendSuggest(false, false); }} />}
       {sug?.budget_stopped && <div className="rounded-[8px] border border-[var(--stroke-card)] bg-[var(--warning-bg)] px-2.5 py-2 text-xs leading-4 text-[var(--warning)]">{sug.budget_stopped}</div>}
-      {err && <div role="alert" className="rounded-[8px] bg-[var(--danger-bg)] px-2.5 py-1.5 text-xs leading-4 text-[var(--danger-text)]">{err}</div>}
+      {act.err && (
+        <div role="alert" className="flex items-start justify-between gap-2 rounded-[8px] bg-[var(--danger-bg)] px-2.5 py-1.5 text-xs leading-4 text-[var(--danger-text)]">
+          <span>{act.err.message}</span>
+          {act.err.retry && <button type="button" onClick={act.err.retry} className="shrink-0 rounded-[4px] bg-[var(--bg-surface)] px-1.5 py-0.5 font-medium text-[var(--text)] cursor-pointer">Tentar de novo</button>}
+        </div>
+      )}
       {/* Sugestões aparecem antes dos controles no drawer (F6.3, 1H.4, U-212) */}
-      <SuggestionsOutput items={items} streamOpts={streamOpts} streamScreen={streamScreen} inFlight={inFlight} reasonOpenFor={reasonOpenFor} onOpenReason={setReasonOpenFor} onRate={rateOption} />
+      <SuggestionsOutput items={items} streamOpts={streamOpts} streamScreen={streamScreen} inFlight={inFlight} reasonOpenFor={reasonOpenFor} onOpenReason={setReasonOpenFor} onRate={act.rateOption} />
       <SuggestControls
         mode={mode} onModeChange={setMode} withScreen={withScreen} onToggleScreen={() => setWithScreen((v) => !v)} sug={sug}
         chips={chips} onToggleChip={(c) => setChips((p) => (p.includes(c) ? p.filter((x) => x !== c) : [...p, c]))}
         nudge={nudge} onNudgeChange={setNudge} goalDraft={goalDraft} onGoalChange={setGoalDraft} canAsk={canAsk} inFlight={inFlight}
-        onSaveGoal={saveGoal} onAsk={() => void sendSuggest(false)} onCancel={cancelSuggest}
+        onSaveGoal={act.saveGoal} onAsk={() => void act.sendSuggest(false)} onCancel={act.cancelSuggest}
       />
     </div>
   );

@@ -30,14 +30,14 @@ const ROW_VISIBILITY_STYLE: React.CSSProperties = {
 };
 
 const TranscriptRowView = React.memo(function TranscriptRowView({
-  row, color, active, virtualRow = true,
+  row, color, active, virtualIndex,
 }: {
-  row: TranscriptRow; color: string; active: boolean; virtualRow?: boolean;
+  row: TranscriptRow; color: string; active: boolean; virtualIndex?: number;
 }) {
   return (
     <div
       role="button" tabIndex={0} data-segment-id={row.segment_id} data-active={active ? "true" : "false"}
-      data-virtual-row={virtualRow ? "true" : undefined} style={ROW_VISIBILITY_STYLE}
+      data-virtual-index={virtualIndex} style={ROW_VISIBILITY_STYLE}
       className={`block w-full rounded-[4px] border-l-2 px-2.5 py-1.5 text-left cursor-pointer ${
         active ? "border-[var(--accent)] bg-[var(--bg-selected)]" : "border-transparent hover:bg-[var(--bg-hover)]"
       }`}
@@ -177,6 +177,12 @@ function useTranscriptDelegation(rows: TranscriptRow[], onSeek: (tMs: number) =>
   };
 }
 
+function buildIndexById(rows: readonly TranscriptRow[]): Map<number, number> {
+  const map = new Map<number, number>();
+  for (let i = 0; i < rows.length; i++) map.set(rows[i].segment_id, i);
+  return map;
+}
+
 // Lista de transcrição virtualizada sem biblioteca externa, com hover único e delegação (F6.3, F6.7 F, CP14)
 export const TranscriptList = React.memo(function TranscriptList({
   rows, speakerColors, timeStore = playerTimeStore, onSeek, onEnroll,
@@ -187,12 +193,8 @@ export const TranscriptList = React.memo(function TranscriptList({
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const del = useTranscriptDelegation(rows, onSeek, onEnroll);
   const activeSegmentId = useActiveSegmentId(timeStore);
-  const virt = useVirtualRows(rows.length, listEl);
-  const indexById = useMemo(() => {
-    const map = new Map<number, number>();
-    for (let i = 0; i < rows.length; i++) map.set(rows[i].segment_id, i);
-    return map;
-  }, [rows]);
+  const virt = useVirtualRows(rows, listEl);
+  const indexById = useMemo(() => buildIndexById(rows), [rows]);
   useEffect(() => { timeStore.setSegments(rows); }, [rows, timeStore]);
 
   if (rows.length === 0) {
@@ -201,29 +203,23 @@ export const TranscriptList = React.memo(function TranscriptList({
   const visibleRows = virt.virtualized ? rows.slice(virt.start, virt.end) : rows;
   const activeIdx = activeSegmentId != null ? (indexById.get(activeSegmentId) ?? -1) : -1;
   const extraActive = virt.virtualized && activeIdx >= 0 && (activeIdx < virt.start || activeIdx >= virt.end) ? rows[activeIdx] : null;
+  const padStyle = virt.virtualized ? { paddingTop: virt.paddingTop, paddingBottom: virt.paddingBottom } : undefined;
 
   return (
     <div
-      ref={setListEl}
-      style={virt.virtualized ? { paddingTop: virt.paddingTop, paddingBottom: virt.paddingBottom } : undefined}
-      className="relative space-y-1"
+      ref={setListEl} style={padStyle} className="relative space-y-1"
       onMouseOver={del.onMouseOver} onMouseLeave={del.onMouseLeave}
       onClick={del.onClick} onKeyDown={del.onKeyDown} onContextMenu={del.onContextMenu}
     >
-      {visibleRows.map((row) => (
+      {visibleRows.map((row, offset) => (
         <TranscriptRowView
-          key={row.segment_id} row={row}
-          color={speakerColors.get(row.name) ?? "var(--speaker-0)"}
-          active={row.segment_id === activeSegmentId}
+          key={row.segment_id} row={row} color={speakerColors.get(row.name) ?? "var(--speaker-0)"}
+          active={row.segment_id === activeSegmentId} virtualIndex={virt.virtualized ? virt.start + offset : undefined}
         />
       ))}
       {extraActive && (
-        <div style={{ position: "absolute", top: activeIdx * virt.rowHeight, left: 0, right: 0 }}>
-          <TranscriptRowView
-            key={extraActive.segment_id} row={extraActive}
-            color={speakerColors.get(extraActive.name) ?? "var(--speaker-0)"}
-            active virtualRow={false}
-          />
+        <div className="sr-only pointer-events-none" aria-hidden="true">
+          <TranscriptRowView row={extraActive} color={speakerColors.get(extraActive.name) ?? "var(--speaker-0)"} active />
         </div>
       )}
       <button

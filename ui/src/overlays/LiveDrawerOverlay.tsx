@@ -267,6 +267,25 @@ function useDrawerRefresh(
   return { refresh, dirtyRef, ctrlRef };
 }
 
+function DrawerErrorBanner({ error, onDismiss }: { error: { message: string; retry?: () => void } | null; onDismiss: () => void }) {
+  if (!error) return null;
+  return (
+    <div role="alert" data-testid="drawer-action-error" className="mb-2.5 flex items-start justify-between gap-2 rounded-[6px] bg-[var(--danger-bg)] px-2.5 py-1.5 text-xs leading-4 text-[var(--danger-text)]">
+      <span className="min-w-0 break-words">{error.message}</span>
+      <div className="flex shrink-0 items-center gap-1">
+        {error.retry && (
+          <button type="button" onClick={error.retry} className="rounded-[4px] bg-[var(--bg-surface)] px-1.5 py-0.5 font-medium text-[var(--text)] hover:bg-[var(--bg-hover)] cursor-pointer">
+            Tentar de novo
+          </button>
+        )}
+        <button type="button" onClick={onDismiss} title="Fechar aviso" className="rounded-[4px] p-0.5 cursor-pointer">
+          <X className="h-3 w-3" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function LiveDrawerOverlay() {
   useOverlayTheme();
   const rec = useRecording(selectDrawerState, sameDrawerState);
@@ -276,7 +295,7 @@ export function LiveDrawerOverlay() {
   const [streamScreen, setStreamScreen] = useState<ScreenPreviewState | null>(null);
   const [nameHint, setNameHint] = useState(false);
   const [partialBusy, setPartialBusy] = useState(false);
-  const [drawerError, setDrawerError] = useState("");
+  const [drawerError, setDrawerError] = useState<{ message: string; retry?: () => void } | null>(null);
   const { refresh, dirtyRef, ctrlRef } = useDrawerRefresh(setStreamOpts, setStreamScreen, setNameHint, setPartialBusy);
 
   useDrawerFeed({ refresh, dirtyRef, ctrlRef, setStreamOpts, setStreamScreen, setNameHint, setPartialBusy });
@@ -284,36 +303,27 @@ export function LiveDrawerOverlay() {
 
   const captions = rec.captions || [];
   const latest = captions[captions.length - 1];
-  const badge = liveBadge(rec);
   const markCaption = (note: string) => {
-    setDrawerError("");
-    void api.post("/api/recording/mark", { note }).catch((e) => setDrawerError(formatActionError("criar o marcador", e)));
+    setDrawerError(null);
+    void api.post("/api/recording/mark", { note }).catch((e) => setDrawerError({ message: formatActionError("criar o marcador", e), retry: () => markCaption(note) }));
   };
   const triggerPartial = async () => {
-    setDrawerError("");
-    setPartialBusy(true);
+    setDrawerError(null); setPartialBusy(true);
     try { await api.post("/api/recording/partial"); refresh(); }
-    catch (e) { setPartialBusy(false); setDrawerError(formatActionError("atualizar o resumo parcial", e)); }
+    catch (e) { setPartialBusy(false); setDrawerError({ message: formatActionError("atualizar o resumo parcial", e), retry: () => void triggerPartial() }); }
   };
 
   return (
     <div className={collapsed ? "p-4 select-none" : "flex h-full flex-col p-4 select-none"}>
       <div className={`${collapsed ? "" : "min-h-0 flex-1 "}flex flex-col overflow-hidden rounded-[8px] border border-[var(--stroke-card)] bg-[var(--overlay-bg)] shadow-[var(--shadow-overlay)]`}>
-        <DrawerHeader badge={badge} tab={tab} collapsed={collapsed} nameHint={nameHint} onSelectTab={(t) => { setTab(t); if (t === "suggest") setNameHint(false); }} onToggleCollapse={() => setCollapsed((c) => !c)} />
+        <DrawerHeader badge={liveBadge(rec)} tab={tab} collapsed={collapsed} nameHint={nameHint} onSelectTab={(t) => { setTab(t); if (t === "suggest") setNameHint(false); }} onToggleCollapse={() => setCollapsed((c) => !c)} />
         {collapsed ? (
           <button type="button" onClick={() => setCollapsed(false)} className="truncate px-3 py-2 text-left text-sm leading-5 text-[var(--text-secondary)] cursor-pointer">
             {latest ? `${latest.label || (latest.channel === "L" ? "Você" : "Participante")}: ${latest.text}` : "Aguardando a primeira legenda…"}
           </button>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {drawerError && (
-              <div role="alert" data-testid="drawer-action-error" className="mb-2.5 flex items-start justify-between gap-2 rounded-[6px] bg-[var(--danger-bg)] px-2.5 py-1.5 text-xs leading-4 text-[var(--danger-text)]">
-                <span>{drawerError}</span>
-                <button type="button" onClick={() => setDrawerError("")} title="Fechar aviso" className="shrink-0 rounded-[4px] p-0.5 cursor-pointer">
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            )}
+            <DrawerErrorBanner error={drawerError} onDismiss={() => setDrawerError(null)} />
             {tab === "captions" && <CaptionsTab captions={captions} onMark={markCaption} />}
             {tab === "suggest" && <SuggestTabPanel rec={{ state: rec.active ? "recording" : "idle", ...rec }} streamOpts={streamOpts} streamScreen={streamScreen} onRefresh={refresh} />}
             {tab === "partial" && <PartialTab rec={rec} partialBusy={partialBusy} onTrigger={() => void triggerPartial()} />}

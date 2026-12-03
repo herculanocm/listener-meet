@@ -189,6 +189,15 @@ export function SplitProfileModal({ person, people, onDone, onClose }: SplitProf
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useDialogA11y(dialogRef, onClose);
   const groups = st.samplesRes.data?.suggested_groups ?? [];
+  const selectGroup = (val: string) => {
+    st.setGroupIdx(val);
+    const idx = Number(val);
+    if (idx >= 0 && groups[idx]) st.setSelected(groups[idx]);
+  };
+  const toggleSample = (id: number) => {
+    st.setGroupIdx("-1");
+    st.setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-xs">
@@ -199,30 +208,15 @@ export function SplitProfileModal({ person, people, onDone, onClose }: SplitProf
         <SplitModalHeader titleId={titleId} personName={person.name} onClose={onClose} />
         {st.samplesRes.error && <InlineError message={st.samplesRes.error.message} onRetry={st.samplesRes.reload} />}
         {st.submitErr && <InlineError message={st.submitErr} />}
-        <SubgroupSelector
-          groups={groups}
-          groupIdx={st.groupIdx}
-          onSelect={(val) => {
-            st.setGroupIdx(val);
-            const idx = Number(val);
-            if (idx >= 0 && groups[idx]) st.setSelected(groups[idx]);
-          }}
-        />
+        <SubgroupSelector groups={groups} groupIdx={st.groupIdx} onSelect={selectGroup} />
         <div className="max-h-52 space-y-1 overflow-y-auto rounded-[8px] border border-[var(--border)] bg-[var(--bg-app)] p-2">
           <SampleList
-            loading={st.samplesRes.loading && !st.samplesRes.data}
-            samples={st.samplesRes.data?.samples ?? []}
-            selected={st.selected}
-            onToggle={(id) => {
-              st.setGroupIdx("-1");
-              st.setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-            }}
-            onPlay={st.playSample}
+            loading={st.samplesRes.loading && !st.samplesRes.data} samples={st.samplesRes.data?.samples ?? []}
+            selected={st.selected} onToggle={toggleSample} onPlay={st.playSample}
           />
         </div>
         <SplitDestination
-          others={people.filter((p) => p.id !== person.id)}
-          destId={st.destId} newName={st.newName} role={st.role} company={st.company}
+          others={people.filter((p) => p.id !== person.id)} destId={st.destId} newName={st.newName} role={st.role} company={st.company}
           onDestChange={st.setDestId} onNewNameChange={st.setNewName} onRoleChange={st.setRole} onCompanyChange={st.setCompany}
         />
         <div className="flex justify-end gap-2">

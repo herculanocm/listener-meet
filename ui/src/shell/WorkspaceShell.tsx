@@ -47,20 +47,18 @@ function useResponsiveSidebar(initialCollapsed: boolean | undefined) {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  const toggle = useCallback(() => {
-    if (narrow) {
-      setNarrowOverride((prev) => !(prev ?? true));
-      return;
-    }
-    setManualCollapsed((prev) => {
-      const next = !prev;
-      void api.patch("/api/settings", { settings: { "ui.sidebar_collapsed": String(next) } }).catch((err) => {
-        setManualCollapsed(prev);
-        pushErrorToast("salvar o estado da barra lateral", err);
-      });
-      return next;
+  const persistCollapsed = useCallback((next: boolean, prev: boolean) => {
+    setManualCollapsed(next);
+    void api.patch("/api/settings", { settings: { "ui.sidebar_collapsed": String(next) } }).catch((err) => {
+      setManualCollapsed(prev);
+      pushErrorToast("salvar o estado da barra lateral", err, () => persistCollapsed(next, prev));
     });
-  }, [narrow]);
+  }, []);
+
+  const toggle = useCallback(() => {
+    if (narrow) { setNarrowOverride((prev) => !(prev ?? true)); return; }
+    persistCollapsed(!manualCollapsed, manualCollapsed);
+  }, [manualCollapsed, narrow, persistCollapsed]);
 
   return { collapsed: narrow ? (narrowOverride ?? true) : manualCollapsed, toggle };
 }

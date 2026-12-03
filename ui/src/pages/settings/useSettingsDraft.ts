@@ -14,27 +14,27 @@ export interface SettingsPatchPayload {
   hf_token?: string;
 }
 
-function mergeDraftWithServer(
-  prev: Record<string, string>,
-  items: SettingsBundle["settings"],
-  dirtyKeys: Set<string>,
-  opts?: ApplyBundleOptions,
-): Record<string, string> {
+interface DraftState {
+  draft: Record<string, string>;
+  dirtyKeys: Set<string>;
+}
+
+function mergeDraftState(prev: DraftState, items: SettingsBundle["settings"], opts?: ApplyBundleOptions): DraftState {
   const resetSet = new Set(opts?.resetKeys ?? []);
   const savedSet = new Set(opts?.clearSavedKeys ?? []);
-  const next: Record<string, string> = {};
+  const nextDraft: Record<string, string> = {};
+  const nextDirty = new Set<string>();
   for (const s of items) {
     if (resetSet.has(s.key) || savedSet.has(s.key)) {
-      dirtyKeys.delete(s.key);
-      next[s.key] = s.value;
-    } else if (dirtyKeys.has(s.key) && s.key in prev) {
-      next[s.key] = prev[s.key];
-      if (prev[s.key] === s.value) dirtyKeys.delete(s.key);
+      nextDraft[s.key] = s.value;
+    } else if (prev.dirtyKeys.has(s.key) && s.key in prev.draft) {
+      nextDraft[s.key] = prev.draft[s.key];
+      if (prev.draft[s.key] !== s.value) nextDirty.add(s.key);
     } else {
-      next[s.key] = s.value;
+      nextDraft[s.key] = s.value;
     }
   }
-  return next;
+  return { draft: nextDraft, dirtyKeys: nextDirty };
 }
 
 function computeDirtyCategories(
@@ -47,9 +47,7 @@ function computeDirtyCategories(
   const cats = new Set<string>();
   if (!bundle) return cats;
   for (const s of bundle.settings) {
-    if ((draft[s.key] ?? s.value) !== s.value) {
-      cats.add(s.category === "data" ? "search" : s.category);
-    }
+    if ((draft[s.key] ?? s.value) !== s.value) cats.add(s.category === "data" ? "search" : s.category);
   }
   if (hfToken !== (bundle.hf_token || "")) cats.add("keys");
   const activePrompt = bundle.prompts.find((p) => p.task === selectedPrompt);
@@ -58,16 +56,15 @@ function computeDirtyCategories(
 }
 
 function buildChangedPatch(
-  draft: Record<string, string>,
+  draftState: DraftState,
   hfToken: string,
-  dirtyKeys: Set<string>,
   dirtyHf: boolean,
   serverMap: Record<string, string>,
   serverHf: string,
 ): { payload: SettingsPatchPayload; changedKeys: string[]; hfChanged: boolean } {
   const changed: Record<string, string> = {};
-  for (const k of dirtyKeys) {
-    if (k in draft && draft[k] !== serverMap[k]) changed[k] = draft[k];
+  for (const k of draftState.dirtyKeys) {
+    if (k in draftState.draft && draftState.draft[k] !== serverMap[k]) changed[k] = draftState.draft[k];
   }
   const hfChanged = dirtyHf && hfToken !== serverHf;
   const payload: SettingsPatchPayload = { settings: changed };
@@ -75,68 +72,31 @@ function buildChangedPatch(
   return { payload, changedKeys: Object.keys(changed), hfChanged };
 }
 
-// Estado de rascunho das Configurações: preserva campos alterados em recargas e calcula diffs e U-221 (F6.7, CP8)
-export function useSettingsDraft() {
-  const [bundle, setBundle] = useState<SettingsBundle | null>(null);
-  const [about, setAbout] = useState<AboutInfo | null>(null);
-  const [draft, setDraft] = useState<Record<string, string>>({});
-  const [hfToken, setHfTokenState] = useState("");
+function applyLearningToState(
+  prev: DraftState,
+  updates: Record<string, string>,
+): DraftState {
+  const nextDirty = new Set(prev.dirtyKeys);
+  for (const k of Object.keys(updates)) nextDirty.delete(k);
+  return { draft: { ...prev.draft, ...updates }, dirtyKeys: nextDirty };
+}
+
+function usePromptSelection() {
   const [selectedPrompt, setSelectedPrompt] = useState("");
   const [promptDraft, setPromptDraft] = useState("");
-  const [loadError, setLoadError] = useState("");
-  const dirtyKeysRef = useRef<Set<string>>(new Set());
-  const dirtyHfRef = useRef(false);
-  const serverMapRef = useRef<Record<string, string>>({});
-  const serverHfRef = useRef("");
-
-  const applyBundle = useCallback((b: SettingsBundle, opts?: ApplyBundleOptions) => {
-    const nextServer: Record<string, string> = {};
-    for (const s of b.settings) nextServer[s.key] = s.value;
-    serverMapRef.current = nextServer;
-    serverHfRef.current = b.hf_token || "";
-    setBundle(b);
-    setDraft((prev) => mergeDraftWithServer(prev, b.settings, dirtyKeysRef.current, opts));
-    if (opts?.clearSavedHf || !dirtyHfRef.current) {
-      dirtyHfRef.current = false;
-      setHfTokenState(b.hf_token || "");
-    }
+  const ensureInitial = useCallback((prompts: SettingsBundle["prompts"]) => {
     setSelectedPrompt((prev) => {
-      if (prev || b.prompts.length === 0) return prev;
-      setPromptDraft(b.prompts[0].text);
-      return b.prompts[0].task;
+      if (prev || prompts.length === 0) return prev;
+      setPromptDraft(prompts[0].text);
+      return prompts[0].task;
     });
   }, []);
+  return { selectedPrompt, setSelectedPrompt, promptDraft, setPromptDraft, ensureInitial };
+}
 
-  const setDraftField = useCallback((key: string, value: string) => {
-    if (value === serverMapRef.current[key]) dirtyKeysRef.current.delete(key);
-    else dirtyKeysRef.current.add(key);
-    setDraft((prev) => ({ ...prev, [key]: value }));
-  }, []);
-
-  const setHfToken = useCallback((value: string) => {
-    dirtyHfRef.current = value !== serverHfRef.current;
-    setHfTokenState(value);
-  }, []);
-
-  const syncLearning = useCallback((next: LearningState) => {
-    setBundle((prev) => (prev ? { ...prev, learning: next } : prev));
-    const updates: Record<string, string> = {
-      "pipeline.glossary": next.glossary,
-      "minutes.learn": next.minutes.learn ? "True" : "False",
-      "suggest.learn": next.suggest.learn ? "True" : "False",
-    };
-    for (const [k, v] of Object.entries(updates)) { serverMapRef.current[k] = v; dirtyKeysRef.current.delete(k); }
-    setDraft((prev) => ({ ...prev, ...updates }));
-  }, []);
-
-  const buildPatchPayload = useCallback(
-    () => buildChangedPatch(draft, hfToken, dirtyKeysRef.current, dirtyHfRef.current, serverMapRef.current, serverHfRef.current),
-    [draft, hfToken],
-  );
-  const dirtyCategories = useMemo(
-    () => computeDirtyCategories(bundle, draft, hfToken, selectedPrompt, promptDraft),
-    [bundle, draft, hfToken, promptDraft, selectedPrompt],
-  );
+function useSettingsRemoteLoader(applyBundle: (b: SettingsBundle, opts?: ApplyBundleOptions) => void) {
+  const [about, setAbout] = useState<AboutInfo | null>(null);
+  const [loadError, setLoadError] = useState("");
   const load = useCallback(async () => {
     setLoadError("");
     try {
@@ -144,12 +104,49 @@ export function useSettingsDraft() {
       setAbout(ab); applyBundle(b);
     } catch (e) { setLoadError(formatActionError("carregar as configurações", e)); }
   }, [applyBundle]);
-
   useEffect(() => { void load(); }, [load]);
+  return { about, loadError, load };
+}
 
+// Estado puro de rascunho das Configurações: preserva alterados em recargas, calcula diffs e U-221 (F6.7, CP8)
+export function useSettingsDraft() {
+  const [bundle, setBundle] = useState<SettingsBundle | null>(null);
+  const [draftState, setDraftState] = useState<DraftState>({ draft: {}, dirtyKeys: new Set() });
+  const [hfToken, setHfTokenState] = useState("");
+  const dirtyHfRef = useRef(false);
+  const serverMapRef = useRef<Record<string, string>>({});
+  const serverHfRef = useRef("");
+  const promptSt = usePromptSelection();
+
+  const applyBundle = useCallback((b: SettingsBundle, opts?: ApplyBundleOptions) => {
+    const nextServer: Record<string, string> = {};
+    for (const s of b.settings) nextServer[s.key] = s.value;
+    serverMapRef.current = nextServer; serverHfRef.current = b.hf_token || "";
+    setBundle(b);
+    setDraftState((prev) => mergeDraftState(prev, b.settings, opts));
+    if (opts?.clearSavedHf || !dirtyHfRef.current) { dirtyHfRef.current = false; setHfTokenState(b.hf_token || ""); }
+    promptSt.ensureInitial(b.prompts);
+  }, [promptSt.ensureInitial]);
+
+  const setDraftField = useCallback((key: string, value: string) => {
+    setDraftState((prev) => {
+      const nextDirty = new Set(prev.dirtyKeys);
+      if (value === serverMapRef.current[key]) nextDirty.delete(key); else nextDirty.add(key);
+      return { draft: { ...prev.draft, [key]: value }, dirtyKeys: nextDirty };
+    });
+  }, []);
+  const setHfToken = useCallback((value: string) => { dirtyHfRef.current = value !== serverHfRef.current; setHfTokenState(value); }, []);
+  const syncLearning = useCallback((next: LearningState) => {
+    const updates: Record<string, string> = { "pipeline.glossary": next.glossary, "minutes.learn": next.minutes.learn ? "True" : "False", "suggest.learn": next.suggest.learn ? "True" : "False" };
+    for (const [k, v] of Object.entries(updates)) serverMapRef.current[k] = v;
+    setBundle((prev) => (prev ? { ...prev, learning: next, settings: prev.settings.map((s) => (s.key in updates ? { ...s, value: updates[s.key] } : s)) } : prev));
+    setDraftState((prev) => applyLearningToState(prev, updates));
+  }, []);
+  const { about, loadError, load } = useSettingsRemoteLoader(applyBundle);
+  const buildPatchPayload = useCallback(() => buildChangedPatch(draftState, hfToken, dirtyHfRef.current, serverMapRef.current, serverHfRef.current), [draftState, hfToken]);
+  const dirtyCategories = useMemo(() => computeDirtyCategories(bundle, draftState.draft, hfToken, promptSt.selectedPrompt, promptSt.promptDraft), [bundle, draftState.draft, hfToken, promptSt.promptDraft, promptSt.selectedPrompt]);
   return {
-    bundle, about, draft, hfToken, selectedPrompt, promptDraft, loadError, dirtyCategories,
-    setDraftField, setHfToken, setSelectedPrompt, setPromptDraft, syncLearning,
-    buildPatchPayload, load, applyBundle,
+    bundle, about, draft: draftState.draft, hfToken, loadError, dirtyCategories, selectedPrompt: promptSt.selectedPrompt, promptDraft: promptSt.promptDraft,
+    setSelectedPrompt: promptSt.setSelectedPrompt, setPromptDraft: promptSt.setPromptDraft, setDraftField, setHfToken, syncLearning, buildPatchPayload, load, applyBundle,
   };
 }

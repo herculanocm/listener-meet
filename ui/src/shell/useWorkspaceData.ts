@@ -256,21 +256,23 @@ function useThemeAndRate(status: AppStatus | null) {
   const playbackRate = rateOverride ?? status?.playback_rate ?? 1;
 
   const setTheme = useCallback((next: ThemeMode) => { setThemeOverride(next); applyTheme(next); }, []);
-  const cycleTheme = useCallback(() => {
-    const prev = theme;
-    const next: ThemeMode = prev === "system" ? "dark" : prev === "dark" ? "light" : "system";
+  const applyRemoteTheme = useCallback((next: ThemeMode, prev: ThemeMode) => {
     setTheme(next);
     void api.patch("/api/settings", { settings: { "ui.theme": next } }).catch((err) => {
       setTheme(prev);
-      pushErrorToast("salvar o tema", err);
+      pushErrorToast("salvar o tema", err, () => applyRemoteTheme(next, prev));
     });
-  }, [theme, setTheme]);
+  }, [setTheme]);
+  const cycleTheme = useCallback(() => {
+    const next: ThemeMode = theme === "system" ? "dark" : theme === "dark" ? "light" : "system";
+    applyRemoteTheme(next, theme);
+  }, [theme, applyRemoteTheme]);
   const changeRate = useCallback((r: number) => {
     const prev = playbackRate;
     setRateOverride(r);
     void api.patch("/api/settings", { settings: { "ui.playback_rate": String(r) } }).catch((err) => {
       setRateOverride(prev);
-      pushErrorToast("salvar a velocidade", err);
+      pushErrorToast("salvar a velocidade", err, () => changeRate(r));
     });
   }, [playbackRate]);
 

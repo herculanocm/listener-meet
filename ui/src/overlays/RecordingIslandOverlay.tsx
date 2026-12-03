@@ -109,60 +109,47 @@ function IslandMeters({ micBarRef, meetBarRef, muted }: {
   );
 }
 
+const ICON_BTN_CLS = "flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] transition-colors cursor-pointer";
+const IDLE_CLS = "text-[var(--text)] hover:bg-[var(--bg-hover)]";
+const ACTIVE_CLS = "bg-[var(--accent-soft)] text-[var(--accent)]";
+
 function IslandControls({ rec, panel, screenActive, onTogglePanel, onRunAction }: {
-  rec: IslandViewState;
-  panel: PanelKind;
-  screenActive: boolean;
+  rec: IslandViewState; panel: PanelKind; screenActive: boolean;
   onTogglePanel: (target: Exclude<PanelKind, "none">) => void;
   onRunAction: (label: string, fn: () => Promise<void>) => void;
 }) {
-  const iconBtn = "flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] transition-colors cursor-pointer";
-  const idle = "text-[var(--text)] hover:bg-[var(--bg-hover)]";
-  const active = "bg-[var(--accent-soft)] text-[var(--accent)]";
-  const mutedCls = rec.muted ? "bg-[var(--warning-bg)] text-[var(--warning)]" : idle;
-  const screenCls = panel === "screen" || screenActive ? "bg-[var(--info-bg)] text-[var(--info)]" : idle;
-
+  const mutedCls = rec.muted ? "bg-[var(--warning-bg)] text-[var(--warning)]" : IDLE_CLS;
+  const screenCls = panel === "screen" || screenActive ? "bg-[var(--info-bg)] text-[var(--info)]" : IDLE_CLS;
   return (
     <div className="mt-3 flex items-center gap-1">
-      <button
-        type="button"
-        title={rec.paused ? "Retomar" : "Pausar"}
-        onClick={() => onRunAction(rec.paused ? "retomar a gravação" : "pausar a gravação", async () => { await api.post("/api/recording/pause"); })}
-        className={`${iconBtn} ${idle}`}
-      >
+      <button type="button" title={rec.paused ? "Retomar" : "Pausar"} className={`${ICON_BTN_CLS} ${IDLE_CLS}`}
+        onClick={() => onRunAction(rec.paused ? "retomar a gravação" : "pausar a gravação", async () => { await api.post("/api/recording/pause"); })}>
         {rec.paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
       </button>
-      <button type="button" title="Marcador rápido" onClick={() => onTogglePanel("mark")} className={`${iconBtn} ${panel === "mark" ? active : idle}`}>
+      <button type="button" title="Marcador rápido" onClick={() => onTogglePanel("mark")} className={`${ICON_BTN_CLS} ${panel === "mark" ? ACTIVE_CLS : IDLE_CLS}`}>
         <Flag className="h-4 w-4" />
       </button>
-      <button
-        type="button"
-        title={rec.muted ? "Desmutar microfone" : "Mudo global"}
-        onClick={() => onRunAction(rec.muted ? "desmutar o microfone" : "silenciar o microfone", async () => { await api.post("/api/recording/mute"); })}
-        className={`${iconBtn} ${mutedCls}`}
-      >
+      <button type="button" title={rec.muted ? "Desmutar microfone" : "Mudo global"} className={`${ICON_BTN_CLS} ${mutedCls}`}
+        onClick={() => onRunAction(rec.muted ? "desmutar o microfone" : "silenciar o microfone", async () => { await api.post("/api/recording/mute"); })}>
         {rec.muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
       </button>
-      <button type="button" title="Dispositivos de áudio" onClick={() => onTogglePanel("devices")} className={`${iconBtn} ${panel === "devices" ? active : idle}`}>
+      <button type="button" title="Dispositivos de áudio" onClick={() => onTogglePanel("devices")} className={`${ICON_BTN_CLS} ${panel === "devices" ? ACTIVE_CLS : IDLE_CLS}`}>
         <Headphones className="h-4 w-4" />
       </button>
-      <button type="button" title="Gravar / trocar tela" onClick={() => onTogglePanel("screen")} className={`${iconBtn} ${screenCls}`}>
+      <button type="button" title="Gravar / trocar tela" onClick={() => onTogglePanel("screen")} className={`${ICON_BTN_CLS} ${screenCls}`}>
         <Monitor className="h-4 w-4" />
       </button>
       {/* Um único botão para abrir/recolher o drawer de legendas e sugestões (U-212) */}
-      <button type="button" title="Legendas e sugestões ao vivo" onClick={() => void invokeTauri("toggle_overlay", { label: "drawer" }).catch(() => {})} className={`${iconBtn} ${idle}`}>
+      <button type="button" title="Legendas e sugestões ao vivo" onClick={() => void invokeTauri("toggle_overlay", { label: "drawer" }).catch(() => {})} className={`${ICON_BTN_CLS} ${IDLE_CLS}`}>
         <MessageSquareText className="h-4 w-4" />
       </button>
-      <button
-        type="button"
-        title="Parar e salvar"
+      <button type="button" title="Parar e salvar"
         onClick={() => onRunAction("parar a gravação", async () => { await api.post("/api/recording/stop"); })}
-        className="ml-0.5 flex h-8 shrink-0 items-center gap-1 rounded-[4px] bg-[var(--danger-fill)] px-2.5 text-xs leading-4 font-medium text-[var(--on-danger)] hover:opacity-90 cursor-pointer"
-      >
+        className="ml-0.5 flex h-8 shrink-0 items-center gap-1 rounded-[4px] bg-[var(--danger-fill)] px-2.5 text-xs leading-4 font-medium text-[var(--on-danger)] hover:opacity-90 cursor-pointer">
         <Square className="h-3 w-3 fill-current" /> Parar
       </button>
       <div className="flex-1" />
-      <button type="button" title="Descartar gravação" onClick={() => onTogglePanel("discard")} className={`${iconBtn} text-[var(--text-muted)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]`}>
+      <button type="button" title="Descartar gravação" onClick={() => onTogglePanel("discard")} className={`${ICON_BTN_CLS} text-[var(--text-muted)] hover:bg-[var(--danger-bg)] hover:text-[var(--danger-text)]`}>
         <Trash2 className="h-4 w-4" />
       </button>
     </div>
@@ -304,18 +291,41 @@ function IslandActionError({
   );
 }
 
-function useIslandPanelDevices(panel: PanelKind, onError: (label: string, err: unknown) => void): DeviceSnapshot | null {
+function useIslandPanelDevices(
+  panel: PanelKind,
+  onError: (label: string, err: unknown, retry?: () => void) => void,
+  clearError: () => void,
+): DeviceSnapshot | null {
   const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   useEffect(() => {
     if (panel !== "devices" && panel !== "screen") return;
     const ctrl = new AbortController();
+    clearError();
     // F6.6 (D): busca /api/devices sempre ao abrir o painel, inclusive durante a gravação.
     void api.get<DeviceSnapshot>("/api/devices", { signal: ctrl.signal })
       .then((snap) => { if (!ctrl.signal.aborted) setDevices(snap); })
-      .catch((err) => { if (!ctrl.signal.aborted && !isAbortError(err)) onError("listar os dispositivos", err); });
+      .catch((err) => {
+        if (!ctrl.signal.aborted && !isAbortError(err)) {
+          onError("listar os dispositivos", err, () => setReloadNonce((n) => n + 1));
+        }
+      });
     return () => ctrl.abort();
-  }, [onError, panel]);
+  }, [clearError, onError, panel, reloadNonce]);
   return devices;
+}
+
+function useIslandActionState() {
+  const [actionError, setActionError] = useState<{ message: string; retry?: () => void } | null>(null);
+  const clearError = useCallback(() => setActionError(null), []);
+  const reportError = useCallback((label: string, err: unknown, retry?: () => void) => {
+    setActionError({ message: formatActionError(label, err), retry });
+  }, []);
+  const runAction = useCallback((label: string, fn: () => Promise<void>) => {
+    setActionError(null);
+    void fn().catch((err) => reportError(label, err, () => runAction(label, fn)));
+  }, [reportError]);
+  return { actionError, clearError, reportError, runAction };
 }
 
 export function RecordingIslandOverlay() {
@@ -324,16 +334,8 @@ export function RecordingIslandOverlay() {
   const reconnecting = useIslandReconnecting();
   const [panel, setPanel] = useState<PanelKind>("none");
   const [note, setNote] = useState("");
-  const [actionError, setActionError] = useState<{ message: string; retry?: () => void } | null>(null);
-  const reportError = useCallback((label: string, err: unknown, retry?: () => void) => {
-    setActionError({ message: formatActionError(label, err), retry });
-  }, []);
-  const runAction = useCallback((label: string, fn: () => Promise<void>) => {
-    setActionError(null);
-    void fn().catch((err) => reportError(label, err, () => runAction(label, fn)));
-  }, [reportError]);
-
-  const devices = useIslandPanelDevices(panel, reportError);
+  const act = useIslandActionState();
+  const devices = useIslandPanelDevices(panel, act.reportError, act.clearError);
   const clockRef = useRef<HTMLSpanElement | null>(null);
   const micBarRef = useRef<HTMLDivElement | null>(null);
   const meetBarRef = useRef<HTMLDivElement | null>(null);
@@ -343,19 +345,14 @@ export function RecordingIslandOverlay() {
   useIslandResize(containerRef);
   useIslandVisibilityFlag();
 
-  const togglePanel = (target: Exclude<PanelKind, "none">) => {
-    setPanel((prev) => (prev === target ? "none" : target));
-  };
-
+  const togglePanel = (target: Exclude<PanelKind, "none">) => setPanel((prev) => (prev === target ? "none" : target));
   const submitMarker = () => {
     const currentNote = note;
-    runAction("salvar o marcador", async () => {
+    act.runAction("salvar o marcador", async () => {
       await api.post("/api/recording/mark", { note: currentNote });
-      setNote("");
-      setPanel("none");
+      setNote(""); setPanel("none");
     });
   };
-
   const screenActive = ["starting", "recording", "paused", "lost", "failing"].includes(rec.screen_state);
 
   return (
@@ -364,13 +361,13 @@ export function RecordingIslandOverlay() {
         {reconnecting && <ReconnectingBanner compact />}
         <IslandHeader rec={rec} clockRef={clockRef} screenActive={screenActive} />
         <IslandMeters micBarRef={micBarRef} meetBarRef={meetBarRef} muted={rec.muted} />
-        <IslandControls rec={rec} panel={panel} screenActive={screenActive} onTogglePanel={togglePanel} onRunAction={runAction} />
-        <IslandActionError error={actionError} onDismiss={() => setActionError(null)} />
+        <IslandControls rec={rec} panel={panel} screenActive={screenActive} onTogglePanel={togglePanel} onRunAction={act.runAction} />
+        <IslandActionError error={act.actionError} onDismiss={act.clearError} />
         <IslandDeviceAlert lostChannels={rec.lost_channels} />
         <IslandSubPanel
           panel={panel} rec={rec} devices={devices} screenActive={screenActive}
           note={note} onNoteChange={setNote} onSubmitMarker={submitMarker}
-          onRunAction={runAction} onClose={() => setPanel("none")}
+          onRunAction={act.runAction} onClose={() => setPanel("none")}
         />
       </div>
     </div>
