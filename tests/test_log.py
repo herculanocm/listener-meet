@@ -64,7 +64,7 @@ def test_versions_line_and_excepthooks(tmp_path):
     applog.setup("INFO")
     path = applog.attach_file(tmp_path / "l.log")
     applog.log_versions({"teste": "1"})
-    assert threading.excepthook is applog.handle_thread_exception     # o pytest-qt troca o sys.excepthook durante o teste
+    assert threading.excepthook is applog.handle_thread_exception
     seen: list[str] = []
     applog.set_crash_notifier(seen.append)
     exc = ValueError("boom")

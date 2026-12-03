@@ -31,8 +31,8 @@ def build_static_inventory() -> dict[str, Any]:
     """Fatos do Escopo e mapa das guardas de thread principal em `listener/platform/` e chamadores de `listener/service/`."""
     return {
         "escopo_facts": [
-            {"fact": "Recorder.check_devices só é chamado em controller.py e __main__.py (--selftest), nunca em listener/service/",
-             "refs": ["listener/ui/controller.py:1119", "listener/__main__.py:80", "listener/capture/reopen.py:145",
+            {"fact": "Antes da F6.6, Recorder.check_devices só era chamado no controller legado e em __main__.py (--selftest), nunca em listener/service/",
+             "refs": ["listener/ui/controller.py:1119 (histórico pré-W3)", "listener/__main__.py:80", "listener/capture/reopen.py:145",
                       "listener/service/runtime.py:342-355"]},
             {"fact": "refresh_audio_devices e audio_endpoints recusam fora da thread principal",
              "refs": ["listener/platform/win32/platform.py:348-349", "listener/platform/win32/platform.py:378-380"]},

@@ -1,6 +1,6 @@
 [package]
 name = "listener-meet-ui"
-version = "0.25.0"
+version = "0.26.0"
 description = "Casca nativa Tauri v2 para o listener-meet (F6 / D-126)"
 edition = "2021"
 

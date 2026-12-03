@@ -77,6 +77,8 @@ def versions() -> dict[str, str]:
 
 def performance_mask() -> int:
     """Núcleos P (grupo 0, maior EfficiencyClass) no Windows híbrido; 0 fora dele ou em CPU homogênea."""
+    if sys.platform != "win32":
+        return 0
     from ctypes import wintypes
 
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
