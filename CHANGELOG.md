@@ -3,6 +3,34 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.25.0 (2026-12-03)
+- `F6.7` (`D-153`, `D-154`, `U-220`, `U-221`): Workspace confiável (erro que aparece, edição que se espalha, rascunho
+  que fica, modo estreito, teclado e transcrição longa).
+  - Erros explícitos (`U-220`, `ui/src/lib/actionError.ts`, `UiToastHost.tsx`, `useMeetingActions.ts`, overlays e
+    shell): nenhuma ação do usuário falha calada; alertas com `"Não foi possível <ação>"`, motivo curto e `"Tentar de
+    novo"` em `InlineError`, na ilha (`IslandActionError`), no drawer e em `toast`, preservando rascunhos e revertendo
+    otimismos em falha (`CP3`).
+  - Sincronização entre janelas (`listener/service/meetings_api.py`, `review_people_api.py`, `copilot_api.py`,
+    `ui/src/pages/meeting/useMeetingData.ts`, `StandaloneMeeting.tsx`): todas as edições de reunião, revisão de voz e
+    reconciliação publicam `meetings.changed {meeting_id}`; exclusão de outra reunião não recarrega a aberta;
+    coalescência leading-edge (`queueMicrotask` + cooldown 500 ms) com supressão de eco garante 1 GET por janela em
+    <= 1 s.
+  - Rascunhos persistentes (`CP8`, `U-221`, `useSettingsDraft.ts`, `SettingsPage.tsx`, `KeysSection.tsx`,
+    `preflightDraft.ts`): recargas nas Configurações preservam campos alterados, `"Salvar"` envia apenas chaves
+    modificadas (sem `hf_token` intocado), `onBlur` de provedor sem edição não dispara `PUT`, ponto discreto `U-221`
+    marca seções não salvas e o Pré-voo mantém o rascunho em memória ao trocar de seção.
+  - Modo estreito, teclado e revisão (`MeetingDetailContent.tsx`, `MeetingHeader.tsx`, `PlayerDock.tsx`, `keyboard.ts`,
+    `EnrollRangeModal.tsx`, `SplitProfileModal.tsx`, `InlineReviewPanel.tsx`): callback ref corrige o empilhamento
+    `< 760 px` (`U-209`) e player compacto sem corte; modais com `role="dialog"`, foco preso em `Tab`/`Shift+Tab` sem
+    roubo em re-renders do pai e `Esc` sem salvar; scrubber com setas/`PageUp`/`PageDown`/`Home`/`End`; apenas `"É X"`
+    como botão primário na revisão.
+  - Transcrição longa (`CP14`, `playerTimeStore.ts`, `useVirtualRows.ts`, `TranscriptPanel.tsx`): virtualização própria
+    por índice com prefix-sum `Float64Array`, busca binária `O(log n)` e âncora de rolagem; montagem de 3.000 falas cai
+    de `161 ms` para mediana de `22,6 ms` em 7 rodadas (`timeupdate` `0,2 ms`, `25/0` commits), com rolagem monotônica
+    provada em 300 falas de 1 a 6 linhas.
+  - Sondas e testes: `tests/test_service_meeting_events.py`, `ui/bench/f67/` (5 fluxos CDP) e `probe.mjs all` 100 %
+    verde (incluindo `layout 700x800` e `bench 1f`).
+
 ## 0.24.0 (2026-12-03)
 - `F6.6` (`D-144`, `D-148` a `D-152`, `U-219`): aparelhos no serviço local e reabertura automática de canais.
   - Vida dos canais (`listener/service/device_liveness.py`): laço de 1 s por gravação chamando

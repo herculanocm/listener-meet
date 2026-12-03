@@ -122,6 +122,18 @@ as chamadas sem reunião.
   pós-`attach`), logando só `type(exc).__name__` em `WARNING`; fallback `lease.close_once()` na thread chamadora sob
   trava única quando o fechamento na fila estoura prazo (`.stop()` dos streams Win32 não tem guarda de `main_thread`);
   `server.py` em 398 linhas (dividir ao mexer).
+- **Workspace confiável, F6.7 (D-153, D-154):** corrigidos após 1ª revisão independente: `useVirtualRows.ts` trocou
+  altura média global volátil por tabela por índice com `Float64Array` prefix-sum, busca binária `O(log n)` e âncora de
+  `scrollTop` (eliminando saltos e tela em branco em falas de alturas variadas); `useDialogA11y` passou a guardar
+  `onClose` em `useRef` (evitando roubo de foco em re-renders do pai); `useSettingsDraft.syncLearning` passou a
+  atualizar `bundle.settings` junto com `bundle.learning` (sem ponto `U-221` preso) e removeu mutações de ref em
+  updaters React; `useMeetingData.ts` passou a suprimir o eco SSE na janela de origem; `TranscriptPanel.tsx` moveu
+  `extraActive` para wrapper `sr-only pointer-events-none` com `tabIndex={-1}`. Aceitos: `IslandActionError` inline na
+  própria ilha (em vez de janela `toast` separada, com `"Tentar de novo"` e auto-resize); coalescência SSE leading-edge
+  (`queueMicrotask` + cooldown 500 ms) com supressão bidirecional de eco (`400/450 ms`) em `useMeetingData.ts`; rascunho
+  do Pré-voo somente em memória (`preflightDraft.ts`, nunca `localStorage`); amostra de 400 nós para `font_sizes` em
+  `probe.mjs` (`LAYOUT_EXPR`); `meetings_api.py` (399 linhas), `PlayerDock.tsx` (396 linhas) e `probe.mjs` (395
+  linhas) próximos do teto (dividir ao mexer).
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL

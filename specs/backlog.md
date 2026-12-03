@@ -4,14 +4,15 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-03)
-- Versão 0.24.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
+- Versão 0.25.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
   redesign Workspace moderno em React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2
   `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`), F6.1 (`0.19.0`), F6.2 (`0.20.0`),
   F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md);
   correção `0.22.1` da revisão independente no Windows, `D-132`), F6.4 (`0.22.2`, `D-134` a `D-139`,
   [F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md)), F6.5 (`0.23.0`, `D-140` a `D-147`,
-  [F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md)) e F6.6 (`0.24.0`, `D-144`,
-  `D-148` a `D-152`, [F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md)) implementadas
+  [F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md)), F6.6 (`0.24.0`, `D-144`,
+  `D-148` a `D-152`, [F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md)) e F6.7 (`0.25.0`, `D-153`,
+  `D-154`, `U-220`, `U-221`, [F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md)) implementadas
   (`CHANGELOG.md`); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
@@ -48,26 +49,32 @@ Tamanho-alvo: 12 KB.
        da chamada) e o teste à mão do critério 23.
      - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado sem terminal (Teams/Meet/Zoom,
        fila/ata, revisão, busca, exportação, troca de tema, backup e configurações). Conta no `0.22.2` que o dono
-       já usa (`D-144`); F6.5 (`0.23.0`) e F6.6 (`0.24.0`, `D-152`) estão fechadas e prontas para gerar o pacote
-       `0.24.0` quando ele der o OK.
-     - **Lote W3 — limpeza final do PySide6 (F6.5 e F6.6 prontas; aguarda G6 e OK explícito do dono, `CP13`,
+       já usa (`D-144`); F6.5 (`0.23.0`), F6.6 (`0.24.0`, `D-152`) e F6.7 (`0.25.0`, `D-154`) estão fechadas e
+       prontas para `cargo test`, `tauri_probe.py` e geração do pacote `0.25.0` na máquina alvo quando o dono der OK.
+     - **Lote W3 — limpeza final do PySide6 (F6.5, F6.6 e F6.7 prontas; autorizado na sequência em `D-153`, `CP13`,
        `D-134`)**: remover `listener/ui/` e
        `PySide6` (`pyproject.toml`, `requirements/windows.txt`), migrar/limpar `121` arquivos de teste dependentes de Qt e
        `17` scripts de sonda (`scripts/build_exe.py` trocar `ICON_PROBE` Qt por `ui/src-tauri/icons/icon.ico`; remover
        bloco `qt()` de `scripts/exe_probe.py`), atualizar `ARCHITECTURE.md`/`CHANGELOG.md` e regerar o `--zip` (redução
        estimada ~150–200 MB `[chute]`).
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
-2. Specs na ordem de execução aceita pelo dono (`D-134`); cada uma traz o briefing por etapas (`D-133`):
+2. Specs na ordem de execução aceita pelo dono (`D-134`):
    - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: nenhuma em curso.
-   - **F6.7, aprovada em 2026-12-03 (`D-153`)** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md),
-     `0.25.0`, `U-220` e `U-221`): erro que aparece, edição que chega às outras janelas, rascunho que fica, modo
-     estreito, teclado e transcrição longa. Em execução (etapas 0 a 6).
-3. Conferir no uso real os demais itens em "Verificar no Windows" (`F6.6`, `F6.5`, `F6.4`, `F6.3`, `F6` Tauri v2,
-   `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
+   - **Próximo na fila**: Lote W3 (remoção do PySide6, autorizado em `D-153`), depois `F7` (Linux e macOS,
+     `specs/roadmap.md`).
+3. Conferir no uso real os demais itens em "Verificar no Windows" (`F6.7`, `F6.6`, `F6.5`, `F6.4`, `F6.3`, `F6`
+   Tauri v2, `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e anteriores) e depois seguir para `F7` (Linux e macOS,
+   `specs/roadmap.md`).
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.7 (`0.25.0`, `D-153`, `D-154`, `U-220`, `U-221`)**: na máquina alvo com a casca Tauri/WebView2 real, rodar
+  `cargo test` (em `ui/src-tauri/`) e conferir: (a) redimensionamento da ilha ao exibir `IslandActionError` sem cortar
+  `"Tentar de novo"` nem vazar transparência; (b) sincronização `<= 1 s` entre janela principal e janela avulsa
+  `#/meeting/<id>` via `BroadcastChannel` do WebView2; (c) foco preso (`Tab`/`Shift+Tab`) e `Esc` (sem fechar a janela
+  nativa) em `EnrollRangeModal` e `SplitProfileModal` + setas/`Home`/`End` no scrubber em áudio real; (d) janela a
+  `~700 px` e rolagem real de transcrição longa (> 200 falas) com o mouse.
 - **F6.6 (`0.24.0`, `D-148` a `D-152`)**: na máquina alvo, com o dono e o fone físico, rodar os itens interativos de
   `scripts/probe_f66.py` (critério 3: desplugar e replugar o fone gravando 3 min com `device_lost` <= 2 s,
   `device_back` <= 10 s e nenhum buraco > 1 s; plug no critério 4; troca entre 2 microfones no critério 5) e conferir o
