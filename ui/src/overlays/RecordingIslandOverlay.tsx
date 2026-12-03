@@ -26,6 +26,11 @@ function selectIslandState(s: RecordingState): IslandViewState {
     screen_state: s.screen_state || "",
     screen_label: s.screen_label || "",
     screen_monitor: s.screen_monitor ?? null,
+    mic_device_id: s.mic_device_id || "follow",
+    mic_label: s.mic_label || "",
+    source_kind: s.source_kind || "system",
+    source_pid: s.source_pid ?? null,
+    output_id: s.output_id || "",
     source_label: s.source_label || "",
     lost_channels: s.lost_channels && s.lost_channels.length > 0 ? s.lost_channels : EMPTY_LOST,
   };
@@ -35,8 +40,9 @@ function sameIslandState(a: IslandViewState, b: IslandViewState): boolean {
   return (
     a.state === b.state && a.active === b.active && a.paused === b.paused && a.muted === b.muted &&
     a.markers === b.markers && a.screen_state === b.screen_state && a.screen_label === b.screen_label &&
-    a.screen_monitor === b.screen_monitor && a.source_label === b.source_label &&
-    sameLostChannels(a.lost_channels, b.lost_channels)
+    a.screen_monitor === b.screen_monitor && a.mic_device_id === b.mic_device_id && a.mic_label === b.mic_label &&
+    a.source_kind === b.source_kind && a.source_pid === b.source_pid && a.output_id === b.output_id &&
+    a.source_label === b.source_label && sameLostChannels(a.lost_channels, b.lost_channels)
   );
 }
 
@@ -294,6 +300,10 @@ function useIslandPanelDevices(
 ): DeviceSnapshot | null {
   const [devices, setDevices] = useState<DeviceSnapshot | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  useEffect(() => {
+    if (panel !== "devices") return;
+    return onEvent("devices.changed", () => setReloadNonce((n) => n + 1));
+  }, [panel]);
   useEffect(() => {
     if (panel !== "devices" && panel !== "screen") return;
     const ctrl = new AbortController();

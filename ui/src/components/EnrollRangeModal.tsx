@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { AudioLines, Play, X } from "lucide-react";
 import { api, authMediaUrl } from "../api/client";
 import type { MeetingItem, PersonItem } from "../api/types";
+import { playAudioClip } from "../lib/audioOutput";
 import { useDialogA11y } from "../lib/keyboard";
 import { Button, InlineError } from "./Primitives";
 
@@ -131,8 +132,7 @@ function useEnrollPreviewAudio(onError: (msg: string) => void) {
     try {
       const t0 = Math.max(0, Math.round(startSec * 1000));
       const url = await authMediaUrl(`/api/meetings/${meetingId}/audio?channel=${channel}&t0_ms=${t0}&t1_ms=${Math.max(t0 + 500, Math.round(endSec * 1000))}`);
-      if (!audioRef.current) audioRef.current = new Audio();
-      audioRef.current.pause(); audioRef.current.src = url; await audioRef.current.play();
+      await playAudioClip(audioRef, url);
     } catch (e) { onError(e instanceof Error ? e.message : "Não foi possível reproduzir o trecho"); }
   };
 }

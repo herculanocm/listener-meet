@@ -16,8 +16,14 @@ if TYPE_CHECKING:
 
 def build_record_config(rt: ServiceRuntime, payload: dict[str, Any]) -> tuple[AudioDevice | None, Any, str, str | None, Any]:
     from ..capture.recorder import RecordConfig, SourceSpec
+    from ..platform.base import AudioDevice
 
-    mic = rt._find_mic(payload.get("mic_device_id"))
+    raw_mic = payload.get("mic_device_id")
+    raw_str = str(raw_mic) if raw_mic is not None else None
+    # "follow" ou vazio preserva `mic_device=None` no Recorder para acompanhar trocas do padrão do Windows (A-20).
+    mic = rt._find_mic(raw_str, allow_follow_none=True)
+    if mic is None and raw_str and raw_str != "follow":
+        mic = AudioDevice(raw_str, "", "", 1, 0)
     src_kind = str(payload.get("source_kind") or SourceKind.SYSTEM)
     src = SourceSpec(
         kind=src_kind, pid=int(payload["source_pid"]) if payload.get("source_pid") else None,
@@ -31,6 +37,19 @@ def build_record_config(rt: ServiceRuntime, payload: dict[str, Any]) -> tuple[Au
     if errors:
         raise ValueError("; ".join(errors))
     return mic, src, lang, title, cfg
+
+
+def device_snapshot_fields(rec: Any, mic_label: str) -> dict[str, Any]:
+    """Campos de dispositivos da gravação para o snapshot HTTP/SSE (sem chamadas de plataforma/COM)."""
+    return {
+        "mic_device_id": "follow" if rec.mic_device is None else rec.mic_device.id,
+        "mic_open_id": rec.mic_open_id,
+        "mic_label": mic_label or ("Padrão do sistema" if rec.mic_device is None else (rec.mic_device.name or "Microfone")),
+        "source_kind": str(rec.source.kind),
+        "source_pid": rec.source.pid,
+        "output_id": rec.source.output_id,
+        "output_open_id": rec.output_open_id,
+    }
 
 
 def create_session_meeting(rt: ServiceRuntime, payload: dict[str, Any], src: Any, lang: str, title: str | None) -> int:

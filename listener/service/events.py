@@ -19,6 +19,7 @@ HEARTBEAT_S = 15.0
 TOAST_TTL_S = 6.0
 TOAST_KEEP = 5
 RECORDING_DEVICE_EVENT = "recording.device"
+DEVICES_CHANGED_EVENT = "devices.changed"
 
 
 @dataclass(frozen=True, slots=True)

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Play, Scissors, X } from "lucide-react";
 import { api, authMediaUrl } from "../api/client";
 import type { PersonItem, PersonSampleItem, PersonSamplePlay, PersonSamplesResponse } from "../api/types";
+import { playAudioClip } from "../lib/audioOutput";
 import { plural } from "../lib/format";
 import { useDialogA11y } from "../lib/keyboard";
 import { useResource } from "../lib/useResource";
@@ -115,10 +116,7 @@ function useSplitAudio(onError: (msg: string) => void) {
     const ch = play.channel ? `&channel=${encodeURIComponent(play.channel)}` : "";
     try {
       const url = await authMediaUrl(`/api/meetings/${play.meeting_id}/audio?t0_ms=${play.t0_ms}&t1_ms=${play.t1_ms}${ch}`);
-      if (!audioRef.current) audioRef.current = new Audio();
-      audioRef.current.pause();
-      audioRef.current.src = url;
-      await audioRef.current.play();
+      await playAudioClip(audioRef, url);
     } catch {
       onError("Não foi possível reproduzir o trecho de áudio.");
     }

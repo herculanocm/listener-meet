@@ -13,8 +13,8 @@ from ..log import get_logger
 from ..model import AppState
 from . import devices_api, media_storage, queue_ops, recording_setup
 from .call_controller import CallController
-from .device_liveness import DeviceLivenessLoop, DeviceLivenessTracker
-from .device_queue import ACTION_TIMEOUT_S, DeviceQueue
+from .device_liveness import DeviceLivenessLoop, DeviceLivenessTracker, IdleDeviceWatcher
+from .device_queue import ACTION_TIMEOUT_S, READ_TIMEOUT_S, DeviceQueue
 from .events import EventBus
 from .export_controller import ExportController
 from .hotkeys_controller import HotkeysController
@@ -45,6 +45,7 @@ class ActiveSession:
     title: str
     screen_monitor: str | None
     goal: str = ""
+    mic_label: str = ""
 
 
 class ServiceRuntime:
@@ -62,6 +63,9 @@ class ServiceRuntime:
         self.queue_watcher = queue_ops.QueueWatcher(self)
         self.device_queue = DeviceQueue(on_thread_exit=self.store.close_thread)
         self.device_liveness = DeviceLivenessLoop(runner=self._run_device_step)
+        self.idle_devices = IdleDeviceWatcher(
+            platform, self.bus, is_recording=lambda: self.state != AppState.IDLE, runner=self._run_idle_device_step,
+        )
         self._lock = threading.RLock()
         self._state = AppState.IDLE
         self._session: ActiveSession | None = None
@@ -99,6 +103,7 @@ class ServiceRuntime:
         self.hotkeys.start()
         self.calls.start()
         self.queue_watcher.start()
+        self.idle_devices.start()
 
     def sync_system_mute(self, muted: bool) -> None:
         with self._lock:
@@ -112,6 +117,11 @@ class ServiceRuntime:
         with self._lock:
             if self._session is not None:
                 self._session.screen_monitor = key
+
+    def set_session_mic_label(self, label: str) -> None:
+        with self._lock:
+            if self._session is not None:
+                self._session.mic_label = label
 
     def set_session_goal(self, goal: str) -> dict[str, Any]:
         clean = goal.strip()
@@ -133,6 +143,7 @@ class ServiceRuntime:
         return {
             "state": str(st), "active": True, **self._rec_fields(sess),
             "title": sess.title, "source_label": sess.recorder.source.label,
+            **recording_setup.device_snapshot_fields(sess.recorder, sess.mic_label),
             "goal": sess.goal,
             **self.screen.snapshot(),
         }
@@ -144,8 +155,8 @@ class ServiceRuntime:
     def test_microphone(self, mic_device_id: str | None = None, seconds: float = 1.5) -> dict[str, Any]:
         return devices_api.test_mic_and_echo(self, {"mic_device_id": mic_device_id, "seconds": seconds, "check_echo": False})
 
-    def _find_mic(self, device_id: str | None) -> AudioDevice | None:
-        return devices_api.find_mic(self, device_id)
+    def _find_mic(self, device_id: str | None, *, allow_follow_none: bool = False) -> AudioDevice | None:
+        return devices_api.find_mic(self, device_id, allow_follow_none=allow_follow_none)
 
     # ---------------------------------------------------------------- gravação
     def _build_record_config(self, payload: dict[str, Any]) -> tuple[AudioDevice | None, Any, str, str | None, Any]:
@@ -156,6 +167,9 @@ class ServiceRuntime:
 
     def _run_device_step(self, fn: Callable[[], Any]) -> Any:
         return self.device_queue.call(fn, timeout_s=ACTION_TIMEOUT_S, label="vida dos canais")
+
+    def _run_idle_device_step(self, fn: Callable[[], Any]) -> Any:
+        return self.device_queue.call(fn, timeout_s=READ_TIMEOUT_S, label="vigia de aparelhos")
 
     def start_recording(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self.device_queue.call(lambda: self._start_recording_impl(payload), timeout_s=ACTION_TIMEOUT_S, label="iniciar gravação")
@@ -185,6 +199,7 @@ class ServiceRuntime:
                 recorder=rec, meeting_id=mid, title=title or f"Reunião {mid}",
                 screen_monitor=str(payload["screen_monitor"]) if payload.get("screen_monitor") else None,
                 goal=str(payload.get("goal") or "").strip(),
+                mic_label=devices_api.resolve_mic_label(self, rec),
             )
             self._state, self._last_summary = AppState.RECORDING, None
             t0 = session_t0(rec)
@@ -193,7 +208,11 @@ class ServiceRuntime:
                 self.screen.start(mid, t0, self._session.screen_monitor)
             self._write_lease()
             self._start_tick_loop()
-            self.device_liveness.start(DeviceLivenessTracker(rec, self.store, self.bus, mid))
+            self.device_liveness.start(DeviceLivenessTracker(
+                rec, self.store, self.bus, mid,
+                on_mic_switched=lambda eid: devices_api.on_auto_mic_switched(self, rec, eid),
+                on_state_changed=lambda: devices_api.on_device_state_changed(self, rec),
+            ))
             self.hotkeys.start_mute_poller()
             self.calls.on_busy_changed(True)
             log.info("serviço: gravação %s iniciada", mid)
@@ -359,6 +378,7 @@ class ServiceRuntime:
         return media_storage.create_backup(self.store, target_dir)
 
     def shutdown(self) -> None:
+        self.idle_devices.stop()
         self.device_liveness.stop()
         self._stop_tick_loop()
         if self.state != AppState.IDLE and self._session is not None:

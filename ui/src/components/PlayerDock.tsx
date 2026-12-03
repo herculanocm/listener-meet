@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Pause, Play, RotateCcw, RotateCw, Volume2 } from "lucide-react";
+import { ChevronDown, Pause, Play, RotateCcw, RotateCw } from "lucide-react";
 import { ApiError, api, authMediaUrl, subscribeEvents } from "../api/client";
+import { useAudioOutputSync } from "../lib/audioOutput";
 import { formatDuration } from "../lib/format";
 import { isAbortError, pushErrorToast } from "../lib/actionError";
 import { isInteractiveControl, isTypingTarget } from "../lib/keyboard";
 import { playerTimeStore, type PlayerTimeStore } from "../pages/meeting/playerTimeStore";
+import { AudioOutputMenu } from "./AudioOutputMenu";
 
 const RATES = [1, 1.25, 1.5, 2];
 
@@ -365,6 +367,7 @@ export function PlayerDock({
   totalMsRef.current = totalMs;
   useEffect(() => setPlaying(false), [meetingId]);
   const { seekAndApply, togglePlay, jump, flushPendingSeek } = usePlayerPlayback(audioRef, totalMsRef, deletedError, playbackRate, src, seekToMs, seekNonce, refs.paintTime, timeStore);
+  const { sinkId, selectSink, rebindNow } = useAudioOutputSync(audioRef);
   usePlayerShortcuts(shortcutsEnabled, jump, togglePlay);
 
   if (deletedError) {
@@ -390,7 +393,7 @@ export function PlayerDock({
         progressPathRef={refs.progressPathRef} fallbackBarRef={refs.fallbackBarRef} sliderRef={refs.sliderRef}
       />
       <SpeedSelector compact={compact} playbackRate={playbackRate} onChangeRate={onChangeRate} />
-      {!compact && <Volume2 className="hidden h-4 w-4 shrink-0 text-[var(--text-muted)] sm:block" />}
+      <AudioOutputMenu sinkId={sinkId} onSelectSink={selectSink} onRebind={rebindNow} />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { api } from "../api/client";
-import type { DeviceSnapshot } from "../api/types";
+import type { DeviceSnapshot, DeviceSwitchResult } from "../api/types";
+import { recordingStore } from "../state/recording";
 
 export type PanelKind = "none" | "mark" | "screen" | "devices" | "discard";
 
@@ -12,8 +13,23 @@ export interface IslandViewState {
   screen_state: string;
   screen_label: string;
   screen_monitor: string | null;
+  mic_device_id: string;
+  mic_label: string;
+  source_kind: string;
+  source_pid: number | null;
+  output_id: string;
   source_label: string;
   lost_channels: readonly string[];
+}
+
+async function switchIslandDevices(payload: Record<string, unknown>, fallback: string): Promise<void> {
+  const res = await api.post<DeviceSwitchResult>("/api/recording/devices", payload);
+  if (res.ok === false || res.mic?.ok === false || res.source_switched === false) {
+    throw new Error(res.error || res.mic?.message || fallback);
+  }
+  if (res.recording && typeof res.recording.active === "boolean") {
+    recordingStore.set(res.recording);
+  }
 }
 
 function buildIslandSourcePayload(v: string, devices: DeviceSnapshot | null): Record<string, unknown> | null {
@@ -48,12 +64,12 @@ function IslandDevicesPanel({ rec, devices, onRunAction }: {
         onChange={(e) => {
           const v = e.target.value;
           if (!v) return;
-          onRunAction("trocar o microfone", async () => { await api.post("/api/recording/devices", { mic_device_id: v }); });
+          onRunAction("trocar o microfone", () => switchIslandDevices({ mic_device_id: v }, "Não foi possível trocar o microfone"));
           e.target.value = "";
         }}
         className="h-7 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2 text-xs leading-4 text-[var(--text)]"
       >
-        <option value="" disabled>Trocar microfone…</option>
+        <option value="" disabled>Microfone: {rec.mic_label || "padrão"}</option>
         <option value="follow">Padrão do sistema</option>
         {(devices?.mics || []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
       </select>
@@ -64,7 +80,7 @@ function IslandDevicesPanel({ rec, devices, onRunAction }: {
         onChange={(e) => {
           const payload = buildIslandSourcePayload(e.target.value, devices);
           if (!payload) return;
-          onRunAction("trocar a saída de áudio", async () => { await api.post("/api/recording/devices", payload); });
+          onRunAction("trocar a saída de áudio", () => switchIslandDevices(payload, "Não foi possível trocar a saída de áudio"));
           e.target.value = "";
         }}
         className="h-7 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2 text-xs leading-4 text-[var(--text)]"

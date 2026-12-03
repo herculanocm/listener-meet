@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../../api/client";
+import { api, onEvent } from "../../api/client";
 import type { DeviceSnapshot } from "../../api/types";
 import { usePolling } from "../../lib/usePolling";
 import { getPreflightDraft, patchPreflightDraft } from "./preflightDraft";
@@ -30,6 +30,16 @@ function useSourceHintEffect(
   }, [sourceHint, devicesLoaded, apps, applyHint, onConsumeHint]);
 }
 
+function useRecordingDeviceEvents(recordingActive: boolean, loadDevices: () => Promise<void>): void {
+  useEffect(() => {
+    if (!recordingActive) return;
+    const refresh = () => { if (!document.hidden) void loadDevices(); };
+    const offDevices = onEvent("devices.changed", refresh);
+    const offRecDev = onEvent("recording.device", refresh);
+    return () => { offDevices(); offRecDev(); };
+  }, [recordingActive, loadDevices]);
+}
+
 function useDevicesFetcher(
   recordingActive: boolean,
   onLoaded: (d: DeviceSnapshot) => void,
@@ -57,6 +67,7 @@ function useDevicesFetcher(
   useEffect(() => () => abortRef.current?.abort(), []);
   // F6.3 (1I.1, critério 15): polling apenas fora da gravação e com janela visível
   usePolling(loadDevices, 2500, { enabled: !recordingActive, immediate: true });
+  useRecordingDeviceEvents(recordingActive, loadDevices);
 
   // Fetch único ao montar já gravando para ActiveRecordingView receber os dispositivos (F6.3, 1I.1)
   useEffect(() => {

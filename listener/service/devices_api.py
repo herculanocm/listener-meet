@@ -18,17 +18,37 @@ if TYPE_CHECKING:
 
 
 def _list_devices_impl(rt: ServiceRuntime) -> dict[str, Any]:
-    mics = rt.platform.list_input_devices()
-    default_mic = rt.platform.default_input_device()
     ep = rt.platform.audio_endpoints()
-    default_out_id = rt.platform.default_output_id()
+    pa_mics = rt.platform.list_input_devices()
+    default_mic = rt.platform.default_input_device()
+    default_out_id = (ep.render_default if ep is not None and ep.render_default else None) or rt.platform.default_output_id()
     apps = rt.platform.list_playing_apps()
     monitors = rt.platform.monitors()
-    outputs = [{"id": e.id, "name": e.name, "is_default": default_out_id is not None and e.id == default_out_id}
+    # Durante a gravação o PortAudio não pode reiniciar sem derrubar o microfone; Core Audio (`ep.capture`) enxerga
+    # fones plugados/desplugados na hora — inclusive lista vazia quando o único microfone é removido (F5.3 A-19, F6.6).
+    if ep is not None:
+        pa_by_id = {d.id: d for d in pa_mics}
+        def_mic_id = ep.capture_default or (default_mic.id if default_mic is not None else "")
+        mics = [
+            {
+                "id": e.id,
+                "name": e.name or (pa.name if (pa := pa_by_id.get(e.id)) is not None else ""),
+                "channels": pa.channels if (pa := pa_by_id.get(e.id)) is not None else 1,
+                "sample_rate": pa.sample_rate if (pa := pa_by_id.get(e.id)) is not None else 16000,
+                "is_default": bool(def_mic_id and e.id == def_mic_id),
+            }
+            for e in ep.capture
+        ]
+    else:
+        mics = [
+            {"id": d.id, "name": d.name, "channels": d.channels, "sample_rate": d.sample_rate,
+             "is_default": default_mic is not None and d.id == default_mic.id}
+            for d in pa_mics
+        ]
+    outputs = [{"id": e.id, "name": e.name, "is_default": bool(default_out_id and e.id == default_out_id)}
                for e in (ep.render if ep is not None else ())]
     return {
-        "mics": [{"id": d.id, "name": d.name, "channels": d.channels, "sample_rate": d.sample_rate,
-                  "is_default": default_mic is not None and d.id == default_mic.id} for d in mics],
+        "mics": mics,
         "outputs": outputs,
         "apps": [{"pid": a.pid, "exe": a.exe, "title": a.title, "is_meeting": a.is_meeting_app,
                   "level": round(float(a.peak), 3)} for a in apps],
@@ -42,12 +62,34 @@ def list_devices(rt: ServiceRuntime) -> dict[str, Any]:
 
 
 def _find_mic_impl(rt: ServiceRuntime, device_id: str | None, *, allow_follow_none: bool = False) -> AudioDevice | None:
+    from ..platform.base import AudioDevice
+
     if not device_id or device_id == "follow":
         return None if allow_follow_none else rt.platform.default_input_device()
     for d in rt.platform.list_input_devices():
         if d.id == device_id:
             return d
+    ep = rt.platform.audio_endpoints()
+    if ep is not None and (found := ep.mic(device_id)) is not None:
+        return AudioDevice(found.id, found.name, "WASAPI", 1, 16000)
     return None if allow_follow_none else rt.platform.default_input_device()
+
+
+def resolve_mic_label(rt: ServiceRuntime, rec: Any) -> str:
+    """Rótulo amigável do microfone ativo (só na thread dos aparelhos; vai para a interface, nunca para o log)."""
+    open_id = str(getattr(rec, "mic_open_id", "") or "")
+    wanted = getattr(rec, "mic_device", None)
+    ep = rt.platform.audio_endpoints()
+    open_ep = ep.mic(open_id) if ep is not None and open_id else None
+    name = (open_ep.name if open_ep is not None and open_ep.name else "")
+    wanted_name = str(getattr(wanted, "name", "") or "") if wanted is not None else ""
+    if not name and wanted_name:
+        name = wanted_name
+    if not name and open_id:
+        name = next((d.name for d in rt.platform.list_input_devices() if d.id == open_id and d.name), "")
+    if wanted is None:
+        return f"Padrão ({name})" if name else "Padrão do sistema"
+    return name or "Microfone"
 
 
 def find_mic(rt: ServiceRuntime, device_id: str | None, *, allow_follow_none: bool = False) -> AudioDevice | None:
@@ -55,6 +97,22 @@ def find_mic(rt: ServiceRuntime, device_id: str | None, *, allow_follow_none: bo
         lambda: _find_mic_impl(rt, device_id, allow_follow_none=allow_follow_none),
         timeout_s=READ_TIMEOUT_S, label="buscar microfone",
     )
+
+
+def on_auto_mic_switched(rt: ServiceRuntime, rec: Any, endpoint_id: str) -> None:
+    """Atualiza o endpoint de mudo global após troca automática de microfone (na thread dos aparelhos, A-18)."""
+    from ..platform.base import AudioDevice
+
+    with suppress(Exception):
+        mute_dev = None if rec.mic_device is None else (AudioDevice(endpoint_id, "", "", 1, 0) if endpoint_id else rec.mic_device)
+        rt.platform.mic_mute().set_device(mute_dev, rec.muted)
+    rt.hotkeys.skip_next_mute_read()
+
+
+def on_device_state_changed(rt: ServiceRuntime, rec: Any) -> None:
+    """Atualiza rótulo do microfone na sessão e publica `recording.state` após troca ou queda (na thread dos aparelhos)."""
+    rt.set_session_mic_label(resolve_mic_label(rt, rec))
+    rt.bus.publish("recording.state", rt.recording_snapshot())
 
 
 def frame_to_jpeg(frame: Frame, width: int = 320, height: int = 180, quality: int = 72) -> bytes:
@@ -240,9 +298,10 @@ def _apply_recording_device_switch(rt: ServiceRuntime, rec: Any, body: dict[str,
         sw = rec.switch_mic(dev, reason=DeviceReason.USER, strict=False)
         if sw.ok:
             with suppress(Exception):
-                mute_dev = AudioDevice(sw.endpoint_id, "", "", 1, 0) if sw.endpoint_id else dev
+                mute_dev = None if dev is None else (AudioDevice(sw.endpoint_id, "", "", 1, 0) if sw.endpoint_id else dev)
                 rt.platform.mic_mute().set_device(mute_dev, rec.muted)
             rt.hotkeys.skip_next_mute_read()
+        rt.set_session_mic_label(resolve_mic_label(rt, rec))
         mic_res = {"ok": sw.ok, "endpoint_id": sw.endpoint_id, "message": sw.message}
     if "source_kind" in body or "output_id" in body:
         sk = str(body.get("source_kind") or SourceKind.SYSTEM)
@@ -275,7 +334,15 @@ def switch_recording_devices(rt: ServiceRuntime, body: dict[str, Any]) -> dict[s
         rt.store.meetings.set_in_room(sess.meeting_id, bool(body["is_in_room"]))
     snap = rt.recording_snapshot()
     rt.bus.publish("recording.state", snap)
-    return {"ok": True, "mic": mic_res, "source_switched": source_switched, "recording": snap}
+    mic_ok = mic_res is None or bool(mic_res["ok"])
+    src_ok = source_switched is None or bool(source_switched)
+    ok = mic_ok and src_ok
+    res: dict[str, Any] = {"ok": ok, "mic": mic_res, "source_switched": source_switched, "recording": snap}
+    if not ok:
+        res["error"] = (str(mic_res.get("message") or "Não foi possível trocar o microfone")
+                        if not mic_ok and mic_res is not None
+                        else "Não foi possível trocar a saída de áudio")
+    return res
 
 
 def control_recording_screen(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:

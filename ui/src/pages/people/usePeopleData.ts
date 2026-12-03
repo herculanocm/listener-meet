@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, authMediaUrl, onEvent } from "../../api/client";
 import type { PersonItem, UnknownVoiceGroup } from "../../api/types";
+import { playAudioClip } from "../../lib/audioOutput";
 import { plural } from "../../lib/format";
 import { invalidate, useResource } from "../../lib/useResource";
 
@@ -36,10 +37,7 @@ function useVoiceClipPlayer(onError: (msg: string) => void) {
     onError("");
     try {
       const url = await authMediaUrl(`/api/meetings/${meetingId}/review/sample/${clusterId}`);
-      if (!audioRef.current) audioRef.current = new Audio();
-      audioRef.current.pause();
-      audioRef.current.src = url;
-      await audioRef.current.play();
+      await playAudioClip(audioRef, url);
     } catch {
       onError("Não foi possível reproduzir a amostra de voz.");
     }

@@ -68,11 +68,13 @@ só o Windows confirma.
   `#/meeting/<id>` via `BroadcastChannel` do WebView2; (c) foco preso (`Tab`/`Shift+Tab`) e `Esc` (sem fechar a janela
   nativa) em `EnrollRangeModal` e `SplitProfileModal` + setas/`Home`/`End` no scrubber em áudio real; (d) janela a
   `~700 px` e rolagem real de transcrição longa (> 200 falas) com o mouse.
-- **F6.6 (`0.24.0`, `D-148` a `D-152`)**: na máquina alvo, com o dono e o fone físico, rodar os itens interativos de
-  `scripts/probe_f66.py` (critério 3: desplugar e replugar o fone gravando 3 min com `device_lost` <= 2 s,
-  `device_back` <= 10 s e nenhum buraco > 1 s; plug no critério 4; troca entre 2 microfones no critério 5) e conferir o
-  `toast` U-219 na casca real com a ilha escondida e o Workspace minimizado; rodar `scripts/tauri_probe.py --recovery`
-  e confirmar com `powercfg /requests` que `SetThreadExecutionState` some ao parar/cancelar uma gravação.
+- **F6.6 (`0.24.0`, `D-148` a `D-152`, + correção troca de fone/player)**: na máquina alvo, com o dono e o fone físico,
+  rodar os itens interativos de `scripts/probe_f66.py` (critério 3: desplugar e replugar o fone gravando 3 min com
+  `device_lost` <= 2 s, `device_back` <= 10 s e nenhum buraco > 1 s; plug no critério 4; troca entre 2 microfones no
+  critério 5), testar troca de microfone/saída em `ActiveRecordingView` (fora da ilha) e o `toast` U-219 na casca real
+  com a ilha escondida; testar troca de fone no `PlayerDock` (`AudioOutputMenu` / `setSinkId` + rebind em `IDLE` via
+  `devices.changed`/`devicechange`) e nos 4 previews de voz no WebView2; rodar `scripts/tauri_probe.py --recovery` e
+  confirmar com `powercfg /requests` que `SetThreadExecutionState` some ao parar/cancelar uma gravação.
 - **F6.5 (`0.23.0`, `D-140` a `D-147`)**: sair do app gravando com a tela ligada deixa a reunião `gravada` (os 30 s e
   os 25 s da parada saem de conta, não de medida); encerrar a casca à força, gravando, deixa a reunião `gravada` e o
   app reabre na pasta (`D-144`).
@@ -250,8 +252,9 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 **Tamanho do código**
 - Acima de 400 linhas, dividir ao mexer: `capture/recorder.py`, `pipeline/llm_steps.py`, `store/rag.py`,
   `store/core.py`, `platform/win32/platform.py` (612), `tests/test_runner.py` (579), `tests/test_store.py` (837). Perto
-  do limite: `rag/agent.py`, `rag/sandbox.py`, `service/server.py` (398), `service/meetings_api.py` (390),
-  `ui/src/pages/meeting/PlayerDock.tsx` (396), `ui/scripts/probe.mjs` (395), `tests/test_win32_devices.py`.
+  do limite: `rag/agent.py`, `rag/sandbox.py`, `service/server.py` (398), `service/runtime.py` (396),
+  `service/meetings_api.py` (390), `ui/src/components/PlayerDock.tsx` (399), `ui/scripts/probe.mjs` (395),
+  `tests/test_win32_devices.py`.
 
 **Stack**
 - CP17: subir o piso e o teto do `requires-python` quando o WhisperX e o torch aceitarem o Python 3.14.

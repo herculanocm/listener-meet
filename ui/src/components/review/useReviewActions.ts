@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, authMediaUrl } from "../../api/client";
 import type { PersonItem, ReviewVoiceItem } from "../../api/types";
+import { playAudioClip } from "../../lib/audioOutput";
 import type { EditPersonForm, ReviewSubPanel } from "./types";
 
 export function useReviewShortcutListener(
@@ -39,10 +40,9 @@ export function useReviewActions(
   useEffect(() => () => audioRef.current?.pause(), []);
 
   const playSample = useCallback((clusterId: number) => {
-    void authMediaUrl(`/api/meetings/${meetingId}/review/sample/${clusterId}`).then((url) => {
-      if (!audioRef.current) audioRef.current = new Audio();
-      audioRef.current.pause(); audioRef.current.src = url; return audioRef.current.play();
-    }).catch((e) => setError(e instanceof Error ? e.message : "Não foi possível reproduzir o trecho"));
+    void authMediaUrl(`/api/meetings/${meetingId}/review/sample/${clusterId}`)
+      .then((url) => playAudioClip(audioRef, url))
+      .catch((e) => setError(e instanceof Error ? e.message : "Não foi possível reproduzir o trecho"));
   }, [meetingId, setError]);
 
   const confirm = useCallback((payload: Record<string, unknown>) => runAction(async () => {

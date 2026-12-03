@@ -43,6 +43,13 @@ export interface RecordingState {
   paused?: boolean;
   muted?: boolean;
   markers?: number;
+  mic_device_id?: string;
+  mic_open_id?: string;
+  mic_label?: string;
+  source_kind?: string;
+  source_pid?: number | null;
+  output_id?: string;
+  output_open_id?: string;
   source_label?: string;
   goal?: string;
   screen_monitor?: string | null;
@@ -50,6 +57,14 @@ export interface RecordingState {
   screen_label?: string;
   screen_alert?: string | null;
   last_summary?: RecordingSummary | null;
+}
+
+export interface DeviceSwitchResult {
+  ok: boolean;
+  error?: string;
+  mic?: { ok: boolean; endpoint_id?: string; message?: string } | null;
+  source_switched?: boolean | null;
+  recording?: RecordingState;
 }
 
 export interface DeviceSnapshot {

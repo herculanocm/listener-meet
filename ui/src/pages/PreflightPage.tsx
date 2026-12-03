@@ -83,7 +83,12 @@ export function PreflightPage({
   });
 
   if (recording.active) {
-    return <ActiveRecordingView recording={recording} devices={dev.devices} onRecordingChange={onRecordingChange} />;
+    return (
+      <ActiveRecordingView
+        recording={recording} devices={dev.devices}
+        onRecordingChange={onRecordingChange} onRefreshDevices={() => void dev.loadDevices()}
+      />
+    );
   }
 
   return (
