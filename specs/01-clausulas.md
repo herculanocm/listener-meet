@@ -7,13 +7,13 @@ uma cláusula. Se uma parecer difícil de cumprir, proponha como cumpri-la, nunc
 | --- | --- |
 | CP1 | **Projeto pessoal.** O app é do dono, não do empregador dele, e ele assume o uso. Compliance, DPO, avisos e modos restritos por motivo regulatório ficam fora do escopo. |
 | CP2 | **LLM agnóstica.** Uma interface única de provedor com adaptadores (Gemini, OpenAI, Claude e outros). Trocar de provedor é só configuração. Prompts, formato da ata e esquemas de saída são do projeto, não do provedor. O modelo de embeddings da busca também é trocável. |
-| CP3 | **Gravar tudo, sem expiração.** Áudio, transcrição, legendas, resumos, atas, marcadores e eventos ficam para sempre. Não há retenção automática: só o usuário apaga, à mão. |
+| CP3 | **Gravar tudo, sem expiração.** Áudio, tela gravada, transcrição, resumos, atas, marcadores e eventos ficam para sempre (tabelas legadas do esquema v12 seguem preservadas). Não há retenção automática: só o usuário apaga, à mão. |
 | CP4 | **Nada ativado nas plataformas.** Sem legendas nativas, gravação nativa, API da plataforma, bots ou UI Automation. O app só ouve o áudio do sistema ou do app e o microfone. |
 | CP5 | **pyannote é o motor de identificação.** Diarização e perfis de voz persistentes (embeddings por pessoa), reconhecidos em toda reunião e refinados a cada confirmação do usuário. Dá para criar um perfil a partir de um trecho de áudio. |
 | CP6 | **Qualquer plataforma, com "Antes de gravar" (warm-up).** Funciona com Teams, Meet, Zoom ou qualquer app. Antes de cada gravação, uma tela escolhe o microfone e a fonte de saída (um app ou o sistema inteiro), com teste e medidores. |
-| CP7 | **Interface gráfica caprichada e corporativa** (Tauri v2 + WebView2 em React/TypeScript/Tailwind sobre o core Python em serviço local; PySide6 mantido durante a transição até a validação no Windows, D-126) para perfis, dispositivos, reuniões e configurações. Não é CLI. |
-| CP8 | **Configurações totais.** Toda configuração é editável a qualquer momento, inclusive durante o uso: limiar do pyannote, ganhos, dispositivos, presets, atalhos, intervalo do resumo parcial, modelo do Whisper, provedores (uma sub-aba por provedor, com chave, modelo, parâmetros e "testar conexão") e "restaurar padrão". |
-| CP9 | **Tudo no SQLite do app.** Configurações, chaves, perfis e embeddings, fichas, reuniões, áudio (FLAC em pedaços de ~1 min), transcrições, legendas, resumos, atas, marcadores, eventos, vetores e histórico de edições. Nunca em arquivos soltos. |
+| CP7 | **Interface gráfica caprichada e corporativa** (Tauri v2 + WebView2 em React/TypeScript/Tailwind sobre o core Python em serviço local, D-126, D-155) para perfis, dispositivos, reuniões e configurações. Não é CLI. |
+| CP8 | **Configurações totais.** Toda configuração é editável a qualquer momento, inclusive durante o uso: limiar do pyannote, ganhos, dispositivos, presets, atalhos, modelo do Whisper, provedores (uma sub-aba por provedor, com chave, modelo, parâmetros e "testar conexão") e "restaurar padrão". |
+| CP9 | **Tudo no SQLite do app.** Configurações, chaves, perfis e embeddings, fichas, reuniões, áudio (FLAC em pedaços de ~1 min), tela gravada, transcrições, resumos, atas, marcadores, eventos, vetores e histórico de edições. Nunca em arquivos soltos. |
 | CP10 | **Chaves no app.** As chaves de API ficam no SQLite do app, não no cofre de credenciais do sistema, e podem aparecer em texto aberto na interface. |
 | CP11 | **Fluxo LLM + pyannote.** O fluxo descrito abaixo é implementado como está. A LLM nunca substitui uma identificação de alta confiança do pyannote; só complementa abaixo do limiar. |
 | CP12 | **UX de fábrica.** Toda melhoria de interface e toda pré-configuração sugerida entram por padrão. Quem desenvolve sempre propõe a melhoria e pergunta antes de implementar. |
@@ -27,8 +27,8 @@ uma cláusula. Se uma parecer difícil de cumprir, proponha como cumpri-la, nunc
 **Antes da reunião.** O usuário informa, se quiser, o título e os participantes esperados. A LLM monta um glossário de
 termos prováveis (jargões, siglas, nomes), que vai para o Whisper, e reduz a lista de perfis candidatos.
 
-**Durante a reunião.** A legenda ao vivo sai do Whisper local, com o nome e o cargo de quem fala. A cada intervalo
-configurável, a LLM recebe o trecho novo e atualiza um resumo parcial visível, com possíveis decisões e ações.
+**Durante a reunião.** O app grava os dois canais de áudio (e opcionalmente a tela, F5.27), monitora a saúde dos
+aparelhos e registra marcadores com nota, sem legenda ao vivo, resumo parcial nem sugestões ao vivo (D-157).
 
 **Depois da reunião.**
 1. O pyannote entrega cada voz com o perfil sugerido e a confiança.
@@ -41,15 +41,15 @@ configurável, a LLM recebe o trecho novo e atualiza um resumo parcial visível,
 6. A LLM gera o título, o pré-resumo, a ata (decisões; ações com dono e prazo; destaques dos marcadores), o resumo
    executivo e a transcrição revisada com nomes e cargos. Tudo é indexado para a busca.
 
-Cada fala, na legenda, na transcrição, na ata e no índice, carrega o nome e o cargo de quem falou; o cargo do dia da
-reunião fica gravado junto da fala (D-016).
+Cada fala, na transcrição, na ata e no índice, carrega o nome e o cargo de quem falou; o cargo do dia da reunião fica
+gravado junto da fala (D-016).
 
 ## Exceções já decididas
 - Exportar ata, transcrição, áudio e vídeo por ação do usuário não fere a CP9 (D-012, D-098).
 - Ficam fora do SQLite: o ponteiro da pasta do banco (D-029), o arquivo de log escolhido pelo usuário (D-033) e os
   modelos de ML, que não são dados do usuário.
 - Ata, ações e resumo executivo só são gerados a pedido (D-063); o resto do fluxo da CP11 segue automático.
-- A captura da tela a pedido, para as sugestões ao vivo, cabe na CP4: é uma captura do sistema por ação explícita,
-  sem nada ativado na plataforma (D-102).
+- A gravação opcional da tela, por escolha explícita do usuário, cabe na CP4: é uma captura do sistema sem nada
+  ativado na plataforma (D-113, D-157).
 - O canal de doação, o nome do autor e o repositório ficam em `listener/about.py` como dado público do projeto, sem
   ferir a CP15 (D-079).

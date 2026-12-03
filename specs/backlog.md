@@ -19,8 +19,8 @@ Tamanho-alvo: 12 KB.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.2+33991d0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
   `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`). A `origin/main` recebeu
-  tudo até `c5c0c24` (`0.26.0`, `D-155`, `D-156`); a entrega `0.27.0` (`D-157`) está commitada localmente aguardando
-  validação na máquina alvo, pacote `0.27.0` (com OK do dono) e `git push`.
+  tudo até a `0.27.0` (`D-157`, incluindo a atualização das cláusulas em `specs/01-clausulas.md`); restam a validação
+  na máquina alvo e o pacote `0.27.0` (com OK do dono).
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
@@ -44,7 +44,7 @@ Tamanho-alvo: 12 KB.
        `tauri_probe.py --tauri --http --sse --shots --recovery` (e `--record 1800` fora de chamada).
      - Após OK explícito do dono (`CP13`), instalar `requirements/build-windows.txt`, gerar o pacote limpo
        `scripts/build_exe.py --zip` (`0.27.0`), conferir `listener-meet-core.exe --probe` (`ok: true`,
-       `pyside6_in_build: false`, `tests_in_build: false`), testar a subida isolada sem `.venv` e fazer `git push`.
+       `pyside6_in_build: false`, `tests_in_build: false`) e testar a subida isolada sem `.venv`.
 2. **Próxima fase (`specs/roadmap.md`)**: `F7` (Linux e macOS — adaptadores em `listener/platform/linux/` e `macos/` e
    empacotamento por sistema, `CP15`), após validar no uso real os itens pendentes em "Verificar no Windows" abaixo.
 
@@ -134,8 +134,6 @@ só o Windows confirma.
 - **F5.16**: uma reunião processada sem o token do Hugging Face.
 
 ## Perguntas abertas ao dono (o padrão entre parênteses só vale com a resposta dele)
-- `specs/01-clausulas.md`: após `D-157`, alinhar o texto de `CP3`, `CP8`, `CP11` e exceção `D-102` (que ainda citam
-  legenda ao vivo, resumo parcial e sugestões ao vivo; só o dono altera cláusulas).
 - F5.19: o .docx loga o caminho inteiro do arquivo salvo, contra a regra de privacidade do log (D-053); o .md e a
   exportação de mídia logam só a pasta (padrão: alinhar o .docx).
 - Limpeza: apagar o venv antigo do preparo (F0) e as duas entradas vazias no cache do Hugging Face (padrão: apagar).
