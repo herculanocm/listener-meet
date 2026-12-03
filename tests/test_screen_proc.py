@@ -23,8 +23,8 @@ from listener.screen_rec import proc
 from listener.screen_rec.segment import decode_segment
 from listener.store import Store
 from listener.store.screen import ScreenRepo
-from tests.fake_live import ThreadChild
 from tests.fake_screen import SMALL, WIDE, MutableScreen
+from tests.fake_streams import ThreadChild
 
 
 def wait_for(pred: Callable[[], Any], timeout: float = 10.0) -> Any:

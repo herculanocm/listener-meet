@@ -1,6 +1,6 @@
 """F5.3 L4 (U-049 a U-051), o gravador e as decisões de troca de dispositivo: `switch_mic` conhecido sem reiniciar o PortAudio,
 desconhecido com o player solto antes e o reinício, falha que reabre o anterior, depois de parado sem efeito (A-17); o
-buraco vira silêncio e chega ao ao vivo como `GAP`; o microfone que acompanha relê quando o padrão muda (A-20); toda
+buraco vira silêncio e chega ao desvio de áudio como `GAP`; o microfone que acompanha relê quando o padrão muda (A-20); toda
 reabertura do R fecha o loopback anterior antes (A-15, a contagem do fake); a saída escolhida que some cai na padrão e volta
 (A-16); eventos e log sem o nome do aparelho (A-22)."""
 from __future__ import annotations
@@ -111,13 +111,13 @@ def test_a_switch_after_the_recording_stopped_does_nothing(platform, store, reco
     assert rec.switch_source(SYSTEM) is False and rec.reopen_output(DeviceReason.DEFAULT) is False
 
 
-def test_the_switch_gap_is_silence_and_reaches_the_live_tap_as_gap(platform, store, recorder_factory):
+def test_the_switch_gap_is_silence_and_reaches_the_audio_tap_as_gap(platform, store, recorder_factory):
     """O Bluetooth leva de 1 a 3 s para entregar o primeiro bloco no perfil de chamada (A-23): o buraco vira silêncio no
-    canal pelo chunker e o desvio ao vivo recebe a marca `GAP`, como na troca de fonte."""
+    canal pelo chunker e o desvio de áudio recebe a marca `GAP`, como na troca de fonte."""
     platform.devices = [MIC, BT]
     rec = recorder_factory()
     flags: list[tuple[str, int]] = []
-    rec.set_live_tap(lambda ch, _start, _rate, _block, f: flags.append((ch, f)))
+    rec.set_tap("test", lambda ch, _start, _rate, _block, f: flags.append((ch, f)))
     rec.start()
     platform.pump(0.6)
     assert rec.switch_mic(BT).ok

@@ -101,9 +101,8 @@ class _ScreenFakeChild:
 
 @pytest.fixture
 def svc_screen(
-    store: Store, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    store: Store, tmp_path: Path,
 ) -> Iterator[tuple[ServiceServer, ServiceRuntime, FakePlatform, Store]]:
-    monkeypatch.setenv("LISTENER_LIVE", "fake")
     plat = FakePlatform(tmp_path / "plat", r_format=(16000, 1), system_format=(16000, 1))
     rt = ServiceRuntime(store, plat)
     ui_dir = tmp_path / "ui"
@@ -162,7 +161,7 @@ def test_screen_starts_tracks_events_switches_pauses_and_stops(svc_screen: Any, 
     monkeypatch.setattr(plat, "spawn_child", spawn)
     sub = rt.bus.subscribe()
     code, started = _req(server, "POST", "/api/recording/start",
-                         {"source_kind": "system", "live_enabled": False, "screen_monitor": "DISPLAY1"})
+                         {"source_kind": "system", "screen_monitor": "DISPLAY1"})
     assert code == 200 and len(children) == 1 and "--screen" in children[0].argv
     mid = started["meeting_id"]
     c0 = children[0]
@@ -204,7 +203,7 @@ def test_screen_crash_retries_once_then_notifies_and_cancel_terminates(svc_scree
 
     monkeypatch.setattr(plat, "spawn_child", spawn)
     assert _req(server, "POST", "/api/recording/start",
-                {"source_kind": "system", "live_enabled": False, "screen_monitor": "DISPLAY1"})[0] == 200
+                {"source_kind": "system", "screen_monitor": "DISPLAY1"})[0] == 200
     sub = rt.bus.subscribe()
     try:
         children[0].finish(-1)
@@ -273,7 +272,7 @@ def test_mic_test_detects_echo_and_clean_audio(svc_screen: Any) -> None:
 def test_in_recording_device_switch_updates_mic_source_and_room(svc_screen: Any) -> None:
     server, _rt, _plat, store = svc_screen
     store.upsert_me("Ana")
-    _, started = _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})
+    _, started = _req(server, "POST", "/api/recording/start", {"source_kind": "system"})
     mid = started["meeting_id"]
     code, sw = _req(server, "POST", "/api/recording/devices", {
         "mic_device_id": "follow",

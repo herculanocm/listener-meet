@@ -1,6 +1,6 @@
 """F5.3 L1, idioma (U-044, U-045, A-01 a A-04, A-07; Aceite 1 com os fakes): as conversões num lugar só; a adoção única do
 `llm.output_language = en` antigo; a reunião em inglês até a ata, sem detecção, com toda saída da LLM em inglês (o pedido diz
-"inglês") e o snapshot antigo com `output_language` carregando; a legenda ao vivo e a transcrição pela LLM no idioma da
+"inglês") e o snapshot antigo com `output_language` carregando; a transcrição pela LLM no idioma da
 reunião desde a primeira janela; a alta precisão em inglês sem desligar a opção (A-04); a ata, o .md e o .docx no idioma da
 ata (en-US)."""
 from __future__ import annotations
@@ -159,9 +159,8 @@ def test_an_english_meeting_comes_out_in_english_without_detection(platform, sto
     assert export.meeting_markdown(data).count("## Minutes") == 1
 
 
-def test_the_chat_partial_and_glossary_of_an_english_meeting_speak_english(platform, store, monkeypatch, no_summary_gate):
-    from listener.llm import chat_task, glossary_task, partial_task
-    from listener.store.captions import CaptionInsert
+def test_the_chat_and_glossary_of_an_english_meeting_speak_english(platform, store, monkeypatch, no_summary_gate):
+    from listener.llm import chat_task, glossary_task
 
     mid = _record(platform, store, "en")
     _provider_ready(store)
@@ -171,11 +170,6 @@ def test_the_chat_partial_and_glossary_of_an_english_meeting_speak_english(platf
     answer = chat_task.run_chat(store, mid, "What was decided?")
     req, _ = store.llm_calls.payloads(answer.call_id)
     assert answer.error is None and ENGLISH in req[0]["text"]
-    store.captions.insert(CaptionInsert(mid, "R", 0, 1500, "let us close the budget"))
-    fake = FakeProvider()
-    result = partial_task.run_partial(store, mid, provider=fake)
-    assert result.outcome == partial_task.Outcome.DONE and ENGLISH in fake.requests[0].messages[0].text
-    assert store.summaries.current(mid, SummaryKind.PARTIAL)["language"] == "en"
     gloss = glossary_task.request_glossary(store, "Budget 2027", "Ana", language="en")
     greq, _ = store.llm_calls.payloads(gloss.call_id)
     assert ENGLISH in greq[0]["text"]
@@ -203,25 +197,7 @@ def test_the_global_chat_answers_in_the_default_language(platform, store, monkey
     assert ENGLISH in req[0]["text"]
 
 
-# ---------------------------------------------------------------- ao vivo e transcrição pela LLM
-def test_the_live_captions_use_the_meeting_language_from_the_first_window(tmp_path):
-    from listener.live import proc
-    from listener.live import protocol as pr
-    from tests.fake_live import FakeEngines, session_input, tone
-
-    db = tmp_path / "db"
-    with Store(db) as s:
-        mid = s.create_meeting("live", None, None, None, language="en")
-    data = session_input(pr.Hello(1000.0, names=False), [("L", tone(1.5, 440), 0), ("R", 24000, pr.SILENCED), ("L", 32000, pr.SILENCED),
-                                                         ("R", tone(2.0), 0), ("R", 24000, pr.GAP), ("L", 16000 * 3, pr.GAP)])
-    engines = FakeEngines()
-    with Store.open_worker(db) as w:
-        assert proc.serve(io.BytesIO(data), io.BytesIO(), w, mid, engines, clock=lambda: 1010.0) == 0
-        started = next(e for e in w.list_events(mid) if e["type"] == "live_started")
-    calls = engines.transcribers[0].calls
-    assert len(calls) == 2 and {c[1] for c in calls} == {"en"} and started["data"]["language"] == "en"
-
-
+# ---------------------------------------------------------------- transcrição pela LLM
 def test_the_llm_transcription_gets_the_meeting_language(platform, store):
     from listener.pipeline.llm_audio import LLMAudioTranscriber
 

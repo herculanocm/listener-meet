@@ -135,7 +135,7 @@ def test_all_device_reads_switches_and_reopens_run_only_on_device_thread(tmp_pat
     try:
         code, devs = _req(server, "GET", "/api/devices")
         assert code == 200 and len(devs["outputs"]) == 1
-        code, _ = _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})
+        code, _ = _req(server, "POST", "/api/recording/start", {"source_kind": "system"})
         assert code == 200
         code, sw = _req(server, "POST", "/api/recording/devices", {"mic_device_id": MIC.id, "source_kind": "system", "output_id": ""})
         assert code == 200 and sw["ok"] is True
@@ -174,7 +174,7 @@ def test_pause_mute_mark_and_stop_respond_under_five_second_blocked_reopen(tmp_p
     http_thread.start()
     q = rt.bus.subscribe()
     try:
-        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})[0] == 200
+        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system"})[0] == 200
         plat.pump(0.5)
         mic = next(s for s in reversed(plat.mic_streams) if s.started and not s.stopped)
         plat.block_next_mic_open = True
@@ -341,16 +341,16 @@ def test_keep_awake_on_and_off_run_on_same_device_thread_for_stop_cancel_and_sta
     http_thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     http_thread.start()
     try:
-        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})[0] == 200
+        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system"})[0] == 200
         assert _req(server, "POST", "/api/recording/stop")[0] == 200
-        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})[0] == 200
+        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system"})[0] == 200
         assert _req(server, "POST", "/api/recording/cancel")[0] == 200
 
         def _boom(_self: Any) -> None:
             raise RuntimeError("falha simulada ao iniciar gravador")
 
         monkeypatch.setattr("listener.capture.recorder.Recorder.start", _boom)
-        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})[0] == 500
+        assert _req(server, "POST", "/api/recording/start", {"source_kind": "system"})[0] == 500
 
         owner_tid = rt.device_queue.thread_ident
         assert owner_tid is not None and owner_tid != threading.get_ident()

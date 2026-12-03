@@ -1,20 +1,14 @@
 """F5.28 Lote 1B: revisão instantânea com cache de `ProfileRef`, handoff antecipado pesado -> leve, `sync_text` pulado
-quando já sincronizado, `--live` sem anexos `audio_*` e com fila dedicada de gravação de `captions`, e checkpoint dos
-bancos de 32 KB mantendo `main` em 4000."""
+quando já sincronizado e checkpoint dos bancos de 32 KB mantendo `main` em 4000."""
 from __future__ import annotations
 
-import io
 import json
-import threading
-import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
-from listener.live import proc as live_proc
-from listener.live import protocol as pr
 from listener.llm.fake import FakeProvider
 from listener.model import ClusterStatus, EmbeddingSource, HEAVY_JOB_KINDS, JobKind, JobStatus, LIGHT_JOB_KINDS, SummaryKind
 from listener.pipeline import profiles as pipe_profiles
@@ -26,7 +20,6 @@ from listener.store import core as store_core
 from listener.store.profiles import MAX_REFS, REF_COS, normalize
 from listener.store.segments import ClusterInsert, SegmentInsert
 from listener.store.summaries import SummaryInsert
-from tests.fake_live import FakeEngines, session_input, tone
 from tests.fake_pipeline import FakeDeps
 from tests.test_runner import SCRIPT, _record
 
@@ -93,20 +86,23 @@ def test_evidence_batches_segment_lookup_in_single_query(store: Store, monkeypat
     assert len(queries) == 1 and "IN (" in queries[0] and "meeting_id = ?" in queries[0]
 
 
-def test_profile_refs_cache_parity_invalidation_and_100_profiles_latency(store: Store, monkeypatch: pytest.MonkeyPatch):
-    """Cache de `ProfileRef`: paridade bit-a-bit (nunca lê `centroid`/`threshold` da coluna, F5.15 A-03), só recalcula quem
-    mudou, `refresh_suggestions` roda fora de `transaction()`, e `Enter`/`O` com 100 perfis ficam bem abaixo de 20 ms p95."""
+def _seed_100_profiles(store: Store) -> list[int]:
     people: list[int] = []
     for i in range(100):
         pid = store.people.create_person(f"Pessoa {i}")
         people.append(pid)
         base = _unit(1000 + i)
         for j in range(3):
-            v = normalize(base + 0.02 * _unit(5000 + i * 10 + j))
-            store.profiles.confirm(pid, MODEL, v, None, source=EmbeddingSource.ENROLL)
-    # corrompe colunas espelho: A-03 garante que nunca são usadas
+            store.profiles.confirm(pid, MODEL, normalize(base + 0.02 * _unit(5000 + i * 10 + j)), None, source=EmbeddingSource.ENROLL)
     store._x("UPDATE voice_profiles SET threshold = 0.99, centroid = ? WHERE model = ?",
              (np.zeros(DIM, np.float32).tobytes(), MODEL))
+    return people
+
+
+def test_profile_refs_cache_parity_invalidation_and_100_profiles_latency(store: Store, monkeypatch: pytest.MonkeyPatch):
+    """Cache de `ProfileRef`: paridade bit-a-bit (nunca lê `centroid`/`threshold` da coluna, F5.15 A-03), só recalcula quem
+    mudou, `refresh_suggestions` roda fora de `transaction()`, e `Enter`/`O` com 100 perfis ficam bem abaixo de 20 ms p95."""
+    people = _seed_100_profiles(store)
     cold = pipe_profiles.load_profile_refs(store, MODEL, ref_cos=REF_COS, max_refs=MAX_REFS)
     assert len(cold) == 100
 
@@ -120,18 +116,14 @@ def test_profile_refs_cache_parity_invalidation_and_100_profiles_latency(store: 
 
     monkeypatch.setattr(pipe_profiles, "group_samples", spy_group)
     warm = pipe_profiles.load_profile_refs(store, MODEL, ref_cos=REF_COS, max_refs=MAX_REFS)
-    assert group_calls == 0
-    assert len(warm) == len(cold)
+    assert group_calls == 0 and len(warm) == len(cold)
     for a, b in zip(cold, warm, strict=True):
         assert (a.profile_id, a.person_id, a.threshold, a.name, a.sizes) == (b.profile_id, b.person_id, b.threshold, b.name, b.sizes)
         assert np.array_equal(a.refs, b.refs)
 
-    # altera apenas 1 pessoa -> só 1 `group_samples`
     store.profiles.confirm(people[0], MODEL, _unit(9999), None)
-    updated = pipe_profiles.load_profile_refs(store, MODEL, ref_cos=REF_COS, max_refs=MAX_REFS)
-    assert group_calls == 1 and updated[0].sizes != cold[0].sizes
+    assert pipe_profiles.load_profile_refs(store, MODEL, ref_cos=REF_COS, max_refs=MAX_REFS)[0].sizes != cold[0].sizes and group_calls == 1
 
-    # confirmações/ignore/merge rodam `refresh_suggestions` FORA de `store.transaction()`
     mid = store.create_meeting("r", None, None, None)
     job = store.jobs.enqueue(mid)
     ids = store.segments.insert_clusters([
@@ -140,26 +132,22 @@ def test_profile_refs_cache_parity_invalidation_and_100_profiles_latency(store: 
     tx_states: list[bool] = []
     real_refresh = review.refresh_suggestions
 
-    def spy_refresh(st: Store, m_id: int, j_id: int, changed: set[int]) -> int:
+    def spy_refresh(st: Store, m_id: int, j_id: int, ch: set[int]) -> int:
         tx_states.append(st.core._local.in_tx)
-        return real_refresh(st, m_id, j_id, changed)
+        return real_refresh(st, m_id, j_id, ch)
 
     monkeypatch.setattr(review, "refresh_suggestions", spy_refresh)
     confirm_calls = group_calls
     for k in range(5):
         review.confirm(store, ids[f"SPK_{k}"], people[k + 1])
-        ranked = review_suggest.voice_ranking(store, ids["SPK_5"])
-        assert len(ranked) == 100
-    assert group_calls - confirm_calls == 5                 # só 1 `group_samples` por confirmação (em vez de 5 * 100 = 500!)
+        assert len(review_suggest.voice_ranking(store, ids["SPK_5"])) == 100
+    assert group_calls - confirm_calls == 5
     review.ignore(store, ids["SPK_0"])
     review.merge(store, ids["SPK_1"], ids["SPK_5"])
     assert tx_states and all(not in_tx for in_tx in tx_states)
-
-    # exclusão de pessoa reflete imediatamente no cache
-    victim = people[99]
-    store.people.forget(victim)
+    store.people.forget(people[99])
     after_del = pipe_profiles.load_profile_refs(store, MODEL, ref_cos=REF_COS, max_refs=MAX_REFS)
-    assert all(r.person_id != victim for r in after_del) and len(after_del) == 99
+    assert all(r.person_id != people[99] for r in after_del) and len(after_del) == 99
 
 
 def test_heavy_worker_spawns_light_before_sync_text_and_respects_once(tmp_path: Path, store: Store, monkeypatch: pytest.MonkeyPatch):
@@ -208,6 +196,12 @@ def test_heavy_worker_spawns_light_before_sync_text_and_respects_once(tmp_path: 
     assert order == ["enqueue_llm", "sync_text"]
 
 
+def _run_index_job(store: Store, jid: int) -> None:
+    row = store.jobs.claim(pid=2, kinds=LIGHT_JOB_KINDS)
+    assert row is not None and row["id"] == jid
+    assert IndexJobRunner(store, row, provider=FakeProvider(), heartbeat_thread=False).run() == JobStatus.DONE
+
+
 def test_index_job_skips_redundant_sync_text_only_when_pipeline_clean(store: Store, monkeypatch: pytest.MonkeyPatch):
     """`IndexJobRunner` pula `sync_text` com `reason='pipeline'` quando os trechos já estão sincronizados no job vigente;
     roda normalmente em `sweep`, `edit`, `llm`, `force`, ata nova ou ausência de trechos."""
@@ -235,9 +229,7 @@ def test_index_job_skips_redundant_sync_text_only_when_pipeline_clean(store: Sto
 
     # 1) `reason='pipeline'` limpo -> pula `sync_text` e ainda gera todos os vetores!
     j1 = rag_index.enqueue_index(store, mid, "pipeline")
-    row1 = store.jobs.claim(pid=2, kinds=LIGHT_JOB_KINDS)
-    assert row1 is not None and row1["id"] == j1
-    assert IndexJobRunner(store, row1, provider=FakeProvider(), heartbeat_thread=False).run() == JobStatus.DONE
+    _run_index_job(store, j1)
     assert calls == 0 and store.rag.count_vectors("gemini/gemini-embedding-001@768", mid) == synced.total
     info1 = json.loads(store.jobs.get(j1)["timings_json"])["index"]
     assert info1["chunks"] == synced.total and info1["kept"] == synced.total
@@ -246,88 +238,19 @@ def test_index_job_skips_redundant_sync_text_only_when_pipeline_clean(store: Sto
     j2 = rag_index.enqueue_index(store, mid, "pipeline")
     store.update_title(mid, "Planejamento Q4")
     rag_index.enqueue_index(store, mid, "edit")
-    row2 = store.jobs.claim(pid=2, kinds=LIGHT_JOB_KINDS)
-    assert row2 is not None and row2["id"] == j2
-    assert IndexJobRunner(store, row2, provider=FakeProvider(), heartbeat_thread=False).run() == JobStatus.DONE
+    _run_index_job(store, j2)
     assert calls == 1
 
     # 3) `reason='pipeline'` mas com ata editada/nova posterior -> NÃO pula!
     store.summaries.insert(SummaryInsert(mid, SummaryKind.MINUTES, "{}", "## Decisões\n- Fechar contrato.\n", "gemini", "m",
                                          "minutes/1.0", heavy, None, "pt-BR"))
     store._x("UPDATE summaries SET text_edited = 'editada' WHERE meeting_id = ?", (mid,))
-    j3 = rag_index.enqueue_index(store, mid, "pipeline")
-    row3 = store.jobs.claim(pid=2, kinds=LIGHT_JOB_KINDS)
-    assert row3 is not None and row3["id"] == j3
-    assert IndexJobRunner(store, row3, provider=FakeProvider(), heartbeat_thread=False).run() == JobStatus.DONE
+    _run_index_job(store, rag_index.enqueue_index(store, mid, "pipeline"))
     assert calls == 2
 
     # 4) `reason='pipeline'` com `force=True` -> NÃO pula!
-    j4 = rag_index.enqueue_index(store, mid, "pipeline", force=True)
-    row4 = store.jobs.claim(pid=2, kinds=LIGHT_JOB_KINDS)
-    assert row4 is not None and row4["id"] == j4
-    assert IndexJobRunner(store, row4, provider=FakeProvider(), heartbeat_thread=False).run() == JobStatus.DONE
+    _run_index_job(store, rag_index.enqueue_index(store, mid, "pipeline", force=True))
     assert calls == 3
-
-
-def test_live_main_releases_audio_and_caption_writer_runs_off_whisper_thread(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """`--live` solta todos os anexos `audio_*` (0 em `PRAGMA database_list`) e grava `captions` em thread dedicada
-    sem bloquear o Whisper, drenando antes de gravar `live_stopped` e emitir `bye`."""
-    db = tmp_path / "db"
-    with Store(db) as s:
-        mid = s.create_meeting("ao vivo", None, None, None)
-
-    # 1) `live.proc.main` chama `release_audio()` logo após `Store.open_worker`
-    seen_dbs: list[str] = []
-
-    def fake_serve(_stdin: Any, _stdout: Any, st: Store, _mid: int, _eng: Any) -> int:
-        seen_dbs.extend(str(r[1]) for r in st._q("PRAGMA database_list"))
-        return 0
-
-    monkeypatch.setenv("LISTENER_LIVE", "fake")
-    monkeypatch.setattr(live_proc, "serve", fake_serve)
-    monkeypatch.setattr(live_proc, "_protocol_stdout", lambda _sync: io.BytesIO())
-    assert live_proc.main(["--db", str(db), "--meeting", str(mid)]) == 0
-    assert seen_dbs == ["main"] and not any(name.startswith("audio") for name in seen_dbs)
-
-    # 2) thread escritora não bloqueia a thread do Whisper e drena antes de `live_stopped` e `bye`
-    write_entered = threading.Event()
-    allow_write = threading.Event()
-    writer_threads: set[int] = set()
-    whisper_threads: set[int] = set()
-    engines = FakeEngines(before=lambda _n: whisper_threads.add(threading.get_ident()))
-    data = session_input(pr.Hello(1000.0, names=False, model="small", threads=1),
-                         [("L", tone(1.5, 440), 0), ("L", 32000, pr.SILENCED),
-                          ("R", tone(1.5, 330), 0), ("R", 32000, pr.SILENCED)])
-    out = io.BytesIO()
-    with Store.open_worker(db) as w:
-        real_insert = w.captions.insert
-
-        def gated_insert(row: Any) -> int:
-            writer_threads.add(threading.get_ident())
-            write_entered.set()
-            assert allow_write.wait(5.0)
-            return real_insert(row)
-
-        monkeypatch.setattr(w.captions, "insert", gated_insert)
-
-        def release_soon() -> None:
-            if write_entered.wait(5.0):
-                time.sleep(0.05)
-                allow_write.set()
-
-        t = threading.Thread(target=release_soon, daemon=True)
-        t.start()
-        assert live_proc.LiveSession(io.BytesIO(data), out, w, mid, engines, clock=lambda: 1010.0).run() == 0
-        t.join(timeout=5.0)
-        caps = w.captions.list_for_meeting(mid)
-        events = [e["type"] for e in w.list_events(mid)]
-    lines = [pr.decode_line(line) for line in out.getvalue().splitlines()]
-    assert [m["type"] for m in lines] == ["ready", "caption", "caption", "bye"]
-    assert len(caps) == 2 and [m["id"] for m in lines if m["type"] == "caption"] == [c["id"] for c in caps]
-    assert events == ["live_started", "live_stopped"]
-    assert writer_threads and whisper_threads and writer_threads.isdisjoint(whisper_threads)
 
 
 def test_wal_checkpoint_32k_keeps_main_at_4000_and_checkpoints_audio_and_screen(

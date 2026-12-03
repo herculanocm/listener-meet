@@ -1,141 +1,153 @@
-"""F5.21 (R-02, R-03 e R-10 da revisão do L2): a lógica do `Win32Screen.meeting_window` no Linux, com um user32 e um dwmapi de
-mentira (as janelas na ordem z, do topo para baixo, com o pid, o retângulo, o título, o estilo, a afinidade de captura e o
-dono). Quem é a janela da reunião: o app da fonte, o executável e cada app de reunião, na ordem; no navegador, a do serviço. Quem
-sai preto por cima: outro app; este app, quando sai na captura (as Configurações); do próprio app da reunião, a grande que não
-é dela (o Gmail no mesmo Chrome). O que fica de fora: a transparente ou em camadas, a excluída da captura (a bandeja), a
-possuída pela janela da reunião e a pequena do app (a barra do compartilhamento)."""
+"""F5.27: testes de `Win32Screen` com user32/gdi32 simulados (`monitors()`, `grab_screen()`, `use_physical_pixels()`)
+e guarda de privacidade no log dos módulos de tela (`screen_types.py` e `win32/screen.py`)."""
 from __future__ import annotations
 
 import ctypes
-import os
 from collections.abc import Callable
-from ctypes import wintypes
-from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
-from listener.platform.screen_types import ScreenRect
-from listener.platform.win32 import processes, screen
-
-R = ScreenRect
-OWN = os.getpid()
-PROCS = {1: ("explorer.exe", 0), 100: ("ms-teams.exe", 1), 101: ("ms-teams.exe", 100), 102: ("msedgewebview2.exe", 101),
-         200: ("outlook.exe", 1), 300: ("chrome.exe", 1), 301: ("chrome.exe", 300), 400: ("spotify.exe", 1), 500: ("slack.exe", 1),
-         OWN: ("python.exe", 1)}
+from listener.platform.screen_types import Monitor, ScreenRect
+from listener.platform.win32 import screen
 
 
-@dataclass(frozen=True)
-class Win:
-    hwnd: int
-    pid: int
-    rect: ScreenRect
-    title: str = ""
-    exstyle: int = 0
-    affinity: int = 0
-    owner: int = 0
+class _Rect(ctypes.Structure):
+    _fields_ = (("left", ctypes.c_int32), ("top", ctypes.c_int32), ("right", ctypes.c_int32), ("bottom", ctypes.c_int32))
 
 
-TEAMS = Win(10, 102, R(0, 0, 1920, 1040), "Reunião | Microsoft Teams")          # a janela no WebView2 neto do Teams
+class _MonitorInfoEx(ctypes.Structure):
+    _fields_ = (("cbSize", ctypes.c_uint32), ("rcMonitor", _Rect), ("rcWork", _Rect), ("dwFlags", ctypes.c_uint32),
+                ("szDevice", ctypes.c_wchar * 32))
 
 
-def _api(windows: list[Win]) -> Any:
-    by = {w.hwnd: w for w in windows}
+class _BitmapInfoHeader(ctypes.Structure):
+    _fields_ = (("biSize", ctypes.c_uint32), ("biWidth", ctypes.c_int32), ("biHeight", ctypes.c_int32), ("biPlanes", ctypes.c_uint16),
+                ("biBitCount", ctypes.c_uint16), ("biCompression", ctypes.c_uint32), ("biSizeImage", ctypes.c_uint32),
+                ("biXPelsPerMeter", ctypes.c_int32), ("biYPelsPerMeter", ctypes.c_int32), ("biClrUsed", ctypes.c_uint32),
+                ("biClrImportant", ctypes.c_uint32))
 
-    def enum_windows(cb: Callable[[int, int], bool], _lp: int) -> int:
-        for w in windows:
-            if not cb(w.hwnd, 0):
+
+class _BitmapInfo(ctypes.Structure):
+    _fields_ = (("bmiHeader", _BitmapInfoHeader), ("bmiColors", ctypes.c_uint32 * 3))
+
+
+def _monitors_api(specs: list[tuple[int, str, ScreenRect, bool]]) -> Any:
+    by = {h: (dev, rect, primary) for h, dev, rect, primary in specs}
+
+    def enum_monitors(_a: Any, _b: Any, cb: Callable[..., bool], _d: int) -> int:
+        for h, *_ in specs:
+            if not cb(h, None, None, 0):
                 break
         return 1
 
-    def attribute(hwnd: int, attr: int, ref: Any, _size: int) -> int:
-        obj = ref._obj
-        if attr == screen.DWMWA_CLOAKED:
-            obj.value = 0
+    def get_info(h: int, ref: Any) -> int:
+        if h not in by or not by[h][0]:
             return 0
-        r = by[hwnd].rect
-        obj.left, obj.top, obj.right, obj.bottom = r.x, r.y, r.x + r.width, r.y + r.height
-        return 0
-
-    def thread_pid(hwnd: int, ref: Any) -> int:
-        ref._obj.value = by[hwnd].pid
-        return 1
-
-    def affinity(hwnd: int, ref: Any) -> int:
-        ref._obj.value = by[hwnd].affinity
-        return 1
-
-    def title(hwnd: int, buf: Any, _n: int) -> int:
-        buf.value = by[hwnd].title
-        return len(by[hwnd].title)
-
-    def monitor_info(_h: int, ref: Any) -> int:
+        dev, r, primary = by[h]
         info = ref._obj
-        info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right, info.rcMonitor.bottom = 0, 0, 1920, 1080
-        info.dwFlags, info.szDevice = 1, "\\\\.\\DISPLAY1"
+        info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right, info.rcMonitor.bottom = r.x, r.y, r.x + r.width, r.y + r.height
+        info.dwFlags = screen.MONITORINFOF_PRIMARY if primary else 0
+        info.szDevice = dev
         return 1
 
-    class MonitorInfoEx(ctypes.Structure):
-        _fields_ = (("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD),
-                    ("szDevice", wintypes.WCHAR * 32))
-
-    u32 = SimpleNamespace(EnumWindows=enum_windows, IsWindowVisible=lambda h: 1, IsIconic=lambda h: 0, GetWindowThreadProcessId=thread_pid,
-                          GetWindowLongW=lambda h, i: by[h].exstyle, GetWindowTextLengthW=lambda h: len(by[h].title),
-                          GetWindowTextW=title, GetWindowDisplayAffinity=affinity,
-                          GetWindow=lambda h, cmd: by[h].owner if h in by and cmd == screen.GW_OWNER else 0,
-                          MonitorFromWindow=lambda h, f: 7, GetMonitorInfoW=monitor_info,
-                          EnumDisplayMonitors=lambda a, b, cb, d: cb(7, None, None, 0))
-    return SimpleNamespace(u32=u32, dwm=SimpleNamespace(DwmGetWindowAttribute=attribute), wt=wintypes, MonitorInfoEx=MonitorInfoEx,
-                           win_proc=lambda f: f, mon_proc=lambda f: f)
+    u32 = SimpleNamespace(EnumDisplayMonitors=enum_monitors, GetMonitorInfoW=get_info)
+    return SimpleNamespace(u32=u32, MonitorInfoEx=_MonitorInfoEx, mon_proc=lambda f: f)
 
 
-@pytest.fixture
-def desktop(monkeypatch: Any) -> Callable[[list[Win]], screen.Win32Screen]:
-    """`desktop(janelas)` põe a área de trabalho de mentira e devolve o `Win32Screen` que a lê."""
-    monkeypatch.setattr(processes, "snapshot_processes", lambda: {p: processes.ProcInfo(p, n, pp) for p, (n, pp) in PROCS.items()})
+def _gdi_api(payload: bytes, *, bitblt_ok: bool = True, dc_ok: bool = True) -> tuple[Any, list[str], list[tuple[Any, ...]]]:
+    buf = ctypes.create_string_buffer(payload, len(payload))
+    ops: list[str] = []
+    blts: list[tuple[Any, ...]] = []
 
-    def install(windows: list[Win]) -> screen.Win32Screen:
-        api = _api(windows)
-        monkeypatch.setattr(screen, "_api", lambda: api)
-        return screen.Win32Screen()
+    def create_dib(_mem: Any, _bmi: Any, _usage: int, bits_ref: Any, _sec: Any, _off: int) -> int:
+        bits_ref._obj.value = ctypes.addressof(buf)
+        ops.append("CreateDIBSection")
+        return 301
 
-    return install
+    def bitblt(*args: Any) -> int:
+        blts.append(args)
+        ops.append("BitBlt")
+        return 1 if bitblt_ok else 0
 
+    def select(_mem: Any, obj: int) -> int:
+        ops.append(f"SelectObject:{obj}")
+        return 200 if obj == 301 else obj
 
-def test_the_windows_of_other_apps_and_of_this_one_over_the_meeting_go_black(desktop):
-    """R-02 (a): o e-mail de outro app e as janelas deste app que saem na captura (as Configurações) por cima saem pretas; a
-    excluída da captura (a bandeja) e a em camadas (o aviso), não. O Teams novo: a janela no WebView2 neto, o rótulo do raiz."""
-    mail = Win(20, 200, R(100, 100, 800, 600), "Caixa de entrada")
-    settings = Win(30, OWN, R(1000, 100, 700, 500), "Configurações")
-    tray = Win(31, OWN, R(1500, 600, 360, 400), affinity=screen.WDA_EXCLUDEFROMCAPTURE)
-    toast = Win(40, 200, R(0, 0, 400, 300), exstyle=screen.WS_EX_LAYERED)
-    win = desktop([mail, settings, tray, toast, TEAMS]).meeting_window(100, "ms-teams.exe")
-    assert win is not None and win.app == "ms-teams.exe" and win.rect == TEAMS.rect and win.monitor.primary
-    assert win.covered == (R(100, 100, 800, 600), R(1000, 100, 700, 500))
-
-
-def test_in_the_browser_the_meeting_is_the_service_window_and_the_other_windows_of_it_go_black(desktop):
-    """R-02 (b): o Gmail no mesmo Chrome por cima do Meet sai preto; do próprio navegador, a possuída pela janela do Meet e a
-    pequena (a barra do compartilhamento) ficam."""
-    meet = Win(50, 301, R(0, 0, 1920, 1040), "Meet - abc-defg-hij")
-    gmail = Win(51, 300, R(300, 150, 1000, 700), "Caixa de entrada - Gmail")
-    popup = Win(52, 301, R(800, 400, 700, 500), "Compartilhar a tela", owner=50)
-    bar = Win(53, 300, R(700, 980, 500, 60), "meet.google.com está compartilhando")
-    win = desktop([gmail, popup, bar, meet]).meeting_window(300, "chrome.exe")
-    assert win is not None and win.app == "Google Meet" and win.covered == (R(300, 150, 1000, 700),)
+    u32 = SimpleNamespace(GetDC=lambda _h: 101 if dc_ok else 0, ReleaseDC=lambda _h, dc: ops.append(f"ReleaseDC:{dc}"))
+    g32 = SimpleNamespace(CreateCompatibleDC=lambda _dc: 102, CreateDIBSection=create_dib, SelectObject=select, BitBlt=bitblt,
+                          DeleteObject=lambda obj: ops.append(f"DeleteObject:{obj}"),
+                          DeleteDC=lambda dc: ops.append(f"DeleteDC:{dc}"))
+    api = SimpleNamespace(u32=u32, g32=g32, BitmapInfo=_BitmapInfo, BitmapInfoHeader=_BitmapInfoHeader)
+    return api, ops, blts
 
 
-def test_without_the_source_app_window_each_meeting_app_is_tried_in_order(desktop):
-    """R-03: a fonte "sistema inteiro" (sem pid nem executável) e a fonte cujo app não tem janela: cada app, na ordem dada (o
-    `fallback_exe` primeiro), numa leitura só; o Slack por cima do Teams é outro app e sai preto."""
-    slack = Win(60, 500, R(200, 200, 900, 600), "Slack")
-    found = desktop([slack, TEAMS])
-    win = found.meeting_window(None, "", ("ms-teams.exe", "slack.exe"))
-    assert win is not None and win.app == "ms-teams.exe" and win.covered == (R(200, 200, 900, 600),)
-    assert found.meeting_window(None, "", ("zoom.exe", "slack.exe")).app == "slack.exe"
-    assert found.meeting_window(400, "spotify.exe", ("ms-teams.exe",)).app == "ms-teams.exe"     # o app da fonte sem janela
-    assert found.meeting_window(None, "") is None and found.meeting_window(None, "", ("zoom.exe",)) is None
+def test_monitors_sorts_left_to_right_labels_primary_and_handles_oserror(monkeypatch):
+    specs = [(1, "\\\\.\\DISPLAY1", ScreenRect(0, 0, 1920, 1080), True),
+             (2, "\\\\.\\DISPLAY2", ScreenRect(-1280, 0, 1280, 720), False),
+             (3, "", ScreenRect(1920, 0, 800, 600), False)]                       # GetMonitorInfoW falha: ignorado
+    monkeypatch.setattr(screen, "_api", lambda: _monitors_api(specs))
+    got = screen.Win32Screen().monitors()
+    assert got == (
+        Monitor("\\\\.\\DISPLAY2", "Monitor 1 · 1280 x 720", ScreenRect(-1280, 0, 1280, 720), False),
+        Monitor("\\\\.\\DISPLAY1", "Monitor 2 · 1920 x 1080 · principal", ScreenRect(0, 0, 1920, 1080), True),
+    )
+
+    def fail() -> Any:
+        raise OSError("sem tela")
+
+    monkeypatch.setattr(screen, "_api", fail)
+    assert screen.Win32Screen().monitors() == ()
+
+
+def test_grab_screen_copies_bgra_frame_and_cleans_up_gdi_handles(monkeypatch):
+    payload = bytes(range(2 * 3 * 4))
+    api, ops, blts = _gdi_api(payload)
+    monkeypatch.setattr(screen, "_api", lambda: api)
+    ws = screen.Win32Screen()
+    assert ws.grab_screen(ScreenRect(0, 0, 0, 10)) is None and ws.grab_screen(ScreenRect(0, 0, 10, -1)) is None
+    frame = ws.grab_screen(ScreenRect(10, 20, 2, 3))
+    assert frame is not None and (frame.width, frame.height, frame.stride) == (2, 3, 8) and bytes(frame.data) == payload
+    assert blts == [(102, 0, 0, 2, 3, 101, 10, 20, screen.SRCCOPY | screen.CAPTUREBLT)]
+    assert ops == ["CreateDIBSection", "SelectObject:301", "BitBlt", "SelectObject:200", "DeleteObject:301", "DeleteDC:102",
+                   "ReleaseDC:101"]
+
+    api_fail, ops_fail, _ = _gdi_api(payload, bitblt_ok=False)
+    monkeypatch.setattr(screen, "_api", lambda: api_fail)
+    assert ws.grab_screen(ScreenRect(0, 0, 2, 3)) is None
+    assert ops_fail[-4:] == ["SelectObject:200", "DeleteObject:301", "DeleteDC:102", "ReleaseDC:101"]
+
+    api_nodc, _ops, _ = _gdi_api(payload, dc_ok=False)
+    monkeypatch.setattr(screen, "_api", lambda: api_nodc)
+    assert ws.grab_screen(ScreenRect(0, 0, 2, 3)) is None
+
+
+def test_use_physical_pixels_checks_platform_and_dpi_awareness(monkeypatch):
+    ws = screen.Win32Screen()
+    monkeypatch.setattr(screen.sys, "platform", "linux")
+    assert ws.use_physical_pixels() is False
+
+    monkeypatch.setattr(screen.sys, "platform", "win32")
+    state = {"set_ok": 1, "aware": screen.DPI_AWARENESS_PER_MONITOR}
+
+    class _FakeU32:
+        SetProcessDpiAwarenessContext = SimpleNamespace(argtypes=None)
+        GetThreadDpiAwarenessContext = SimpleNamespace(restype=None)
+        GetAwarenessFromDpiAwarenessContext = SimpleNamespace(argtypes=None)
+
+    def make_dll(_name: str, **_kw: Any) -> Any:
+        u32 = _FakeU32()
+        u32.SetProcessDpiAwarenessContext = lambda _ctx: state["set_ok"]          # type: ignore[assignment]
+        u32.GetThreadDpiAwarenessContext = lambda: 99                             # type: ignore[assignment]
+        u32.GetAwarenessFromDpiAwarenessContext = lambda _ctx: state["aware"]     # type: ignore[assignment]
+        return u32
+
+    monkeypatch.setattr(ctypes, "WinDLL", make_dll, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+    assert ws.use_physical_pixels() is True
+    state["set_ok"] = 0
+    assert ws.use_physical_pixels() is True                                       # já estava em per-monitor
+    state["aware"] = 1
+    assert ws.use_physical_pixels() is False                                      # recusado e sem per-monitor
 
 
 def test_the_screen_modules_never_log_the_image_the_summary_or_the_title():

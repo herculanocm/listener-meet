@@ -28,7 +28,7 @@ import numpy as np
 from listener.capture.clock import ManualClock
 from listener.platform.base import (AudioActivity, AudioCallback, AudioDevice, ChildProcess, Endpoint, Endpoints,
                                     ErrorCallback, Platform, PlayingApp, ProcessExitWaiter, TaskbarTask, WatchedApp)
-from listener.platform.screen_types import Frame, MeetingWindow, Monitor, ScreenRect
+from listener.platform.screen_types import Frame, Monitor, ScreenRect
 from tests.fake_activity import FAKE_WATCHED, FakeMicWatch
 from tests.fake_player import FakeOutput
 from tests.fake_streams import FakeChild, FakeHotkeys, FakeMute, FakeStream   # F5.9 (L1a): reexportados daqui
@@ -57,7 +57,7 @@ class FakePlatform(Platform):
         self.streams: list[FakeStream] = []
         self.awake: bool | None = None
         self.spawned: list[tuple[list[str], dict[str, str]]] = []   # F2: o worker nunca é lançado de verdade
-        self.children: list[FakeChild] = []                          # F4: filhos ao vivo silenciosos
+        self.children: list[FakeChild] = []                          # filhos silenciosos (`--screen`, `--prepare-rag`, `--hf-check`)
         self.lowered = 0
         self.next_pid = 5000
         self.devices = [MIC]
@@ -85,12 +85,9 @@ class FakePlatform(Platform):
         self._init_shell_and_activity()
 
     def _init_shell_and_activity(self) -> None:
-        # F5.21: a tela de mentira (dois monitores, a janela da reunião no segundo, o print sintético que o teste troca)
+        # F5.27: a tela de mentira (dois monitores e print sintético que o teste troca)
         self.screen_monitors = (Monitor("DISPLAY1", "Monitor 1 · 1920 x 1080 · principal", ScreenRect(0, 0, 1920, 1080), True),
                                 Monitor("DISPLAY2", "Monitor 2 · 2560 x 1440", ScreenRect(1920, 0, 2560, 1440), False))
-        self.meeting_win: MeetingWindow | None = None
-        self.meeting_asks: list[tuple[int | None, str, tuple[str, ...]]] = []   # (pid, exe, apps) de cada procura
-        self.active_index = 0
         self.grab_color: tuple[int, int, int] | None = None   # None: um gradiente; senão uma cor só (a tela "vazia")
         self.grab_fail = False
         self.grabbed: list[ScreenRect] = []
@@ -190,19 +187,10 @@ class FakePlatform(Platform):
     def pin_hint(self) -> str | None:
         return self.pin_text
 
-    # ---------------------------------------------------------------- F5.21: a tela
-    @override
-    def meeting_window(self, pid: int | None, exe: str, apps: Sequence[str] = ()) -> MeetingWindow | None:
-        self.meeting_asks.append((pid, exe, tuple(apps)))
-        return self.meeting_win
-
+    # ---------------------------------------------------------------- F5.27: a tela
     @override
     def monitors(self) -> tuple[Monitor, ...]:
         return self.screen_monitors
-
-    @override
-    def active_monitor(self) -> Monitor | None:
-        return self.screen_monitors[self.active_index] if self.screen_monitors else None
 
     @override
     def grab_screen(self, rect: ScreenRect) -> Frame | None:

@@ -1,11 +1,10 @@
 """F5.15 L1: as referências de voz no app. A carga (`load_profile_refs`) com uma pessoa de duas condições e o limiar
 calculado das amostras, não da coluna (A-03); o espelho em `voice_profiles` e o desfazer que tira a amostra também do
 limiar (o Welford da F2 não tirava); o job ponta a ponta com o pipeline falso, em que a pessoa é reconhecida sozinha pela
-segunda condição (B1) e, com `max_refs = 1`, volta a média única; o ao vivo e a nota da revisão pelas referências; as duas
+segunda condição (B1) e, com `max_refs = 1`, volta a média única; a nota da revisão pelas referências; as duas
 configurações no `JobConfig` e no snapshot do worker."""
 from __future__ import annotations
 
-import io
 import logging
 from pathlib import Path
 
@@ -13,7 +12,6 @@ import numpy as np
 import pytest
 
 from listener.capture.clock import ManualClock
-from listener.live import proc
 from listener.model import ClusterStatus, EmbeddingSource, JobStatus
 from listener.pipeline import review
 from listener.pipeline.profiles import load_profile_refs
@@ -22,10 +20,9 @@ from listener.pipeline.types import JobConfig
 from listener.store import Store
 from listener.store.profiles import MAX_REFS, REF_COS, Calibration, ProfileRow, calibrate, normalize
 from listener.store.segments import ClusterInsert
-from tests.fake_live import FakeEngines, tone
 from tests.fake_pipeline import FakeDeps, ToneEmbedder
 from tests.fake_platform import FakePlatform
-from tests.test_live_names import _input
+from tests.fake_streams import tone
 from tests.test_runner import CFG, SCRIPT, _record, _run
 
 SR = 16000
@@ -112,23 +109,6 @@ def test_job_recognizes_the_second_condition_and_max_refs_one_goes_back_to_the_m
         voice = next(c for c in store.segments.list_clusters(mid) if c["channel"] == "R" and float(c["centroid"] @ _tone_vec(330)) > 0.9)
         assert voice["speech_ms"] >= 10_000 and voice["status"] == status and voice["person_id"] == ana
         assert voice["similarity"] == pytest.approx(similarity, abs=0.01)
-
-
-def test_live_names_the_second_condition_by_its_reference(tmp_path: Path):
-    db = tmp_path / "db"
-    with Store(db) as s:
-        s.upsert_me("Eu", role="Gerente")
-        ana = _two_conditions(s)
-        meetings = [s.create_meeting(f"ao vivo {i}", None, None, None) for i in range(2)]
-    data = _input([("R", tone(1.5, 330))])
-    got = []
-    for mid in meetings:
-        with Store.open_worker(db) as w:
-            assert proc.serve(io.BytesIO(data), io.BytesIO(), w, mid, FakeEngines(), clock=lambda: 1010.0, names_sync=True) == 0
-            got.append([(c["person_id"], c["label"]) for c in w.captions.list_for_meeting(mid)])
-        with Store(db) as s:
-            s.set_setting("pipeline.max_refs", "1")                                             # vale na próxima gravação
-    assert got == [[(ana, "Ana — CFO")], [(None, "Participante")]]                              # a média única não passa
 
 
 def test_review_similarity_is_by_the_person_references(store: Store):

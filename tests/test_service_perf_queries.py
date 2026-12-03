@@ -1,4 +1,4 @@
-"""Testes do lote 1A da F6.3 (D-128): consultas agregadas/em lote, import preguiçoso, snapshot enxuto e `people.changed`."""
+"""Testes do lote 1A da F6.3 (D-128): consultas agregadas/em lote, import preguiçoso e `people.changed`."""
 from __future__ import annotations
 
 import ast
@@ -11,15 +11,13 @@ from typing import Any
 import numpy as np
 
 from listener.model import (ActionStatus, Attribution, ClusterStatus, EmbeddingSource, JobStatus, MeetingStatus,
-                            ScreenSource, ScreenStatus, SegmentSource, SuggestStatus, SummaryKind)
+                            SegmentSource, SummaryKind)
 from listener.pipeline import review
 from listener.pipeline.profiles import ClusterData, ProfileMatcher, ProfileRef
 from listener.service import ServiceRuntime, ServiceServer, meetings_api, review_people_api
 from listener.store import Store
 from listener.store.actions import ActionInsert
-from listener.store.captions import CaptionInsert
 from listener.store.segments import ClusterInsert, SegmentInsert
-from listener.store.suggestions import ScreenInsert, SuggestionInsert
 from listener.store.summaries import SummaryInsert
 from tests.test_service_api import TEST_AUTH, _req, svc  # noqa: F401
 
@@ -69,7 +67,8 @@ def test_people_meeting_counts_match_meetings_of(svc: tuple[ServiceServer, Servi
         SegmentInsert(m1, j1, "L", 0, 500, "oi", str(Attribution.CHANNEL), str(SegmentSource.FINAL), None, None, me_id),
         SegmentInsert(m1, j1, "R", 600, 1200, "olá", str(Attribution.PYANNOTE), str(SegmentSource.FINAL), "S0", cids1["S0"], ana),
     ])
-    store.captions.insert(CaptionInsert(m1, "R", 100, 300, "legenda", duda, "Duda"))
+    store._x("INSERT INTO captions(meeting_id, channel, t_start_ms, t_end_ms, text, person_id, label, created_at) "
+             "VALUES (?, 'R', 100, 300, 'legenda', ?, 'Duda', '')", (m1, duda))
     store.actions.insert_many([ActionInsert(m1, None, "tarefa", "Ana", ana, None, None, None, j1, ActionStatus.OPEN)])
     store.finish_meeting(m1, 1500, MeetingStatus.PROCESSED)
 
@@ -156,63 +155,6 @@ def test_list_meetings_uses_at_most_20_statements(svc: tuple[ServiceServer, Serv
     for mid in mids[:4]:
         assert by_id[mid]["participants"] == review.participants(store, mid)
         assert by_id[mid]["pending_voices"] == len(review.pending(review.review_items(store, mid)))
-
-
-def test_recording_snapshot_reads_only_last_80_captions(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:  # noqa: F811
-    """1A.4: `recording_snapshot` lê só as 80 últimas legendas (`LIMIT 80`) em ordem cronológica."""
-    server, rt, store = svc
-    store.upsert_me("Eu")
-    code, started = _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})
-    assert code == 200
-    mid = int(started["meeting_id"])
-    for idx in range(150):
-        store.captions.insert(CaptionInsert(mid, "R", idx * 1000, idx * 1000 + 800, f"fala {idx}"))
-
-    with _trace_sql(store) as queries:
-        snap = rt.recording_snapshot()
-    caps = snap["captions"]
-    assert len(caps) == 80
-    assert [c["text"] for c in caps] == [f"fala {i}" for i in range(70, 150)]
-    cap_sql = [q for q in queries if "captions" in q.lower()]
-    assert len(cap_sql) == 1 and "LIMIT 80" in cap_sql[0]
-    _req(server, "POST", "/api/recording/cancel", {})
-
-
-def test_snapshot_suggestions_carry_thumb_url_not_base64(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:  # noqa: F811
-    """1A.4 / Contrato 14: snapshot da gravação manda `screen.thumb_url` em vez de `thumb_b64`."""
-    server, _rt, store = svc
-    store.upsert_me("Eu")
-    code, started = _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})
-    assert code == 200
-    mid = int(started["meeting_id"])
-    sid_with_thumb = store.suggestions.insert(SuggestionInsert(
-        mid, 1000, "fala", None, None, 0, 0, 1000, False, 10, 10, None, "{}", "ok", "gemini", "fake",
-        "suggest/1.0", None, 0.0, False, 10, 20, SuggestStatus.OK, None,
-    ))
-    jpeg = b"\xff\xd8\xff\xe0THUMB\xff\xd9"
-    store.suggestions.insert_screen(ScreenInsert(
-        sid_with_thumb, ScreenStatus.SENT, ScreenSource.MONITOR, "Monitor 1", 1920, 1080, 1234, 0, jpeg, None,
-    ))
-    sid_no_thumb = store.suggestions.insert(SuggestionInsert(
-        mid, 2000, "fala", None, None, 0, 0, 2000, False, 10, 10, None, "{}", "ok", "gemini", "fake",
-        "suggest/1.0", None, 0.0, False, 10, 20, SuggestStatus.OK, None,
-    ))
-    store.suggestions.insert_screen(ScreenInsert(
-        sid_no_thumb, ScreenStatus.EMPTY, ScreenSource.WINDOW, "Teams", 0, 0, 0, 0, None, None,
-    ))
-
-    st_code, state = _req(server, "GET", "/api/recording/state")
-    assert st_code == 200
-    items = state["suggest"]["items"]
-    assert len(items) == 2
-    assert items[0]["screen"]["thumb_url"] == f"/api/live/suggestions/{sid_with_thumb}/thumb"
-    assert "thumb_b64" not in items[0]["screen"]
-    assert items[1]["screen"]["thumb_url"] is None
-    assert "thumb_b64" not in items[1]["screen"]
-
-    img_code, img_raw = _req(server, "GET", items[0]["screen"]["thumb_url"])
-    assert img_code == 200 and img_raw == jpeg
-    _req(server, "POST", "/api/recording/cancel", {})
 
 
 def test_person_ops_emit_people_changed(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:  # noqa: F811

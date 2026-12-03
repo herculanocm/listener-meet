@@ -21,7 +21,6 @@ from typing import Any
 
 os.environ.setdefault("LISTENER_PIPELINE", "fake")
 os.environ.setdefault("LISTENER_LLM", "fake")
-os.environ.setdefault("LISTENER_LIVE", "fake")
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:

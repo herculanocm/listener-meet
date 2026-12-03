@@ -3,7 +3,7 @@ build a chama; sem console, o JSON só sai com o stdout redirecionado). No venv,
 scripts\\exe_probe.py`.
 
 Uma linha JSON com:
-- as importações da pilha na ordem do processo ao vivo (torch antes do faster_whisper, depois ctranslate2 e onnxruntime),
+- as importações da pilha na ordem do worker (torch antes do faster_whisper, depois ctranslate2 e onnxruntime),
   com o tempo e um uso mínimo de cada (o VAD do faster-whisper carrega o onnx dos dados do pacote);
 - as classes do pyannote community-1 achadas pelo nome, como o `from_pretrained` acha (o pipeline pelo YAML; a
   segmentação, o wespeaker e o PLDA pelo módulo gravado no modelo), e a conferência de dependências dele (lê a metadata);
@@ -63,7 +63,7 @@ def _step(fn: Callable[[], str]) -> dict[str, Any]:
 def _torch() -> str:
     import torch
 
-    torch.set_num_threads(1)                         # como o embedder do ao vivo
+    torch.set_num_threads(1)
     return f"{torch.__version__} soma={float(torch.arange(10.0).sum())}"
 
 
@@ -87,7 +87,7 @@ def _onnxruntime() -> str:
 
 
 def stack() -> dict[str, Any]:
-    """A pilha na ordem do processo ao vivo (o torch antes do Whisper, F4)."""
+    """A pilha na ordem do worker (o torch antes do Whisper)."""
     return {"torch": _step(_torch), "faster_whisper": _step(_faster_whisper), "ctranslate2": _step(_ctranslate2),
             "onnxruntime": _step(_onnxruntime)}
 

@@ -188,7 +188,7 @@ def _xdist_groups(fn: Any) -> list[str]:
 
 
 def test_subprocess_xdist_group_is_restricted_to_real_subprocess_tests():
-    expected = {"test_hang_guard.py", "test_live_child.py", "test_win32_devices.py", "test_worker.py"}
+    expected = {"test_hang_guard.py", "test_win32_devices.py", "test_worker.py"}
     assert set(test_conftest.SUBPROCESS_FILES) == expected
     assert "test_setup_l4.py" not in test_conftest.SUBPROCESS_FILES
 

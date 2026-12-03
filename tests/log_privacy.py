@@ -22,18 +22,10 @@ F510_MODULES = tuple(ROOT / p for p in ("listener/rag/sandbox.py", "listener/rag
                                          "listener/llm/prompts/rag_sql.py", "listener/llm/prompts/rag_answer.py",
                                          "listener/store/downgrade.py"))
 F510_FORBIDDEN = frozenset({"question", "sql", "params", "rows", "goal", "answer", "text", "cells"})
-# F5.20 (C16; R-03 da revisão do L3): a sugestão, o fio, o objetivo, o "Como sugerir agora", o memorando, o dossiê e o primeiro
-# nome do usuário nunca vão ao log; o motivo do "Ruim" vem da lista fechada (`RatingReason`) e pode ir
-F520_MODULES = tuple(ROOT / p for p in ("listener/llm/suggest_task.py", "listener/llm/suggest_ctx.py", "listener/llm/suggest_dossier.py",
-                                         "listener/llm/suggest_memo_task.py", "listener/llm/suggest_compact.py",
-                                         "listener/llm/suggest_parse.py", "listener/llm/prompts/suggest.py",
-                                         "listener/llm/prompts/suggest_memo.py", "listener/store/suggestions.py",
-                                         "listener/live/report.py"))
+# Guardas de privacidade no log para serviço/copiloto e captura de tela (D-053)
 F520_FORBIDDEN = frozenset({"text", "nudge", "goal", "memo", "thread", "thread_summary", "dossier", "free", "first", "summary",
                             "options", "option", "facts", "data", "messages", "prompt", "content", "title", "name",
-                            # F5.21 (R-02 da revisão do L1): o resumo da tela, a miniatura, a cópia e as imagens do pedido
                             "screen_summary", "thumb", "copy", "images"})
-# F5.21 (A-38): a tela das sugestões; a imagem, a miniatura, o resumo da tela e o título da janela nunca vão ao log
 F521_MODULES = tuple(ROOT / p for p in ("listener/platform/screen_types.py", "listener/platform/win32/screen.py"))
 F521_FORBIDDEN = F520_FORBIDDEN | frozenset({"screen_summary", "jpeg", "thumb", "image", "frame", "pixels", "copy", "titles", "service"})
 F510_ALLOWED_CALLS = frozenset({"len", "type"})

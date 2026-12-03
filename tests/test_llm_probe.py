@@ -1,4 +1,4 @@
-"""F5.14 L3: a sonda do Claude (`scripts/llm_probe.py`) no modo simulado, sem rede nem chave: os 10 esquemas do projeto
+"""F5.14 L3: a sonda do Claude (`scripts/llm_probe.py`) no modo simulado, sem rede nem chave: os 9 esquemas do projeto
 pelo SDK real sobre o `MockTransport`, ao modelo e com o esforço de cada tarefa, uma linha JSON por tarefa e o total; um
 esquema que não valida faz a sonda sair com 1; a chave do `--real` vem do ambiente ou do `getpass`, sem eco."""
 from __future__ import annotations
@@ -27,7 +27,7 @@ def _lines(capsys: pytest.CaptureFixture[str]) -> list[dict[str, Any]]:
 
 
 @pytest.mark.lento                                                   # importa o SDK, o job da LLM e o agente (~2 s)
-def test_the_simulated_probe_sends_the_ten_schemas_through_the_real_sdk(capsys: pytest.CaptureFixture[str]):
+def test_the_simulated_probe_sends_the_nine_schemas_through_the_real_sdk(capsys: pytest.CaptureFixture[str]):
     pytest.importorskip("anthropic")
     pytest.importorskip("httpx2")
     probe = _load()
@@ -41,7 +41,7 @@ def test_the_simulated_probe_sends_the_ten_schemas_through_the_real_sdk(capsys: 
     assert (title["modelo"], title["esforco"], title["teto_enviado"]) == ("claude-haiku-5-5", "low", 128 + 2048)
     assert tasks["test"]["teto"] == 512 and tasks["rag_sql"]["teto"] == 4096 and tasks["glossary"]["teto"] == 1024
     total = lines[-1]
-    assert total["stage"] == "total" and total["ok"] == 10 and total["falhas"] == [] and probe.SIM_KEY not in json.dumps(lines)
+    assert total["stage"] == "total" and total["ok"] == 9 and total["falhas"] == [] and probe.SIM_KEY not in json.dumps(lines)
 
 
 @pytest.mark.lento
@@ -60,7 +60,7 @@ def test_a_schema_that_does_not_validate_fails_the_probe(capsys: pytest.CaptureF
     title = next(line for line in lines if line.get("tarefa") == "title")
     assert not title["ok"] and "fora do esquema após reenvio" in title["erro"] and "xxxxx" not in title["erro"]
     assert title["reenvios"] == {"rede": 0, "esquema": 1, "teto": 0}                    # o reenvio único com o erro do esquema
-    assert lines[-1]["falhas"] == ["title"] and lines[-1]["ok"] == 9
+    assert lines[-1]["falhas"] == ["title"] and lines[-1]["ok"] == 8
 
 
 def test_the_real_key_comes_from_the_environment_or_a_prompt_without_echo():

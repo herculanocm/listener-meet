@@ -498,9 +498,8 @@ def test_v6_adds_llm_tables_columns_seeds_and_rolls_back_in_the_middle(tmp_path,
 
 
 def test_v7_adds_live_columns_and_index_and_rolls_back_in_the_middle(tmp_path, monkeypatch):
-    """F4 (v7): colunas de `captions` e `presets` e o índice das legendas numa só transação; falha no meio desfaz tudo; um
-    banco em v6 com legendas antigas ganha a v7 ao abrir no app sem perder linhas; o worker (e o processo ao vivo) recusa
-    até lá."""
+    """F4 (v7): colunas legadas de `captions` e `presets` e o índice das legendas numa só transação; falha no meio desfaz tudo;
+    um banco em v6 com legendas antigas ganha a v7 ao abrir no app sem perder linhas; o worker recusa até lá."""
     with Store(tmp_path) as s:
         mid = s.create_meeting("v6", None, None, None)
         s._x("INSERT INTO captions(meeting_id, t_start_ms, t_end_ms, text, created_at) VALUES (?, 0, 1000, 'antiga', 'x')", (mid,))
@@ -534,12 +533,12 @@ def test_v7_adds_live_columns_and_index_and_rolls_back_in_the_middle(tmp_path, m
             indexes = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
         assert {"channel", "confidence", "label", "model", "latency_ms", "person_id", "created_at"} <= caps
         assert {"live_enabled", "live_names"} <= presets and "idx_captions_meeting_time" in indexes
-        old = s.captions.list_for_meeting(mid)
+        old = s._q("SELECT text, channel, label FROM captions WHERE meeting_id = ?", (mid,))
         assert [(r["text"], r["channel"], r["label"]) for r in old] == [("antiga", None, None)]          # linha antiga intacta
         pid = s.upsert_preset("Teams", None, None, "app", "ms-teams.exe")
-        preset = s.get_preset(pid)
-        assert preset["live_enabled"] is None and preset["live_names"] is None                         # nulo = padrão das Configurações
-    with Store.open_worker(tmp_path) as w:                                        # o processo ao vivo abre como worker
+        legacy = s._q("SELECT live_enabled, live_names FROM presets WHERE id = ?", (pid,))[0]
+        assert (legacy["live_enabled"], legacy["live_names"]) == (None, None)                            # nulo = padrão legado
+    with Store.open_worker(tmp_path) as w:
         assert w.schema_version() == LATEST
 
 
@@ -703,25 +702,6 @@ def test_v8_ids_never_repeat_and_snapshot_reads_one_state(tmp_path):
             with s.snapshot():                                                                   # reentrante
                 assert s._q("SELECT COUNT(*) FROM meetings")[0][0] == first
         assert s._q("SELECT COUNT(*) FROM meetings")[0][0] == first + 1
-
-
-def test_captions_repo_inserts_lists_after_id_and_cascades(store):
-    from listener.store.captions import CaptionInsert
-
-    mid = store.create_meeting("ao vivo", None, None, None)
-    ana = store.people.create_person("Ana", role="CFO")
-    a = store.captions.insert(CaptionInsert(mid, "R", 5200, 9800, "segundo", ana, "Ana — CFO", 0.71, "faster-whisper:small:int8", 6400))
-    b = store.captions.insert(CaptionInsert(mid, "L", 1000, 4000, "primeiro"))
-    rows = store.captions.list_for_meeting(mid)
-    assert [r["text"] for r in rows] == ["primeiro", "segundo"]                      # ordem de tempo, não de id
-    r = rows[1]
-    assert (r["channel"], r["person_id"], r["label"], r["latency_ms"]) == ("R", ana, "Ana — CFO", 6400)
-    assert r["model"] == "faster-whisper:small:int8"
-    assert r["confidence"] == pytest.approx(0.71) and r["created_at"] and rows[0]["confidence"] is None
-    assert [x["id"] for x in store.captions.list_for_meeting(mid, after_id=a)] == [b]
-    assert store.captions.count(mid) == 2 and store.captions.last_id(mid) == b
-    store.delete_meeting(mid)                                                          # Cancelar: a FK em cascata limpa as legendas
-    assert store.captions.count(mid) == 0
 
 
 def test_providers_repo_whitelist_active_and_upsert_keeps_fields(store):

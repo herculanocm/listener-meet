@@ -145,7 +145,7 @@ def run_cpu_probe(
     stop_fn: Callable[[subprocess.Popen[str], str, str, int | None], None],
     api_fn: Callable[..., dict[str, Any]],
 ) -> dict[str, Any]:
-    """Critério 7 (F6.6, D-149): grava `seconds` s sem legenda ao vivo e mede a CPU só do processo do serviço."""
+    """Critério 7 (F6.6, D-149): grava `seconds` s e mede a CPU só do processo do serviço."""
     db_dir = Path(tempfile.mkdtemp(prefix="lm-probe-f66-cpu-"))
     proc: subprocess.Popen[str] | None = None
     url, token, service_pid = "", "", None
@@ -155,7 +155,7 @@ def run_cpu_probe(
             raise RuntimeError("handshake do serviço não trouxe pid válido")
         started = api_fn(
             f"{url}/api/recording/start", token, method="POST",
-            body={"source_kind": "system", "live_enabled": False, "title": "sonda-f66-cpu"},
+            body={"source_kind": "system", "title": "sonda-f66-cpu"},
         )
         mid = int(started["meeting_id"])
         try:

@@ -90,18 +90,16 @@ def test_pyannote_turns_overlaps_and_probe_are_pure(forget_adapters):
 
 def test_adapter_modules_are_not_imported_by_app_modules_statically():
     """Regra dura (F2 item 1) conferida no código-fonte: imports de módulo (fora de função) de torch, faster_whisper,
-    pyannote, whisper.py, pyannote.py e models.py não aparecem no que o app importa. F4: o lado do app do ao vivo
-    (`live/__init__.py`, `client.py`, `protocol.py`) e o `names.py` puro também, e o onnxruntime (VAD) entra na lista. F5: o
-    pacote `rag/` e o runner do índice também. F5.1 (A-13): `tokenizers` e `docx` entram na lista e o pacote `llm/` (onde
-    mora o embedder local) também."""
+    pyannote, whisper.py, pyannote.py e models.py não aparecem no que o app importa. F5: o pacote `rag/` e o runner do índice
+    também. F5.1 (A-13): `onnxruntime`, `tokenizers` e `docx` entram na lista e o pacote `llm/` (onde mora o embedder local)
+    também."""
     import ast
 
     root = Path(__file__).resolve().parent.parent / "listener"
     app_files = [*(root / "service").glob("*.py"), root / "__main__.py", root / "pipeline" / "runner.py", root / "pipeline" / "worker.py",
                  root / "pipeline" / "estimate.py", root / "pipeline" / "types.py", root / "pipeline" / "base.py",
                  root / "pipeline" / "windows.py", root / "pipeline" / "align.py", root / "pipeline" / "profiles.py",
-                 root / "pipeline" / "stitch.py", root / "live" / "__init__.py", root / "live" / "client.py", root / "live" / "protocol.py",
-                 root / "live" / "names.py", *(root / "rag").glob("*.py"), root / "pipeline" / "index_steps.py",
+                 root / "pipeline" / "stitch.py", *(root / "rag").glob("*.py"), root / "pipeline" / "index_steps.py",
                  *(root / "llm").glob("*.py")]
     banned = {"torch", "faster_whisper", "pyannote", "whisperx", "ctranslate2", "huggingface_hub", "onnxruntime", "tokenizers", "docx"}
     banned_local = {"whisper", "pyannote", "models"}
@@ -152,3 +150,48 @@ def test_llm_sdks_are_not_imported_at_module_level_outside_the_adapters():
             at_top = node in tree.body
             offenders += [f"{path.name}: {n}" for n in names if n in never or (top and at_top and n in banned)]
     assert offenders == []
+
+
+def test_each_adapter_sends_the_image_the_way_its_api_asks():
+    """ImagePart em cada adaptador (Gemini depois do texto, OpenAI em data URL com `detail`, Claude antes do texto e sem
+    cair no filtro da mensagem em branco)."""
+    import base64
+
+    from listener.llm.anthropic_request import conversation
+    from listener.llm.gemini import GeminiProvider
+    from listener.llm.openai import OpenAIProvider
+    from listener.llm.types import ImagePart, LlmTask, Message, Request, Role
+    from tests.test_llm_adapters import OpenAIStub
+
+    img = ImagePart(b"\xff\xd8jpeg-da-tela", "image/jpeg", 1600, 900, "tela: janela do Teams")
+    b64 = base64.b64encode(img.data).decode("ascii")
+    req = Request(LlmTask.CHAT, "m", (Message(Role.SYSTEM, "sistema"), Message(Role.USER, "o pedido", images=(img,))))
+    _sys, contents = GeminiProvider._contents(req)
+    assert contents[-1]["parts"] == [{"text": "o pedido"}, {"inline_data": {"data": img.data, "mime_type": "image/jpeg"}}]
+    _sys, items = OpenAIProvider("k", client=OpenAIStub())._input(req)
+    assert items[-1]["content"][1] == {"type": "input_image", "image_url": f"data:image/jpeg;base64,{b64}", "detail": "high"}
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}}
+    _sys, msgs = conversation(req, "anthropic")
+    assert msgs == [{"role": "user", "content": [image, {"type": "text", "text": "o pedido"}]}]
+    only_req = Request(LlmTask.CHAT, "m", (Message(Role.USER, "   ", images=(img,)),))
+    _sys, only = conversation(only_req, "anthropic")                             # sem texto, a imagem fica
+    assert only == [{"role": "user", "content": [image]}]
+    assert img.describe() == "tela: janela do Teams, 1600x900, 0 kB" and req.image_count == 1
+
+
+def test_the_image_capability_comes_from_the_table_and_never_from_the_old_model_cache(store):
+    from listener.llm.jobconfig import image_capable
+    from listener.llm.models_table import model_info
+    from listener.llm.types import Capability
+
+    assert not image_capable(store)                                              # sem chave
+    store.providers.update_provider("gemini", api_key="AIzaSy-chave-teste-ABCDEFGH12345678", fast_model="gemini-2.5-flash",
+                                    strong_model="gemini-2.5-pro",
+                                    models_json='[{"id": "gemini-2.5-flash", "capabilities": ["text", "json"]}]')
+    assert image_capable(store)                                                  # A-12: o cache antigo não tem `image_in`
+    store.providers.update_provider("gemini", fast_model="gemini-embedding-001")
+    assert not image_capable(store)                                              # uma família sem imagem (A05)
+    for kind, model, ok in (("openai", "gpt-4.1-mini", True), ("openai", "gpt-5", True), ("openai", "o4-mini", True),
+                            ("openai", "gpt-4o-audio-preview", False), ("openai", "gpt-3.5-turbo", False),
+                            ("anthropic", "claude-haiku-5-5", True), ("gemini", "gemini-3.8-flash", True)):
+        assert (Capability.IMAGE_IN in model_info(kind, model).capabilities) is ok, model      # A03: a tabela da OpenAI

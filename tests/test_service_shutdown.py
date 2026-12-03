@@ -59,7 +59,7 @@ def test_shutdown_route_saves_open_chunk_and_enqueues_meeting(
 ) -> None:
     """F6.3 (0A.4, CP3): desligar gravando salva o pedaço aberto, tira de RECORDING e enfileira a reunião."""
     server, rt, plat, store, t = svc
-    code, started = _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})
+    code, started = _req(server, "POST", "/api/recording/start", {"source_kind": "system"})
     assert code == 200 and started["active"] is True
     mid = int(started["meeting_id"])
 

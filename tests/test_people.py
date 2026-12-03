@@ -12,7 +12,6 @@ from listener.model import ClusterStatus, JobStatus, SummaryKind
 from listener.pipeline import llm_steps, review, review_person
 from listener.rag.index import sync_text
 from listener.store.actions import ActionInsert
-from listener.store.captions import CaptionInsert
 from listener.store.llm_calls import unpack_blob
 from tests.test_llm_steps import _ask, _pipeline, _provider_ready, _record, _run_llm
 
@@ -38,7 +37,11 @@ def test_forget_unlinks_every_table_and_the_id_never_comes_back(platform, store,
     ana = review_person.create_person(store, voices["SPK_0"]["id"], "Ana", "CFO", "Empresa X", CANARY)
     bia = store.people.create_person("Bia")
     store.segments.set_llm_suggestion(voices["SPK_1"]["id"], ana, "Ana", 0.7, "[]")
-    store.captions.insert(CaptionInsert(mid, "R", 0, 900, "oi", ana, "Ana — CFO", 0.9))
+    store._x(
+        "INSERT INTO captions(meeting_id, channel, t_start_ms, t_end_ms, text, person_id, label, confidence, created_at) "
+        "VALUES (?, 'R', 0, 900, 'oi', ?, 'Ana — CFO', 0.9, '2026-01-01T00:00:00-03:00')",
+        (mid, ana),
+    )
     summary = store._q("SELECT id FROM summaries LIMIT 1")
     store.actions.insert_many([ActionInsert(mid, int(summary[0]["id"]) if summary else 0, "fechar", "Ana", ana, None, None,
                                             None, None)])
@@ -55,7 +58,7 @@ def test_forget_unlinks_every_table_and_the_id_never_comes_back(platform, store,
     assert (spk0["status"], spk0["person_id"], spk0["decision_source"]) == (ClusterStatus.UNNAMED, None, None)
     assert (spk1["llm_person_id"], spk1["llm_name"], spk1["llm_evidence_json"]) == (None, None, None)
     assert store._q("SELECT COUNT(*) FROM segments WHERE person_id = ? OR role_at_time = 'CFO'", (ana,))[0][0] == 0
-    cap = store.captions.list_for_meeting(mid)[0]
+    cap = store._q("SELECT person_id, label, confidence, text FROM captions WHERE meeting_id = ?", (mid,))[0]
     assert (cap["person_id"], cap["label"], cap["confidence"], cap["text"]) == (None, None, None, "oi")       # a fala fica
     action = store.actions.list_for_meeting(mid, include_superseded=True)[0]
     assert (action["owner_person_id"], action["owner_text"]) == (None, "Ana")                                # texto da ata fica

@@ -59,7 +59,7 @@ def test_parent_killed_during_recording_saves_meeting_and_exits(
     t = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     t.start()
     try:
-        code, started = _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})
+        code, started = _req(server, "POST", "/api/recording/start", {"source_kind": "system"})
         assert code == 200 and started["active"] is True
         mid = int(started["meeting_id"])
         plat.pump(3.0)

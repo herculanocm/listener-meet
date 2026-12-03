@@ -12,17 +12,14 @@ import pytest
 
 from listener.capture.audio import encode_flac
 from listener.llm.fake import FakeProvider
-from listener.model import (ActionStatus, ChatRole, ClusterStatus, Evidence, EventType, LlmCallStatus, ScreenSource, ScreenStatus,
-                            SuggestStatus, SummaryKind)
+from listener.model import ActionStatus, ChatRole, ClusterStatus, EventType, LlmCallStatus, SummaryKind
 from listener.pipeline import review
 from listener.rag import chat_global, index
 from listener.store import Store, space
 from listener.store.actions import ActionInsert
-from listener.store.captions import CaptionInsert
 from listener.store.core import schema_for
 from listener.store.llm_calls import LlmCallInsert
 from listener.store.segments import ClusterInsert, SegmentInsert
-from listener.store.suggestions import OptionInsert, ScreenInsert, SuggestionInsert
 from listener.store.summaries import SummaryInsert
 from tests.test_rag_index import _pipeline_job, _ready
 
@@ -41,10 +38,37 @@ def _chunk(store: Store, mid: int, idx: int, seconds: float = 1.0) -> None:
     store.insert_chunk(mid, "R", idx, int(idx * seconds * 1000), len(x), 16000, 0, encode_flac(x, 16000))
 
 
+def _insert_legacy_live_rows(store: Store, mid: int, call_id: int) -> tuple[int, int]:
+    """Insere linhas legadas (v12, CP3) em `captions`, `suggestions`, `suggestion_options` e `suggestion_screens` via SQL."""
+    now = "2026-01-01T00:00:00-03:00"
+    store._x(
+        "INSERT INTO captions(meeting_id, channel, t_start_ms, t_end_ms, text, label, created_at) "
+        "VALUES (?, 'R', 0, 1000, 'bom dia', 'Ana', ?)",
+        (mid, now),
+    )
+    suggestion = store.core.insert(
+        "INSERT INTO suggestions(meeting_id, t_ms, mode, until_caption_id, t_until_ms, anchored, raw_chars, input_chars, "
+        "thread_summary, text_llm, provider, model, prompt_version, call_id, cost_usd, first_ms, total_ms, status, created_at) "
+        "VALUES (?, 4000, 'fala', 1, 1000, 1, 7, 7, 'fio', '{}', 'fake', 'm', 'suggest/1.0', ?, 0.001, 900, 1800, 'ok', ?)",
+        (mid, call_id, now),
+    )
+    option = store.core.insert(
+        "INSERT INTO suggestion_options(suggestion_id, idx, kind, text, facts_json, evidence, rating, reason, rated_at) "
+        "VALUES (?, 0, 'Perguntar', 'e o prazo?', '[]', 'sem_evidencia', 0, 'genérica', ?)",
+        (suggestion, now),
+    )
+    store._x(
+        "INSERT INTO suggestion_screens(suggestion_id, status, source, app, width, height, bytes, covered, thumb, data) "
+        "VALUES (?, 'enviada', 'janela', 'janela do Teams', 1600, 900, 200000, 0, ?, ?)",
+        (suggestion, b"miniatura", b"copia"),
+    )
+    return suggestion, option
+
+
 def full_meeting(store: Store, title: str = "Comitê") -> dict[str, Any]:
-    """Uma reunião com linha em toda tabela que tem `meeting_id` (e nas filhas delas): áudio, marcador, evento, job com
-    artefato, vozes confirmadas e corrigidas (amostras e revisões), falas, legenda, ata editada, ação feita, chamada de LLM,
-    chat da reunião, trechos e vetores da busca e uma conversa global que a cita."""
+    """Uma reunião com linha em toda tabela que tem `meeting_id` (e nas filhas delas, incluindo as legadas v12): áudio,
+    marcador, evento, job com artefato, vozes confirmadas e corrigidas (amostras e revisões), falas, legenda legada, ata
+    editada, ação feita, chamada de LLM, chat da reunião, trechos e vetores da busca e uma conversa global que a cita."""
     ana, bia = store.people.create_person("Ana"), store.people.create_person("Bia")
     mid = store.create_meeting(title, "teams", None, "Ana, Bia")
     _chunk(store, mid, 0)
@@ -62,7 +86,6 @@ def full_meeting(store: Store, title: str = "Comitê") -> dict[str, Any]:
     review.confirm(store, cids["SPK_0"], ana)
     review.confirm(store, cids["SPK_1"], ana)
     review.confirm(store, cids["SPK_1"], bia)                 # a correção: invalida a amostra e grava a revisão do perfil
-    store.captions.insert(CaptionInsert(mid, "R", 0, 1000, "bom dia", label="Ana"))
     sid = store.summaries.insert(SummaryInsert(mid, SummaryKind.MINUTES, "{}", "## Ata", "fake", "m", "minutes/1.2", job, None, "pt-BR"))
     store.summaries.set_text_edited(sid, "## Ata editada")
     aid = store.actions.insert_many([ActionInsert(mid, sid, "mandar a planilha", None, ana, None, 1000, None, job)])[0]
@@ -75,12 +98,7 @@ def full_meeting(store: Store, title: str = "Comitê") -> dict[str, Any]:
     store.chat.add(None, ChatRole.USER, "e o caixa?", thread_id=thread)
     store.chat.add(None, ChatRole.ASSISTANT, "Apertado [R1 00:04].", citations=[{"alias": "R1", "meeting_id": mid, "t_ms": 4000}],
                    thread_id=thread)
-    suggestion = store.suggestions.insert(SuggestionInsert(mid, 4000, "fala", None, None, 0, 1, 1000, True, 7, 7, "fio", None, "{}", "fake",
-                                                           "m", "suggest/1.0", call, 0.001, False, 900, 1800, SuggestStatus.OK, None))
-    option = store.suggestions.insert_options(suggestion, [OptionInsert(0, "Perguntar", "e o prazo?", "[]", Evidence.NONE)])[0]
-    store.suggestions.set_rating(option, 0, "genérica")                       # F5.20: a avaliação vai com a reunião
-    store.suggestions.insert_screen(ScreenInsert(suggestion, ScreenStatus.SENT, ScreenSource.WINDOW, "janela do Teams", 1600, 900,
-                                                 200_000, 0, b"miniatura", b"copia"))          # F5.21 (A-24): a tela também
+    suggestion, option = _insert_legacy_live_rows(store, mid, call)
     _ready(store)
     index.sync_text(store, mid)
     index.fill_vectors(store, mid, provider=FakeProvider())
@@ -121,9 +139,10 @@ def test_delete_leaves_no_row_of_the_meeting_in_any_table_and_keeps_profiles(sto
     assert store.get_meeting(mid) is None and store.list_chunks(mid) == [] and store.orphan_report() == {}
     assert {t: _count(store, t, mid) for t in tables if t not in TOUCHED} == dict.fromkeys(set(tables) - set(TOUCHED), 0)
     assert store._q("SELECT COUNT(*) FROM job_artifacts WHERE job_id = ?", (m["job"],))[0][0] == 0
-    assert store.suggestions.get(m["suggestion"]) is None and store.suggestions.get_option(m["option"]) is None   # F5.20: em cascata
-    assert store.suggestions.screens_for_meeting(mid) == {} and store.suggestions.screen_copy(m["suggestion"]) is None   # F5.21
-    assert store.suggestions.screens_for_meeting(kept["mid"]) != {}
+    assert store._q("SELECT COUNT(*) FROM suggestions WHERE id = ?", (m["suggestion"],))[0][0] == 0            # v12: em cascata
+    assert store._q("SELECT COUNT(*) FROM suggestion_options WHERE id = ?", (m["option"],))[0][0] == 0
+    assert store._q("SELECT COUNT(*) FROM suggestion_screens WHERE suggestion_id = ?", (m["suggestion"],))[0][0] == 0
+    assert store._q("SELECT COUNT(*) FROM suggestion_screens WHERE suggestion_id = ?", (kept["suggestion"],))[0][0] == 1
     assert store._q(f"SELECT COUNT(*) FROM rag_vectors WHERE chunk_id IN ({','.join('?' * len(chunk_ids))})", tuple(chunk_ids))[0][0] == 0  # noqa: S608
     # A-34: os perfis iguais; as amostras ficam (vetor, fonte, perfil e reunião) sem o vínculo de voz e fala
     assert _profiles(store) == profiles and _samples(store, mid) == samples

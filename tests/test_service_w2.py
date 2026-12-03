@@ -18,26 +18,24 @@ from listener.store import Store
 from listener.store.llm_calls import LlmCallInsert
 from listener.store.segments import ClusterInsert, SegmentInsert
 from tests.log_privacy import F510_ALLOWED_CALLS, F520_FORBIDDEN, FORBIDDEN, leaks
-from tests.test_service_api import TEST_AUTH, _req, svc  # noqa: F401
-from tests.test_service_live import _wait_event
+from tests.test_service_api import TEST_AUTH, _req, _wait_event, svc  # noqa: F401
 
 
 def _json_req(server: ServiceServer, method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, Any]:
     return _req(server, method, path, body, auth=TEST_AUTH)
 
 
-def test_recording_snapshot_exposes_caption_tray_and_post_recording_flow(
+def test_recording_post_recording_flow_and_generate(
     svc: tuple[ServiceServer, ServiceRuntime, Store],  # noqa: F811
 ) -> None:
     server, rt, store = svc
     store.providers.update_provider("gemini", api_key="AIzaSy-teste-w21-123456")
     store.providers.set_role("llm", "gemini")
-    store.set_setting("live.caption_tray", "False")
 
     sub = rt.bus.subscribe()
     try:
-        code, snap = _json_req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})
-        assert code == 200 and snap["active"] is True and snap["caption_tray"] is False
+        code, snap = _json_req(server, "POST", "/api/recording/start", {"source_kind": "system"})
+        assert code == 200 and snap["active"] is True and "caption_tray" not in snap
 
         code_stop, summary = _json_req(server, "POST", "/api/recording/stop", {})
         assert code_stop == 200 and summary["has_llm_key"] is True

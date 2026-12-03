@@ -121,10 +121,7 @@ def test_learning_memos_and_glossary_promotion(svc: tuple[ServiceServer, Service
     assert code_put == 200 and state["minutes"]["memo"] == "Preferir tópicos curtos." and state["minutes"]["learn"] is False
 
     code_clr, state_clr = _json_req(server, "PUT", "/api/learning/memo/minutes", {"memo": ""})
-    assert code_clr == 200 and state_clr["minutes"]["memo"] == ""
-
-    code_sug, state_sug = _json_req(server, "PUT", "/api/learning/memo/suggest", {"memo": "Ser direto nas falas."})
-    assert code_sug == 200 and state_sug["suggest"]["memo"] == "Ser direto nas falas."
+    assert code_clr == 200 and state_clr["minutes"]["memo"] == "" and "suggest" not in state_clr
 
     mid = store.create_meeting("Migração pyside", "ms-teams.exe", None, None)
     sid = store.summaries.insert(SummaryInsert(mid, SummaryKind.MINUTES, "{}", "Revisar pyside e fastapi.", "gemini", "m",

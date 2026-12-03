@@ -77,12 +77,12 @@ def test_versions_line_and_excepthooks(tmp_path):
 
 
 def test_the_opening_lines_never_carry_the_database_folder():
-    """D-053 / D-092: a linha de abertura do log do serviço, do worker e do ao vivo não leva a pasta do banco."""
+    """D-053 / D-092: a linha de abertura do log do serviço e do worker não leva a pasta do banco."""
     import ast
 
     from tests.log_privacy import ROOT
 
-    opening_modules = tuple(ROOT / p for p in ("listener/service/server.py", "listener/pipeline/worker.py", "listener/live/proc.py"))
+    opening_modules = tuple(ROOT / p for p in ("listener/service/server.py", "listener/pipeline/worker.py"))
     for module in opening_modules:
         tree = ast.parse(module.read_text(encoding="utf-8"))
         calls = [

@@ -233,7 +233,7 @@ def _measure_recording_unplug_and_switch(
     *, interactive: bool, phase_s: float, record_s: float, mic_raw_id: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     g0 = _count_guard_logs(log_path)
-    start_body: dict[str, Any] = {"source_kind": "system", "live_enabled": False, "title": "sonda-f66"}
+    start_body: dict[str, Any] = {"source_kind": "system", "title": "sonda-f66"}
     if mic_raw_id:
         start_body["mic_device_id"] = mic_raw_id
     started = _api_json(f"{url}/api/recording/start", token, method="POST", body=start_body)

@@ -51,7 +51,7 @@ def test_lost_mic_emits_device_lost_sse_and_reopens_within_six_seconds(tmp_path:
     rt.device_liveness = DeviceLivenessLoop(interval_s=0.02)
     q = rt.bus.subscribe()
     try:
-        started = rt.start_recording({"source_kind": "system", "live_enabled": False})
+        started = rt.start_recording({"source_kind": "system"})
         mid = int(started["meeting_id"])
         assert started["lost_channels"] == []
         loop_thread = rt.device_liveness.last_thread
@@ -97,7 +97,7 @@ def test_lost_output_emits_device_lost_and_device_back_via_sse(tmp_path: Path) -
     rt.device_liveness = DeviceLivenessLoop(interval_s=0.02)
     q = rt.bus.subscribe()
     try:
-        rt.start_recording({"source_kind": "system", "live_enabled": False})
+        rt.start_recording({"source_kind": "system"})
         plat.pump(0.5)
         plat.kill_r()
         plat.system_fail = True
@@ -133,7 +133,7 @@ def test_reopen_on_fallback_mic_publishes_device_change_without_device_name(tmp_
     rt.device_liveness = DeviceLivenessLoop(interval_s=0.02)
     q = rt.bus.subscribe()
     try:
-        started = rt.start_recording({"source_kind": "system", "mic_device_id": headset.id, "live_enabled": False})
+        started = rt.start_recording({"source_kind": "system", "mic_device_id": headset.id})
         plat.pump(0.5)
         mic = next(s for s in reversed(plat.mic_streams) if s.started and not s.stopped)
         mic.die()
@@ -204,7 +204,7 @@ def test_off_main_thread_refusal_causes_no_false_lost_log_spam_or_channel_drop(
     plat.refresh_audio_devices = _refuse_refresh  # type: ignore[method-assign]
     rt = ServiceRuntime(store, plat)
     try:
-        started = rt.start_recording({"source_kind": "system", "live_enabled": False})
+        started = rt.start_recording({"source_kind": "system"})
         mid = int(started["meeting_id"])
         sess = rt.active_session()
         tracker = DeviceLivenessTracker(sess.recorder, store, rt.bus, mid)

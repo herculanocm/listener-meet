@@ -1,11 +1,15 @@
 """As peças da plataforma simulada (F5.9 L1a, de `fake_platform.py`, que estava no limite de 500 linhas): a stream dirigida
-pelo relógio manual, o mudo, os atalhos e o filho ao vivo silencioso. `fake_platform.py` as reexporta."""
+pelo relógio manual, o mudo, os atalhos, o filho silencioso (`FakeChild`), o filho em thread com pipes reais (`ThreadChild`)
+e gerador de tom (`tone`). `fake_platform.py` reexporta as peças da plataforma."""
 from __future__ import annotations
 
 import math
+import os
 import subprocess
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from typing import BinaryIO
 
 import numpy as np
 
@@ -165,7 +169,7 @@ class _ChildStdout:
 
 
 class FakeChild:
-    """Filho ao vivo silencioso (F4): guarda o que recebe no stdin, não escreve nada e sai com 0 no EOF ou no kill."""
+    """Filho silencioso para `spawn_child`: guarda o que recebe no stdin, não escreve nada e sai com 0 no EOF ou no kill."""
 
     def __init__(self, argv: list[str], env: Mapping[str, str] | None, pid: int, ignore_eof: bool = False):
         self.argv = list(argv)
@@ -189,6 +193,59 @@ class FakeChild:
     def kill(self) -> None:
         self.killed = True
         self.done.set()
+
+    def terminate(self) -> None:
+        self.kill()
+
+
+def tone(seconds: float, freq: float = 220.0, amplitude: float = 0.3, rate: int = 16000, phase: int = 0) -> np.ndarray:
+    """Senoide float32 para testes de áudio e referência de voz."""
+    n = np.arange(phase, phase + round(seconds * rate))
+    return (amplitude * np.sin(2 * np.pi * freq * n / rate)).astype(np.float32)
+
+
+class ThreadChild:
+    """`subprocess.Popen` simulado para `spawn_child`: roda o filho numa thread com `os.pipe()` nos dois sentidos.
+    `kill()` fecha o stdin; `wait()` espera a thread."""
+
+    def __init__(self, target: Callable[[BinaryIO, BinaryIO], int], pid: int = 9000, argv: list[str] | None = None):
+        r_in, w_in = os.pipe()
+        r_out, w_out = os.pipe()
+        self.stdin = os.fdopen(w_in, "wb")
+        self.stdout = os.fdopen(r_out, "rb")
+        self._child_in = os.fdopen(r_in, "rb")
+        self._child_out = os.fdopen(w_out, "wb")
+        self.pid = pid
+        self.argv = list(argv or [])
+        self.returncode: int | None = None
+        self.killed = False
+        self._thread = threading.Thread(target=self._run, args=(target,), name=f"fake-child-{pid}", daemon=True)
+        self._thread.start()
+
+    def _run(self, target: Callable[[BinaryIO, BinaryIO], int]) -> None:
+        try:
+            self.returncode = target(self._child_in, self._child_out)
+        except BaseException:
+            self.returncode = 1
+            raise
+        finally:
+            for f in (self._child_out, self._child_in):
+                with suppress(Exception):
+                    f.close()
+
+    def poll(self) -> int | None:
+        return None if self._thread.is_alive() else self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        self._thread.join(timeout)
+        if self._thread.is_alive():
+            raise subprocess.TimeoutExpired(self.argv or ["fake-child"], timeout or 0.0)
+        return self.returncode if self.returncode is not None else 1
+
+    def kill(self) -> None:
+        self.killed = True
+        with suppress(Exception):
+            self.stdin.close()
 
     def terminate(self) -> None:
         self.kill()

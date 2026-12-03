@@ -1,6 +1,5 @@
-"""F6.1 Lote 6.1C (D-122, U-193, U-194): resumos de tela na ata (direta e hierárquica por janela de bloco),
-reconciliação de ações abertas entre reuniões (sem fechar automaticamente, CP3) e aviso explícito de busca lexical
-(`hybrid=False`) no agente semântico."""
+"""F6.1 Lote 6.1C (D-122, U-193, U-194): reconciliação de ações abertas entre reuniões (sem fechar automaticamente, CP3)
+e aviso explícito de busca lexical (`hybrid=False`) no agente semântico."""
 from __future__ import annotations
 
 import json
@@ -17,8 +16,8 @@ from listener.llm.prompts.rag_chat import ExcerptLine, MeetingBlock
 from listener.llm.registry import RetryingProvider
 from listener.llm.schema import check_strict, validate
 from listener.llm.types import LlmTask, Request
-from listener.model import ActionStatus, JobKind, JobStatus, SuggestMode, SuggestStatus, SummaryKind
-from listener.pipeline import llm_hierarchical, llm_steps
+from listener.model import ActionStatus, JobKind, JobStatus, SummaryKind
+from listener.pipeline import llm_steps
 from listener.pipeline.action_reconcile import (OpenActionRef, ignore_proposal, load_open_actions, pending_proposals,
                                                 validate_resolved_actions)
 from listener.pipeline.llm_steps import LlmJobRunner
@@ -26,7 +25,6 @@ from listener.rag import agent, agent_results, dictionary, index, search, semant
 from listener.store import Store
 from listener.store.actions import ActionInsert
 from listener.store.segments import SegmentInsert
-from listener.store.suggestions import SuggestionInsert
 from listener.store.summaries import SummaryInsert
 
 
@@ -52,78 +50,7 @@ def _meeting_with_segments(store: Store, title: str, segments: list[tuple[int, i
     return mid, job_id, seg_ids
 
 
-def _add_suggestion_screen(store: Store, mid: int, t_ms: int, screen_summary: str | None) -> int:
-    return store.suggestions.insert(SuggestionInsert(
-        mid, t_ms, str(SuggestMode.SPEAK), None, None, 0, 0, t_ms, False, 10, 10, None, None, None,
-        "gemini", "fake-fast", "suggest/1.1", None, None, False, 10, 20, SuggestStatus.OK, None, screen_summary,
-    ))
-
-
-# ---------------------------------------------------------------- 1. screen_summary na Ata
-def test_all_screen_summaries_chronological_and_minutes_prompt_parity(store: Store):
-    mid = store.create_meeting("Revisão de painel", None, None, None)
-    _add_suggestion_screen(store, mid, 120_000, "Planilha de custos Q4")
-    _add_suggestion_screen(store, mid, 30_000, "Slide de metas 2027")
-    _add_suggestion_screen(store, mid, 60_000, None)
-    _add_suggestion_screen(store, mid, 75_000, "   ")
-    _add_suggestion_screen(store, mid, 30_000, "Gráfico de receita")
-
-    got = store.suggestions.all_screen_summaries(mid)
-    assert got == [(30_000, "Slide de metas 2027"), (30_000, "Gráfico de receita"), (120_000, "Planilha de custos Q4")]
-    assert len(store.suggestions.all_screen_summaries(mid, limit=2)) == 2
-
-    mctx = MeetingCtx("Revisão", "2026-10-10", None, (), (), "pt-BR")
-    lines = (Line(1, 0, "Ana", "olá"),)
-    people = (Person(1, "Ana"),)
-    base = minutes_prompt.build(minutes_prompt.MinutesCtx(mctx, lines, people))
-    empty = minutes_prompt.build(minutes_prompt.MinutesCtx(mctx, lines, people, screens=(), open_actions=()))
-    assert base == empty
-
-    with_screens = minutes_prompt.build(minutes_prompt.MinutesCtx(mctx, lines, people, screens=got))
-    user_text = with_screens[1].text
-    assert "Telas vistas durante a reunião (contexto visual):" in user_text
-    assert "- [00:30] Slide de metas 2027" in user_text
-    assert "- [02:00] Planilha de custos Q4" in user_text
-
-
-def test_minutes_hierarchical_filters_screen_summaries_per_block(store: Store):
-    _setup_provider(store)
-    ana = store.people.create_person("Ana", role="CFO")
-    # 3 trechos bem espaçados no tempo (> MINUTES_OVERLAP falas no meio) para cada bloco cobrir só sua janela
-    segs = (
-        [(i * 2_000, i * 2_000 + 1_500, "abertura " + ("detalhe " * 35), ana) for i in range(8)]
-        + [(200_000 + i * 2_000, 200_000 + i * 2_000 + 1_500, "meio " + ("assunto " * 35), ana) for i in range(8)]
-        + [(500_000 + i * 2_000, 500_000 + i * 2_000 + 1_500, "fechamento " + ("decisao " * 35), ana) for i in range(8)]
-    )
-    mid, parent, _ = _meeting_with_segments(store, "Longa", segs)
-    _add_suggestion_screen(store, mid, 5_000, "Tela do bloco inicial")
-    _add_suggestion_screen(store, mid, 505_000, "Tela do bloco final")
-    _add_suggestion_screen(store, mid, 900_000, "Tela distante sem bloco")
-
-    ctx = llm_steps.build_context(store, mid, parent)
-    assert ctx.screens == ((5_000, "Tela do bloco inicial"), (505_000, "Tela do bloco final"), (900_000, "Tela distante sem bloco"))
-    end_by_id = {int(s["id"]): int(s["t_end_ms"]) for s in ctx.segments}
-    assert llm_hierarchical.block_screens(ctx.screens, ctx.lines[:8], end_by_id=end_by_id) == ((5_000, "Tela do bloco inicial"),)
-    assert llm_hierarchical.block_screens(ctx.screens, ctx.lines[16:], end_by_id=end_by_id) == ((505_000, "Tela do bloco final"),)
-
-    # Força modo hierárquico via janela pequena e verifica que os mapas recebem telas filtradas por bloco
-    llm_job = llm_steps.enqueue_llm_job(store, mid, ["minutes"], parent_job_id=parent, requested=True)
-    assert llm_job is not None
-    job = store.jobs.claim(pid=2, config_json=llm_steps.llm_config_snapshot(store), kinds=("llm",))
-    assert job is not None
-    fake = FakeProvider(input_limit=14_000)
-    runner = LlmJobRunner(store, job, provider=fake, heartbeat_thread=False)
-    runner._window = lambda strong: 14_000  # type: ignore[method-assign]
-    assert runner.run() == JobStatus.DONE
-    calls = fake.calls(LlmTask.MINUTES)
-    assert len(calls) >= 4  # >= 3 blocos mapa + 1 redução
-    map_prompts = [c.messages[1].text for c in calls[:-1]]
-    assert any("Tela do bloco inicial" in t and "Tela do bloco final" not in t for t in map_prompts)
-    assert any("Tela do bloco final" in t and "Tela do bloco inicial" not in t for t in map_prompts)
-    assert all("Tela distante sem bloco" not in t for t in map_prompts)
-
-
-# ---------------------------------------------------------------- 2. Reconciliação de ações (U-193)
+# ---------------------------------------------------------------- 1. Reconciliação de ações (U-193)
 def test_list_open_for_people_filters_and_orders(store: Store):
     ana = store.people.create_person("Ana", role="CFO")
     bia = store.people.create_person("Bia", role="PM")

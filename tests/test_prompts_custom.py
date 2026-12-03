@@ -49,7 +49,7 @@ def _language(name: str) -> str:
     module, _fn, ctx = pc.CASES[name]
     if module is prompts.transcribe:
         return "português" if ctx.language == "pt" else ORIGINAL_LANGUAGE
-    asks = (prompts.rag_chat, prompts.rag_sql, prompts.rag_answer, prompts.glossary, prompts.suggest_memo,
+    asks = (prompts.rag_chat, prompts.rag_sql, prompts.rag_answer, prompts.glossary,
             prompts.minutes_memo)   # o idioma no contexto
     code = ctx.output_language if module in asks else ctx.meeting.output_language
     return {"pt-BR": "português do Brasil", "en": "inglês"}[code]
@@ -74,9 +74,9 @@ def test_the_default_prompt_is_byte_identical_to_the_frozen_copy(name):
 def test_every_version_is_the_pt_br_major():
     """D-071: o idioma mudou em todos os módulos e cada um subiu a versão major (as chamadas gravadas antes ficam em 1.x)."""
     versions = {str(t): prompts.prompt_version(t) for t in prompts.EDITABLE}
-    fresh = {"rag_sql": "1.1", "rag_answer": "1.0", "suggest": "1.2", "suggest_memo": "1.0",
+    fresh = {"rag_sql": "1.1", "rag_answer": "1.0",
              "minutes": "2.2", "glossary": "2.1", "title": "2.1", "identify": "2.1",
-             "minutes_memo": "1.0"}   # F5.10, F5.20, F5.21, F6.1, F6.2
+             "minutes_memo": "1.0"}   # F5.10, F6.1, F6.2
     assert versions == {t: f"{t}/{fresh.get(t, '2.0')}" for t in prompt_settings.TASKS if t != "rag_chat"}
     assert prompts.prompt_version(LlmTask.TEST) == "test/2.0" and prompts.prompt_version(LlmTask.RAG_CHAT) == "rag_chat/2.0"
     assert tuple(str(t) for t in prompts.EDITABLE) == prompt_settings.TASKS[:-1] and LlmTask.TEST not in prompts.EDITABLE
@@ -103,7 +103,7 @@ def test_custom_instructions_reach_the_call_with_contract_and_data_intact(name):
 
 def _language_code(name: str) -> str:
     module, _fn, ctx = pc.CASES[name]
-    asks = (prompts.rag_chat, prompts.rag_sql, prompts.rag_answer, prompts.glossary, prompts.suggest_memo,
+    asks = (prompts.rag_chat, prompts.rag_sql, prompts.rag_answer, prompts.glossary,
             prompts.minutes_memo)
     return ctx.output_language if module in asks else ctx.meeting.output_language
 

@@ -1,4 +1,4 @@
-"""Carga dos modelos como o worker (`pipeline/pyannote.py`, `pipeline/whisper.py`) e o filho ao vivo (`live/proc.py`) fazem:
+"""Carga dos modelos como o worker (`pipeline/pyannote.py`, `pipeline/whisper.py`) faz:
 torch importado antes do CTranslate2 em todo processo com os dois (o `libiomp5md.dll` em dobro, maquina.md), a pasta de
 modelos do app e o token do banco real. Também o glossário de teste e o prompt do runner (`runner.build_prompt`), e os
 filtros de segmento do adaptador (`no_speech_prob`, `avg_logprob`)."""
@@ -59,25 +59,6 @@ def transcriber(config: Any, threads: int) -> tuple[Any, float]:
     t0 = time.perf_counter()
     t._load()
     return t, round(time.perf_counter() - t0, 2)
-
-
-def live_whisper(config: Any, model: str, threads: int) -> tuple[Any, float]:
-    """O `WhisperLive` do filho ao vivo (`small` int8, beam 1, sem timestamps) e os segundos da carga."""
-    from listener.live.client import live_models_dir, whisper_model_dir
-    from listener.live.proc import WhisperLive
-
-    path = whisper_model_dir(live_models_dir(config.models_dir), model)
-    if not (path / "model.bin").exists():
-        raise SystemExit(f"modelo {model} do ao vivo ausente na pasta de modelos: prepare nas Configurações (Ao vivo)")
-    t0 = time.perf_counter()
-    w = WhisperLive(path, model, threads)
-    return w, round(time.perf_counter() - t0, 2)
-
-
-def live_prompt(previous: str = "") -> str:
-    from listener.live.proc import build_prompt, glossary_terms
-
-    return build_prompt(glossary_terms(TEST_GLOSSARY), previous)
 
 
 def runner_prompt(with_context: bool) -> str:

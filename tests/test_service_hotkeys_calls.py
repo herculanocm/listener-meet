@@ -96,7 +96,7 @@ def test_hotkeys_register_reload_and_dispatch_actions(svc_calls: Any) -> None:
     pause_combo = store.get_setting("hotkeys.pause")
     mark_combo = store.get_setting("hotkeys.mark")
     stop_combo = store.get_setting("hotkeys.stop")
-    assert {start_combo, history_combo, mute_combo, pause_combo, mark_combo, stop_combo} <= set(plat._hk.registered)
+    assert set(plat._hk.registered) == {start_combo, history_combo, mute_combo, pause_combo, mark_combo, stop_combo}
 
     _fire(plat._hk.registered[start_combo])
     ev_start = _wait_event(sub, "hotkey.action", lambda d: d.get("action") == "start")
@@ -106,7 +106,7 @@ def test_hotkeys_register_reload_and_dispatch_actions(svc_calls: Any) -> None:
     ev_hist = _wait_event(sub, "hotkey.action", lambda d: d.get("action") == "history")
     assert ev_hist["section"] == "meetings" and ev_hist["focus_search"] is True
 
-    code, started = _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})
+    code, started = _req(server, "POST", "/api/recording/start", {"source_kind": "system"})
     assert code == 200 and started["active"] is True
 
     _fire(plat._hk.registered[mute_combo])
@@ -138,7 +138,7 @@ def test_system_mic_mute_poller_syncs_and_skips_after_mic_switch(svc_calls: Any)
     plat.devices = [plat.devices[0], AudioDevice("fake-mic-1", "Mic USB", "fake", 1, 16000, index=1)]
     sub = rt.bus.subscribe()
 
-    assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})[0] == 200
+    assert _req(server, "POST", "/api/recording/start", {"source_kind": "system"})[0] == 200
     _drain(sub)
 
     plat._mute.muted = True
@@ -180,6 +180,11 @@ def test_system_mic_mute_poller_syncs_and_skips_after_mic_switch(svc_calls: Any)
     rt.bus.unsubscribe(sub)
 
 
+def _feed_seconds(rt: ServiceRuntime, reading: Any, start: int, end: int) -> None:
+    for t in range(start, end):
+        rt.calls.feed_reading(reading, now=float(t))
+
+
 def test_call_detection_r1_r2_dismiss_ignore_record_and_cover(svc_calls: Any) -> None:
     server, rt, plat, store = svc_calls
     sub = rt.bus.subscribe()
@@ -188,8 +193,7 @@ def test_call_detection_r1_r2_dismiss_ignore_record_and_cover(svc_calls: Any) ->
 
     for t in range(8):
         assert rt.calls.feed_reading(act(teams()), now=float(t)) == []
-    events = rt.calls.feed_reading(act(teams()), now=8.0)
-    assert len(events) == 1
+    assert len(rt.calls.feed_reading(act(teams()), now=8.0)) == 1
     det = _wait_event(sub, "call.detected")
     assert det == {"exe": "ms-teams.exe", "label": "Teams", "off_label": "Teams", "rule": "R1", "seconds": 8, "reminder": False}
     assert _req(server, "GET", "/api/status")[1]["pending_call"]["exe"] == "ms-teams.exe"
@@ -198,8 +202,7 @@ def test_call_detection_r1_r2_dismiss_ignore_record_and_cover(svc_calls: Any) ->
     assert _wait_event(sub, "call.dismissed") == {"exe": "ms-teams.exe", "reason": "dismissed"}
     assert _req(server, "GET", "/api/status")[1]["pending_call"] is None
 
-    for t in range(20, 29):
-        rt.calls.feed_reading(act(chrome(mic=True, service="Google Meet")), now=float(t))
+    _feed_seconds(rt, act(chrome(mic=True, service="Google Meet")), 20, 29)
     det2 = _wait_event(sub, "call.detected")
     assert det2["exe"] == "chrome.exe" and det2["rule"] == "R2"
     assert det2["label"] == "Google Meet no Chrome" and det2["off_label"] == "Chrome"
@@ -211,11 +214,9 @@ def test_call_detection_r1_r2_dismiss_ignore_record_and_cover(svc_calls: Any) ->
 
     _drain(sub)
     for t in range(30, 46):
-        evs = rt.calls.feed_reading(act(chrome(mic=True, service="Google Meet")), now=float(t))
-        assert not any(isinstance(ev, Prompt) for ev in evs)
+        assert not any(isinstance(ev, Prompt) for ev in rt.calls.feed_reading(act(chrome(mic=True, service="Google Meet")), now=float(t)))
 
-    for t in range(50, 59):
-        rt.calls.feed_reading(act(zoom()), now=float(t))
+    _feed_seconds(rt, act(zoom()), 50, 59)
     det3 = _wait_event(sub, "call.detected")
     assert det3["exe"] == "zoom.exe" and det3["label"] == "Zoom"
 
@@ -223,16 +224,13 @@ def test_call_detection_r1_r2_dismiss_ignore_record_and_cover(svc_calls: Any) ->
     _fire(plat._hk.registered[start_combo])
     assert _wait_event(sub, "call.dismissed") == {"exe": "zoom.exe", "reason": "recording"}
     hk = _wait_event(sub, "hotkey.action", lambda d: d.get("action") == "start")
-    assert hk["source_exe"] == "Zoom.exe" and hk["source_label"] == "Zoom" and hk["via"] == "atalho"
-    assert rt.state == AppState.IDLE
+    assert hk["source_exe"] == "Zoom.exe" and hk["source_label"] == "Zoom" and hk["via"] == "atalho" and rt.state == AppState.IDLE
 
     # Outro aviso visível (Slack) fecha com `reason="gravação"` ao iniciar a captura real e põe o sensor em parado
-    slack = AppAudio(120, "slack.exe", True, 0.2)
-    for t in range(70, 79):
-        rt.calls.feed_reading(act(slack), now=float(t))
+    _feed_seconds(rt, act(AppAudio(120, "slack.exe", True, 0.2)), 70, 79)
     assert _wait_event(sub, "call.detected")["exe"] == "slack.exe"
     _drain(sub)
-    assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})[0] == 200
+    assert _req(server, "POST", "/api/recording/start", {"source_kind": "system"})[0] == 200
     assert _wait_event(sub, "call.dismissed") == {"exe": "slack.exe", "reason": "gravação"}
     assert rt.calls._mode == MODE_STOPPED
     assert _req(server, "POST", "/api/recording/stop")[0] == 200

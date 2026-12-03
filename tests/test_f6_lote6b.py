@@ -15,7 +15,6 @@ from listener.pipeline.profiles import load_profile_refs
 from listener.pipeline.runner import JobRunner
 from listener.store import Store
 from listener.store.actions import ActionInsert
-from listener.store.captions import CaptionInsert
 from listener.store.profiles import MAX_REFS, REF_COS, normalize
 from listener.store.segments import ClusterInsert, SegmentInsert
 from tests.fake_pipeline import FakeDeps
@@ -90,7 +89,11 @@ def test_merge_people_transfers_everything_atomically_and_invalidates_cache(stor
     cid_drop = _add_voice(store, mid, jid, "SPK_0", _vec(0), status=ClusterStatus.CONFIRMED, person_id=drop)
     cid_llm = _add_voice(store, mid, jid, "SPK_1", _vec(3), status=ClusterStatus.UNNAMED)
     store.segments.set_llm_suggestion(cid_llm, drop, "Ana S.", 0.8, "[]")
-    store.captions.insert(CaptionInsert(mid, "R", 0, 1000, "oi", drop, "Ana S.", 0.9))
+    store._x(
+        "INSERT INTO captions(meeting_id, channel, t_start_ms, t_end_ms, text, person_id, label, confidence, created_at) "
+        "VALUES (?, 'R', 0, 1000, 'oi', ?, 'Ana S.', 0.9, '')",
+        (mid, drop),
+    )
     store.actions.insert_many([ActionInsert(mid, 0, "enviar", "Ana S.", drop, None, None, None, None)])
     store._x("UPDATE meetings SET expected_people_json = ? WHERE id = ?", (json.dumps([keep, drop, drop]), mid))
     store.profiles.confirm(keep, MODEL, _vec(0, jitter=0.05), mid)
@@ -108,7 +111,7 @@ def test_merge_people_transfers_everything_atomically_and_invalidates_cache(stor
     assert store.segments.get_cluster(cid_drop)["person_id"] == keep
     assert store.segments.get_cluster(cid_llm)["llm_person_id"] == keep
     assert store.segments.list_segments(mid, jid)[0]["person_id"] == keep
-    assert store.captions.list_for_meeting(mid)[0]["person_id"] == keep
+    assert store._q("SELECT person_id FROM captions WHERE meeting_id = ?", (mid,))[0][0] == keep
     assert store.actions.list_for_meeting(mid, include_superseded=True)[0]["owner_person_id"] == keep
     assert json.loads(store.get_meeting(mid)["expected_people_json"]) == [keep]
     assert store.people.create_person("Nova") == drop + 1                                     # max_id preservado

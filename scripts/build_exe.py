@@ -43,7 +43,7 @@ REFUSAL = ("feche o listener-meet; se já fechou, um processamento em segundo pl
            "Gerenciador de Tarefas")
 INTERRUPTED = ("sobrou listener-meet.old de um build anterior ao lado de listener-meet: se esse build terminou certo, a "
                "boa é listener-meet; se ele foi interrompido, a boa é a .old. Apague a que não vale e rode de novo")
-# as distribuições do log de versões (log.py, worker.py, live/proc.py), além das que a sondagem achar carregadas
+# as distribuições do log de versões (log.py, worker.py), além das que a sondagem achar carregadas
 METADATA = ("numpy", "scipy", "soundfile", "sounddevice", "proc-tap", "PyAudioWPatch", "pycaw", "faster-whisper", "ctranslate2",
             "onnxruntime", "torch", "torchaudio", "pyannote-audio", "huggingface_hub", "google-genai", "openai", "anthropic",
             "truststore", "httpx", "tokenizers", "lightning", "torchmetrics")

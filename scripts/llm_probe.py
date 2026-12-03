@@ -4,7 +4,7 @@ Roda no venv do projeto (Windows, Linux ou WSL), com o extra `llm` instalado (o 
 
   python scripts/llm_probe.py anthropic [--real] [--fast ID] [--strong ID]
 
-Manda cada um dos 10 esquemas JSON do projeto (identify, minutes, executive, pre_summary, title, revise, glossary, partial,
+Manda cada um dos 9 esquemas JSON do projeto (identify, minutes, executive, pre_summary, title, revise, glossary,
 rag_sql e test: o `SCHEMA` de cada módulo de `listener/llm/prompts/`), com o sistema "Responda só com o JSON do esquema." e
 uma reunião sintética curta (nomes inventados, nada real), ao modelo da classe da tarefa (`TASK_CLASS`; rápido e forte de
 `DEFAULT_MODELS`, ou `--fast` e `--strong`), com o raciocínio dela (`TASK_REASONING`) e o teto de saída que o app usa, pelo
@@ -34,7 +34,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))                    # o pacote deste checkout, não o instalado (o .pth do venv aponta para outro)
 
-TASKS = ("identify", "minutes", "executive", "pre_summary", "title", "revise", "glossary", "partial", "rag_sql", "test")
+TASKS = ("identify", "minutes", "executive", "pre_summary", "title", "revise", "glossary", "rag_sql", "test")
 SYSTEM = "Responda só com o JSON do esquema."
 MEETING = """Reunião sintética (nomes inventados): Planejamento do trimestre, 02/11/2026 10:00, 3 min
 Participantes esperados: Ana Prado (diretora financeira, Acme Fictícia); Bruno Lemos (analista, Acme Fictícia)
@@ -58,14 +58,13 @@ def out(stage: str, **kw: Any) -> None:
 
 
 def ceilings() -> dict[str, int]:
-    """O teto de saída que o app usa em cada tarefa (o job da LLM, o glossário, o resumo ao vivo, a rodada SQL e o canário)."""
+    """O teto de saída que o app usa em cada tarefa (o job da LLM, o glossário, a rodada SQL e o canário)."""
     from listener.llm.adapters_common import TEST_MAX_TOKENS
-    from listener.llm.partial_task import MAX_OUTPUT_TOKENS
     from listener.pipeline.llm_steps import MAX_OUTPUT
     from listener.rag.agent import SQL_OUTPUT_TOKENS
 
     out_by_task = {str(task): n for task, n in MAX_OUTPUT.items()}
-    return {**out_by_task, "glossary": 1024, "partial": MAX_OUTPUT_TOKENS, "rag_sql": SQL_OUTPUT_TOKENS, "test": TEST_MAX_TOKENS}
+    return {**out_by_task, "glossary": 1024, "rag_sql": SQL_OUTPUT_TOKENS, "test": TEST_MAX_TOKENS}
 
 
 def api_key(environ: Mapping[str, str], ask: Callable[[str], str]) -> str:

@@ -2,8 +2,7 @@
 destes casos rodados no código em pt-BR (D-071); `test_prompts_custom.py` monta os mesmos casos no código de hoje e compara
 byte a byte. As falas trazem chaves soltas e `{idioma}` de propósito: o dado da reunião nunca passa pelo substituidor.
 F5.10: os casos de `rag_sql` e `rag_answer` entraram na cópia sem mudar os antigos (o dicionário de teste é curto: o de
-verdade tem os próprios testes em `test_rag_semantic.py`). F5.20: os de `suggest` (fala e "Me situar"; F5.21: com a tela) e `suggest_memo`,
-idem."""
+verdade tem os próprios testes em `test_rag_semantic.py`)."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -14,10 +13,7 @@ from listener.llm import prompts
 from listener.llm.prompts.common import Line, Marker, MeetingCtx, Person
 from listener.llm.prompts.minutes_memo import MinutesMemoCtx
 from listener.llm.prompts.rag_chat import ExcerptLine, MeetingBlock
-from listener.llm.prompts.suggest import RatedOption, ScreenLine, ScreenRef, SuggestCtx
-from listener.llm.prompts.suggest_memo import MemoCtx
 from listener.llm.types import AudioPart, Message
-from listener.model import SuggestMode
 
 ANA = Person(7, "Ana Souza", "CFO", "ACME")
 BRUNO = Person(9, "Bruno Lima")
@@ -38,7 +34,6 @@ def meeting(language: str = "pt-BR", *, full: bool = True) -> MeetingCtx:
 
 
 MINUTES_JSON = '{"context": "Orçamento {2027}", "decisions": [{"text": "Corte de 8%", "segment_ids": [102]}]}'
-PARTIAL_JSON = '{"summary": "Orçamento", "decisions": [], "actions": [{"text": "Enviar {planilha}", "caption_id": 3, "owner": null}]}'
 HISTORY = tuple(("assistant" if i % 2 else "user", f"mensagem {i} {{x}}") for i in range(11))
 AUDIO = AudioPart(b"\x00" * 64, "audio/flac", "janela 1 {idioma}")
 BLOCKS = (
@@ -51,17 +46,12 @@ BLOCKS = (
 DICTIONARY = "\n".join(("agora: uma linha só {x}", "  hoje (texto): AAAA-MM-DD em {idioma}"))
 NOW_TEXT = "2026-10-30 (sexta), 14:05, fuso -03:00"
 ROUNDS = "\n".join(("Rodada 1:", "", "#1.1 contar {x}", "SQL: SELECT count(*) AS n FROM reunioes", "n", "3", "1 linha · 2 ms"))
-ME = Person(1, "Carla Dias", "CTO", "Beta {x}")
-RATED = (RatedOption("Perguntar", "Qual o prazo {x}?", 1, None, True), RatedOption("Posicionar", "Sou contra o corte {idioma}.", 0,
-                                                                                   "longa demais", False),
-         RatedOption("Pedir tempo", "Posso voltar nisso amanhã?", None, None, True))
-DOSSIER = "- Ação aberta: mandar a planilha {x} · dono: Ana Souza · prazo: 2026-11-10 · reunião: Orçamento (2026-10-20)"
 
 
 def _cases() -> dict[str, tuple[ModuleType, str, Any]]:
     """Nome do caso -> (módulo, nome da função de montagem, contexto)."""
     p = prompts
-    full, en, bare = meeting(), meeting("en"), meeting("pt-BR", full=False)
+    full, en = meeting(), meeting("en")
     return {
         "identify/full": (p.identify, "build", p.identify.IdentifyCtx(full, LINES, ("SPK_2",), (ANA, BRUNO))),
         "identify/bare-en": (p.identify, "build", p.identify.IdentifyCtx(meeting("en", full=False), LINES[:2], ("SPK_2", "SPK_3"), ())),
@@ -77,8 +67,6 @@ def _cases() -> dict[str, tuple[ModuleType, str, Any]]:
         "minutes/block-en": (p.minutes, "build", p.minutes.MinutesCtx(meeting("en", full=False), LINES[2:], (), (1, 3))),
         "minutes/reduce": (p.minutes, "build_reduce", p.minutes.ReduceCtx(full, (MINUTES_JSON, "{}"), (ANA,))),
         "minutes/reduce-en": (p.minutes, "build_reduce", p.minutes.ReduceCtx(meeting("en", full=False), ("{}",), ())),
-        "partial/first": (p.partial, "build", p.partial.PartialCtx(bare, None, LINES[:2])),
-        "partial/next-en": (p.partial, "build", p.partial.PartialCtx(en, PARTIAL_JSON, LINES[2:])),
         "chat/history": (p.chat, "build", p.chat.ChatCtx(full, LINES, HISTORY, "Qual o prazo {x}?")),
         "chat/first-en": (p.chat, "build", p.chat.ChatCtx(meeting("en", full=False), LINES[:1], (), "Who opened?")),
         "rag_chat/blocks": (p.rag_chat, "build", p.rag_chat.RagChatCtx(BLOCKS, HISTORY, "O que decidimos {x}?", "pt-BR")),
@@ -91,15 +79,6 @@ def _cases() -> dict[str, tuple[ModuleType, str, Any]]:
                                                                                "a LLM teve o que precisava", "pt-BR")),
         "rag_answer/empty-en": (p.rag_answer, "build", p.rag_answer.RagAnswerCtx((), NOW_TEXT, "", "Anything?", "", "",
                                                                                 "três rodadas seguidas sem informação nova", "en")),
-        "suggest/speak": (p.suggest, "build", SuggestCtx(full, ME, SuggestMode.SPEAK, 3, "Fechar o corte {x} hoje", DOSSIER,
-                                                         "Prefere perguntas {curtas}.", PARTIAL_JSON, "Fio {anterior}: o corte", LINES,
-                                                         RATED[:2], "mais curta; {idioma}")),
-        "suggest/orient-en": (p.suggest, "build", SuggestCtx(meeting("en", full=False), Person(0, "Usuário"), SuggestMode.ORIENT, 3,
-                                                             None, None, None, None, None, LINES[:2], (), None)),
-        "suggest/screen": (p.suggest, "build", SuggestCtx(full, ME, SuggestMode.SPEAK, 2, None, None, None, None, None, LINES, (), None,
-                                                          screen=ScreenRef("janela do {Teams}", 754_000),       # F5.21
-                                                          screens=(ScreenLine(LINES[0].t_start_ms, "slide do orçamento {x}"),))),
-        "suggest_memo/first": (p.suggest_memo, "build", MemoCtx(None, RATED, "pt-BR")),
         "minutes_memo/first": (p.minutes_memo, "build", MinutesMemoCtx(
             None, (("# Ata antiga", "# Ata editada {x}"),), ("Ação genérica {idioma}",), (("Título LLM", "Título curto"),), "pt-BR",
         )),

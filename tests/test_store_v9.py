@@ -1,7 +1,8 @@
-"""F5.10 L2 (Dados): a v9 (`chat_messages.trace_json`) com volta. Up, down e up com os ids intactos; o app v8 abre o banco
-depois da volta (o código da v8 simulado pela lista de migrações até a 8); a volta recusa o que não tem volta e o banco de
-um app mais novo; uma falha no meio desfaz só a versão em que caiu; a linha de comando `--downgrade`. F5.20: a v10 (as
-sugestões ao vivo) é a atual, e a volta até a 8 passa por ela (`test_suggest_store.py` cobre a v10 em si)."""
+"""F5.10 L2 (Dados): as migrações com volta do banco principal (`v9` `chat_messages.trace_json`, `v10` `meetings.goal` +
+tabelas de sugestões preservadas no esquema, `v11` tabelas/colunas de tela preservadas no esquema) até a `v12`. Up, down e
+up com os ids intactos; o app v8 abre o banco depois da volta; a volta recusa o que não tem volta e o banco de um app mais
+novo; uma falha no meio desfaz só a versão em que caiu; a linha de comando `--downgrade`; e `meetings.goal` na criação, na
+troca (`set_goal`) e em `revisions`."""
 from __future__ import annotations
 
 import json
@@ -25,9 +26,14 @@ def _raw(folder: Path) -> sqlite3.Connection:
     return sqlite3.connect(folder / "listener.db")
 
 
-def _columns(folder: Path) -> set[str]:
+def _columns(folder: Path, table: str = "chat_messages") -> set[str]:
     with _raw(folder) as c:
-        return {str(r[1]) for r in c.execute("PRAGMA table_info(chat_messages)")}
+        return {str(r[1]) for r in c.execute(f"PRAGMA table_info({table})")}
+
+
+def _tables(folder: Path) -> set[str]:
+    with _raw(folder) as c:
+        return {str(r[0]) for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
 
 def _versions(folder: Path) -> tuple[int, int]:
@@ -118,3 +124,64 @@ def test_the_command_line_down(tmp_path, capsys):
     assert main(["--downgrade", str(tmp_path), "oito"]) == 1
     assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["downgrade"] == "erro"
     assert _versions(tmp_path) == (8, 8)
+
+
+def test_v10_on_a_v9_database_the_way_back_and_up_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(store_core, "MAIN_MIGRATIONS", MAIN_MIGRATIONS[:9])
+    monkeypatch.setattr(store_core, "MAIN_SCHEMA_VERSION", 9)
+    with Store(tmp_path) as old:
+        assert old.schema_version() == 9
+    assert "suggestions" not in _tables(tmp_path) and "goal" not in _columns(tmp_path, "meetings")
+    monkeypatch.undo()
+    with Store(tmp_path) as s:
+        assert s.schema_version() == MAIN_SCHEMA_VERSION == 12
+        mid = s.create_meeting("Orçamento", None, None, None, goal="fechar o corte")
+        s._x("INSERT INTO suggestions(meeting_id, t_ms, mode, status, created_at) VALUES (?, 60000, 'fala', 'ok', '2026-11-08')",
+             (mid,))
+        sid = int(s._q("SELECT id FROM suggestions")[0][0])
+        s._x("INSERT INTO suggestion_options(suggestion_id, idx, kind, text, evidence) VALUES (?, 0, 'Perguntar', 'e o prazo?', 'ok')",
+             (sid,))
+    assert {"suggestions", "suggestion_options"} <= _tables(tmp_path) and "goal" in _columns(tmp_path, "meetings")
+    assert down.downgrade(tmp_path, 9) == [12, 11, 10]
+    assert not {"suggestions", "suggestion_options"} & _tables(tmp_path) and "goal" not in _columns(tmp_path, "meetings")
+    with _raw(tmp_path) as c:
+        assert c.execute("SELECT title FROM meetings").fetchall() == [("Orçamento",)]       # a reunião fica, sem o objetivo
+    with Store(tmp_path) as again:
+        assert again.schema_version() == 12 and again.get_meeting(mid)["goal"] is None
+        assert again._q("SELECT COUNT(*) FROM suggestions")[0][0] == 0
+
+
+def test_the_goal_at_creation_and_when_it_changes(store):
+    mid = store.create_meeting("Orçamento", None, None, None, goal="  fechar o corte  ")
+    assert store.get_meeting(mid)["goal"] == "fechar o corte"
+    assert store.get_meeting(store.create_meeting("Outra", None, None, None, goal="   "))["goal"] is None
+    assert store.meetings.set_goal(mid, "aprovar a exceção") and not store.meetings.set_goal(mid, " aprovar a exceção ")
+    assert store.meetings.set_goal(mid, "") and store.get_meeting(mid)["goal"] is None and not store.meetings.set_goal(999, "x")
+    revs = store._q("SELECT before, after FROM revisions WHERE entity = 'meeting' AND entity_id = ? AND field = 'goal' ORDER BY id", (mid,))
+    assert [tuple(r) for r in revs] == [("fechar o corte", "aprovar a exceção"), ("aprovar a exceção", None)]
+
+
+def test_v11_on_a_v10_database_the_screens_and_the_way_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(store_core, "MAIN_MIGRATIONS", MAIN_MIGRATIONS[:10])
+    monkeypatch.setattr(store_core, "MAIN_SCHEMA_VERSION", 10)
+    with Store(tmp_path) as old:                                          # a sugestão e a opção da v10, com as colunas dela
+        mid = old.create_meeting("Orçamento", None, None, None)
+        old._x("INSERT INTO suggestions(meeting_id, t_ms, mode, status, created_at) VALUES (?, 60000, 'fala', 'ok', '2026-11-08')",
+               (mid,))
+        sid = int(old._q("SELECT id FROM suggestions")[0][0])
+        old._x("INSERT INTO suggestion_options(suggestion_id, idx, kind, text, evidence) VALUES (?, 0, 'Perguntar', 'e o prazo?', 'ok')",
+               (sid,))
+        oid = int(old._q("SELECT id FROM suggestion_options")[0][0])
+    monkeypatch.undo()
+    with Store(tmp_path) as s:
+        assert s.schema_version() == 12 and s._q("SELECT screen FROM suggestion_options WHERE id = ?", (oid,))[0][0] == 0
+        s._x("INSERT INTO suggestion_screens(suggestion_id, status, source, app, width, height, bytes, covered, thumb, data) "
+             "VALUES (?, 'enviada', 'janela', 'janela do Teams', 1600, 900, 219000, 1, ?, ?)", (sid, b"thumb", b"copy"))
+        s._x("UPDATE suggestions SET screen_summary = 'slide 1' WHERE id = ?", (sid,))
+    assert down.downgrade(tmp_path, 10) == [12, 11]
+    assert "suggestion_screens" not in _tables(tmp_path) and "screen_summary" not in _columns(tmp_path, "suggestions")
+    assert "screen" not in _columns(tmp_path, "suggestion_options")
+    with _raw(tmp_path) as c:
+        assert c.execute("SELECT COUNT(*) FROM suggestions").fetchone()[0] == 1          # as sugestões ficam
+    with Store(tmp_path) as again:
+        assert again.schema_version() == 12 and again._q("SELECT COUNT(*) FROM suggestion_screens")[0][0] == 0

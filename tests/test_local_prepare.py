@@ -1,5 +1,5 @@
 """F5.1 L6, o preparo da busca local sem rede nem o hub real (A-13): arquivo presente só conferido, sha256 diferente apaga e
-baixa de novo, baixado e diferente falha sem a marca, `.ready` atômico, o fake do `--prepare --what rag` não escreve e o
+baixa de novo, baixado e diferente falha sem a marca, `.ready` atômico, o fake do `--prepare-rag` não escreve e o
 filho desliga o Xet antes do hub (R10-02); as falhas viram linha de erro com texto sem jargão, também as do hub com a classe
 e a mensagem reais (o `LocalEntryNotFoundError` sem rede não é "modo offline", R10-01) e as de arquivo em uso, pasta sem
 gravação e disco cheio (R10-03). As exceções do hub são classes falsas com o nome e a mensagem reais: nenhum teste importa
@@ -9,14 +9,15 @@ from __future__ import annotations
 import errno
 import hashlib
 import io
+import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from listener.live import protocol as pr
 from listener.llm import local_embed, local_prepare
 from listener.platform.common import process
 from listener.store import Store
@@ -198,30 +199,29 @@ def test_a_file_held_open_by_another_program_is_an_error_line_on_windows(tmp_pat
 
 
 def _lines(out: io.BytesIO) -> list[dict[str, Any]]:
-    return [pr.decode_line(line) for line in out.getvalue().splitlines()]
+    return [json.loads(line.decode("utf-8")) for line in out.getvalue().splitlines()]
 
 
-def test_live_prepare_what_rag_fake_writes_nothing_and_real_marks_ready(tmp_path, monkeypatch):
-    from listener.live import proc
-
+def test_prepare_rag_fake_writes_nothing_and_real_marks_ready(tmp_path, monkeypatch):
     db, models = tmp_path / "db", tmp_path / "modelos"
     with Store(db) as s:
         s.set_setting("pipeline.models_dir", str(models))
-    monkeypatch.setenv("LISTENER_LIVE", "fake")
+    monkeypatch.setenv("LISTENER_LLM", "fake")
     out = io.BytesIO()
-    assert proc.prepare(db, out, "rag") == 0
+    monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=out))
+    assert local_prepare.main(["--db", str(db)]) == 0
     lines = _lines(out)
     assert [(m["model"], m["status"]) for m in lines if m["type"] == "progress"] == [("modelo", "pronto"), ("vocabulário", "pronto")]
     assert lines[-1] == {"type": "done", "models_dir": str(models / "multilingual-e5-small")} and not models.exists()   # A-09
-    monkeypatch.delenv("LISTENER_LIVE")
+    monkeypatch.delenv("LISTENER_LLM")
     content = _fake_files(monkeypatch)
     for var in ("HF_HOME", "HF_HUB_DISABLE_TELEMETRY", "HF_HUB_DISABLE_SYMLINKS_WARNING", "HF_HUB_DISABLE_XET"):
         monkeypatch.setenv(var, "antes")                                                                 # restauradas ao fim
     monkeypatch.setattr(local_prepare, "hub_download", _writer(content))
     out = io.BytesIO()
-    assert proc.prepare(db, out, "rag") == 0
+    assert local_prepare.prepare_rag(db, out) == 0
     assert _lines(out)[-1]["type"] == "done" and local_embed.is_ready(models / "multilingual-e5-small")
     assert os.environ["HF_HOME"] == str(models / "hf") and os.environ["HF_HUB_DISABLE_TELEMETRY"] == "1"
     assert os.environ["HF_HUB_DISABLE_XET"] == "1"                                                       # R10-02: o HTTP retoma
-    argv = process.live_prepare_command(db, "rag")
-    assert argv[-5:] == ["--prepare", "--what", "rag", "--db", str(db)] and "--what" not in process.live_prepare_command(db)
+    argv = process.rag_prepare_command(db)
+    assert argv[-3:] == ["--prepare-rag", "--db", str(db)] and "--db" not in process.rag_prepare_command()

@@ -34,7 +34,7 @@ TEST_AUTH = "unit-w14-key"
 
 
 class _LineChild:
-    """Subprocesso simulado para `--hf-check` e `--live --prepare`."""
+    """Subprocesso simulado para `--hf-check` e `--prepare-rag`."""
 
     def __init__(self, argv: list[str], env: Mapping[str, str] | None, pid: int, *, on_stdin: Any = None) -> None:
         self.argv, self.env, self.pid = list(argv), dict(env or {}), pid
@@ -312,24 +312,26 @@ def test_models_prepare_progress_cancel_and_interrupt_on_recording(svc_exp: Any,
     sub = rt.bus.subscribe()
 
     code, st, _ = _req(server, "GET", "/api/models/status")
-    assert code == 200 and "live" in st and "rag" in st and "pyannote" in st
+    assert code == 200 and "live" not in st and "rag" in st and "pyannote" in st
 
-    code, prep, _ = _req(server, "POST", "/api/models/prepare", {"what": "live"})
-    assert code == 200 and prep["ok"] is True and "--prepare" in children[0].argv
-    children[0].push({"type": "progress", "model": "small", "status": "baixando", "fraction": 0.5})
-    assert _wait_event(sub, "models.prepare", lambda d: d.get("fraction") == 0.5)["model"] == "small"
+    assert _req(server, "POST", "/api/models/prepare", {"what": "live"})[0] == 400
+
+    code, prep, _ = _req(server, "POST", "/api/models/prepare", {"what": "rag"})
+    assert code == 200 and prep["ok"] is True and "--prepare-rag" in children[0].argv
+    children[0].push({"type": "progress", "model": "e5-small", "status": "baixando", "fraction": 0.5})
+    assert _wait_event(sub, "models.prepare", lambda d: d.get("fraction") == 0.5)["model"] == "e5-small"
     children[0].push({"type": "done"})
     children[0].finish(0)
     assert _wait_event(sub, "models.prepare", lambda d: d.get("state") == "done")["fraction"] == 1.0
 
     assert _req(server, "POST", "/api/models/prepare", {"what": "rag"})[0] == 200
-    assert _req(server, "POST", "/api/models/prepare", {"what": "live"})[1]["blocked"] == "running"
+    assert _req(server, "POST", "/api/models/prepare", {"what": "rag"})[1]["blocked"] == "running"
     assert _req(server, "POST", "/api/models/cancel")[0] == 200
     assert children[1].killed is True
     assert _wait_event(sub, "models.prepare", lambda d: d.get("state") == "error")["state"] == "error"
 
-    assert _req(server, "POST", "/api/models/prepare", {"what": "live"})[0] == 200
-    assert _req(server, "POST", "/api/recording/start", {"source_kind": "system", "live_enabled": False})[0] == 200
+    assert _req(server, "POST", "/api/models/prepare", {"what": "rag"})[0] == 200
+    assert _req(server, "POST", "/api/recording/start", {"source_kind": "system"})[0] == 200
     assert children[2].killed is True
     ev_int = _wait_event(sub, "models.prepare", lambda d: "interrompido" in str(d.get("message")))
     assert ev_int["state"] == "error"

@@ -258,10 +258,10 @@ def _measure_http(url: str, token: str) -> dict[str, Any]:
 
 
 def _measure_record(url: str, token: str, tauri_pid: int, service_pid: int | None, seconds: int) -> dict[str, Any]:
-    """F6.3 (1D / Aceite 25): mede CPU e RAM apenas da casca (WebViews) em gravação de N s com legenda."""
+    """F6.3 (1D / Aceite 25): mede CPU e RAM apenas da casca (WebViews) em gravação de N s."""
     started, stopped = False, False
     try:
-        _api_json(f"{url}/api/recording/start", token, method="POST", body={"live_enabled": True}, timeout=10.0); started = True
+        _api_json(f"{url}/api/recording/start", token, method="POST", body={}, timeout=10.0); started = True
         metrics = _sample_proc_metrics(tauri_pid, service_pid, float(max(1, seconds)), include_service=False)
     except Exception as exc:
         return {"recording_started": started, "recording_stopped": stopped, "record_pass": False, "error": str(exc)}
@@ -317,7 +317,7 @@ def _run_tauri_session(exe: Path, db_dir: Path, *, overlays: bool, measure_s: fl
         if measure_s > 0:
             out.update(_sample_proc_metrics(int(out["tauri_pid"]), service_pid, measure_s))
             if overlays:
-                hwnds = out["hwnds"]; out["overlay_flags"] = {"island": _win32_overlay_flags(hwnds.get("island")), "drawer": _win32_overlay_flags(hwnds.get("drawer"))}
+                hwnds = out["hwnds"]; out["overlay_flags"] = {"island": _win32_overlay_flags(hwnds.get("island"))}
         if after_ready is not None:
             out.update(after_ready(url, token, out))
         return out
@@ -374,12 +374,12 @@ def probe_tauri(runs: int = 5) -> dict[str, object]:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Sonda Go/No-Go da F6 (D-126) e F6.3")
     ap.add_argument("--tauri", action="store_true", help="Mede o executável release Tauri v2 (5 aberturas, RAM, overlays e CPU)"); ap.add_argument("--sse", action="store_true", help="Mede `sse_subscribers` e `fetch` p95 com o binário Tauri")
-    ap.add_argument("--http", action="store_true", help="Mede 2ª e 10ª `/api/status` em keep-alive com o binário Tauri"); ap.add_argument("--record", type=int, metavar="N", help="Mede CPU e RAM da casca numa gravação de N s com legenda")
+    ap.add_argument("--http", action="store_true", help="Mede 2ª e 10ª `/api/status` em keep-alive com o binário Tauri"); ap.add_argument("--record", type=int, metavar="N", help="Mede CPU e RAM da casca numa gravação de N s")
     ap.add_argument("--shots", action="store_true", help="Captura quadros da janela principal no 1º s em tema escuro"); ap.add_argument("--runs", type=int, default=5, help="Número de aberturas a frio no modo --tauri (padrão: 5)")
     ap.add_argument("--recovery", action="store_true", help="Mede queda do serviço e religação da casca Tauri em 3 sessões (F6.5, critério 4)")
     args = ap.parse_args(argv)
-    checklist = ["cd ui && npx @tauri-apps/cli dev (confirmar abertura <= 2,0 s e Mica no Windows 11)", "Compartilhar tela no Teams e confirmar que island/drawer/toast somem (WDA_EXCLUDEFROMCAPTURE)",
-                 "Clicar nos botões da Ilha e do Drawer durante a chamada sem tirar o foco do Teams (WS_EX_NOACTIVATE)", "Medir CPU/RAM durante gravação com --live e --screen (teto: <= 3 % de um núcleo para os overlays)"]
+    checklist = ["cd ui && npx @tauri-apps/cli dev (confirmar abertura <= 2,0 s e Mica no Windows 11)", "Compartilhar tela no Teams e confirmar que island/toast somem (WDA_EXCLUDEFROMCAPTURE)",
+                 "Clicar nos botões da Ilha durante a chamada sem tirar o foco do Teams (WS_EX_NOACTIVATE)", "Medir CPU/RAM durante gravação com --screen (teto: <= 3 % de um núcleo para os overlays)"]
     report: dict[str, Any] = {"toolchain": probe_toolchain(), "service": probe_service(), "windows_checklist": checklist}
     enabled: list[tuple[str, bool, Callable[[], dict[str, object]]]] = [
         ("tauri", args.tauri, lambda: probe_tauri(runs=args.runs)),

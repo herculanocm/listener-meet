@@ -2,8 +2,11 @@
 reuniões, revisão inline, pessoas/vozes desconhecidas (U-007), busca, ações, fila, configurações (CP8) e backup (U-010)."""
 from __future__ import annotations
 
+import ast
 import json
+import queue
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
@@ -14,13 +17,11 @@ import numpy as np
 import pytest
 
 from listener.capture.audio import encode_flac
-from listener.model import (ActionStatus, Attribution, ClusterStatus, MeetingStatus, ScreenSource, ScreenStatus,
-                            SegmentSource, SuggestStatus, SummaryKind)
+from listener.model import ActionStatus, Attribution, ClusterStatus, MeetingStatus, SegmentSource, SummaryKind
 from listener.service import EventBus, ServiceRuntime, ServiceServer
 from listener.store import Store
 from listener.store.actions import ActionInsert
 from listener.store.segments import ClusterInsert, SegmentInsert
-from listener.store.suggestions import ScreenInsert, SuggestionInsert
 from listener.store.summaries import SummaryInsert
 from tests.fake_platform import FakePlatform
 
@@ -66,6 +67,18 @@ def _req(server: ServiceServer, method: str, path: str, body: dict[str, Any] | N
     except urllib.error.HTTPError as err:
         raw = err.read()
         return err.code, json.loads(raw.decode("utf-8"))
+
+
+def _wait_event(q: Any, want: str, pred: Any = None, timeout: float = 3.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            msg = q.get(timeout=0.05)
+        except queue.Empty:
+            continue
+        if msg is not None and msg.event == want and (pred is None or pred(msg.data)):
+            return msg.data
+    raise AssertionError(f"evento {want!r} não chegou em {timeout}s")
 
 
 def _seed_meeting(store: Store) -> tuple[int, int, int]:
@@ -231,8 +244,8 @@ def test_event_bus_stream_and_close() -> None:
     assert any(b"event: recording.tick" in c for c in chunks)
 
 
-def test_status_layout_prefs_and_suggestion_thumb_route(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
-    """F6.3 (Contratos 14 e 15): `/api/status` expõe `meeting_split`/`sidebar_collapsed` e `/thumb` entrega JPEG."""
+def test_status_layout_prefs_and_recording_goal(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
+    """F6.3 (Contrato 15): `/api/status` expõe `meeting_split`/`sidebar_collapsed`; `/api/recording/goal` atualiza objetivo."""
     server, _rt, store = svc
     code, st = _req(server, "GET", "/api/status")
     assert code == 200 and st["meeting_split"] == 0.58 and st["sidebar_collapsed"] is False
@@ -242,19 +255,43 @@ def test_status_layout_prefs_and_suggestion_thumb_route(svc: tuple[ServiceServer
     code, st2 = _req(server, "GET", "/api/status")
     assert code == 200 and st2["meeting_split"] == 0.65 and st2["sidebar_collapsed"] is True
 
-    mid = store.create_meeting("Reunião Sugestão", "system", None, None)
-    sid = store.suggestions.insert(SuggestionInsert(
-        meeting_id=mid, t_ms=1000, mode="responder", nudge=None, goal=None, since_t_ms=0, until_caption_id=0,
-        t_until_ms=1000, anchored=False, raw_chars=10, input_chars=10, thread_summary=None, data_json="{}",
-        text_llm="ok", provider="gemini", model="fake", prompt_version="suggest/1.0", call_id=None,
-        cost_usd=0.0, cost_estimated=False, first_ms=10, total_ms=20, status=SuggestStatus.OK, error=None,
-    ))
-    jpeg_bytes = b"\xff\xd8\xff\xe0FAKEJPEG\xff\xd9"
-    store.suggestions.insert_screen(ScreenInsert(
-        suggestion_id=sid, status=ScreenStatus.SENT, source=ScreenSource.MONITOR, app="Monitor 1",
-        width=1920, height=1080, sent_bytes=1234, covered=0, thumb=jpeg_bytes, data=None,
-    ))
-    code, raw = _req(server, "GET", f"/api/live/suggestions/{sid}/thumb")
-    assert code == 200 and raw == jpeg_bytes
-    code, _ = _req(server, "GET", f"/api/live/suggestions/{sid + 999}/thumb")
-    assert code == 404
+    code_idle, _ = _req(server, "POST", "/api/recording/goal", {"goal": "Sem gravação"})
+    assert code_idle == 400
+
+    store.upsert_me("Ana")
+    code_start, started = _req(server, "POST", "/api/recording/start", {"title": "SLA", "source_kind": "system", "goal": "Inicial"})
+    assert code_start == 200 and started["goal"] == "Inicial"
+    mid = int(started["meeting_id"])
+
+    code_g, g = _req(server, "POST", "/api/recording/goal", {"goal": "Fechar SLA 24h"})
+    assert code_g == 200 and g == {"ok": True, "meeting_id": mid, "goal": "Fechar SLA 24h"}
+    assert _req(server, "GET", "/api/recording/state")[1]["goal"] == "Fechar SLA 24h"
+    assert (store.get_meeting(mid) or {})["goal"] == "Fechar SLA 24h"
+
+    code_clr, clr = _req(server, "POST", "/api/recording/goal", {"goal": "   "})
+    assert code_clr == 200 and clr["goal"] == ""
+    assert (store.get_meeting(mid) or {})["goal"] is None
+    assert _req(server, "POST", "/api/recording/stop")[0] == 200
+
+
+def test_service_modules_never_import_qt_torch_or_top_level_sdks() -> None:
+    root = Path(__file__).resolve().parent.parent / "listener" / "service"
+    banned = {"PySide6", "torch", "faster_whisper", "pyannote", "onnxruntime", "google", "openai", "anthropic", "httpx", "truststore"}
+    lazy_boot_only = {"PIL", "numpy", "scipy"}
+    eager_allowed = {"review_people_api.py"}
+    offenders: list[str] = []
+    for path in sorted(root.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.Import):
+                mods = [a.name.split(".")[0] for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if node.level >= 2 and mod.startswith("ui"):
+                    offenders.append(f"{path.name}: {mod}")
+                mods = [mod.split(".")[0]]
+            else:
+                continue
+            blocked = banned if path.name in eager_allowed else (banned | lazy_boot_only)
+            offenders += [f"{path.name}: {m}" for m in mods if m in blocked]
+    assert offenders == []

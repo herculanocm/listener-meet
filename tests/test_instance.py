@@ -50,7 +50,7 @@ def _fake_subcommands(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
             return 5
         return fn
 
-    for module in ("listener.pipeline.worker", "listener.live.proc", "listener.pipeline.hf_check",
+    for module in ("listener.pipeline.worker", "listener.llm.local_prepare", "listener.pipeline.hf_check",
                    "listener.screen_rec.proc", "listener.service.server"):
         monkeypatch.setitem(sys.modules, module, SimpleNamespace(main=child(module)))
     for name in ("selftest", "check", "downgrade"):
@@ -61,11 +61,11 @@ def _fake_subcommands(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 def test_the_children_and_the_diagnostics_dispatch_without_asking_for_the_lock(monkeypatch):
     calls = _fake_subcommands(monkeypatch)
     assert entry._dispatch(["--worker", "--db", "D", "--light"]) == 7
-    assert entry._dispatch(["--live", "--db", "D", "--meeting", "3"]) == 7
+    assert entry._dispatch(["--prepare-rag", "--db", "D"]) == 7
     assert entry._dispatch(["--hf-check", "--db", "D"]) == 7
     assert entry._dispatch(["--screen", "--db", "D", "--meeting", "3"]) == 7
     assert entry._dispatch(["--service", "--db", "D", "--port", "0"]) == 7
-    assert calls == [("listener.pipeline.worker", ["--db", "D", "--light"]), ("listener.live.proc", ["--db", "D", "--meeting", "3"]),
+    assert calls == [("listener.pipeline.worker", ["--db", "D", "--light"]), ("listener.llm.local_prepare", ["--db", "D"]),
                      ("listener.pipeline.hf_check", ["--db", "D"]), ("listener.screen_rec.proc", ["--db", "D", "--meeting", "3"]),
                      ("listener.service.server", ["--db", "D", "--port", "0"])]
     calls.clear()

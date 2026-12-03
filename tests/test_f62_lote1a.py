@@ -18,7 +18,7 @@ from listener.llm.prompts.minutes_memo import MAX_MEMO, MinutesMemoCtx
 from listener.llm.prompts.preview import MARK, preview
 from listener.llm.prompts.title import TitleCtx
 from listener.llm.schema import check_strict
-from listener.llm.suggest_ctx import Outcome
+from listener.llm.feedback_learn import Outcome
 from listener.llm.types import TASK_CLASS, LlmTask, ModelClass, Request
 from listener.model import ActionStatus, SummaryKind
 from listener.store import Store

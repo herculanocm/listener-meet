@@ -48,7 +48,7 @@ def test_stop_recording_transitions_to_idle_and_spawns_worker_with_db(store: Sto
     plat = FakePlatform(tmp_path / "plat")
     rt = ServiceRuntime(store, plat)
     try:
-        started = rt.start_recording({"source_kind": "system", "live_enabled": False})
+        started = rt.start_recording({"source_kind": "system"})
         assert rt.state == AppState.RECORDING
         summary = rt.stop_recording()
         assert rt.state == AppState.IDLE
@@ -68,7 +68,7 @@ def test_cancel_recording_relaunches_pending_heavy_worker(store: Store, tmp_path
     plat = FakePlatform(tmp_path / "plat")
     rt = ServiceRuntime(store, plat)
     try:
-        rt.start_recording({"source_kind": "system", "live_enabled": False})
+        rt.start_recording({"source_kind": "system"})
         plat.spawned.clear()
         rt.cancel_recording()
         assert rt.state == AppState.IDLE
@@ -171,7 +171,6 @@ class _SubprocPlatform(FakePlatform):
             **dict(env or {}),
             "LISTENER_PIPELINE": "fake",
             "LISTENER_LLM": "fake",
-            "LISTENER_LIVE": "fake",
         }
         cmd = [*argv, "--idle-exit", "2"] if "--worker" in argv else list(argv)
         p = subprocess.Popen(cmd, env=merged, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603
@@ -190,7 +189,7 @@ def test_end_to_end_real_worker_subprocess_processes_voices(tmp_path: Path) -> N
         watcher._seed_snapshot()
         events, (q, drain) = _subscribe(rt.bus)
         try:
-            started = rt.start_recording({"title": "E2E Fila", "source_kind": "system", "live_enabled": False})
+            started = rt.start_recording({"title": "E2E Fila", "source_kind": "system"})
             mid = int(started["meeting_id"])
             time.sleep(0.35)
             summary = rt.stop_recording()

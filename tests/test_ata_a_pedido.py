@@ -1,6 +1,6 @@
 """F5.6 L1a, Aceite 1 e 2 (A-45): a matriz sem pedido. Em cada caminho que antes gerava a ata sozinho (processar com 0 e com 2
 vozes pendentes, revisar até zerar e depois o Concluir, reprocessar, trocar o idioma, os nomes mudados sem clique) nenhuma
-chamada de ata, executivo, pré-resumo ou resumo parcial, contadas no `FakeProvider` compartilhado do caminho e em `llm_calls`;
+chamada de ata, executivo ou pré-resumo, contadas no `FakeProvider` compartilhado do caminho e em `llm_calls`;
 identidade, título e revisada saem sem clique. E o teste por AST: só `llm_requests` passa `requested`, o único jeito de
 `enqueue_llm_job` aceitar ata, executivo e pré-resumo."""
 from __future__ import annotations
@@ -23,7 +23,7 @@ from tests.test_llm_steps import SCRIPT, _provider_ready, _record, _run_llm
 from tests.test_runner import CFG
 
 ROOT = Path(__file__).resolve().parents[1]
-FORBIDDEN = {"minutes", "executive", "pre_summary", "partial"}
+FORBIDDEN = {"minutes", "executive", "pre_summary"}
 
 
 @pytest.fixture

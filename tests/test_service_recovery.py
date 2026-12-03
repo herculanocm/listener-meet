@@ -242,7 +242,7 @@ def test_recording_started_after_startup_is_never_marked_interrupted_50_runs(tmp
         try:
             rep = recovery.recover_startup(rt, db_dir)
             assert rep.interrupted == 0
-            started = rt.start_recording({"title": f"r{idx}", "source_kind": "system", "live_enabled": False})
+            started = rt.start_recording({"title": f"r{idx}", "source_kind": "system"})
             mid = int(started["meeting_id"])
             plat.pump(0.3)
             assert (rt.store.get_meeting(mid) or {})["status"] == MeetingStatus.RECORDING
@@ -303,7 +303,7 @@ def test_second_service_fake_leaves_active_recording_and_lease_untouched(tmp_pat
     """Critério 9 (`FakePlatform`): 2º serviço na mesma pasta sai com código próprio sem tocar reunião nem lease."""
     rt, _plat, db_dir = _make_runtime(tmp_path, auto_start=True)
     try:
-        started = rt.start_recording({"title": "em curso", "source_kind": "system", "live_enabled": False})
+        started = rt.start_recording({"title": "em curso", "source_kind": "system"})
         mid = int(started["meeting_id"])
         lease = rt.store.get_setting("pipeline.paused_until")
         assert lease
