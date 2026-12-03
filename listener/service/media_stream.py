@@ -39,12 +39,13 @@ class RangeNotSatisfiableError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class StreamBody:
-    """Resposta HTTP em fluxo por faixa de bytes (F6.3, Contrato 6)."""
+    """Resposta HTTP em fluxo por faixa de bytes (F6.3, Contrato 6; F6.8 `cache_control` para tela)."""
 
     total: int
     etag: str
     content_type: str
     iter_range: Callable[[int, int], Iterator[bytes]]
+    cache_control: str = "private, no-cache"
 
 
 class _MediaCaches:
@@ -236,3 +237,49 @@ def get_meeting_waveform(rt: ServiceRuntime, meeting_id: int, query: dict[str, s
         raise KeyError(f"reunião {meeting_id} não encontrada") from exc
     caches.put_waveform(layout.etag, bars, dur_ms, peaks)
     return {"meeting_id": meeting_id, "duration_ms": dur_ms, "peaks": peaks}
+
+
+def list_meeting_screen_chunks(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
+    """F6.8: lista metadados dos pedaços de tela gravada sem ler nenhum blob MP4."""
+    if rt.store.get_meeting(meeting_id) is None:
+        raise KeyError(f"reunião {meeting_id} não encontrada")
+    chunks = [
+        {
+            "idx": int(c["idx"]),
+            "t_start_ms": int(c["t_start_ms"]),
+            "t_end_ms": int(c["t_end_ms"]),
+            "frames": int(c["frames"]),
+            "width": int(c["width"]),
+            "height": int(c["height"]),
+            "codec": str(c["codec"]),
+            "bytes": int(c["bytes"]),
+        }
+        for c in rt.store.screen.list_chunks(meeting_id)
+    ]
+    return {"meeting_id": meeting_id, "chunks": chunks}
+
+
+def stream_meeting_screen_chunk(rt: ServiceRuntime, meeting_id: int, idx: int) -> StreamBody:
+    """F6.8: serve o MP4 fragmentado de um pedaço direto do SQLite (zero re-encode, `Cache-Control: no-store`, CP9)."""
+    if rt.store.get_meeting(meeting_id) is None:
+        raise KeyError(f"reunião {meeting_id} não encontrada")
+    data = rt.store.screen.get_chunk(meeting_id, idx)
+    if data is None:
+        raise KeyError(f"pedaço de tela {idx} não encontrado")
+    total = len(data)
+    view = memoryview(data)
+
+    def _iter_range(start: int, end: int) -> Iterator[bytes]:
+        if start > end or total <= 0:
+            return
+        seg = view[start : end + 1]
+        for off in range(0, len(seg), STREAM_CHUNK_BYTES):
+            yield bytes(seg[off : off + STREAM_CHUNK_BYTES])
+
+    return StreamBody(
+        total=total,
+        etag=f'"s{meeting_id}-{idx}-{total}"',
+        content_type="video/mp4",
+        iter_range=_iter_range,
+        cache_control="no-store",
+    )

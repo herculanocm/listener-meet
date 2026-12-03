@@ -1,9 +1,13 @@
-import { CheckSquare, Edit3, Play, Save, Sparkles, X } from "lucide-react";
+import type React from "react";
+import { CheckSquare, Edit3, Monitor, Play, Save, Sparkles, X } from "lucide-react";
 import type { ActionItemRow, ActionProposalItem, MeetingDetail, TimelineData } from "../../api/types";
 import { ActionProposalsBanner } from "../../components/ActionProposalsBanner";
 import { Button, EmptyState, MarkdownView } from "../../components/Primitives";
 import { TimelineView } from "../../components/TimelineView";
 import { formatShortDate, formatStamp } from "../../lib/format";
+import { MeetingScreenPanel } from "./MeetingScreenPanel";
+
+export type MeetingLeftTab = "doc" | "screen" | "timeline";
 
 function MinutesControls({
   hasMinutes, hasExecutive, editingMinutes, onStartEdit, onCancelEdit, onSaveMinutes, onRequestGen,
@@ -31,24 +35,28 @@ function MinutesControls({
 }
 
 function DocTabHeader(props: {
-  leftTab: "doc" | "timeline"; onTabChange: (tab: "doc" | "timeline") => void;
+  leftTab: MeetingLeftTab; onTabChange: (tab: MeetingLeftTab) => void;
   detail: MeetingDetail; editingMinutes: boolean;
   onStartEdit: () => void; onCancelEdit: () => void; onSaveMinutes: () => void; onRequestGen: (s: "minutes" | "summary") => void;
 }) {
-  const tabs = [
+  const tabs: { id: MeetingLeftTab; label: string; testId?: string; icon?: React.ReactNode }[] = [
     { id: "doc", label: "Resumo & Ata" },
+    ...(props.detail.has_screen
+      ? [{ id: "screen" as const, label: "Tela", testId: "meeting-tab-screen", icon: <Monitor className="h-3.5 w-3.5" /> }]
+      : []),
     { id: "timeline", label: "Linha do tempo" },
-  ] as const;
+  ];
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2">
       <div className="flex flex-wrap gap-1">
         {tabs.map((t) => (
           <button
-            key={t.id} type="button" onClick={() => props.onTabChange(t.id)}
-            className={`h-8 rounded-[4px] px-2.5 text-xs leading-4 font-medium transition-colors cursor-pointer ${
+            key={t.id} type="button" data-testid={t.testId} onClick={() => props.onTabChange(t.id)}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-[4px] px-2.5 text-xs leading-4 font-medium transition-colors cursor-pointer ${
               props.leftTab === t.id ? "bg-[var(--bg-selected)] text-[var(--accent)]" : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
             }`}
           >
+            {t.icon}
             {t.label}
           </button>
         ))}
@@ -184,9 +192,10 @@ function MeetingDocBody(props: {
   );
 }
 
-// Painel esquerdo da reunião: ata/resumo em max-w-[72ch] e linha do tempo (F6.3, 1F.5, U-215)
+// Painel esquerdo da reunião: ata/resumo em max-w-[72ch], tela gravada e linha do tempo (F6.3, 1F.5, U-215, F6.8)
 export function MeetingDocPanel(props: {
-  leftTab: "doc" | "timeline"; onTabChange: (tab: "doc" | "timeline") => void;
+  meetingId: number; playbackRate: number;
+  leftTab: MeetingLeftTab; onTabChange: (tab: MeetingLeftTab) => void;
   detail: MeetingDetail; transcriptCount: number; timeline: TimelineData | null;
   speakerColors: Map<string, string>;
   editingMinutes: boolean; minutesDraft: string; onStartEdit: () => void; onCancelEdit: () => void;
@@ -203,18 +212,24 @@ export function MeetingDocPanel(props: {
         onStartEdit={props.onStartEdit} onCancelEdit={props.onCancelEdit}
         onSaveMinutes={props.onSaveMinutes} onRequestGen={props.onRequestGen}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
-        {props.leftTab === "doc" && (
-          <MeetingDocBody
-            detail={props.detail} transcriptCount={props.transcriptCount} editingMinutes={props.editingMinutes}
-            minutesDraft={props.minutesDraft} onChangeMinutesDraft={props.onChangeMinutesDraft}
-            onKickQueue={props.onKickQueue} onRequestGen={props.onRequestGen}
-            onAcceptProposal={props.onAcceptProposal} onIgnoreProposal={props.onIgnoreProposal}
-            onSetActionStatus={props.onSetActionStatus} onSeek={props.onSeek}
-          />
-        )}
-        {props.leftTab === "timeline" && <TimelineView data={props.timeline} speakerColors={props.speakerColors} onSeek={props.onSeek} />}
-      </div>
+      {props.leftTab === "screen" ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <MeetingScreenPanel meetingId={props.meetingId} playbackRate={props.playbackRate} onSeek={props.onSeek} />
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
+          {props.leftTab === "doc" && (
+            <MeetingDocBody
+              detail={props.detail} transcriptCount={props.transcriptCount} editingMinutes={props.editingMinutes}
+              minutesDraft={props.minutesDraft} onChangeMinutesDraft={props.onChangeMinutesDraft}
+              onKickQueue={props.onKickQueue} onRequestGen={props.onRequestGen}
+              onAcceptProposal={props.onAcceptProposal} onIgnoreProposal={props.onIgnoreProposal}
+              onSetActionStatus={props.onSetActionStatus} onSeek={props.onSeek}
+            />
+          )}
+          {props.leftTab === "timeline" && <TimelineView data={props.timeline} speakerColors={props.speakerColors} onSeek={props.onSeek} />}
+        </div>
+      )}
     </section>
   );
 }

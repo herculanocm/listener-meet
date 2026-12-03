@@ -7,7 +7,7 @@ import { PlayerDock } from "../../components/PlayerDock";
 import { InlineError, SplitPane } from "../../components/Primitives";
 import { formatActionError } from "../../lib/actionError";
 import { MeetingChatTab, MeetingMarkersTab, MeetingStateView, RightTabHeader } from "./MeetingAuxTabs";
-import { MeetingDocPanel } from "./MeetingDocPanel";
+import { MeetingDocPanel, type MeetingLeftTab } from "./MeetingDocPanel";
 import { MeetingHeader } from "./MeetingHeader";
 import { playerTimeStore } from "./playerTimeStore";
 import { type EnrollDraft, TranscriptPanel } from "./TranscriptPanel";
@@ -152,16 +152,23 @@ interface MeetingLoadedShellProps {
   saveMinutes: () => Promise<void>; kickQueue: () => Promise<void>;
 }
 
+function useMeetingLeftTab(meetingId: number, hasScreen: boolean) {
+  const [leftTab, setLeftTab] = useState<MeetingLeftTab>("doc");
+  useEffect(() => { setLeftTab("doc"); }, [meetingId]);
+  useEffect(() => { if (!hasScreen) setLeftTab((cur) => (cur === "screen" ? "doc" : cur)); }, [hasScreen]);
+  return [leftTab, setLeftTab] as const;
+}
+
 function MeetingLoadedShell(p: MeetingLoadedShellProps) {
-  const [leftTab, setLeftTab] = useState<"doc" | "timeline">("doc");
+  const detail = p.data.detail!;
+  const [leftTab, setLeftTab] = useMeetingLeftTab(p.meetingId, detail.has_screen);
   const [rightTab, setRightTab] = useState<"transcript" | "chat" | "markers">("transcript");
   const [reviewOpen, setReviewOpen] = useState(false);
   const [enrollDraft, setEnrollDraft] = useState<EnrollDraft | null>(null);
-  const detail = p.data.detail!;
   const leftPane = (
     <MeetingDocPanel
-      leftTab={leftTab} onTabChange={setLeftTab} detail={detail} transcriptCount={p.data.transcript.length}
-      timeline={p.data.timeline} speakerColors={p.data.speakerColors}
+      meetingId={p.meetingId} playbackRate={p.playbackRate} leftTab={leftTab} onTabChange={setLeftTab} detail={detail}
+      transcriptCount={p.data.transcript.length} timeline={p.data.timeline} speakerColors={p.data.speakerColors}
       editingMinutes={p.minutes.editing} minutesDraft={p.minutes.draft} onStartEdit={p.minutes.startEdit}
       onCancelEdit={p.minutes.cancelEdit} onChangeMinutesDraft={p.minutes.changeDraft} onSaveMinutes={() => void p.saveMinutes()}
       onRequestGen={(sp) => void p.crud.requestGen(sp)} onKickQueue={() => void p.kickQueue()} onAcceptProposal={p.inter.acceptProposal}

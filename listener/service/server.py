@@ -208,7 +208,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Range", f"bytes */{body.total}")
             self.send_header("ETag", body.etag)
-            self.send_header("Cache-Control", "private, no-cache")
+            self.send_header("Cache-Control", body.cache_control)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
@@ -222,7 +222,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", body.content_type)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("ETag", body.etag)
-        self.send_header("Cache-Control", "private, no-cache")
+        self.send_header("Cache-Control", body.cache_control)
         if status == HTTPStatus.PARTIAL_CONTENT:
             self.send_header("Content-Range", f"bytes {start}-{end}/{body.total}")
         self.send_header("Content-Length", str(length))

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Pause, Play, RotateCcw, RotateCw } from "lucide-react";
+import { Pause, Play, RotateCcw, RotateCw } from "lucide-react";
 import { ApiError, api, authMediaUrl, subscribeEvents } from "../api/client";
 import { useAudioOutputSync } from "../lib/audioOutput";
 import { formatDuration } from "../lib/format";
@@ -7,8 +7,7 @@ import { isAbortError, pushErrorToast } from "../lib/actionError";
 import { isInteractiveControl, isTypingTarget } from "../lib/keyboard";
 import { playerTimeStore, type PlayerTimeStore } from "../pages/meeting/playerTimeStore";
 import { AudioOutputMenu } from "./AudioOutputMenu";
-
-const RATES = [1, 1.25, 1.5, 2];
+import { SpeedSelector } from "./PlayerSpeedSelector";
 
 function clearAudioElement(el: HTMLAudioElement | null): void {
   if (!el) return;
@@ -33,69 +32,6 @@ function buildWaveformPath(peaks: number[]): string {
     d += `M${x} ${y}h${barW.toFixed(2)}v${barH}h-${barW.toFixed(2)}Z`;
   }
   return d;
-}
-
-function SpeedMenu({ playbackRate, onChangeRate }: { playbackRate: number; onChangeRate: (rate: number) => void }) {
-  const [open, setOpen] = useState(false);
-  const boxRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("mousedown", onDocClick);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
-  return (
-    <div ref={boxRef} className="relative shrink-0">
-      <button
-        type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-8 items-center gap-1 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2 text-xs leading-4 font-medium text-[var(--text)] tabular-nums hover:bg-[var(--bg-hover)] cursor-pointer"
-      >
-        {String(playbackRate).replace(".", ",")}× <ChevronDown className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-      </button>
-      {open && (
-        <div role="menu" className="absolute right-0 bottom-10 z-30 w-24 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-md)]">
-          {RATES.map((r) => (
-            <button
-              key={r} type="button" role="menuitemradio" aria-checked={Math.abs(playbackRate - r) < 0.01}
-              onClick={() => { onChangeRate(r); setOpen(false); }}
-              className={`flex w-full items-center rounded-[4px] px-2 py-1.5 text-xs leading-4 font-medium tabular-nums cursor-pointer ${
-                Math.abs(playbackRate - r) < 0.01 ? "bg-[var(--bg-selected)] text-[var(--accent)]" : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-              }`}
-            >
-              {String(r).replace(".", ",")}×
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function SpeedSelector({ compact, playbackRate, onChangeRate }: { compact: boolean; playbackRate: number; onChangeRate: (rate: number) => void }) {
-  if (compact) return <SpeedMenu playbackRate={playbackRate} onChangeRate={onChangeRate} />;
-  return (
-    <div className="flex shrink-0 items-center gap-1 rounded-[4px] border border-[var(--border)] bg-[var(--bg-app)] p-0.5">
-      {RATES.map((r) => (
-        <button
-          key={r} type="button" onClick={() => onChangeRate(r)}
-          className={`h-6 rounded-[4px] px-2 text-xs leading-4 font-medium tabular-nums transition-colors cursor-pointer ${
-            Math.abs(playbackRate - r) < 0.01 ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"
-          }`}
-        >
-          {String(r).replace(".", ",")}×
-        </button>
-      ))}
-    </div>
-  );
 }
 
 function PlayerTransport({ playing, onJump, onToggle }: { playing: boolean; onJump: (deltaSec: number) => void; onToggle: () => void }) {
@@ -348,7 +284,21 @@ function PlayerAudioElement({
   );
 }
 
-// Player inferior com preload="metadata", waveform numa camada e limpeza de src (F6.3, 1F.4, U-209)
+function usePlayingState(meetingId: number, deletedError: boolean, timeStore: PlayerTimeStore) {
+  const [playing, setPlaying] = useState(false);
+  const onPlayingChange = useCallback((p: boolean) => { setPlaying(p); timeStore.setPlaying(p); }, [timeStore]);
+  useEffect(() => {
+    setPlaying(false);
+    timeStore.setPlaying(false);
+    return () => { timeStore.setPlaying(false); };
+  }, [meetingId, timeStore]);
+  useEffect(() => {
+    if (deletedError) { setPlaying(false); timeStore.setPlaying(false); }
+  }, [deletedError, timeStore]);
+  return { playing, onPlayingChange };
+}
+
+// Player inferior com preload="metadata", waveform numa camada e limpeza de src (F6.3, 1F.4, U-209, F6.8)
 export function PlayerDock({
   meetingId, durationMs, seekToMs, seekNonce, playbackRate, onChangeRate, onTimeUpdate,
   shortcutsEnabled = true, timeStore = playerTimeStore, onMeetingDeleted,
@@ -360,12 +310,11 @@ export function PlayerDock({
   const [dockEl, setDockEl] = useState<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const totalMsRef = useRef(durationMs || 0);
-  const [playing, setPlaying] = useState(false);
   const compact = useCompactWidth(dockEl, 760);
   const refs = usePaintTime(totalMsRef, timeStore, onTimeUpdate);
   const { src, wf, totalMs, setTotalMs, deletedError, setDeletedError } = usePlayerMediaLoader(meetingId, durationMs, audioRef, refs.paintTime, onMeetingDeleted);
   totalMsRef.current = totalMs;
-  useEffect(() => setPlaying(false), [meetingId]);
+  const { playing, onPlayingChange } = usePlayingState(meetingId, deletedError, timeStore);
   const { seekAndApply, togglePlay, jump, flushPendingSeek } = usePlayerPlayback(audioRef, totalMsRef, deletedError, playbackRate, src, seekToMs, seekNonce, refs.paintTime, timeStore);
   const { sinkId, selectSink, rebindNow } = useAudioOutputSync(audioRef);
   usePlayerShortcuts(shortcutsEnabled, jump, togglePlay);
@@ -380,7 +329,7 @@ export function PlayerDock({
   return (
     <div ref={setDockEl} data-player-compact={compact ? "true" : "false"} className="flex min-w-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2">
       <PlayerAudioElement
-        audioRef={audioRef} src={src} meetingId={meetingId} onPlayingChange={setPlaying}
+        audioRef={audioRef} src={src} meetingId={meetingId} onPlayingChange={onPlayingChange}
         onDeleted={() => { setDeletedError(true); onMeetingDeleted?.(); }} onDuration={setTotalMs}
         onPaintTime={refs.paintTime} onReadySeek={flushPendingSeek}
       />

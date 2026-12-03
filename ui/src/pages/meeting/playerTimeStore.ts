@@ -9,15 +9,18 @@ export interface SegmentSpan {
 export interface PlayerTimeSnapshot {
   currentMs: number;
   activeSegmentId: number | null;
+  playing: boolean;
 }
 
 export interface PlayerTimeStore {
   get: () => PlayerTimeSnapshot;
   setSegments: (segments: readonly SegmentSpan[]) => void;
   setTime: (ms: number) => void;
+  setPlaying: (playing: boolean) => void;
   reset: () => void;
   subscribe: (listener: () => void) => () => void;
   subscribeActive: (listener: () => void) => () => void;
+  subscribePlaying: (listener: () => void) => () => void;
   subscribeSegment: (segmentId: number, listener: () => void) => () => void;
 }
 
@@ -69,19 +72,20 @@ function addSegmentListener(map: Map<number, Set<() => void>>, id: number, fn: (
   };
 }
 
-// Store externo de posição do player: notifica apenas a linha que ganha e a que perde ativo (F6.3, 1F.3)
+// Store externo de posição e reprodução do player: isola ticks, fala ativa e estado playing (F6.3, 1F.3, F6.8)
 export function createPlayerTimeStore(): PlayerTimeStore {
-  let snapshot: PlayerTimeSnapshot = { currentMs: 0, activeSegmentId: null };
+  let snapshot: PlayerTimeSnapshot = { currentMs: 0, activeSegmentId: null, playing: false };
   let segments: readonly SegmentSpan[] = [];
   const listeners = new Set<() => void>();
   const activeListeners = new Set<() => void>();
+  const playingListeners = new Set<() => void>();
   const segmentListeners = new Map<number, Set<() => void>>();
 
   const updateActive = (ms: number) => {
     const prevId = snapshot.activeSegmentId;
     const nextId = findActiveSegmentId(segments, ms);
     if (ms === snapshot.currentMs && prevId === nextId) return;
-    snapshot = { currentMs: ms, activeSegmentId: nextId };
+    snapshot = { ...snapshot, currentMs: ms, activeSegmentId: nextId };
     if (prevId !== nextId) {
       notifySegmentSet(segmentListeners, prevId);
       notifySegmentSet(segmentListeners, nextId);
@@ -90,19 +94,28 @@ export function createPlayerTimeStore(): PlayerTimeStore {
     for (const fn of [...listeners]) fn();
   };
 
+  const setPlaying = (playing: boolean) => {
+    const next = Boolean(playing);
+    if (next === snapshot.playing) return;
+    snapshot = { ...snapshot, playing: next };
+    for (const fn of [...playingListeners]) fn();
+  };
+
   return {
     get: () => snapshot,
     setSegments: (nextSegments) => { segments = nextSegments; updateActive(snapshot.currentMs); },
     setTime: (ms) => { updateActive(ms); },
-    reset: () => { segments = []; updateActive(0); },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
+    setPlaying,
+    reset: () => {
+      segments = [];
+      const wasPlaying = snapshot.playing;
+      if (wasPlaying) snapshot = { ...snapshot, playing: false };
+      updateActive(0);
+      if (wasPlaying) for (const fn of [...playingListeners]) fn();
     },
-    subscribeActive: (listener) => {
-      activeListeners.add(listener);
-      return () => { activeListeners.delete(listener); };
-    },
+    subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribeActive: (listener) => { activeListeners.add(listener); return () => { activeListeners.delete(listener); }; },
+    subscribePlaying: (listener) => { playingListeners.add(listener); return () => { playingListeners.delete(listener); }; },
     subscribeSegment: (segmentId, listener) => addSegmentListener(segmentListeners, segmentId, listener),
   };
 }
@@ -117,6 +130,11 @@ export function usePlayerTime(store: PlayerTimeStore = playerTimeStore): number 
 export function useActiveSegmentId(store: PlayerTimeStore = playerTimeStore): number | null {
   const subscribe = useCallback((cb: () => void) => store.subscribeActive(cb), [store]);
   return useSyncExternalStore(subscribe, () => store.get().activeSegmentId);
+}
+
+export function usePlayerPlaying(store: PlayerTimeStore = playerTimeStore): boolean {
+  const subscribe = useCallback((cb: () => void) => store.subscribePlaying(cb), [store]);
+  return useSyncExternalStore(subscribe, () => store.get().playing);
 }
 
 export function useIsSegmentActive(segmentId: number, store: PlayerTimeStore = playerTimeStore): boolean {

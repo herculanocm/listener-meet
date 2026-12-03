@@ -228,3 +228,19 @@ export interface ExportOptions {
   reprocessing: boolean;
   active_export: ExportProgressState | null;
 }
+
+export interface ScreenChunkMeta {
+  idx: number;
+  t_start_ms: number;
+  t_end_ms: number;
+  frames: number;
+  width: number;
+  height: number;
+  codec: string;
+  bytes: number;
+}
+
+export interface ScreenChunksResponse {
+  meeting_id: number;
+  chunks: ScreenChunkMeta[];
+}

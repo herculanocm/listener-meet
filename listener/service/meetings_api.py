@@ -210,7 +210,7 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
         "started_at": m.get("started_at"), "ended_at": m.get("ended_at"), "duration_ms": m.get("duration_ms"),
         "platform": m.get("platform"), "status": m.get("status"), "language": meeting_language(rt.store, m),
         "is_in_room": bool(m.get("is_in_room")), "goal": m.get("goal"), "glossary": m.get("glossary"),
-        "has_screen": bool(m.get("screen_file")), "participants": people,
+        "has_screen": bool(m.get("screen_file")) and bool(rt.store.screen.list_chunks(meeting_id)), "participants": people,
         "pending_voices": len(review.pending(rev_items)), "total_voices": len(rev_items),
         "cost_usd": round(cost, 6), "summaries": summaries, "actions": actions,
         "action_proposals": action_proposals, "markers": markers, "request_states": req_states,

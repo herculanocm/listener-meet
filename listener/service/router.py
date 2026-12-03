@@ -208,23 +208,19 @@ def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: 
 
 def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[str],
                           query: dict[str, str], body: dict[str, Any]) -> Any:
-    from . import copilot_api, media_stream, meetings_api, search_queue_api
+    from . import media_stream, meetings_api, search_queue_api
 
     sub = rest[1]
     if sub == "audio" and method == "GET":
         return media_stream.stream_meeting_audio(rt, mid, query)
     if sub == "waveform" and method == "GET":
         return media_stream.get_meeting_waveform(rt, mid, query)
+    if sub == "screen":
+        return _dispatch_meeting_screen(rt, method, mid, rest[2:])
     if sub == "review":
         return _dispatch_review(rt, method, mid, rest[2:], body)
     if sub == "proposals":
-        if len(rest) == 2 and method == "GET":
-            return {"meeting_id": mid, "proposals": copilot_api.list_action_proposals(rt, mid)}
-        if len(rest) == 4 and rest[3] == "accept" and method == "POST":
-            return copilot_api.accept_action_proposal(rt, mid, _parse_int(rest[2]), body)
-        if len(rest) == 4 and rest[3] == "ignore" and method == "POST":
-            return copilot_api.ignore_action_proposal(rt, mid, _parse_int(rest[2]))
-        raise KeyError("sub-rota de propostas desconhecida")
+        return _dispatch_meeting_proposals(rt, method, mid, rest[2:], body)
     if sub == "summaries" and len(rest) == 3 and method == "PUT":
         return meetings_api.edit_summary(rt, mid, rest[2], body)
     table: dict[tuple[str, str], Callable[[], Any]] = {
@@ -237,12 +233,35 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
         ("GET", "export-options"): lambda: rt.exports.options(mid),
         ("POST", "export"): lambda: rt.exports.export_document(mid, body),
         ("POST", "export-media"): lambda: rt.exports.start_media_export(mid, body),
-        ("DELETE", "screen"): lambda: meetings_api.delete_meeting_screen(rt, mid),
         ("POST", "reprocess"): lambda: search_queue_api.reprocess_meeting(rt, mid),
     }
     if handler := table.get((method, sub)):
         return handler()
     raise KeyError(f"sub-rota de reunião desconhecida: {sub}")
+
+
+def _dispatch_meeting_proposals(rt: ServiceRuntime, method: str, mid: int, rest: list[str], body: dict[str, Any]) -> Any:
+    from . import copilot_api
+
+    if not rest and method == "GET":
+        return {"meeting_id": mid, "proposals": copilot_api.list_action_proposals(rt, mid)}
+    if len(rest) == 2 and rest[1] == "accept" and method == "POST":
+        return copilot_api.accept_action_proposal(rt, mid, _parse_int(rest[0]), body)
+    if len(rest) == 2 and rest[1] == "ignore" and method == "POST":
+        return copilot_api.ignore_action_proposal(rt, mid, _parse_int(rest[0]))
+    raise KeyError("sub-rota de propostas desconhecida")
+
+
+def _dispatch_meeting_screen(rt: ServiceRuntime, method: str, mid: int, rest: list[str]) -> Any:
+    from . import media_stream, meetings_api
+
+    if not rest and method == "DELETE":
+        return meetings_api.delete_meeting_screen(rt, mid)
+    if rest == ["chunks"] and method == "GET":
+        return media_stream.list_meeting_screen_chunks(rt, mid)
+    if len(rest) == 2 and rest[0] == "chunks" and method == "GET":
+        return media_stream.stream_meeting_screen_chunk(rt, mid, _parse_int(rest[1]))
+    raise KeyError("sub-rota de tela desconhecida")
 
 
 def _dispatch_review(rt: ServiceRuntime, method: str, mid: int, rest: list[str], body: dict[str, Any]) -> Any:
