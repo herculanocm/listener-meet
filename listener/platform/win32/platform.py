@@ -65,7 +65,6 @@ CTRL_EVENTS = {0: "Ctrl+C no terminal do app", 1: "Ctrl+Break no terminal do app
 _CONSOLE_HANDLERS: list[Any] = []                      # o callback precisa viver o processo inteiro (o ctypes não o segura)
 PROCESS_CACHE_S = 3.0          # snapshot Toolhelp32 e títulos de janela durante o polling de apps
 ACCESSIBILITY_KEY = r"Software\Microsoft\Accessibility"   # F5.4 (A-08): o "Tamanho do texto", em HKCU
-WIN11_BUILD = 22000            # F5.4: o Qt só escolhe o `windows11` a partir daqui; antes, o `windowsvista`
 
 
 class ProcessMemoryCounters(ctypes.Structure):          # PROCESS_MEMORY_COUNTERS do psapi
@@ -299,14 +298,6 @@ class Win32Platform(activity.Win32Activity, output.Win32Output, app_loopback.Win
         except OSError:
             return 1.0
         return text_scale_from_percent(value) if kind == winreg.REG_DWORD else 1.0
-
-    @override
-    def ui_style(self) -> str:
-        """A-01: o `windows11` do Qt, o que ele próprio escolhe no Windows 11; no 10, o `windowsvista`, como o Qt (o
-        `windows11` desenha as setas e marcas com a Segoe Fluent Icons, que o 10 não tem)."""
-        if sys.platform != "win32":
-            return "Fusion"
-        return "windows11" if sys.getwindowsversion().build >= WIN11_BUILD else "windowsvista"
 
     # ---------------------------------------------------------------- dispositivos
     @override

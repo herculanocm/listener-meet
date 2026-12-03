@@ -4,7 +4,6 @@ Ordem no `run_service`:
 1. `claim_service_lock`: pega `platform.claim_instance(service_lock_name(resolved_dir))` ANTES de abrir o `Store`
    e de escrever o handshake (se outro serviço já usa a pasta, sai com `EXIT_ALREADY_RUNNING`).
 2. `recover_startup`: roda DEPOIS de `attach_file` e ANTES de `bg_thread.start()` e `serve_forever()`.
-   Se o app antigo (PySide6) está vivo na mesma pasta que ele usaria, pula sem alterar o banco nem a lease.
 """
 from __future__ import annotations
 
@@ -16,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..config import bootstrap
 from ..log import get_logger
 from . import queue_ops
 
@@ -31,9 +29,6 @@ EXIT_ALREADY_RUNNING = 75
 
 SERVICE_LOCK_PREFIX = "listener-meet-svc-"
 SERVICE_LOCK_HEX = 16
-# Mesma fórmula de `listener/ui/instance.py:channel_name`, repetida aqui para nunca importar `listener.ui` no serviço.
-LEGACY_LOCK_PREFIX = "listener-meet-"
-LEGACY_LOCK_HEX = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,22 +51,6 @@ def service_lock_name(db_dir: Path) -> str:
     """Nome da trava por pasta de banco: `listener-meet-svc-` + 16 hex do sha256 do caminho real (sem PII no nome)."""
     digest = hashlib.sha256(canonical_db_dir(db_dir).encode("utf-8")).hexdigest()
     return f"{SERVICE_LOCK_PREFIX}{digest[:SERVICE_LOCK_HEX]}"
-
-
-def legacy_lock_name(config_dir: Path) -> str:
-    """Nome da trava do app antigo (`listener/ui/instance.py:channel_name`), sem importar `listener.ui`."""
-    digest = hashlib.sha256(str(config_dir).casefold().encode("utf-8")).hexdigest()
-    return f"{LEGACY_LOCK_PREFIX}{digest[:LEGACY_LOCK_HEX]}"
-
-
-def default_legacy_db_dir(plat: Platform) -> Path:
-    """Pasta do banco que o app antigo (`ui/app.py:168`, `wizard.py:97`) e `--service` sem `--db` resolvem."""
-    return bootstrap.read_db_dir(plat.config_dir()) or plat.data_dir_suggestion()
-
-
-def same_dir_as_legacy(db_dir: Path, plat: Platform) -> bool:
-    """True quando `db_dir` resolve para a mesma pasta que o app antigo usaria."""
-    return canonical_db_dir(db_dir) == canonical_db_dir(default_legacy_db_dir(plat))
 
 
 def claim_service_lock(plat: Platform, db_dir: Path) -> bool:
@@ -104,19 +83,8 @@ def _run_step[T](name: str, fn: Callable[[], T], default: T, errors: list[str]) 
 def recover_startup(rt: ServiceRuntime, db_dir: Path | None = None) -> RecoveryReport:
     """Recupera gravações interrompidas na subida antes dos pedidos HTTP e dos atalhos globais (F6.5, B3/B4/B6).
     Cada passo é isolado: uma falha tardia não derruba o aviso U-217 nem zera o relatório (D-142)."""
+    del db_dir
     t0 = time.perf_counter()
-    target = db_dir or rt.store.base_dir
-    try:
-        legacy = same_dir_as_legacy(target, rt.platform) and rt.platform.instance_exists(legacy_lock_name(rt.platform.config_dir()))
-    except Exception:
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        log.exception("serviço: falha ao consultar app antigo na partida (%.1f ms); recuperação pulada", elapsed_ms)
-        return RecoveryReport(0, 0, 0, "error", elapsed_ms)
-    if legacy:
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        log.info("serviço: app antigo ativo na mesma pasta; recuperação na partida pulada (%.1f ms)", elapsed_ms)
-        return RecoveryReport(0, 0, 0, "legacy_app_running", elapsed_ms)
-
     errors: list[str] = []
     interrupted = _run_step("mark_interrupted", rt.store.mark_interrupted, 0, errors)
     _run_step("clear_lease", lambda: queue_ops.clear_lease(rt), None, errors)

@@ -16,7 +16,6 @@ dependencies = [
   "sounddevice>=0.5",
   "proc-tap>=1.1",
   "pynput>=1.7; sys_platform != 'win32'",
-  "PySide6>=6.8",
 ]
 
 [project.optional-dependencies]
@@ -27,7 +26,7 @@ llm         = ["google-genai>=2.33,<3", "openai>=3.37,<4", "anthropic>=2.3,<3", 
 local       = ["onnxruntime>=1.18", "tokenizers>=0.20", "huggingface-hub>=0.26"]   # F5.1: embeddings locais (e5-small, D-051)
 docx        = ["python-docx>=1.1"]                                                  # F5.1: exportar .docx (U-011)
 video       = ["av>=19,<20"]       # F5.19 e F5.27: o vídeo exportado e a tela gravada (no lock: av==19.0.2; o faster-whisper pede >=11)
-dev         = ["pytest>=8", "pytest-qt>=4.4", "pytest-xdist>=3.8", "ruff>=0.6", "mypy>=1.11"]   # D-091: a suíte em paralelo
+dev         = ["pytest>=8", "pytest-xdist>=3.8", "ruff>=0.6", "mypy>=1.11"]   # D-091: a suíte em paralelo
 
 [project.scripts]
 listener-meet = "listener.__main__:main"
@@ -35,17 +34,13 @@ listener-meet = "listener.__main__:main"
 [tool.setuptools.packages.find]
 include = ["listener*"]
 
-[tool.setuptools.package-data]
-"listener.ui.icons" = ["*.svg"]        # F5.4 (A-20): os ícones próprios, lidos por importlib.resources
-
 [tool.setuptools.dynamic]
 version = {attr = "listener.__version__"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-qt_api = "pyside6"
 addopts = ["-m", "not lento"]          # D-050: o padrão local é a parte rápida; `--tudo` (o CI e antes de commitar) roda todos
-markers = ["lento: telas (qtbot e qapp, marcadas sozinhas no conftest), subprocesso, tempo real e contas pesadas (D-050)"]
+markers = ["lento: subprocesso, tempo real e contas pesadas (D-050)"]
 
 [tool.ruff]
 line-length = 140
@@ -61,7 +56,6 @@ ignore = ["E741", "TRY003", "PLC0415"]
 "tests/*" = ["S101", "SLF001", "ARG"]
 "scripts/*" = ["T20", "E501", "E702", "UP031", "RUF100"]
 "listener/__main__.py" = ["T20"]
-"listener/ui/*" = ["N802", "ARG002"]
 
 [tool.mypy]
 python_version = "3.12"

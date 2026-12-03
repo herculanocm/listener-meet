@@ -131,10 +131,8 @@ class Platform(Protocol):
     # F5.3 (A-13): tira uma janela nossa da captura de tela (compartilhamento, gravação, print) e ela segue visível aqui;
     # True quando o sistema aceitou (o aviso que não sai da captura mostra só o tipo durante a gravação)
     def exclude_from_capture(self, window_id: int) -> bool: ...
-    # F5.4 (A-08): a aparência que vem do sistema. O "Tamanho do texto" da acessibilidade, de 1,0 a 2,25 (lido na abertura:
-    # mudar vale na próxima); e o estilo base do Qt por baixo do tema ("windows11" no Windows, "Fusion" no fake)
+    # F5.4 (A-08): o "Tamanho do texto" da acessibilidade do sistema, de 1,0 a 2,25 (lido na abertura)
     def text_scale(self) -> float: ...
-    def ui_style(self) -> str: ...
 
     # F5.13 (L1) / F6.5 (A3): trava de instância única por mutex `Local\` no Windows (`claim_instance` segura até o fim;
     # `instance_exists` só consulta sem tomar; `hand_over_foreground` cede foco antes do pedido). Outras plataformas na F7.

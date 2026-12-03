@@ -1,4 +1,4 @@
-"""F5.7 (L3): as Configurações do aviso de reunião sem gravação, sem Qt. Liga as chaves `detect.*` aos `Params` das regras
+"""F5.7 (L3): as Configurações do aviso de reunião sem gravação. Liga as chaves `detect.*` aos `Params` das regras
 (`detect/call_rules.py`) e monta as linhas da lista "Apps observados" (U-094), que as Configurações e a bandeja editam
 ("Não avisar para o Teams").
 
@@ -23,7 +23,7 @@ from ..log import get_logger
 from ..platform.base import KIND_BROWSER, KIND_MEETING, WatchedApp
 from .call_rules import Params, app_name, default_apps
 
-log = get_logger("ui.call_config")
+log = get_logger("detect.call_config")
 
 ENABLED, SECONDS, REMIND = "detect.enabled", "detect.seconds", "detect.remind"
 APPS, OFF, OTHER_APPS = "detect.apps", "detect.off", "detect.other_apps"

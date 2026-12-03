@@ -1,9 +1,7 @@
-"""python -m listener            abre o app (interface gráfica, CP7)
-python -m listener --open TELA  F5.13: TELA é history, queue, settings ou record ("Antes de gravar"); com o app aberto, o
-                                pedido vai a ele e este processo sai (uma instância só); parado, o app abre nela. Sem
-                                `--open`, o Histórico (o ícone fixado na barra de tarefas); o Jump List passa a TELA
+"""python -m listener --service [--db DIR] [--port N] [--open-browser]
+                                                    serviço local HTTP/SSE do app desktop (Tauri v2 + React, D-126)
 
-Flags de desenvolvimento (não fazem parte do produto; servem ao gate G1):
+Flags de filhos e diagnóstico:
   --selftest [--seconds N] [--app EXE] [--db DIR]   grava N s sem interface, imprime estatísticas e continuidade
   --check DIR [--meeting ID]                        relatório de continuidade, deriva (F1.1 A7) e alinhamento L/R (U-016),
                                                     pedaços órfãos e arquivos de áudio ausentes; bloco `live` com a medição
@@ -265,7 +263,6 @@ def _dispatch(argv: list[str] | None) -> int:
 
         return service_main([a for a in argv if a != "--service"])
     from .log import setup
-    from .model import OpenTarget
 
     setup("INFO")
     ap = argparse.ArgumentParser(prog="listener", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -277,7 +274,6 @@ def _dispatch(argv: list[str] | None) -> int:
     ap.add_argument("--check", metavar="DIR")
     ap.add_argument("--meeting", type=int)
     ap.add_argument("--downgrade", nargs=2, metavar=("DIR", "VERSAO"))
-    ap.add_argument("--open", choices=[str(t) for t in OpenTarget], metavar="TELA")   # F5.13: fora dos diagnósticos e dos filhos
     args = ap.parse_args(argv)
     if args.selftest:
         return selftest(args)
@@ -285,9 +281,12 @@ def _dispatch(argv: list[str] | None) -> int:
         return check(args)
     if args.downgrade:
         return downgrade(args)
-    from .ui.app import run
-
-    return run(open_target=OpenTarget(args.open) if args.open else None)
+    print(
+        "Use a casca desktop (listener-meet.exe) ou inicie o serviço local com: "
+        "python -m listener --service --open-browser",
+        file=sys.stderr,
+    )
+    return 2
 
 
 if __name__ == "__main__":

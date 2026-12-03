@@ -1,4 +1,4 @@
-"""F5.12 (U-121 a U-128; CP15, D-079): os dados públicos do projeto num lugar só, sem Qt e sem rede: o nome, a versão, a
+"""F5.12 (U-121 a U-128; CP15, D-079): os dados públicos do projeto num lugar só, sem rede: o nome, a versão, a
 frase, o autor, o repositório, a licença, o e-mail de doação (a chave Pix e a conta do PayPal), os valores sugeridos e o
 endereço do PayPal. Quem fizer um fork troca aqui (pergunta 1); um teste estático confere que o e-mail, o autor e o
 repositório não aparecem em mais nenhum arquivo de `listener/`. O e-mail nunca vai ao log (D-053).
@@ -44,7 +44,6 @@ class Credit:
 # a reserva é a da metadata instalada em 02/11/2026 (Windows, o venv do projeto); a do pynput e a do pyannote.audio, que não
 # a trazem aqui, são as dos repositórios deles
 CREDITS: tuple[Credit, ...] = (
-    Credit("Qt for Python (PySide6)", "PySide6", "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"),
     Credit("SQLite", "", "domínio público"),
     Credit("NumPy", "numpy", "BSD-3-Clause"),
     Credit("SciPy", "scipy", "BSD-3-Clause"),
@@ -114,10 +113,10 @@ def version_label() -> str:
     return f"{VERSION} · {build_id()}"
 
 
-def support_info(python: str, qt: str, system: str) -> str:
+def support_info(python: str, system: str) -> str:
     """O texto de "Copiar informações para suporte": as versões e o sistema, sem caminho (a pasta do banco e o arquivo de
     log têm o nome do usuário). A do app é a de produto do `.exe`, com o commit (`0.5.0+45fb4ad`)."""
-    return f"{APP_NAME} {VERSION}+{build_id()}\nPython {python}\nQt {qt}\nSistema: {system}"
+    return f"{APP_NAME} {VERSION}+{build_id()}\nPython {python}\nSistema: {system}"
 
 
 __all__ = ["APP_NAME", "AUTHOR", "CREDITS", "DONATION_EMAIL", "LICENSE", "LICENSE_MAX", "PAYPAL_AMOUNT", "PAYPAL_URL",

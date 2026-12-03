@@ -130,7 +130,7 @@ def log_versions(extra: dict[str, str] | None = None) -> None:
     parts = [f"python {sys.version.split()[0]}", f"{sys.platform}", f"sqlite {sqlite3.sqlite_version}"]
     if getattr(sys, "frozen", False):
         parts.insert(2, "exe")
-    for dist in ("numpy", "scipy", "soundfile", "sounddevice", "proc-tap", "PySide6", "PyAudioWPatch", "pycaw"):
+    for dist in ("numpy", "scipy", "soundfile", "sounddevice", "proc-tap", "PyAudioWPatch", "pycaw"):
         with suppress(metadata.PackageNotFoundError):
             parts.append(f"{dist} {metadata.version(dist)}")
     for k, v in (extra or {}).items():
