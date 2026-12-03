@@ -3,6 +3,29 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.28.0 (2026-12-03)
+- `F6.8` (`D-158`): reprodução sincronizada da tela gravada (`F5.27`) diretamente na página da reunião:
+  - Serviço local (`listener/service/`): novas rotas autenticadas `GET /api/meetings/{id}/screen/chunks` (metadados
+    ordenados no relógio `[0, duration_ms)` compartilhado com `/audio`, sem carregar BLOBs) e
+    `GET /api/meetings/{id}/screen/chunks/{idx}` (MP4 fragmentado direto do SQLite com `Range` 206/416, `ETag` e
+    `Cache-Control: no-store` por `CP9`, sem importar PyAV); `GET /api/meetings/{id}` verifica os pedaços existentes no
+    SQLite para `has_screen`, limpando imediatamente após `DELETE /screen`.
+  - Interface (`ui/`): nova aba **Tela** em `MeetingDocPanel` (visível apenas em reuniões com tela gravada), painel
+    `MeetingScreenPanel` + hook `useScreenPlayback` com busca binária `O(log n)` sincronizados a `PlayerDock` (play,
+    pausa, velocidade, scrubber e cliques na transcrição via `playerTimeStore` sem impactar os `25/0` commits de
+    `TranscriptPanel`), botão **Tela cheia** nativo, atalhos **Trecho anterior** / **Próximo trecho** em intervalos sem
+    tela, renovação em `resync` e aviso para codec `mpeg4` legado; `PlayerSpeedSelector.tsx` extraído de
+    `PlayerDock.tsx` (348 L).
+- Correção de troca de fone na gravação ativa, na ilha e no player (`F6.6`, `D-067`, `f51e619`):
+  - Lista de dispositivos atualizada em tempo real via `devices.changed` (`DeviceLivenessTracker` e
+    `IdleDeviceWatcher`), troca funcional de microfone/saída em `ActiveRecordingView` e `IslandPanels`, preservação de
+    `mic_device=None` em `follow` e troca real de saída no `PlayerDock` (`AudioOutputMenu` + `audioOutput.ts` com
+    `setSinkId`/soft-reload) e nos 4 previews de voz.
+- Verificação e qualidade (`0.28.0`): revisão independente em 2 rodadas (`revisor-etapa`: `pronto para validação`, 0
+  bloqueios); `ruff`, `mypy` win/linux (375 arquivos), `tsc`, `vite build` (`3,60 s`), `probe.mjs all` 100 % verde
+  (`budget: 270,83 KB <= 280`, `contrast: 252/252`, `events: 1 SSE`, 3 layouts, 8 benches incl. `1f` `25/0`, 9 flows
+  incl. `f68`) e `pytest -p no:qt -q --tudo -n 4 --dist loadgroup` (`1.370 passed, 11 skipped` em `62,23 s`).
+
 ## 0.27.0 (2026-12-03)
 - Remoção completa de **Legenda ao vivo**, **Resumo parcial ao vivo** e **Sugestões ao vivo do que falar** (`D-157`):
   - Core e serviço (`listener/`): removidos `listener/live/` (9 módulos), `partial_task.py`, `suggest_*.py`, prompts

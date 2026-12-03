@@ -149,6 +149,15 @@ as chamadas sem reunião.
   por `CP3`, com cascata/desvínculo mantidos); `MinutesCtx.screens` mantido vazio em `prompts/minutes.py` para preservar
   `minutes/2.2` e snapshots; `summaries_map` aceita `kind='partial'` legado; badge `"Ao vivo · MM:SS"` em
   `ActiveRecordingView.tsx` é estado visual da gravação.
+- **Reprodução da tela gravada, F6.8 (0.28.0, D-158):** revisão independente (`revisor-etapa`, 2ª rodada: `pronto para
+  validação`, 0 bloqueios); corrigidos após a 1ª rodada (`01ea1cb`): separação `appliedKey`/`loadingKey` com
+  `cancelPendingLoad` em `useScreenPlayback.ts` (incluindo corrida `A->B->A` em `C1-r2`), renovação em `resync` testada
+  em `screen_playback.flow.mjs`, remoção de `pendingSeekSec`, redução de complexidade (`<= 10`) e CRLF/`## Código` da
+  spec. Aceitos: `list_meetings` preservando `has_screen` pela coluna `meetings.screen_file` (orçamento `<= 20` SQL da
+  F6.3) enquanto `get_meeting_detail` verifica `store.screen.list_chunks(meeting_id)`; leitura de um pedaço MP4 por vez
+  em `stream_meeting_screen_chunk`; `router.py` em 400 L exatas (dividir ao mexer); `verifyResyncRenewal` validando
+  `v.load()` + recarga de `/screen/chunks` + `playbackRate` sem exigir novo GET de `/chunks/1` quando o token não muda
+  no mock (MultiBuffer em RAM do Blink).
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL
