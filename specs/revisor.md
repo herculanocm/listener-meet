@@ -22,7 +22,8 @@ Quem executa chama o revisor com:
 - a resposta do dono à pergunta "há gravação em curso?".
 
 ## Leitura
-`AGENTS.md`, `specs/01-clausulas.md`, a spec (Escopo, Dados, Comportamento, Aceite e a etapa do Briefing), as
+`AGENTS.md`, `specs/01-clausulas.md`, `specs/README.md` (em Planejador e executor: as guardas, como o `--db`
+temporário, e os sete itens do retorno), a spec (Escopo, Dados, Comportamento, Aceite e a etapa do Briefing), as
 decisões que a etapa cita, `memory/revisao-codigo.md` e `memory/maquina.md`. Nada além do que a etapa toca.
 
 ## Roteiro
@@ -36,8 +37,9 @@ decisões que a etapa cita, `memory/revisao-codigo.md` e `memory/maquina.md`. Na
 5. **Conferências.** Os testes novos e os vizinhos 2 vezes; `ruff` e `mypy` nos arquivos tocados; `npm run
    typecheck` se a etapa mexe no front. Saída sempre em arquivo. Suíte inteira, build e sondas só na `main`
    integrada e só quando a etapa manda.
-6. **Falhas.** Cada falha recebe uma classe: nova (some sem o diff), pré-existente (reproduz na base, num worktree
-   no commit anterior à etapa) ou intermitente (anote N de M rodadas). Sem classe, a falha conta como nova.
+6. **Falhas.** Cada falha recebe uma classe: nova (some sem o diff), pré-existente (reproduz na base) ou
+   intermitente (anote N de M rodadas). Sem classe, a falha conta como nova. A base é um worktree em `../lm-wt/`
+   no commit anterior à etapa, que quem executa cria a pedido do revisor; nenhum worktree sai sem o OK do dono.
 7. **Medidas.** As regras da seção Medidas valem para todo critério com número.
 8. **Retorno.** Confira os sete itens contra o git e os arquivos de saída: os commits e os arquivos batem; cada
    critério tem comando, arquivo e número, ou "não medido" com o motivo; o número citado está no arquivo citado.
