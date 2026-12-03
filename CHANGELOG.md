@@ -3,6 +3,27 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.24.0 (2026-12-03)
+- `F6.6` (`D-144`, `D-148` a `D-152`, `U-219`): aparelhos no serviço local e reabertura automática de canais.
+  - Vida dos canais (`listener/service/device_liveness.py`): laço de 1 s por gravação chamando
+    `Recorder.check_devices()` na thread dos aparelhos, expondo `lost_channels` em `/api/recording/state` e publicando
+    o evento SSE `recording.device` (`channel`, `kind`, `endpoint_id`, sem nome do aparelho).
+  - Thread dos aparelhos (`listener/service/device_queue.py`, `server.py`, `devices_api.py`, `runtime.py`): a thread
+    principal do `--service` roda `DeviceQueue.run_forever()` (acordando a cada <= 200 ms), enquanto o servidor HTTP
+    atende na thread `service-http`; prazos de 3 s para leitura e 10 s para troca/início, com HTTP 503 e descarte de
+    pedidos vencidos. Pausa, mudo, marcador e salvamento da parada (`SAVING`/`Recorder.stop()`) ficam fora da fila.
+  - Robustez e correções da calibração (`D-151`, `D-152`): `test_mic_and_echo` executa `sleep` e eco fora da
+    `device_queue` sob `_MicTestLease` (sem 503 em `GET /api/devices` concorrente e sem vazamento de handles em timeout
+    in-flight); `keep_awake(False)` roda na thread da `device_queue` via `DeviceQueue.post(..., wait_s=0.2)` (evitando
+    vazamento de `ES_SYSTEM_REQUIRED` no Windows); `server._send_stream` não escreve 503 após `end_headers()`; corridas
+    em `DeviceQueue.start_background()` e `call()`/`stop()` fechadas com sintaxe genérica PEP 695 (CP17).
+  - Ilha e listas vivas (`ui/src/overlays/`, `ui/src/state/recording.ts`): alerta `U-219` para canal L/R desconectado
+    na ilha e repetido via `toast` apenas com a ilha recolhida; seletores de microfone e saída atualizados ao abrir o
+    painel gravando; isolamento do `EventSource` no bench `1H.2`.
+  - Sondas e testes: `scripts/probe_f66.py`, `ui/bench/f66/`, `tests/test_service_device_liveness.py`,
+    `tests/test_service_device_queue.py` e `tests/test_service_device_queue_edges.py`; documentação sincronizada ao
+    código (`ARCHITECTURE.md`, `README.md`, `specs/dados.md`, `specs/llm-contrato.md`, `D-109`).
+
 ## 0.23.0 (2026-12-02)
 - `F6.5` (`D-140` a `D-147`): queda e retomada do serviço.
   - Partida: o serviço pega uma trava por pasta de banco antes de abrir o banco (o segundo sai com o código 75)

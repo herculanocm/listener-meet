@@ -4,14 +4,13 @@ Quando ler: ao planejar a próxima entrega. O que já foi entregue está no `CHA
 em `features/`. O estado de cada item está no `backlog.md`. Esforço em dias de foco é [chute]. Tamanho-alvo: 3 KB.
 
 ## Entregue
-F1 a F5.21, F5.25 a F5.28, F6 e F6.1 a F6.5 estão implementadas (versão 0.23.0). Até a F5.15, os gates foram dados por
+F1 a F5.21, F5.25 a F5.28, F6 e F6.1 a F6.6 estão implementadas (versão 0.24.0). Até a F5.15, os gates foram dados por
 cumpridos pelo uso real do app no Windows, sem os números (D-090). Da F5.16 em diante, o aceite de cada spec é
 conferido no uso, e o que falta está em "Verificar no Windows", no backlog.
 
 ## Próximas entregas
 | Fase | Entrega | Gate, medido em uso real | Esforço |
 | --- | --- | --- | --- |
-| F6.6 Aparelhos no serviço | vida dos canais no laço do serviço, thread dos aparelhos, aviso na ilha, listas vivas na gravação | desplugar e replugar o fone sem buraco acima de 1 s | 3 a 5 d |
 | G6 e remoção do PySide6 | uma semana de uso diário do pacote sem terminal; depois, sai `listener/ui/` e o PySide6 (`features/F6-playbook-windows.md`) | G6 e o OK do dono | 3 a 4 d |
 | F6.7 Workspace confiável | erro que aparece, edição que chega às outras janelas, rascunho que fica, modo estreito, teclado nos modais, transcrição longa | critérios da spec, 0 ação que falha calada | 4 a 5 d |
 | F7 Linux e macOS | adaptadores em `listener/platform/linux/` e `macos/` e empacotamento por sistema (CP15) | G7: testes de plataforma simulada nos 3 sistemas; 1 reunião real cada | sem estimativa |

@@ -14,7 +14,8 @@ cache_prefix=False)` · `Usage(input_tokens, output_tokens, cached_tokens=0, aud
 input_limit, output_limit, capabilities, price_ref)` · `ConnectionTest(ok, latency_ms, model, error)` · `Capability`:
 TEXT, JSON, AUDIO_IN, IMAGE_IN (F5.21), EMBEDDINGS, STREAMING, COUNT_TOKENS, CACHE · `LlmTask`: glossary, identify,
 minutes, executive, pre_summary, title, revise, transcribe, chat, test, partial (F4), rag_embed e rag_chat (F5), rag_sql
-e rag_answer (F5.10), suggest e suggest_memo (F5.20, classe rápida) · `Reasoning`: none, low, high · `ProviderKind`:
+e rag_answer (F5.10), suggest e suggest_memo (F5.20, classe rápida), minutes_memo (F6.2, classe rápida) · `Reasoning`:
+none, low, high · `ProviderKind`:
 gemini, openai, anthropic, local (F5.1: só embeddings) · `SummaryKind`: pre_summary, minutes, executive, partial (F4) ·
 `SummaryStatus`: atual, superada, erro · `ActionStatus`: aberta, feita, descartada, superada · `DecisionSource`: auto,
 usuario, usuario_pyannote, usuario_llm, usuario_outro.
@@ -73,8 +74,12 @@ famílias antigas, o `budget_tokens`.
   para pendentes), cabeçalho com título, participantes esperados com cargo e empresa, marcadores com nota, candidatos
   cadastrados (id, nome). Inteira até 60 % da janela do modelo; acima, só os segmentos dos pendentes com ±3 vizinhos.
 - `minutes`: `{context, decisions: [{text, segment_ids}], actions: [{text, owner_text, owner_person_id | null, due_text,
-  due_date AAAA-MM-DD | null, segment_ids}], highlights: [{marker_id, text, segment_ids}], open_points, next_steps}`. A
-  LLM recebe a data da reunião e devolve datas absolutas; o projeto só valida o formato.
+  due_date AAAA-MM-DD | null, segment_ids}], highlights: [{marker_id, text, segment_ids}], open_points, next_steps}` e,
+  condicionalmente quando há ações abertas para reconciliar (F6.1), `resolved_actions: [{action_id, status ("feita" |
+  "descartada"), reason, segment_ids}]`. A LLM recebe a data da reunião (mais `minutes.memo` e ações descartadas na
+  `minutes/2.2`, F6.2) e devolve datas absolutas; o projeto só valida o formato.
+- `minutes_memo` (F6.2, classe rápida, `minutes_memo/1.0`): `{memo}` (até 600 caracteres sobre preferências de estilo,
+  estrutura e tom das atas, ações e títulos, a partir de edições humanas recentes).
 - `executive` (texto até 1500 caracteres) e `pre_summary` (até 600) recebem a ata validada, não a transcrição; `title`
   (até 80) recebe o pré-resumo. Ordem: minutes → executive, pre_summary, title em paralelo.
 - `revise`: `{"revisions": [{"segment_id", "text"}]}` restrito aos ids do bloco (60 segmentos, 5 de contexto antes e
@@ -104,9 +109,11 @@ famílias antigas, o `budget_tokens`.
 ## Evidência verificável
 Toda decisão, ação, destaque e sugestão de identidade carrega `segment_ids` ou `{segment_id, quote}`; o projeto confere
 que o segmento existe na reunião e que a citação está contida no texto dele (casefold, sem pontuação); evidência
-inválida é descartada e a confiança multiplicada por 0,5; item sem evidência válida é mantido com a marca "sem
-evidência". O minuto exibido vem sempre de `segments.t_start_ms`, nunca do texto da LLM. Render Markdown da ata é do
-projeto (`llm/render.py`), determinístico a partir do JSON; `text_llm` é esse Markdown e `text_edited` a edição humana.
+inválida é descartada e a confiança multiplicada por 0,5; sem citação textual (nem descartada) e com áudio da 2ª opinião
+anexado para o cluster (`audio_labels`, F6.2), `check_identify` aplica o fator `0,85` (`AUDIO_CONFIDENCE_FACTOR`). Item
+sem evidência válida é mantido com a marca "sem evidência". O minuto exibido vem sempre de `segments.t_start_ms`, nunca
+do texto da LLM. Render Markdown da ata é do projeto (`llm/render.py`), determinístico a partir do JSON; `text_llm` é
+esse Markdown e `text_edited` a edição humana.
 
 ## Rede, segurança e concorrência
 `llm.max_parallel` (padrão 2) como `asyncio.Semaphore` por processo; nunca `await` dentro de `store.transaction()`

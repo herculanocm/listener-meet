@@ -110,11 +110,18 @@ as chamadas sem reunião.
   espera de até 5 s pelo `server_port` antes do `shutdown` quando o pai já morreu na partida; o `isdigit` de
   `LISTENER_PARENT_PID` (só a casca escreve a variável); a faixa medida no mesmo milissegundo nas duas abas da
   sonda (as duas são lidas na mesma volta do CDP).
-- **Vida dos canais e thread dos aparelhos, F6.6 etapas 1 a 3 (D-150):** aceitos o `_QueueTask.run` que guarda
-  `BaseException` (o sinal de parada chega ao tratador e não vira `KeyboardInterrupt`); o passo de 1 s que espera
-  até 10 s na fila sem segurar a parada; o canal lido da mensagem (`canal L`) quando a F5.9 não o grava nos dados;
-  a visibilidade da ilha e o aviso pendente no `localStorage` (só canal e hora, por 10 s); `server.py` com 400
-  linhas, no limite (dividir ao mexer).
+- **Vida dos canais e thread dos aparelhos, F6.6 (D-150 a D-152):** corrigidos após calibração do revisor (`D-151`):
+  `test_mic_and_echo` deixou de segurar a `device_queue` durante o `time.sleep` (`_MicTestLease` fecha handles
+  abandonados em timeout in-flight já na thread dos aparelhos), `keep_awake(False)` passou a rodar na mesma thread via
+  `DeviceQueue.post(..., wait_s=0.2)` (e limpa em falha de `Recorder.start()`), `server._send_stream` deixou de enviar
+  HTTP 503 após `end_headers()`, `DeviceQueue` fechou as corridas de `start_background()` e `call()`/`stop()` e adotou
+  PEP 695 (CP17). Aceitos: `_QueueTask.run` guardando `BaseException`; passo de 1 s esperando até 10 s na fila sem
+  segurar a parada; canal lido da mensagem (`canal L`) quando a F5.9 não o grava nos dados; visibilidade da ilha e aviso
+  pendente no `localStorage` (só canal e hora, por 10 s); `t.start()` sob `_lock` em `start_background()` (sem
+  deadlock); `DeviceQueue.post()` reservado para encerramentos não-canceláveis (`keep_awake(False)` e fechamento
+  pós-`attach`), logando só `type(exc).__name__` em `WARNING`; fallback `lease.close_once()` na thread chamadora sob
+  trava única quando o fechamento na fila estoura prazo (`.stop()` dos streams Win32 não tem guarda de `main_thread`);
+  `server.py` em 398 linhas (dividir ao mexer).
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL

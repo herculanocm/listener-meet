@@ -67,8 +67,10 @@ nível editável nas Configurações. Para o desenvolvimento: `--selftest` (grav
 `--check <pasta do banco>` (relatório de continuidade de cada gravação, do ao vivo e do índice da busca).
 
 ## Gerar o executável e o zip (Windows)
-O executável sai numa pasta, sem console (PyInstaller `--onedir --windowed`), e não num arquivo único, que se
-descompactaria a cada abertura e deixaria o app mais lento (D-069).
+O pacote integrado sai numa pasta (`--onedir`), montado por `scripts/build_exe.py` + `scripts/build_tauri.py` (D-069,
+D-127): a casca nativa Tauri v2 (`listener-meet.exe`, com o Workspace em React/Vite embutido via `custom-protocol`) e o
+sidecar do core Python (`listener-meet-core.exe`, PyInstaller `--onedir --windowed`), em vez de um arquivo único que se
+descompactaria a cada abertura.
 
 Com dois cliques em `gerar-exe.bat`, na raiz, saem os dois passos abaixo (as ferramentas pelo lock e o build com
 `--zip`) e a janela fica aberta com o resultado; pelo terminal, ele volta direto.
@@ -76,11 +78,12 @@ Com dois cliques em `gerar-exe.bat`, na raiz, saem os dois passos abaixo (as fer
 ```powershell
 # uma vez, e de novo sempre que o lock do app mudar: as ferramentas de build (o app nunca as importa)
 .venv\Scripts\python.exe -m pip install -r requirements\build-windows.txt
-# ~7 min, sem rede; com --zip, o build recusa se houver mudança sem commit
+# compila frontend Vite + casca Tauri v2 + sidecar PyInstaller (~12 a 19 min); com --zip, recusa mudança sem commit
 .venv\Scripts\python.exe scripts\build_exe.py --zip
 ```
 
-- O app fica em `build\exe\dist\listener-meet\listener-meet.exe`. Sem o `--zip`, o build sai só com a pasta.
+- O app fica em `build\exe\dist\listener-meet\listener-meet.exe` (ao lado de `listener-meet-core.exe` e `_internal\`).
+  Sem o `--zip`, o build sai só com a pasta.
 - Para compartilhar, use o `build\exe\listener-meet-<versão>-win64.zip`, com a pasta inteira (~350 MB): o `.exe`
   sozinho não roda.
 - Feche o app antes: com ele ou um worker aberto, o build recusa e a pasta antiga fica intacta.

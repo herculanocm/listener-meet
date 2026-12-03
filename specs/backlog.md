@@ -3,14 +3,15 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-12-02)
-- Versão 0.23.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
+## Estado (2026-12-03)
+- Versão 0.24.0, esquema do banco v12. F1 a F5.21, F5.25 a F5.28, F6 (base PySide6 `0.18.0` mantida na transição +
   redesign Workspace moderno em React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2
-  `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`), F6.1 (`0.19.0`), F6.2 (`0.20.0`) e
+  `ui/src-tauri/` + sonda `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`), F6.1 (`0.19.0`), F6.2 (`0.20.0`),
   F6.3 (`0.22.0`, `D-128`, `D-129`, `D-131`, [F6.3-fluidez-e-acabamento.md](features/F6.3-fluidez-e-acabamento.md);
   correção `0.22.1` da revisão independente no Windows, `D-132`), F6.4 (`0.22.2`, `D-134` a `D-139`,
-  [F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md)) e F6.5 (`0.23.0`, `D-140` a `D-147`,
-  [F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md)) implementadas
+  [F6.4-acabamento-para-o-g6.md](features/F6.4-acabamento-para-o-g6.md)), F6.5 (`0.23.0`, `D-140` a `D-147`,
+  [F6.5-queda-e-retomada-do-servico.md](features/F6.5-queda-e-retomada-do-servico.md)) e F6.6 (`0.24.0`, `D-144`,
+  `D-148` a `D-152`, [F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md)) implementadas
   (`CHANGELOG.md`); F7 é futuro.
 - A `main` é a referência. O branch `claude/speakers-search-typeahead-a2d9ae` (F5.23, busca ao escolher a pessoa
   na revisão, e F5.24, remoção da legenda ao vivo e das sugestões) foi descartado pelo dono em 15/11 (D-109): a
@@ -47,38 +48,31 @@ Tamanho-alvo: 12 KB.
        da chamada) e o teste à mão do critério 23.
      - **Gate G6**: ~1 semana de uso diário contínuo do `.exe` empacotado sem terminal (Teams/Meet/Zoom,
        fila/ata, revisão, busca, exportação, troca de tema, backup e configurações). Conta no `0.22.2` que o dono
-       já usa (`D-144`); a F6.5 fechou (`D-147`), e os últimos dias passam para o `0.23.0` quando ele der o OK
-       para gerar o pacote.
-     - **Lote W3 — limpeza final do PySide6 (só após a F6.5, a F6.6 e o OK explícito do dono, `CP13`,
+       já usa (`D-144`); F6.5 (`0.23.0`) e F6.6 (`0.24.0`, `D-152`) estão fechadas e prontas para gerar o pacote
+       `0.24.0` quando ele der o OK.
+     - **Lote W3 — limpeza final do PySide6 (F6.5 e F6.6 prontas; aguarda G6 e OK explícito do dono, `CP13`,
        `D-134`)**: remover `listener/ui/` e
        `PySide6` (`pyproject.toml`, `requirements/windows.txt`), migrar/limpar `121` arquivos de teste dependentes de Qt e
        `17` scripts de sonda (`scripts/build_exe.py` trocar `ICON_PROBE` Qt por `ui/src-tauri/icons/icon.ico`; remover
        bloco `qt()` de `scripts/exe_probe.py`), atualizar `ARCHITECTURE.md`/`CHANGELOG.md` e regerar o `--zip` (redução
        estimada ~150–200 MB `[chute]`).
      - Ver [F6-playbook-windows.md](features/F6-playbook-windows.md) para o roteiro enxuto dessa etapa final.
-2. Specs na ordem de execução aceita pelo dono (`D-134`); cada uma traz o briefing por etapas (`D-133`). As
-   melhorias U-217 a U-221 estão reservadas nelas e entram no catálogo (`ux-melhorias.md`) com a aprovação de cada uma:
-   - **F6.6, aprovada em 2026-12-02** ([F6.6-aparelhos-no-servico.md](features/F6.6-aparelhos-no-servico.md),
-     `0.24.0`, `D-144`): o serviço não chama a vida dos canais da F5.9. A etapa 0 está validada com os números do
-     dono e o fone (`D-148`). A correção da sonda e as etapas 1, 2 e 3 (`D-149`) estão na `main`, validadas
-     (`D-150`). A seguir: a medida com o dono e o fone (etapa 4, com a sonda lendo o canal pela regra do serviço)
-     e o fechamento na `0.24.0` (etapa 5). Antes, quem executa monta o revisor de etapa (`D-151`,
-     `specs/revisor.md`) e o calibra na etapa 2.
-   - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: nenhuma em curso; os worktrees `f66-e1`,
-     `f66-e2` e `f66-e3`, já integrados, saem com o OK do dono.
-   - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`): erro que
-     aparece, edição que chega às outras janelas, rascunho que fica, modo estreito, teclado e transcrição longa.
-3. Documentos a ajustar ao código (`D-109`), por quem planeja: a tabela de processos e a linha "fila por polling" do
-   `ARCHITECTURE.md` (faltam o `--service` e a casca; o Workspace recebe a fila por SSE), o build do `README.md` (só
-   cita o PyInstaller), `specs/dados.md` (eventos `llm_*`, `device_change` e `echo_warning`; provedor `local`; chaves
-   `detect.*`, `minutes.*` e `donate.*`) e `specs/llm-contrato.md` (`minutes_memo`, `resolved_actions`, o fator do
-   áudio na evidência).
-4. Conferir no uso real os demais itens em "Verificar no Windows" (`F6.3`, `F6` Tauri v2, `F6.2`, `F6.1`, `F6` PySide6,
-   `F5.28` e anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
+2. Specs na ordem de execução aceita pelo dono (`D-134`); cada uma traz o briefing por etapas (`D-133`):
+   - **Trilhas abertas (`D-145`, regras em `specs/README.md`)**: nenhuma em curso.
+   - **F6.7, rascunho** ([F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md), `0.25.0`; U-220 e U-221
+     reservadas): erro que aparece, edição que chega às outras janelas, rascunho que fica, modo estreito, teclado e
+     transcrição longa. Aguarda aprovação do dono (`CP13`).
+3. Conferir no uso real os demais itens em "Verificar no Windows" (`F6.6`, `F6.5`, `F6.4`, `F6.3`, `F6` Tauri v2,
+   `F6.2`, `F6.1`, `F6` PySide6, `F5.28` e anteriores) e depois seguir para `F7` (Linux e macOS, `specs/roadmap.md`).
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.6 (`0.24.0`, `D-148` a `D-152`)**: na máquina alvo, com o dono e o fone físico, rodar os itens interativos de
+  `scripts/probe_f66.py` (critério 3: desplugar e replugar o fone gravando 3 min com `device_lost` <= 2 s,
+  `device_back` <= 10 s e nenhum buraco > 1 s; plug no critério 4; troca entre 2 microfones no critério 5) e conferir o
+  `toast` U-219 na casca real com a ilha escondida e o Workspace minimizado; rodar `scripts/tauri_probe.py --recovery`
+  e confirmar com `powercfg /requests` que `SetThreadExecutionState` some ao parar/cancelar uma gravação.
 - **F6.5 (`0.23.0`, `D-140` a `D-147`)**: com o app antigo aberto na pasta real, o serviço registra no log que
   pulou a recuperação (a consulta da trava só foi provada com a plataforma de teste e com um mutex de teste); sair
   do app gravando com a tela ligada deixa a reunião `gravada` (os 30 s e os 25 s da parada saem de conta, não de
@@ -230,9 +224,9 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Acessibilidade: o medidor e a linha do tempo não têm leitor de tela.
 - Os textos são fixos em pt-BR (`specs/roadmap.md`).
 - No log, o "Windows fatal exception: code 0x8001010d" é o faulthandler registrando uma exceção COM já tratada: ruído.
-- Workspace (revisão da F6.3, D-132): as listas de troca de aparelho congelam durante a gravação; o
-  `.catch(() => {})` de "Gravar agora", tema, velocidade e Split não mostra erro; excluir outra reunião recarrega a
-  aberta; o `MeetingExportMenu` pode vazar um ouvinte no StrictMode; "Concluir revisão" e "É X" são dois primários.
+- Workspace (revisão da F6.3, D-132): o `.catch(() => {})` de "Gravar agora", tema, velocidade e Split não mostra
+  erro; excluir outra reunião recarrega a aberta; o `MeetingExportMenu` pode vazar um ouvinte no StrictMode; "Concluir
+  revisão" e "É X" são dois primários.
 - Casca e serviço (D-132): o LRU do áudio conta janelas, não bytes (a 48 kHz passa dos 60 MB); o snapshot da gravação
   lê os BLOBs das miniaturas só para montar `thumb_url`; destruir o `toast` quando é a última janela fecha o app; se o
   handshake estoura, só o lançador do venv morre e, com a vigia (D-143), o neto segura a trava e o relançamento sai

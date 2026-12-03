@@ -46,15 +46,18 @@ Princípios de produto:
 ## Processos
 | Processo | Comando | Prioridade | Papel |
 | --- | --- | --- | --- |
-| App | `python -m listener` | normal | Interface, captura, player, chats, sugestões e exportações. Nunca importa `torch`. |
+| Casca Tauri | `listener-meet.exe` (`ui/src-tauri/`) | normal | Janela principal do Workspace, overlays WebView2, bandeja, instância única e vigia do serviço (`sidecar_watch.rs`). |
+| Serviço local | `python -m listener --service` (`listener-meet-core.exe`) | normal | Core HTTP JSON + SSE em `127.0.0.1` com token por sessão; captura, aparelhos na thread principal (`DeviceQueue`), player, chats, sugestões, exportações e recuperação de queda. Nunca importa `torch`. |
+| App legado (PySide6) | `python -m listener` | normal | Interface PySide6 mantida intacta até o Gate G6 (`listener/ui/`). Nunca importa `torch`. |
 | Worker pesado | `--worker` | abaixo do normal; ociosa durante uma gravação | Diarização, identificação e transcrição. Solto do app (`Platform.spawn_detached`): termina a fila mesmo com o app fechado e sai após 60 s ocioso. |
 | Worker leve | `--worker --light` | abaixo do normal | Jobs `llm` e `index`, sem `torch`. Pode rodar durante a gravação. Fica até 10 min ocioso. |
 | Ao vivo | `--live` | normal | Legenda. Filho do app (`Platform.spawn_child`, pipes binários, sem janela), preso à gravação: o fim do stdin o encerra. Não consome a fila. |
 | Tela | `--screen` | abaixo do normal (rebaixa-se ao nascer) | F5.27: grava o monitor escolhido. Filho do app como o ao vivo, preso à tela da gravação: linhas JSON nos dois sentidos, e o fim do stdin fecha o último pedaço e o encerra. Papel WORKER: anexa só o arquivo da tela, em escrita, sem criar. |
 
 Regras dos processos:
-- **Fila.** O app cria o job ao parar e lança o worker. O worker faz o claim atômico, bate o heartbeat numa thread
-  própria e grava um artefato por janela. A interface só lê a fila por polling (2 s com job ativo, 30 s sem).
+- **Fila.** O app ou serviço cria o job ao parar e lança o worker. O worker faz o claim atômico, bate o heartbeat numa
+  thread própria e grava um artefato por janela. O Workspace recebe o andamento da fila por SSE (`QueueWatcher`,
+  `queue.progress` e `queue.changed`); a interface PySide6 legada lê a fila por polling (2 s com job ativo, 30 s sem).
 - **Lease da gravação.** Enquanto há gravação, o worker pesado pausa. Ele confere a lease, a pausa manual e o
   cancelamento dentro da janela (`in_window_checkpoint`, chamado pelo gancho do pyannote a cada lote e pelo gerador do
   Whisper a cada segmento) e cai para a classe ociosa enquanto a lease vale (F5.18).
@@ -119,6 +122,7 @@ faster-whisper) · pynput (Linux e macOS) · Tauri v2 + WebView2 (`listener-meet
 ## Riscos de desenho
 - Fala sobreposta no canal R reduz a precisão da diarização.
 - A CPU é dividida com o app de reunião: por isso o pesado cede durante a gravação.
-- O banco cresce de 5 a 6 GB por mês a 16 kHz (D-015); o indicador de tamanho e o backup ficam para a F6.
+- O banco cresce de 5 a 6 GB por mês a 16 kHz (D-015); o app mostra o tamanho por arquivo e oferece backup online
+  (U-010, U-205).
 - Codecs diferentes por plataforma deslocam os embeddings de voz: as referências por pessoa atenuam (F5.15).
 - As chaves ficam em texto aberto no banco (CP10): a pasta do banco fora do git e de pasta sincronizada.
