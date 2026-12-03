@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { ActionProposalItem, ChatMessageRow, MeetingDetail, PersonItem } from "../../api/types";
+import type { MeetingDetail, PersonItem } from "../../api/types";
 import { EnrollRangeModal } from "../../components/EnrollRangeModal";
 import { InlineReviewPanel } from "../../components/InlineReviewPanel";
 import { PlayerDock } from "../../components/PlayerDock";
-import { SplitPane } from "../../components/Primitives";
-import { formatStamp } from "../../lib/format";
+import { InlineError, SplitPane } from "../../components/Primitives";
+import { formatActionError } from "../../lib/actionError";
 import { MeetingChatTab, MeetingMarkersTab, MeetingStateView, RightTabHeader } from "./MeetingAuxTabs";
 import { MeetingDocPanel } from "./MeetingDocPanel";
 import { MeetingHeader } from "./MeetingHeader";
 import { playerTimeStore } from "./playerTimeStore";
 import { type EnrollDraft, TranscriptPanel } from "./TranscriptPanel";
+import {
+  type ActionErrorState, type ReportActionError,
+  useMeetingCrudActions, useMeetingInteractionActions,
+} from "./useMeetingActions";
 import { useMeetingData } from "./useMeetingData";
 
 export interface MeetingDetailViewProps {
@@ -55,89 +59,6 @@ function useMinutesEditor(meetingId: number, serverText: string) {
   };
 }
 
-function useMeetingCrudActions(
-  meetingId: number, detail: MeetingDetail | null, reloadAll: () => void,
-  flash: (msg: string) => void, onDeleted: () => void,
-) {
-  const saveTitle = useCallback(async (nextTitle: string) => {
-    if (!detail || nextTitle === detail.title) return;
-    await api.patch(`/api/meetings/${meetingId}`, { title: nextTitle });
-    flash("Título salvo");
-    reloadAll();
-  }, [detail, flash, meetingId, reloadAll]);
-
-  const requestGen = useCallback(async (species: "minutes" | "summary") => {
-    const mode = detail && detail.pending_voices > 0 ? "names" : "now";
-    const res = await api.post<{ outcome: string; refused?: string }>(`/api/meetings/${meetingId}/generate`, { species, mode });
-    flash(res.refused || `Pedido registrado (${res.outcome})`);
-    reloadAll();
-  }, [detail, flash, meetingId, reloadAll]);
-
-  const reprocess = useCallback(async () => {
-    const res = await api.post<{ message: string }>(`/api/meetings/${meetingId}/reprocess`);
-    flash(res.message || "Reprocessamento enfileirado");
-  }, [flash, meetingId]);
-
-  const deleteScreen = useCallback(async () => {
-    await api.del(`/api/meetings/${meetingId}/screen`);
-    flash("Gravação de tela removida");
-    reloadAll();
-  }, [flash, meetingId, reloadAll]);
-
-  const deleteMeeting = useCallback(async () => {
-    if (!detail || !window.confirm(`Excluir permanentemente “${detail.title}”? Perfis de voz serão mantidos.`)) return;
-    await api.del(`/api/meetings/${meetingId}`);
-    onDeleted();
-  }, [detail, meetingId, onDeleted]);
-
-  return { saveTitle, requestGen, reprocess, deleteScreen, deleteMeeting };
-}
-
-function useMeetingInteractionActions(
-  meetingId: number, reloadAll: () => void, flash: (msg: string) => void,
-  setChatOverride: (msgs: ChatMessageRow[] | null) => void,
-) {
-  const [chatBusy, setChatBusy] = useState(false);
-
-  const setActionStatus = useCallback(async (id: number, status: "aberta" | "feita" | "descartada") => {
-    await api.patch(`/api/actions/${id}`, { status });
-    reloadAll();
-  }, [reloadAll]);
-
-  const acceptProposal = useCallback(async (p: ActionProposalItem) => {
-    await api.post(`/api/meetings/${meetingId}/proposals/${p.action_id}/accept`, { status: p.status });
-    flash(p.status === "descartada" ? "Ação anterior marcada como descartada" : "Ação anterior marcada como feita");
-    reloadAll();
-  }, [flash, meetingId, reloadAll]);
-
-  const ignoreProposal = useCallback(async (p: ActionProposalItem) => {
-    await api.post(`/api/meetings/${meetingId}/proposals/${p.action_id}/ignore`, {});
-    flash("Sugestão de reconciliação ignorada");
-    reloadAll();
-  }, [flash, meetingId, reloadAll]);
-
-  const sendChat = useCallback(async (question: string): Promise<boolean> => {
-    setChatBusy(true);
-    try {
-      const res = await api.post<{ messages: ChatMessageRow[]; error?: string }>(`/api/meetings/${meetingId}/chat`, { question });
-      setChatOverride(res.messages);
-      if (res.error) flash(res.error);
-      return true;
-    } catch (e) {
-      flash(e instanceof Error ? e.message : "Erro ao enviar pergunta");
-      return false;
-    } finally { setChatBusy(false); }
-  }, [flash, meetingId, setChatOverride]);
-
-  const addMarker = useCallback(async (tMs: number, note: string) => {
-    await api.post(`/api/meetings/${meetingId}/markers`, { t_ms: tMs, note });
-    reloadAll();
-    flash(`Marcador salvo em [${formatStamp(tMs)}]`);
-  }, [flash, meetingId, reloadAll]);
-
-  return { chatBusy, setActionStatus, acceptProposal, ignoreProposal, sendChat, addMarker };
-}
-
 function MeetingWorkspaceBody(props: {
   isCompact: boolean; splitRatio: number; onSplitChange: (next: number) => void;
   leftPane: React.ReactNode; rightPane: React.ReactNode;
@@ -157,7 +78,7 @@ function MeetingRightPane(props: {
   rightTab: "transcript" | "chat" | "markers"; transcriptMode: "revised" | "original";
   data: ReturnType<typeof useMeetingData>; chatBusy: boolean;
   onTabChange: (tab: "transcript" | "chat" | "markers") => void; onToggleMode: () => void;
-  onSendChat: (q: string) => Promise<boolean>; onAddMarker: (tMs: number, note: string) => Promise<void>;
+  onSendChat: (q: string) => Promise<boolean>; onAddMarker: (tMs: number, note: string) => Promise<boolean>;
   onSeek: (ms: number) => void; onEnroll: (draft: EnrollDraft) => void;
 }) {
   return (
@@ -224,6 +145,7 @@ function MeetingLoadedModals({
 interface MeetingLoadedShellProps {
   rootRef: React.RefObject<HTMLDivElement | null>; meetingId: number; people: PersonItem[]; playbackRate: number;
   onChangeRate: (r: number) => void; onBack: () => void; isCompact: boolean; toast: string; flash: (msg: string) => void;
+  actionError: ActionErrorState | null; onClearError: () => void;
   transcriptMode: "revised" | "original"; onToggleTranscriptMode: () => void;
   data: ReturnType<typeof useMeetingData>; minutes: ReturnType<typeof useMinutesEditor>;
   crud: ReturnType<typeof useMeetingCrudActions>; inter: ReturnType<typeof useMeetingInteractionActions>;
@@ -247,6 +169,11 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
         onOpenEnroll={(startSec) => setEnrollDraft({ startSec, endSec: startSec + 5, channel: "R" })}
         onReprocess={() => void p.crud.reprocess()} onDeleteScreen={() => void p.crud.deleteScreen()} onDeleteMeeting={() => void p.crud.deleteMeeting()}
       />
+      {p.actionError && (
+        <div className="border-b border-[var(--border)] bg-[var(--bg-layer)] px-4 py-2" data-testid="meeting-action-error">
+          <InlineError message={p.actionError.message} onRetry={p.actionError.retry} />
+        </div>
+      )}
       <MeetingLoadedModals
         meetingId={p.meetingId} detail={detail} people={p.people} reviewOpen={reviewOpen} reviewItems={p.data.reviewItems}
         enrollDraft={enrollDraft} onReload={p.data.reloadAll} onCloseReview={() => setReviewOpen(false)}
@@ -285,21 +212,39 @@ export function MeetingDetailContent(props: MeetingDetailViewProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const isCompact = useContainerCompact(rootRef, 760);
   const { toast, flash } = useFlashToast(props.meetingId);
+  const [actionError, setActionError] = useState<ActionErrorState | null>(null);
+  useEffect(() => { setActionError(null); }, [props.meetingId]);
+  const clearError = useCallback(() => setActionError(null), []);
+  const reportError = useCallback<ReportActionError>((action, err, retry) => {
+    setActionError({ message: formatActionError(action, err), retry });
+  }, []);
   const [transcriptMode, setTranscriptMode] = useState<"revised" | "original">("revised");
   const [seekTarget, setSeekTarget] = useState<{ ms: number | null; nonce: number }>({
     ms: props.initialSeekMs ?? null, nonce: props.initialSeekMs != null ? 1 : 0,
   });
   const data = useMeetingData(props.meetingId, transcriptMode);
   const minutes = useMinutesEditor(props.meetingId, data.detail?.summaries.minutes?.text || "");
-  const crud = useMeetingCrudActions(props.meetingId, data.detail, data.reloadAll, flash, props.onDeleted);
-  const inter = useMeetingInteractionActions(props.meetingId, data.reloadAll, flash, data.setChatOverride);
+  const crud = useMeetingCrudActions(props.meetingId, data.detail, data.reloadAll, flash, props.onDeleted, reportError, clearError);
+  const inter = useMeetingInteractionActions(props.meetingId, data.reloadAll, flash, data.setChatOverride, reportError, clearError);
   const seek = useCallback((ms: number) => setSeekTarget((prev) => ({ ms, nonce: prev.nonce + 1 })), []);
   const reloadAll = data.reloadAll;
   const saveMinutes = useCallback(async () => {
-    await api.put(`/api/meetings/${props.meetingId}/summaries/minutes`, { text: minutes.draft });
-    minutes.markSaved(); flash("Ata atualizada"); reloadAll();
-  }, [flash, minutes, props.meetingId, reloadAll]);
-  const kickQueue = useCallback(async () => { await api.post("/api/queue/kick"); flash("Processamento disparado na fila"); }, [flash]);
+    clearError();
+    try {
+      await api.put(`/api/meetings/${props.meetingId}/summaries/minutes`, { text: minutes.draft });
+      minutes.markSaved(); flash("Ata atualizada"); reloadAll();
+    } catch (e) {
+      reportError("salvar a ata", e, () => void saveMinutes());
+    }
+  }, [clearError, flash, minutes, props.meetingId, reloadAll, reportError]);
+  const kickQueue = useCallback(async () => {
+    clearError();
+    try {
+      await api.post("/api/queue/kick"); flash("Processamento disparado na fila");
+    } catch (e) {
+      reportError("disparar o processamento", e, () => void kickQueue());
+    }
+  }, [clearError, flash, reportError]);
 
   if (data.isDeleted) return <MeetingStateView mode="deleted" onRetry={reloadAll} onBack={props.onBack} />;
   if (data.detailError && !data.detail) {
@@ -311,6 +256,7 @@ export function MeetingDetailContent(props: MeetingDetailViewProps) {
     <MeetingLoadedShell
       rootRef={rootRef} meetingId={props.meetingId} people={props.people} playbackRate={props.playbackRate}
       onChangeRate={props.onChangeRate} onBack={props.onBack} isCompact={isCompact} toast={toast} flash={flash}
+      actionError={actionError} onClearError={clearError}
       transcriptMode={transcriptMode} onToggleTranscriptMode={() => setTranscriptMode((m) => (m === "revised" ? "original" : "revised"))}
       data={data} minutes={minutes} crud={crud} inter={inter}
       seekTarget={seekTarget} seek={seek} saveMinutes={saveMinutes} kickQueue={kickQueue}

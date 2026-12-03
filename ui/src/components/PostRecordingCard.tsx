@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, ExternalLink, Sparkles, X } from "lucide-react";
 import { api } from "../api/client";
 import type { RecordingSummary } from "../api/types";
+import { formatActionError } from "../lib/actionError";
 import { formatSeconds, plural } from "../lib/format";
 import { Badge, Button } from "./Primitives";
 
@@ -30,7 +31,7 @@ function PostRecordingHeader({ summary, onDismiss }: { summary: RecordingSummary
   );
 }
 
-function PostRecordingBody({ summary, feedback }: { summary: RecordingSummary; feedback: string }) {
+function PostRecordingBody({ summary, feedback, error }: { summary: RecordingSummary; feedback: string; error: string }) {
   return (
     <>
       {summary.warnings.length > 0 && (
@@ -43,6 +44,7 @@ function PostRecordingBody({ summary, feedback }: { summary: RecordingSummary; f
           Configure uma chave de IA em Configurações para gerar a ata automaticamente.
         </p>
       )}
+      {error && <p role="alert" className="mt-2 mb-0 text-xs leading-4 font-medium text-[var(--danger-text)]">{error}</p>}
       {feedback && <p className="mt-2 mb-0 text-xs leading-4 font-medium text-[var(--accent)]">{feedback}</p>}
     </>
   );
@@ -56,21 +58,22 @@ export function PostRecordingCard({ summary, onOpen, onDismiss, compact = false 
 }) {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const [error, setError] = useState("");
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setBusy(false); setFeedback("");
+    setBusy(false); setFeedback(""); setError("");
     return () => { if (timerRef.current != null) window.clearTimeout(timerRef.current); };
   }, [summary.meeting_id]);
 
   const requestMinutes = async () => {
-    setBusy(true); setFeedback("");
+    setBusy(true); setFeedback(""); setError("");
     try {
       const res = await api.post<{ outcome: string; refused?: string }>(`/api/meetings/${summary.meeting_id}/generate`, { species: "minutes", mode: "names" });
-      if (res.refused) { setFeedback(res.refused); setBusy(false); return; }
+      if (res.refused) { setError(res.refused); setBusy(false); return; }
       setFeedback("Ata agendada para quando as vozes tiverem nome.");
       timerRef.current = window.setTimeout(onDismiss, 1600);
-    } catch (e) { setFeedback(e instanceof Error ? e.message : "Não foi possível agendar a ata"); setBusy(false); }
+    } catch (e) { setError(formatActionError("agendar a ata", e)); setBusy(false); }
   };
 
   const shellClass = compact
@@ -80,7 +83,7 @@ export function PostRecordingCard({ summary, onOpen, onDismiss, compact = false 
   return (
     <div className={shellClass}>
       <PostRecordingHeader summary={summary} onDismiss={onDismiss} />
-      <PostRecordingBody summary={summary} feedback={feedback} />
+      <PostRecordingBody summary={summary} feedback={feedback} error={error} />
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <Button size="sm" variant="primary" disabled={busy || summary.has_llm_key === false} onClick={() => void requestMinutes()}>
           <Sparkles className="h-3.5 w-3.5" /> Gerar ata quando todos tiverem nome

@@ -14,6 +14,7 @@ import type {
   ThemeMode,
 } from "../api/types";
 import { applyTheme, readStoredTheme } from "../lib/theme";
+import { pushErrorToast } from "../lib/actionError";
 import { invalidate, useResource } from "../lib/useResource";
 import {
   clearPendingDeviceToast,
@@ -256,14 +257,22 @@ function useThemeAndRate(status: AppStatus | null) {
 
   const setTheme = useCallback((next: ThemeMode) => { setThemeOverride(next); applyTheme(next); }, []);
   const cycleTheme = useCallback(() => {
-    const next: ThemeMode = theme === "system" ? "dark" : theme === "dark" ? "light" : "system";
+    const prev = theme;
+    const next: ThemeMode = prev === "system" ? "dark" : prev === "dark" ? "light" : "system";
     setTheme(next);
-    void api.patch("/api/settings", { settings: { "ui.theme": next } }).catch(() => {});
+    void api.patch("/api/settings", { settings: { "ui.theme": next } }).catch((err) => {
+      setTheme(prev);
+      pushErrorToast("salvar o tema", err);
+    });
   }, [theme, setTheme]);
   const changeRate = useCallback((r: number) => {
+    const prev = playbackRate;
     setRateOverride(r);
-    void api.patch("/api/settings", { settings: { "ui.playback_rate": String(r) } }).catch(() => {});
-  }, []);
+    void api.patch("/api/settings", { settings: { "ui.playback_rate": String(r) } }).catch((err) => {
+      setRateOverride(prev);
+      pushErrorToast("salvar a velocidade", err);
+    });
+  }, [playbackRate]);
 
   const resetOverrides = useCallback(() => { setThemeOverride(null); setRateOverride(null); }, []);
   return { theme, playbackRate, setTheme, cycleTheme, changeRate, resetOverrides };

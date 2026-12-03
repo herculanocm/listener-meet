@@ -33,8 +33,12 @@ function buildIslandSourcePayload(v: string, devices: DeviceSnapshot | null): Re
   return null;
 }
 
+type IslandActionRunner = (label: string, fn: () => Promise<void>) => void;
+
 // Listas vivas de microfone e saída (padrão, saídas do sistema e apps), atualizadas a cada abertura mesmo gravando (F6.6)
-function IslandDevicesPanel({ rec, devices }: { rec: IslandViewState; devices: DeviceSnapshot | null }) {
+function IslandDevicesPanel({ rec, devices, onRunAction }: {
+  rec: IslandViewState; devices: DeviceSnapshot | null; onRunAction: IslandActionRunner;
+}) {
   return (
     <div className="mt-2.5 space-y-1.5 border-t border-[var(--border)] pt-2.5 text-xs leading-4">
       <select
@@ -44,7 +48,7 @@ function IslandDevicesPanel({ rec, devices }: { rec: IslandViewState; devices: D
         onChange={(e) => {
           const v = e.target.value;
           if (!v) return;
-          void api.post("/api/recording/devices", { mic_device_id: v }).catch(() => {});
+          onRunAction("trocar o microfone", async () => { await api.post("/api/recording/devices", { mic_device_id: v }); });
           e.target.value = "";
         }}
         className="h-7 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2 text-xs leading-4 text-[var(--text)]"
@@ -60,7 +64,7 @@ function IslandDevicesPanel({ rec, devices }: { rec: IslandViewState; devices: D
         onChange={(e) => {
           const payload = buildIslandSourcePayload(e.target.value, devices);
           if (!payload) return;
-          void api.post("/api/recording/devices", payload).catch(() => {});
+          onRunAction("trocar a saída de áudio", async () => { await api.post("/api/recording/devices", payload); });
           e.target.value = "";
         }}
         className="h-7 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2 text-xs leading-4 text-[var(--text)]"
@@ -76,10 +80,11 @@ function IslandDevicesPanel({ rec, devices }: { rec: IslandViewState; devices: D
   );
 }
 
-function IslandScreenPanel({ rec, devices, screenActive, onClose }: {
+function IslandScreenPanel({ rec, devices, screenActive, onRunAction, onClose }: {
   rec: IslandViewState;
   devices: DeviceSnapshot | null;
   screenActive: boolean;
+  onRunAction: IslandActionRunner;
   onClose: () => void;
 }) {
   return (
@@ -88,7 +93,7 @@ function IslandScreenPanel({ rec, devices, screenActive, onClose }: {
         <button
           key={m.key}
           type="button"
-          onClick={() => api.post("/api/recording/screen", { monitor_key: m.key }).then(onClose)}
+          onClick={() => onRunAction("gravar o monitor", async () => { await api.post("/api/recording/screen", { monitor_key: m.key }); onClose(); })}
           className={`block w-full truncate rounded-[4px] px-2 py-1 text-left cursor-pointer ${
             rec.screen_monitor === m.key ? "bg-[var(--bg-selected)] text-[var(--accent)]" : "hover:bg-[var(--bg-hover)] text-[var(--text)]"
           }`}
@@ -99,7 +104,7 @@ function IslandScreenPanel({ rec, devices, screenActive, onClose }: {
       {screenActive && (
         <button
           type="button"
-          onClick={() => api.post("/api/recording/screen", { action: "stop" }).then(onClose)}
+          onClick={() => onRunAction("parar a gravação da tela", async () => { await api.post("/api/recording/screen", { action: "stop" }); onClose(); })}
           className="block w-full rounded-[4px] bg-[var(--bg-subtle)] px-2 py-1 text-left text-[var(--danger-text)] hover:bg-[var(--danger-bg)] cursor-pointer"
         >
           Parar só a tela
@@ -109,7 +114,7 @@ function IslandScreenPanel({ rec, devices, screenActive, onClose }: {
   );
 }
 
-export function IslandSubPanel({ panel, rec, devices, screenActive, note, onNoteChange, onSubmitMarker, onClose }: {
+export function IslandSubPanel({ panel, rec, devices, screenActive, note, onNoteChange, onSubmitMarker, onRunAction, onClose }: {
   panel: PanelKind;
   rec: IslandViewState;
   devices: DeviceSnapshot | null;
@@ -117,6 +122,7 @@ export function IslandSubPanel({ panel, rec, devices, screenActive, note, onNote
   note: string;
   onNoteChange: (val: string) => void;
   onSubmitMarker: () => void;
+  onRunAction: IslandActionRunner;
   onClose: () => void;
 }) {
   if (panel === "mark") {
@@ -133,8 +139,8 @@ export function IslandSubPanel({ panel, rec, devices, screenActive, note, onNote
       </div>
     );
   }
-  if (panel === "screen") return <IslandScreenPanel rec={rec} devices={devices} screenActive={screenActive} onClose={onClose} />;
-  if (panel === "devices") return <IslandDevicesPanel rec={rec} devices={devices} />;
+  if (panel === "screen") return <IslandScreenPanel rec={rec} devices={devices} screenActive={screenActive} onRunAction={onRunAction} onClose={onClose} />;
+  if (panel === "devices") return <IslandDevicesPanel rec={rec} devices={devices} onRunAction={onRunAction} />;
   if (panel === "discard") {
     return (
       <div className="mt-2.5 flex items-center justify-between gap-2 rounded-[8px] bg-[var(--danger-bg)] px-2.5 py-2 text-xs leading-4">
@@ -145,7 +151,7 @@ export function IslandSubPanel({ panel, rec, devices, screenActive, note, onNote
           </button>
           <button
             type="button"
-            onClick={async () => { await api.post("/api/recording/cancel"); onClose(); }}
+            onClick={() => onRunAction("descartar a gravação", async () => { await api.post("/api/recording/cancel"); onClose(); })}
             className="rounded-[4px] bg-[var(--danger-fill)] px-2 py-1 font-medium text-[var(--on-danger)] cursor-pointer"
           >
             Descartar

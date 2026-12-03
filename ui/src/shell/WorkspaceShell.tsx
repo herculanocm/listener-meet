@@ -7,6 +7,8 @@ import { PostRecordingCard } from "../components/PostRecordingCard";
 import { Button, InlineError } from "../components/Primitives";
 import { ReconnectingBanner } from "../components/ReconnectingBanner";
 import { Sidebar } from "../components/Sidebar";
+import { UiToastHost } from "../components/UiToastHost";
+import { pushErrorToast } from "../lib/actionError";
 import { applyTheme } from "../lib/theme";
 import { ActionsPage } from "../pages/ActionsPage";
 import { ActivityPage } from "../pages/ActivityPage";
@@ -52,7 +54,10 @@ function useResponsiveSidebar(initialCollapsed: boolean | undefined) {
     }
     setManualCollapsed((prev) => {
       const next = !prev;
-      void api.patch("/api/settings", { settings: { "ui.sidebar_collapsed": String(next) } }).catch(() => {});
+      void api.patch("/api/settings", { settings: { "ui.sidebar_collapsed": String(next) } }).catch((err) => {
+        setManualCollapsed(prev);
+        pushErrorToast("salvar o estado da barra lateral", err);
+      });
       return next;
     });
   }, [narrow]);
@@ -115,6 +120,12 @@ function PendingCallBanner({ pendingCall }: { pendingCall: PendingCallInfo | nul
   const recordingActive = useRecording((s) => s.active);
   if (!pendingCall || recordingActive) return null;
 
+  const runCallAction = (path: string, body: Record<string, unknown>, label: string) => {
+    void api.post(path, body).catch((err) => {
+      pushErrorToast(label, err, () => runCallAction(path, body, label));
+    });
+  };
+
   return (
     <div className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--accent-soft)] px-4 py-2.5 text-xs leading-4 text-[var(--text)]">
       <div className="flex items-center gap-2.5">
@@ -124,13 +135,13 @@ function PendingCallBanner({ pendingCall }: { pendingCall: PendingCallInfo | nul
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="ghost" onClick={() => api.post("/api/calls/ignore-app", { exe: pendingCall.exe }).catch(() => {})}>
+        <Button size="sm" variant="ghost" onClick={() => runCallAction("/api/calls/ignore-app", { exe: pendingCall.exe }, "ignorar avisos deste app")}>
           Não avisar para {pendingCall.off_label}
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => api.post("/api/calls/dismiss", { exe: pendingCall.exe }).catch(() => {})}>
+        <Button size="sm" variant="ghost" onClick={() => runCallAction("/api/calls/dismiss", { exe: pendingCall.exe }, "dispensar o aviso de reunião")}>
           Agora não
         </Button>
-        <Button size="sm" variant="primary" onClick={() => api.post("/api/calls/record", { exe: pendingCall.exe, via: "aviso" }).catch(() => {})}>
+        <Button size="sm" variant="primary" onClick={() => runCallAction("/api/calls/record", { exe: pendingCall.exe, via: "aviso" }, "abrir a gravação")}>
           Gravar agora
         </Button>
       </div>
@@ -256,6 +267,7 @@ function WorkspaceShellLayout({
           />
         </div>
       )}
+      <UiToastHost />
     </div>
   );
 }

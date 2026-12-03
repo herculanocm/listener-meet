@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CheckCircle2, History } from "lucide-react";
 import type { ActionProposalItem } from "../api/types";
+import { formatActionError } from "../lib/actionError";
 import { formatStamp } from "../lib/format";
 import { Badge, Button, InlineError } from "./Primitives";
 
@@ -61,7 +62,7 @@ export function ActionProposalsBanner({ proposals, onAccept, onIgnore, onSeek }:
     setBusyId(id);
     setError("");
     try { await fn(); }
-    catch (e) { setError(e instanceof Error ? e.message : "Não foi possível atualizar a ação"); }
+    catch (e) { setError(formatActionError("atualizar a ação", e)); }
     finally { setBusyId(null); }
   };
 

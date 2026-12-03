@@ -1,0 +1,110 @@
+import { useCallback, useState } from "react";
+import { api } from "../../api/client";
+import type { ActionProposalItem, ChatMessageRow, MeetingDetail } from "../../api/types";
+import { formatStamp } from "../../lib/format";
+
+export interface ActionErrorState {
+  message: string;
+  retry?: () => void;
+}
+
+export type ReportActionError = (action: string, err: unknown, retry?: () => void) => void;
+
+// Ações de edição e ciclo de vida da reunião com reporte de erro U-220 (F6.7)
+export function useMeetingCrudActions(
+  meetingId: number, detail: MeetingDetail | null, reloadAll: () => void,
+  flash: (msg: string) => void, onDeleted: () => void,
+  reportError: ReportActionError, clearError: () => void,
+) {
+  const run = useCallback(async (label: string, fn: () => Promise<void>, retry: () => void) => {
+    clearError();
+    try { await fn(); }
+    catch (e) { reportError(label, e, retry); }
+  }, [clearError, reportError]);
+
+  const saveTitle = useCallback(async (nextTitle: string): Promise<boolean> => {
+    if (!detail || nextTitle === detail.title) return true;
+    clearError();
+    try {
+      await api.patch(`/api/meetings/${meetingId}`, { title: nextTitle });
+      flash("Título salvo"); reloadAll(); return true;
+    } catch (e) { reportError("salvar o título", e, () => void saveTitle(nextTitle)); return false; }
+  }, [clearError, detail, flash, meetingId, reloadAll, reportError]);
+
+  const requestGen = useCallback((species: "minutes" | "summary") => run(
+    species === "minutes" ? "gerar a ata" : "gerar o resumo",
+    async () => {
+      const mode = detail && detail.pending_voices > 0 ? "names" : "now";
+      const res = await api.post<{ outcome: string; refused?: string }>(`/api/meetings/${meetingId}/generate`, { species, mode });
+      flash(res.refused || `Pedido registrado (${res.outcome})`); reloadAll();
+    }, () => void requestGen(species),
+  ), [detail, flash, meetingId, reloadAll, run]);
+
+  const reprocess = useCallback(() => run("reprocessar a reunião", async () => {
+    const res = await api.post<{ message: string }>(`/api/meetings/${meetingId}/reprocess`);
+    flash(res.message || "Reprocessamento enfileirado");
+  }, () => void reprocess()), [flash, meetingId, run]);
+
+  const deleteScreen = useCallback(() => run("apagar a gravação de tela", async () => {
+    await api.del(`/api/meetings/${meetingId}/screen`);
+    flash("Gravação de tela removida"); reloadAll();
+  }, () => void deleteScreen()), [flash, meetingId, reloadAll, run]);
+
+  const runDelete = useCallback(() => run("excluir a reunião", async () => {
+    await api.del(`/api/meetings/${meetingId}`); onDeleted();
+  }, () => void runDelete()), [meetingId, onDeleted, run]);
+
+  const deleteMeeting = useCallback(async () => {
+    if (!detail || !window.confirm(`Excluir permanentemente “${detail.title}”? Perfis de voz serão mantidos.`)) return;
+    await runDelete();
+  }, [detail, runDelete]);
+
+  return { saveTitle, requestGen, reprocess, deleteScreen, deleteMeeting };
+}
+
+// Ações de interação da reunião: tarefas, propostas, chat e marcadores (F6.7)
+export function useMeetingInteractionActions(
+  meetingId: number, reloadAll: () => void, flash: (msg: string) => void,
+  setChatOverride: (msgs: ChatMessageRow[] | null) => void,
+  reportError: ReportActionError, clearError: () => void,
+) {
+  const [chatBusy, setChatBusy] = useState(false);
+
+  const setActionStatus = useCallback(async (id: number, status: "aberta" | "feita" | "descartada") => {
+    clearError();
+    try { await api.patch(`/api/actions/${id}`, { status }); reloadAll(); }
+    catch (e) { reportError("atualizar a ação", e, () => void setActionStatus(id, status)); }
+  }, [clearError, reloadAll, reportError]);
+
+  const acceptProposal = useCallback(async (p: ActionProposalItem) => {
+    await api.post(`/api/meetings/${meetingId}/proposals/${p.action_id}/accept`, { status: p.status });
+    flash(p.status === "descartada" ? "Ação anterior marcada como descartada" : "Ação anterior marcada como feita");
+    reloadAll();
+  }, [flash, meetingId, reloadAll]);
+
+  const ignoreProposal = useCallback(async (p: ActionProposalItem) => {
+    await api.post(`/api/meetings/${meetingId}/proposals/${p.action_id}/ignore`, {});
+    flash("Sugestão de reconciliação ignorada"); reloadAll();
+  }, [flash, meetingId, reloadAll]);
+
+  const sendChat = useCallback(async (question: string): Promise<boolean> => {
+    clearError(); setChatBusy(true);
+    try {
+      const res = await api.post<{ messages: ChatMessageRow[]; error?: string }>(`/api/meetings/${meetingId}/chat`, { question });
+      setChatOverride(res.messages);
+      if (res.error) reportError("responder no chat", res.error);
+      return true;
+    } catch (e) { reportError("enviar a pergunta", e); return false; }
+    finally { setChatBusy(false); }
+  }, [clearError, meetingId, reportError, setChatOverride]);
+
+  const addMarker = useCallback(async (tMs: number, note: string): Promise<boolean> => {
+    clearError();
+    try {
+      await api.post(`/api/meetings/${meetingId}/markers`, { t_ms: tMs, note });
+      reloadAll(); flash(`Marcador salvo em [${formatStamp(tMs)}]`); return true;
+    } catch (e) { reportError("salvar o marcador", e, () => void addMarker(tMs, note)); return false; }
+  }, [clearError, flash, meetingId, reloadAll, reportError]);
+
+  return { chatBusy, setActionStatus, acceptProposal, ignoreProposal, sendChat, addMarker };
+}

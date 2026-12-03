@@ -5,6 +5,7 @@ import { acceptToast, createToastDedupeState, resetToastDedupe } from "../api/co
 import type { AppStatus, PendingCallInfo, RecordingState, RecordingSummary } from "../api/types";
 import { PostRecordingCard } from "../components/PostRecordingCard";
 import { Button } from "../components/Primitives";
+import { formatActionError } from "../lib/actionError";
 import { clearPendingDeviceToast, consumePendingDeviceToasts, deviceLostMessage, isIslandVisible } from "../state/recording";
 import { useOverlayTheme } from "./overlayTheme";
 
@@ -144,12 +145,23 @@ function useSystemCardsState(mode: "toast" | "call-prompt") {
 }
 
 function CallPromptCard({ callInfo, containerRef }: { callInfo: PendingCallInfo | null; containerRef: RefObject<HTMLDivElement | null> }) {
+  const [callErr, setCallErr] = useState("");
   const label = callInfo?.label || "Teams";
   const exe = callInfo?.exe;
   const hidePrompt = () => void invokeTauri("hide_overlay", { label: "call-prompt" }).catch(() => {});
-  const dismiss = () => { void api.post("/api/calls/dismiss", exe ? { exe } : {}).catch(() => {}); hidePrompt(); };
-  const ignoreApp = () => { void api.post("/api/calls/ignore-app", exe ? { exe } : {}).catch(() => {}); hidePrompt(); };
-  const recordNow = () => { void api.post("/api/calls/record", { ...(exe ? { exe } : {}), via: "aviso" }).catch(() => {}); hidePrompt(); void invokeTauri("focus_main", { section: "preflight" }).catch(() => {}); };
+  const runCallAction = async (path: string, body: Record<string, unknown>, actionLabel: string, openMain = false) => {
+    setCallErr("");
+    try {
+      await api.post(path, body);
+      hidePrompt();
+      if (openMain) void invokeTauri("focus_main", { section: "preflight" }).catch(() => {});
+    } catch (err) {
+      setCallErr(formatActionError(actionLabel, err));
+    }
+  };
+  const dismiss = () => void runCallAction("/api/calls/dismiss", exe ? { exe } : {}, "dispensar o aviso");
+  const ignoreApp = () => void runCallAction("/api/calls/ignore-app", exe ? { exe } : {}, "ignorar avisos deste app");
+  const recordNow = () => void runCallAction("/api/calls/record", { ...(exe ? { exe } : {}), via: "aviso" }, "abrir a gravação", true);
 
   return (
     <div ref={containerRef} className="p-4 select-none">
@@ -164,6 +176,11 @@ function CallPromptCard({ callInfo, containerRef }: { callInfo: PendingCallInfo 
           </div>
           <button type="button" onClick={dismiss} className="rounded-[4px] p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] cursor-pointer"><X className="h-4 w-4" /></button>
         </div>
+        {callErr && (
+          <div role="alert" className="mt-2.5 rounded-[6px] bg-[var(--danger-bg)] px-2.5 py-1.5 text-xs leading-4 text-[var(--danger-text)]">
+            {callErr}
+          </div>
+        )}
         <div className="mt-3 flex items-center justify-between gap-2">
           <button type="button" onClick={ignoreApp} className="truncate text-xs leading-4 text-[var(--text-muted)] hover:text-[var(--text)] underline cursor-pointer">Não avisar para {callInfo?.off_label || label}</button>
           <div className="flex shrink-0 gap-1.5">

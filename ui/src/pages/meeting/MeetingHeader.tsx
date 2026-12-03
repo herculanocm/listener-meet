@@ -90,7 +90,7 @@ function HeaderMetadata({ detail, onToggleReview }: { detail: MeetingDetail; onT
 function TitleBlock({
   meetingId, detail, onSaveTitle, onToggleReview,
 }: {
-  meetingId: number; detail: MeetingDetail; onSaveTitle: (nextTitle: string) => Promise<void>; onToggleReview: () => void;
+  meetingId: number; detail: MeetingDetail; onSaveTitle: (nextTitle: string) => Promise<boolean>; onToggleReview: () => void;
 }) {
   const [draft, setDraft] = useState(detail.title);
   const dirtyRef = useRef(false);
@@ -100,7 +100,10 @@ function TitleBlock({
   const commitTitle = async () => {
     const clean = draft.trim();
     if (!clean || clean === detail.title) { dirtyRef.current = false; setDraft(detail.title); return; }
-    try { await onSaveTitle(clean); } finally { dirtyRef.current = false; }
+    try {
+      const ok = await onSaveTitle(clean);
+      if (!ok) setDraft(detail.title);
+    } finally { dirtyRef.current = false; }
   };
 
   return (
@@ -124,7 +127,7 @@ function TitleBlock({
 export function MeetingHeader(props: {
   meetingId: number; detail: MeetingDetail; isCompact: boolean; reviewOpen: boolean; toast: string;
   onBack: () => void; onToggleReview: () => void; onOpenReview: () => void; onFlash: (msg: string) => void;
-  onSaveTitle: (nextTitle: string) => Promise<void>; onOpenEnroll: (startSec: number) => void;
+  onSaveTitle: (nextTitle: string) => Promise<boolean>; onOpenEnroll: (startSec: number) => void;
   onReprocess: () => void; onDeleteScreen: () => void; onDeleteMeeting: () => void;
 }) {
   return (
@@ -144,9 +147,9 @@ export function MeetingHeader(props: {
         <Button
           size="icon" variant="ghost" title="Abrir em nova janela"
           onClick={() => {
-            invokeTauri("open_meeting_window", { meetingId: props.meetingId }).then((res) => {
-              if (res === null) window.open(`${window.location.origin}/#/meeting/${props.meetingId}`, "_blank");
-            });
+            void invokeTauri("open_meeting_window", { meetingId: props.meetingId })
+              .then((res) => { if (res === null) window.open(`${window.location.origin}/#/meeting/${props.meetingId}`, "_blank"); })
+              .catch(() => { window.open(`${window.location.origin}/#/meeting/${props.meetingId}`, "_blank"); });
           }}
         >
           <ExternalLink className="h-4 w-4" />

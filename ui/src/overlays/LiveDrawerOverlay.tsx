@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, Flag, RefreshCw, X } from "lucide-react";
 import { api, invokeTauri, onEvent } from "../api/client";
 import type { LiveCaptionRow, RecordingState, SuggestOptionItem } from "../api/types";
 import { Badge, Button, MarkdownView } from "../components/Primitives";
+import { formatActionError } from "../lib/actionError";
 import { formatStamp, speakerColor } from "../lib/format";
 import { recordingStore, startRecordingFeed, useRecording } from "../state/recording";
 import { SuggestTabPanel, type ScreenPreviewState } from "./SuggestTabPanel";
@@ -133,7 +134,7 @@ function DrawerHeader({ badge, tab, collapsed, nameHint, onSelectTab, onToggleCo
   );
 }
 
-function CaptionsTab({ captions }: { captions: LiveCaptionRow[] }) {
+function CaptionsTab({ captions, onMark }: { captions: LiveCaptionRow[]; onMark: (note: string) => void }) {
   if (captions.length === 0) {
     return <p className="py-5 text-center text-sm leading-5 text-[var(--text-muted)]">Aguardando a primeira legenda…</p>;
   }
@@ -151,7 +152,7 @@ function CaptionsTab({ captions }: { captions: LiveCaptionRow[] }) {
             </div>
             {/* Legenda ao vivo em 14 px (text-sm) dentro de bolha Fluent (F6.3, 1H.4, U-212) */}
             <div
-              onClick={() => void api.post("/api/recording/mark", { note: `${who}: ${c.text.slice(0, 120)}` }).catch(() => {})}
+              onClick={() => onMark(`${who}: ${c.text.slice(0, 120)}`)}
               title="Clique para criar um marcador com esta fala"
               className={`group max-w-[88%] cursor-pointer rounded-[8px] px-3 py-2 text-sm leading-5 ${
                 mine ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--stroke-card)] bg-[var(--bg-surface)] text-[var(--text)]"
@@ -275,6 +276,7 @@ export function LiveDrawerOverlay() {
   const [streamScreen, setStreamScreen] = useState<ScreenPreviewState | null>(null);
   const [nameHint, setNameHint] = useState(false);
   const [partialBusy, setPartialBusy] = useState(false);
+  const [drawerError, setDrawerError] = useState("");
   const { refresh, dirtyRef, ctrlRef } = useDrawerRefresh(setStreamOpts, setStreamScreen, setNameHint, setPartialBusy);
 
   useDrawerFeed({ refresh, dirtyRef, ctrlRef, setStreamOpts, setStreamScreen, setNameHint, setPartialBusy });
@@ -283,9 +285,15 @@ export function LiveDrawerOverlay() {
   const captions = rec.captions || [];
   const latest = captions[captions.length - 1];
   const badge = liveBadge(rec);
+  const markCaption = (note: string) => {
+    setDrawerError("");
+    void api.post("/api/recording/mark", { note }).catch((e) => setDrawerError(formatActionError("criar o marcador", e)));
+  };
   const triggerPartial = async () => {
+    setDrawerError("");
     setPartialBusy(true);
-    try { await api.post("/api/recording/partial"); refresh(); } catch { setPartialBusy(false); }
+    try { await api.post("/api/recording/partial"); refresh(); }
+    catch (e) { setPartialBusy(false); setDrawerError(formatActionError("atualizar o resumo parcial", e)); }
   };
 
   return (
@@ -298,7 +306,15 @@ export function LiveDrawerOverlay() {
           </button>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {tab === "captions" && <CaptionsTab captions={captions} />}
+            {drawerError && (
+              <div role="alert" data-testid="drawer-action-error" className="mb-2.5 flex items-start justify-between gap-2 rounded-[6px] bg-[var(--danger-bg)] px-2.5 py-1.5 text-xs leading-4 text-[var(--danger-text)]">
+                <span>{drawerError}</span>
+                <button type="button" onClick={() => setDrawerError("")} title="Fechar aviso" className="shrink-0 rounded-[4px] p-0.5 cursor-pointer">
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+            {tab === "captions" && <CaptionsTab captions={captions} onMark={markCaption} />}
             {tab === "suggest" && <SuggestTabPanel rec={{ state: rec.active ? "recording" : "idle", ...rec }} streamOpts={streamOpts} streamScreen={streamScreen} onRefresh={refresh} />}
             {tab === "partial" && <PartialTab rec={rec} partialBusy={partialBusy} onTrigger={() => void triggerPartial()} />}
           </div>

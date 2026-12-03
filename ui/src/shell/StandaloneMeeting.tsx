@@ -4,6 +4,8 @@ import { getTauriServiceError, onTauriServiceError } from "../api/connection";
 import type { AppStatus, PersonItem } from "../api/types";
 import { InlineError } from "../components/Primitives";
 import { ReconnectingBanner } from "../components/ReconnectingBanner";
+import { UiToastHost } from "../components/UiToastHost";
+import { pushErrorToast } from "../lib/actionError";
 import { applyTheme } from "../lib/theme";
 import { invalidate, useResource } from "../lib/useResource";
 import { MeetingDetailView } from "../pages/MeetingDetailView";
@@ -64,10 +66,15 @@ export function StandaloneMeeting({ meetingId }: { meetingId: number }) {
   const { reconnecting, setReconnecting, tauriErr, retryTauri } = useStandaloneTauriRetry(reloadAll);
   useStandaloneSync(statusRes.data?.theme, setReconnecting);
 
+  const currentRate = rateOverride ?? statusRes.data?.playback_rate ?? 1;
   const changeRate = useCallback((r: number) => {
+    const prev = currentRate;
     setRateOverride(r);
-    void api.patch("/api/settings", { settings: { "ui.playback_rate": String(r) } }).catch(() => {});
-  }, []);
+    void api.patch("/api/settings", { settings: { "ui.playback_rate": String(r) } }).catch((err) => {
+      setRateOverride(prev);
+      pushErrorToast("salvar a velocidade", err);
+    });
+  }, [currentRate]);
 
   if (isTauriShell() && tauriErr) return <ConnectScreen error={tauriErr} tauriMode onRetry={retryTauri} />;
 
@@ -80,12 +87,13 @@ export function StandaloneMeeting({ meetingId }: { meetingId: number }) {
         <MeetingDetailView
           meetingId={meetingId}
           people={peopleRes.data?.people ?? []}
-          playbackRate={rateOverride ?? statusRes.data?.playback_rate ?? 1}
+          playbackRate={currentRate}
           onChangeRate={changeRate}
           onBack={() => window.close()}
           onDeleted={() => window.close()}
         />
       </div>
+      <UiToastHost />
     </div>
   );
 }

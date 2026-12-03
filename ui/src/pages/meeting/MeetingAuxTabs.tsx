@@ -153,7 +153,7 @@ function useMarkerPlaceholder(inputRef: React.RefObject<HTMLInputElement | null>
 export function MeetingMarkersTab({
   markers, onAddMarker, onSeek,
 }: {
-  markers: MarkerItem[]; onAddMarker: (tMs: number, note: string) => Promise<void>; onSeek: (tMs: number) => void;
+  markers: MarkerItem[]; onAddMarker: (tMs: number, note: string) => Promise<boolean>; onSeek: (tMs: number) => void;
 }) {
   const [note, setNote] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -162,8 +162,7 @@ export function MeetingMarkersTab({
   const submit = async () => {
     const clean = note.trim();
     if (!clean) return;
-    await onAddMarker(playerTimeStore.get().currentMs, clean);
-    setNote("");
+    if (await onAddMarker(playerTimeStore.get().currentMs, clean)) setNote("");
   };
 
   return (

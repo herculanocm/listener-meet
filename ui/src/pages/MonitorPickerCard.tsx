@@ -32,10 +32,14 @@ function useMonitorPreviews(monitors: MonitorItem[], enabled: boolean): {
     if (!enabled || document.hidden || list.length === 0) return;
     const v = ++tickRef.current;
     const next: Record<string, string> = {};
-    for (const mon of list) {
-      next[mon.key] = await authMediaUrl(`/api/devices/monitor-preview?key=${encodeURIComponent(mon.key)}&v=${v}`);
+    try {
+      for (const mon of list) {
+        next[mon.key] = await authMediaUrl(`/api/devices/monitor-preview?key=${encodeURIComponent(mon.key)}&v=${v}`);
+      }
+      if (mountedRef.current && !document.hidden) setPreviews(next);
+    } catch {
+      // polling passivo de prévia: erro transitório de conexão não bloqueia o Pré-voo
     }
-    if (mountedRef.current && !document.hidden) setPreviews(next);
   }, [enabled]);
 
   usePolling(refreshUrls, 2000, { enabled, immediate: true });

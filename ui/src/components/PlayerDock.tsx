@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Pause, Play, RotateCcw, RotateCw, Volume2 } from "lucide-react";
 import { ApiError, api, authMediaUrl, subscribeEvents } from "../api/client";
 import { formatDuration } from "../lib/format";
+import { isAbortError, pushErrorToast } from "../lib/actionError";
 import { isInteractiveControl, isTypingTarget } from "../lib/keyboard";
 import { playerTimeStore, type PlayerTimeStore } from "../pages/meeting/playerTimeStore";
 
@@ -302,7 +303,7 @@ function usePlayerPlayback(
   const togglePlay = useCallback(() => {
     const el = audioRef.current;
     if (!el || deletedError) return;
-    if (el.paused) el.play().catch(() => {});
+    if (el.paused) el.play().catch((err) => { if (!isAbortError(err)) pushErrorToast("reproduzir o áudio", err); });
     else el.pause();
   }, [audioRef, deletedError]);
 

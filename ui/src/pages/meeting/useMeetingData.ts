@@ -8,6 +8,7 @@ import type {
   TimelineData,
   TranscriptRow,
 } from "../../api/types";
+import { pushErrorToast } from "../../lib/actionError";
 import { speakerColorsByOrder } from "../../lib/format";
 import { useResource } from "../../lib/useResource";
 
@@ -44,7 +45,9 @@ function useSplitPreference() {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
-      api.patch("/api/settings", { settings: { "ui.meeting_split": String(clamped) } }).catch(() => {});
+      api.patch("/api/settings", { settings: { "ui.meeting_split": String(clamped) } }).catch((err) => {
+        pushErrorToast("salvar a divisão do painel", err);
+      });
     }, SPLIT_SAVE_DELAY_MS);
   }, []);
 
