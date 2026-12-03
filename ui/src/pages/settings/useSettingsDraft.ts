@@ -82,14 +82,18 @@ function applyLearningToState(
 }
 
 function usePromptSelection() {
-  const [selectedPrompt, setSelectedPrompt] = useState("");
+  const [selectedPrompt, setSelectedPromptState] = useState("");
   const [promptDraft, setPromptDraft] = useState("");
+  const selectedRef = useRef("");
+  const setSelectedPrompt = useCallback((task: string) => {
+    selectedRef.current = task;
+    setSelectedPromptState(task);
+  }, []);
   const ensureInitial = useCallback((prompts: SettingsBundle["prompts"]) => {
-    setSelectedPrompt((prev) => {
-      if (prev || prompts.length === 0) return prev;
-      setPromptDraft(prompts[0].text);
-      return prompts[0].task;
-    });
+    if (selectedRef.current || prompts.length === 0) return;
+    selectedRef.current = prompts[0].task;
+    setSelectedPromptState(prompts[0].task);
+    setPromptDraft(prompts[0].text);
   }, []);
   return { selectedPrompt, setSelectedPrompt, promptDraft, setPromptDraft, ensureInitial };
 }

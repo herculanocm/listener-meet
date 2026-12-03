@@ -364,7 +364,7 @@ async function runAll(tmpBase, browserPath) {
 async function main() {
   const opts = parseArgs(process.argv);
   const browserPath = opts.cmd === "budget" ? null : findBrowser(opts.browser);
-  // F6.3: no Windows o `os.tmpdir()` pode vir no nome curto 8.3 (`HERCUL~1.CON`); o Vite resolve o nome longo e monta
+  // F6.3: no Windows o `os.tmpdir()` pode vir no nome curto 8.3 (`USUARI~1.EX`); o Vite resolve o nome longo e monta
   // um caminho relativo inválido para o HTML do bench. O `realpathSync.native` devolve o nome longo.
   const tmpBase = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "lm-probe-"));
   let runErr = null;

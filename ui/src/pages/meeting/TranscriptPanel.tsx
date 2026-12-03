@@ -30,13 +30,13 @@ const ROW_VISIBILITY_STYLE: React.CSSProperties = {
 };
 
 const TranscriptRowView = React.memo(function TranscriptRowView({
-  row, color, active, virtualIndex,
+  row, color, active, virtualIndex, focusable = true,
 }: {
-  row: TranscriptRow; color: string; active: boolean; virtualIndex?: number;
+  row: TranscriptRow; color: string; active: boolean; virtualIndex?: number; focusable?: boolean;
 }) {
   return (
     <div
-      role="button" tabIndex={0} data-segment-id={row.segment_id} data-active={active ? "true" : "false"}
+      role="button" tabIndex={focusable ? 0 : -1} data-segment-id={row.segment_id} data-active={active ? "true" : "false"}
       data-virtual-index={virtualIndex} style={ROW_VISIBILITY_STYLE}
       className={`block w-full rounded-[4px] border-l-2 px-2.5 py-1.5 text-left cursor-pointer ${
         active ? "border-[var(--accent)] bg-[var(--bg-selected)]" : "border-transparent hover:bg-[var(--bg-hover)]"
@@ -219,7 +219,7 @@ export const TranscriptList = React.memo(function TranscriptList({
       ))}
       {extraActive && (
         <div className="sr-only pointer-events-none" aria-hidden="true">
-          <TranscriptRowView row={extraActive} color={speakerColors.get(extraActive.name) ?? "var(--speaker-0)"} active />
+          <TranscriptRowView row={extraActive} color={speakerColors.get(extraActive.name) ?? "var(--speaker-0)"} active focusable={false} />
         </div>
       )}
       <button
