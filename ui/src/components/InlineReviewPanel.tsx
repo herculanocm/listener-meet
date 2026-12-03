@@ -64,7 +64,7 @@ function ReviewHeader({ pendingCount, busy, onFinish, onClose }: {
         <span className="text-xs text-[var(--text-muted)]">↑/↓ troca voz · Espaço ouve 5 s · Enter confirma · L/O/N/M/I/E atalhos</span>
       </div>
       <div className="flex items-center gap-2">
-        <Button size="sm" variant="primary" disabled={busy} onClick={onFinish}>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={onFinish}>
           <CheckCircle2 className="h-4 w-4" /> Concluir revisão
         </Button>
         <Button size="icon" variant="ghost" onClick={onClose} title="Fechar painel de revisão (Esc)">

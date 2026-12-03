@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Play, Scissors, X } from "lucide-react";
 import { api, authMediaUrl } from "../api/client";
 import type { PersonItem, PersonSampleItem, PersonSamplePlay, PersonSamplesResponse } from "../api/types";
 import { plural } from "../lib/format";
+import { useDialogA11y } from "../lib/keyboard";
 import { useResource } from "../lib/useResource";
 import { Badge, Button, InlineError, Skeleton } from "./Primitives";
 
@@ -73,11 +74,11 @@ function SplitDestination({ others, destId, newName, role, company, onDestChange
   );
 }
 
-function SplitModalHeader({ personName, onClose }: { personName: string; onClose: () => void }) {
+function SplitModalHeader({ titleId, personName, onClose }: { titleId: string; personName: string; onClose: () => void }) {
   return (
     <div className="flex items-start justify-between gap-3">
       <div>
-        <h2 className="type-subtitle m-0 flex items-center gap-2 text-[var(--text)]">
+        <h2 id={titleId} className="type-subtitle m-0 flex items-center gap-2 text-[var(--text)]">
           <Scissors className="h-4 w-4 text-[var(--accent)]" /> Separar perfil de {personName}
         </h2>
         <p className="type-caption mt-0.5 mb-0 text-[var(--text-muted)]">
@@ -181,15 +182,21 @@ interface SplitProfileModalProps {
   onClose: () => void;
 }
 
-// Modal de separação de amostras de voz com scrim, skeleton e texto sem jargão (F6.3, 1J.2, U-213, U-214)
+// Modal de separação de amostras de voz com scrim, skeleton, role="dialog" e foco preso (F6.3, F6.7, U-213, U-214)
 export function SplitProfileModal({ person, people, onDone, onClose }: SplitProfileModalProps) {
   const st = useSplitState(person, onDone);
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialogA11y(dialogRef, onClose);
   const groups = st.samplesRes.data?.suggested_groups ?? [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-xs">
-      <div className="w-full max-w-xl space-y-4 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-float)]">
-        <SplitModalHeader personName={person.name} onClose={onClose} />
+      <div
+        ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
+        className="w-full max-w-xl space-y-4 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-float)]"
+      >
+        <SplitModalHeader titleId={titleId} personName={person.name} onClose={onClose} />
         {st.samplesRes.error && <InlineError message={st.samplesRes.error.message} onRetry={st.samplesRes.reload} />}
         {st.submitErr && <InlineError message={st.submitErr} />}
         <SubgroupSelector

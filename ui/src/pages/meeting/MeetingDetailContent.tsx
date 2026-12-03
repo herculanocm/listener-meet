@@ -27,18 +27,17 @@ export interface MeetingDetailViewProps {
   initialSeekMs?: number | null;
 }
 
-function useContainerCompact(ref: React.RefObject<HTMLDivElement | null>, thresholdPx: number): boolean {
+function useContainerCompact(el: HTMLDivElement | null, thresholdPx: number): boolean {
   const [compact, setCompact] = useState(false);
   useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width ?? 0;
-      if (w > 0) setCompact(w < thresholdPx);
-    });
+    if (!el) return;
+    const sync = (w: number) => { if (w > 0) setCompact(w < thresholdPx); };
+    sync(el.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => sync(entries[0]?.contentRect.width ?? el.getBoundingClientRect().width));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ref, thresholdPx]);
+  }, [el, thresholdPx]);
   return compact;
 }
 
@@ -143,7 +142,7 @@ function MeetingLoadedModals({
 }
 
 interface MeetingLoadedShellProps {
-  rootRef: React.RefObject<HTMLDivElement | null>; meetingId: number; people: PersonItem[]; playbackRate: number;
+  onRootEl: (el: HTMLDivElement | null) => void; meetingId: number; people: PersonItem[]; playbackRate: number;
   onChangeRate: (r: number) => void; onBack: () => void; isCompact: boolean; toast: string; flash: (msg: string) => void;
   actionError: ActionErrorState | null; onClearError: () => void;
   transcriptMode: "revised" | "original"; onToggleTranscriptMode: () => void;
@@ -161,7 +160,7 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
   const detail = p.data.detail!;
 
   return (
-    <div ref={p.rootRef} className="flex h-full min-w-0 flex-col overflow-hidden">
+    <div ref={p.onRootEl} className="flex h-full min-w-0 flex-col overflow-hidden">
       <MeetingHeader
         meetingId={p.meetingId} detail={detail} isCompact={p.isCompact} reviewOpen={reviewOpen} toast={p.toast}
         onBack={p.onBack} onToggleReview={() => setReviewOpen((v) => !v)} onOpenReview={() => setReviewOpen(true)}
@@ -207,10 +206,10 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
   );
 }
 
-// Visão principal da reunião aberta com SplitPane persistente e player desacoplado (F6.3, 1F.1–1F.5)
+// Visão principal da reunião aberta com SplitPane persistente e player desacoplado (F6.3, F6.7, U-209)
 export function MeetingDetailContent(props: MeetingDetailViewProps) {
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const isCompact = useContainerCompact(rootRef, 760);
+  const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
+  const isCompact = useContainerCompact(rootEl, 760);
   const { toast, flash } = useFlashToast(props.meetingId);
   const [actionError, setActionError] = useState<ActionErrorState | null>(null);
   useEffect(() => { setActionError(null); }, [props.meetingId]);
@@ -254,7 +253,7 @@ export function MeetingDetailContent(props: MeetingDetailViewProps) {
 
   return (
     <MeetingLoadedShell
-      rootRef={rootRef} meetingId={props.meetingId} people={props.people} playbackRate={props.playbackRate}
+      onRootEl={setRootEl} meetingId={props.meetingId} people={props.people} playbackRate={props.playbackRate}
       onChangeRate={props.onChangeRate} onBack={props.onBack} isCompact={isCompact} toast={toast} flash={flash}
       actionError={actionError} onClearError={clearError}
       transcriptMode={transcriptMode} onToggleTranscriptMode={() => setTranscriptMode((m) => (m === "revised" ? "original" : "revised"))}

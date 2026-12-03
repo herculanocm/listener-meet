@@ -179,6 +179,50 @@ async function runEvents(tmpBase, browserPath) {
   }
 }
 
+const LAYOUT_EXPR = `(() => {
+  const sizes = new Set();
+  const els = document.querySelectorAll("h1,h2,h3,p,span,button,a,label,input");
+  const limit = Math.min(els.length, 400);
+  for (let i = 0; i < limit; i++) {
+    const el = els[i];
+    if (el.offsetParent !== null) sizes.add(getComputedStyle(el).fontSize);
+  }
+  const mdBtn = Array.from(document.querySelectorAll("button")).find((b) => b.className.includes("h-8"));
+  const card = document.querySelector("section");
+  const overflow = document.documentElement.scrollWidth > window.innerWidth;
+  const clipped = Array.from(document.querySelectorAll("h1,h2,h3")).filter((el) => el.scrollWidth > el.clientWidth + 1).length;
+  const header = document.querySelector('[data-meeting-header="true"]');
+  const player = document.querySelector("[data-player-compact]");
+  const controlsOverflow = header
+    ? Array.from(header.querySelectorAll("button, input")).filter((el) => {
+        if (el.offsetParent === null) return false;
+        const r = el.getBoundingClientRect();
+        return r.right > window.innerWidth + 1 || r.left < -1;
+      }).length
+    : 0;
+  return {
+    font_sizes: [...sizes], button_md_h: mdBtn ? Math.round(mdBtn.getBoundingClientRect().height) : null,
+    card_radius: card ? getComputedStyle(card).borderRadius : null, horizontal_overflow: overflow,
+    clipped_headings: clipped, header_stacked: header ? getComputedStyle(header).flexDirection === "column" : null,
+    player_compact: player ? player.getAttribute("data-player-compact") === "true" : null,
+    header_controls_overflow: controlsOverflow,
+  };
+})()`;
+
+function collectLayoutFailures(reports, w) {
+  const failures = [];
+  for (const r of reports) {
+    if (r.horizontal_overflow) failures.push(`${r.route}: overflow horizontal`);
+    if (r.clipped_headings > 0) failures.push(`${r.route}: ${r.clipped_headings} títulos cortados`);
+    if (w < 760 && (r.route === "#/meetings/1" || r.route === "#/meeting/1")) {
+      if (!r.header_stacked) failures.push(`${r.route}: cabeçalho não empilhou a ${w}px`);
+      if (!r.player_compact) failures.push(`${r.route}: player não ficou compacto a ${w}px`);
+      if (r.header_controls_overflow > 0) failures.push(`${r.route}: ${r.header_controls_overflow} controles cortados no cabeçalho`);
+    }
+  }
+  return failures;
+}
+
 async function runLayout(tmpBase, browserPath, sizeArg) {
   const [w, h] = sizeArg.split("x").map(Number);
   const distDir = path.join(tmpBase, "dist");
@@ -191,27 +235,12 @@ async function runLayout(tmpBase, browserPath, sizeArg) {
     for (const route of ROUTES) {
       const tab = await cdp.openTab(`${svc.url}/${route}?token=${enc}`, w, h);
       await new Promise((r) => setTimeout(r, 500));
-      const rep = await cdp.evalJs(tab.sessionId, `(() => {
-        const sizes = new Set();
-        document.querySelectorAll("h1,h2,h3,p,span,button,a,label,input").forEach(el => {
-          if (el.offsetParent !== null) sizes.add(getComputedStyle(el).fontSize);
-        });
-        const mdBtn = Array.from(document.querySelectorAll("button")).find(b => b.className.includes("h-8"));
-        const card = document.querySelector("section");
-        const overflow = document.documentElement.scrollWidth > window.innerWidth;
-        const clipped = Array.from(document.querySelectorAll("h1,h2,h3")).filter(el => el.scrollWidth > el.clientWidth + 1).length;
-        return {
-          font_sizes: [...sizes],
-          button_md_h: mdBtn ? Math.round(mdBtn.getBoundingClientRect().height) : null,
-          card_radius: card ? getComputedStyle(card).borderRadius : null,
-          horizontal_overflow: overflow,
-          clipped_headings: clipped,
-        };
-      })()`);
-      reports.push({ route, ...rep });
+      reports.push({ route, ...(await cdp.evalJs(tab.sessionId, LAYOUT_EXPR)) });
       await cdp.closeTab(tab.targetId);
     }
-    return { ok: true, size: `${w}x${h}`, routes: reports };
+    const failures = collectLayoutFailures(reports, w);
+    if (failures.length > 0) throw new Error(`Falhas de layout em ${w}x${h}: ${failures.join("; ")}`);
+    return { ok: true, size: `${w}x${h}`, failures, routes: reports };
   } finally {
     await cdp.close();
     await svc.stop();
@@ -233,10 +262,8 @@ async function runShots(tmpBase, browserPath) {
           const tab = await cdp.openTab(`${svc.url}/${route}?token=${enc}`, w, h);
           await cdp.evalJs(tab.sessionId, `document.documentElement.setAttribute("data-theme", "${theme}")`);
           const { data } = await cdp.send("Page.captureScreenshot", { format: "png" }, tab.sessionId);
-          const slug = route.replace(/[#\/]+/g, "_").replace(/^_/, "");
-          fs.writeFileSync(path.join(outDir, `${slug}-${theme}-${w}x${h}.png`), Buffer.from(data, "base64"));
-          count += 1;
-          await cdp.closeTab(tab.targetId);
+          fs.writeFileSync(path.join(outDir, `${route.replace(/[#\/]+/g, "_").replace(/^_/, "")}-${theme}-${w}x${h}.png`), Buffer.from(data, "base64"));
+          count += 1; await cdp.closeTab(tab.targetId);
         }
       }
     }
@@ -247,15 +274,11 @@ async function runShots(tmpBase, browserPath) {
         await cdp.evalJs(tab.sessionId, `document.documentElement.style.background = "${cssBg}"`);
         const { data } = await cdp.send("Page.captureScreenshot", { format: "png" }, tab.sessionId);
         fs.writeFileSync(path.join(outDir, `overlay-${overlay}-${bg}.png`), Buffer.from(data, "base64"));
-        count += 1;
-        await cdp.closeTab(tab.targetId);
+        count += 1; await cdp.closeTab(tab.targetId);
       }
     }
     return { ok: true, out_dir: outDir, count };
-  } finally {
-    await cdp.close();
-    await svc.stop();
-  }
+  } finally { await cdp.close(); await svc.stop(); }
 }
 
 function prepareBenchEntry(benchSrc, benchDir, files) {
@@ -301,12 +324,8 @@ async function runBench(lote, tmpBase, browserPath) {
   const cdp = await launchBrowser(browserPath);
   try {
     const tab = await cdp.openTab(srv.url, 1280, 800);
-    const results = await cdp.evalJs(tab.sessionId, "window.__RUN_BENCHES__()");
-    return { ok: true, lote, results };
-  } finally {
-    await cdp.close();
-    await srv.close();
-  }
+    return { ok: true, lote, results: await cdp.evalJs(tab.sessionId, "window.__RUN_BENCHES__()") };
+  } finally { await cdp.close(); await srv.close(); }
 }
 
 async function runFlows(lote, tmpBase, browserPath) {
@@ -326,10 +345,7 @@ async function runFlows(lote, tmpBase, browserPath) {
       flows[f] = await mod.default(cdp, { url: svc.url, token: svc.token, distDir, tmpBase });
     }
     return { ok: true, lote, flows };
-  } finally {
-    await cdp.close();
-    await svc.stop();
-  }
+  } finally { await cdp.close(); await svc.stop(); }
 }
 
 async function runAll(tmpBase, browserPath) {
@@ -338,13 +354,10 @@ async function runAll(tmpBase, browserPath) {
   const flows = {};
   for (const l of ["1e", "1g", "1h", "1i", "f64", "f65", "f66", "f67"]) flows[l] = await runFlows(l, tmpBase, browserPath);
   return {
-    budget: await runBudget(tmpBase),
-    contrast: await runContrast(tmpBase, browserPath),
-    events: await runEvents(tmpBase, browserPath),
-    layout_1100: await runLayout(tmpBase, browserPath, "1100x680"),
-    layout_640: await runLayout(tmpBase, browserPath, "640x480"),
-    benches,
-    flows,
+    budget: await runBudget(tmpBase), contrast: await runContrast(tmpBase, browserPath),
+    events: await runEvents(tmpBase, browserPath), layout_1100: await runLayout(tmpBase, browserPath, "1100x680"),
+    layout_700: await runLayout(tmpBase, browserPath, "700x800"), layout_640: await runLayout(tmpBase, browserPath, "640x480"),
+    benches, flows,
   };
 }
 
@@ -367,30 +380,16 @@ async function main() {
     else if (opts.cmd === "all") out = await runAll(tmpBase, browserPath);
     else throw new Error(`Subcomando desconhecido: ${opts.cmd}`);
     console.log(JSON.stringify(out, null, 2));
-  } catch (err) {
-    runErr = err;
-  } finally {
-    let stray = [];
-    let strayErr = null;
-    try {
-      stray = findStrayWorkers(tmpBase);
-    } catch (err) {
-      strayErr = err instanceof Error ? err : new Error(String(err));
-    }
+  } catch (err) { runErr = err; }
+  finally {
+    let stray = [], strayErr = null;
+    try { stray = findStrayWorkers(tmpBase); } catch (err) { strayErr = err instanceof Error ? err : new Error(String(err)); }
     const removed = removeTempDir(tmpBase);
-    const postErr =
-      stray.length > 0
-        ? new Error(`worker(s) --worker --db solto(s) apontando para ${tmpBase}: PID ${stray.map((p) => p.pid).join(", ")}`)
-        : strayErr || (!removed ? new Error(`pasta temporária não removida: ${tmpBase}`) : null);
-    if (postErr) {
-      if (!runErr) runErr = postErr;
-      else console.error(postErr.message);
-    }
+    const postErr = stray.length > 0
+      ? new Error(`worker(s) --worker --db solto(s) apontando para ${tmpBase}: PID ${stray.map((p) => p.pid).join(", ")}`)
+      : strayErr || (!removed ? new Error(`pasta temporária não removida: ${tmpBase}`) : null);
+    if (postErr) { if (!runErr) runErr = postErr; else console.error(postErr.message); }
   }
   if (runErr) throw runErr;
 }
-
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+main().catch((err) => { console.error(err instanceof Error ? err.message : String(err)); process.exit(1); });

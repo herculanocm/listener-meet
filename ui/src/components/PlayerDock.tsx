@@ -113,14 +113,10 @@ function PlayerTransport({ playing, onJump, onToggle }: { playing: boolean; onJu
 }
 
 function WaveformScrubber({
-  peaks, pending, totalMs, onSeekTo, progressPathRef, fallbackBarRef, sliderRef,
+  peaks, pending, totalMs, onSeekTo, onJump, progressPathRef, fallbackBarRef, sliderRef,
 }: {
-  peaks: number[];
-  pending: boolean;
-  totalMs: number;
-  onSeekTo: (ms: number) => void;
-  progressPathRef: React.RefObject<SVGPathElement | null>;
-  fallbackBarRef: React.RefObject<HTMLDivElement | null>;
+  peaks: number[]; pending: boolean; totalMs: number; onSeekTo: (ms: number) => void; onJump: (deltaSec: number) => void;
+  progressPathRef: React.RefObject<SVGPathElement | null>; fallbackBarRef: React.RefObject<HTMLDivElement | null>;
   sliderRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const wavePath = useMemo(() => buildWaveformPath(peaks), [peaks]);
@@ -129,12 +125,22 @@ function WaveformScrubber({
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width > 0) onSeekTo(Math.round(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * totalMs));
   };
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!totalMs) return;
+    const step = e.shiftKey ? 30 : 5;
+    if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); onJump(-step); }
+    else if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); onJump(step); }
+    else if (e.key === "PageDown") { e.preventDefault(); e.stopPropagation(); onJump(-30); }
+    else if (e.key === "PageUp") { e.preventDefault(); e.stopPropagation(); onJump(30); }
+    else if (e.key === "Home") { e.preventDefault(); e.stopPropagation(); onSeekTo(0); }
+    else if (e.key === "End") { e.preventDefault(); e.stopPropagation(); onSeekTo(totalMs); }
+  };
   return (
     <div
       ref={sliderRef} role="slider" tabIndex={0} aria-label="Posição da reprodução"
       aria-valuemin={0} aria-valuemax={totalMs} aria-valuenow={0}
       title={pending ? "Forma de onda disponível após encerrar a gravação" : undefined}
-      onClick={handleClick}
+      onClick={handleClick} onKeyDown={handleKeyDown}
       className="relative flex h-8 min-w-16 flex-1 cursor-pointer items-center rounded-[4px] px-1 hover:bg-[var(--bg-hover)]"
     >
       {wavePath ? (
@@ -203,6 +209,7 @@ function usePlayerShortcuts(enabled: boolean, jump: (deltaSec: number) => void, 
     if (!enabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return;
+      if (e.target instanceof HTMLElement && e.target.closest("[role='slider']")) return;
       if (e.key === "ArrowLeft") { e.preventDefault(); jump(-10); }
       else if (e.key === "ArrowRight") { e.preventDefault(); jump(10); }
       else if (e.key === " " && !isInteractiveControl(e.target)) { e.preventDefault(); togglePlay(); }
@@ -212,18 +219,17 @@ function usePlayerShortcuts(enabled: boolean, jump: (deltaSec: number) => void, 
   }, [enabled, jump, togglePlay]);
 }
 
-function useCompactWidth(ref: React.RefObject<HTMLDivElement | null>, thresholdPx: number): boolean {
+function useCompactWidth(el: HTMLDivElement | null, thresholdPx: number): boolean {
   const [compact, setCompact] = useState(false);
   useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width ?? 0;
-      if (w > 0) setCompact(w < thresholdPx);
-    });
+    if (!el) return;
+    const sync = (w: number) => { if (w > 0) setCompact(w < thresholdPx); };
+    sync(el.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => sync(entries[0]?.contentRect.width ?? el.getBoundingClientRect().width));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ref, thresholdPx]);
+  }, [el, thresholdPx]);
   return compact;
 }
 
@@ -282,14 +288,9 @@ function useInitialSeekSync(
 }
 
 function usePlayerPlayback(
-  audioRef: React.RefObject<HTMLAudioElement | null>,
-  totalMsRef: React.RefObject<number>,
-  deletedError: boolean,
-  playbackRate: number,
-  src: string,
-  seekToMs: number | null,
-  seekNonce: number,
-  paintTime: (ms: number) => void,
+  audioRef: React.RefObject<HTMLAudioElement | null>, totalMsRef: React.RefObject<number>,
+  deletedError: boolean, playbackRate: number, src: string, seekToMs: number | null,
+  seekNonce: number, paintTime: (ms: number) => void, timeStore: PlayerTimeStore,
 ) {
   useEffect(() => { if (audioRef.current) audioRef.current.playbackRate = playbackRate; }, [audioRef, playbackRate, src]);
   const flushPendingSeek = useInitialSeekSync(audioRef, deletedError, src, seekToMs, seekNonce, paintTime);
@@ -311,8 +312,9 @@ function usePlayerPlayback(
     const el = audioRef.current;
     if (!el || deletedError) return;
     const limit = el.duration && Number.isFinite(el.duration) ? el.duration : totalMsRef.current / 1000;
-    seekAndApply(Math.round(Math.max(0, Math.min(limit, el.currentTime + deltaSec)) * 1000));
-  }, [audioRef, deletedError, seekAndApply, totalMsRef]);
+    const baseSec = el.readyState > 0 ? el.currentTime : timeStore.get().currentMs / 1000;
+    seekAndApply(Math.round(Math.max(0, Math.min(limit, baseSec + deltaSec)) * 1000));
+  }, [audioRef, deletedError, seekAndApply, timeStore, totalMsRef]);
 
   return { seekAndApply, togglePlay, jump, flushPendingSeek };
 }
@@ -353,27 +355,27 @@ export function PlayerDock({
   playbackRate: number; onChangeRate: (rate: number) => void; onTimeUpdate?: (tMs: number) => void;
   shortcutsEnabled?: boolean; timeStore?: PlayerTimeStore; onMeetingDeleted?: () => void;
 }) {
-  const dockRef = useRef<HTMLDivElement | null>(null);
+  const [dockEl, setDockEl] = useState<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const totalMsRef = useRef(durationMs || 0);
   const [playing, setPlaying] = useState(false);
-  const compact = useCompactWidth(dockRef, 640);
+  const compact = useCompactWidth(dockEl, 760);
   const refs = usePaintTime(totalMsRef, timeStore, onTimeUpdate);
   const { src, wf, totalMs, setTotalMs, deletedError, setDeletedError } = usePlayerMediaLoader(meetingId, durationMs, audioRef, refs.paintTime, onMeetingDeleted);
   totalMsRef.current = totalMs;
   useEffect(() => setPlaying(false), [meetingId]);
-  const { seekAndApply, togglePlay, jump, flushPendingSeek } = usePlayerPlayback(audioRef, totalMsRef, deletedError, playbackRate, src, seekToMs, seekNonce, refs.paintTime);
+  const { seekAndApply, togglePlay, jump, flushPendingSeek } = usePlayerPlayback(audioRef, totalMsRef, deletedError, playbackRate, src, seekToMs, seekNonce, refs.paintTime, timeStore);
   usePlayerShortcuts(shortcutsEnabled, jump, togglePlay);
 
   if (deletedError) {
     return (
-      <div ref={dockRef} className="flex items-center border-t border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs leading-4 text-[var(--danger-text)]">
+      <div ref={setDockEl} data-player-compact={compact ? "true" : "false"} className="flex items-center border-t border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs leading-4 text-[var(--danger-text)]">
         Reunião apagada — reprodução indisponível.
       </div>
     );
   }
   return (
-    <div ref={dockRef} className="flex min-w-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2">
+    <div ref={setDockEl} data-player-compact={compact ? "true" : "false"} className="flex min-w-0 items-center gap-2 border-t border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2">
       <PlayerAudioElement
         audioRef={audioRef} src={src} meetingId={meetingId} onPlayingChange={setPlaying}
         onDeleted={() => { setDeletedError(true); onMeetingDeleted?.(); }} onDuration={setTotalMs}
@@ -384,7 +386,7 @@ export function PlayerDock({
         <strong ref={refs.timeTextRef} className="font-medium text-[var(--text)]">0:00</strong> / {formatDuration(totalMs)}
       </span>
       <WaveformScrubber
-        peaks={wf.peaks} pending={wf.pending} totalMs={totalMs} onSeekTo={seekAndApply}
+        peaks={wf.peaks} pending={wf.pending} totalMs={totalMs} onSeekTo={seekAndApply} onJump={jump}
         progressPathRef={refs.progressPathRef} fallbackBarRef={refs.fallbackBarRef} sliderRef={refs.sliderRef}
       />
       <SpeedSelector compact={compact} playbackRate={playbackRate} onChangeRate={onChangeRate} />

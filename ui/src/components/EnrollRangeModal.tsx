@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AudioLines, Play, X } from "lucide-react";
 import { api, authMediaUrl } from "../api/client";
 import type { MeetingItem, PersonItem } from "../api/types";
+import { useDialogA11y } from "../lib/keyboard";
 import { Button, InlineError } from "./Primitives";
 
 const FIELD_CLS = "mt-1 h-8 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-2.5 text-xs text-[var(--text)]";
@@ -95,16 +96,16 @@ async function submitEnrollRange(params: {
   });
 }
 
-function EnrollModalHeader({ onClose }: { onClose: () => void }) {
+function EnrollModalHeader({ titleId, onClose }: { titleId: string; onClose: () => void }) {
   return (
     <div className="flex items-start justify-between gap-3">
       <div>
-        <h2 className="m-0 flex items-center gap-2 text-base leading-[22px] font-semibold text-[var(--text)]">
+        <h2 id={titleId} className="m-0 flex items-center gap-2 text-base leading-[22px] font-semibold text-[var(--text)]">
           <AudioLines className="h-4 w-4 text-[var(--accent)]" /> Cadastrar voz de trecho livre
         </h2>
         <p className="mt-0.5 mb-0 text-xs text-[var(--text-muted)]">Selecione um trecho limpo onde só essa pessoa fala (mínimo 1 s) para gerar uma amostra oficial no perfil.</p>
       </div>
-      <Button size="icon" variant="ghost" onClick={onClose} title="Fechar"><X className="h-4 w-4" /></Button>
+      <Button size="icon" variant="ghost" onClick={onClose} title="Fechar" aria-label="Fechar"><X className="h-4 w-4" /></Button>
     </div>
   );
 }
@@ -133,8 +134,11 @@ export function EnrollRangeModal({
   const [endSec, setEndSec] = useState(Math.max(initialEndSec, initialStartSec + 1));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   useEffect(() => () => audioRef.current?.pause(), []);
+  useDialogA11y(dialogRef, onClose);
 
   const listen = async () => {
     if (!meetingId || endSec <= startSec) return;
@@ -156,8 +160,11 @@ export function EnrollRangeModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4 backdrop-blur-xs">
-      <div className="w-full max-w-md space-y-4 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-float)]">
-        <EnrollModalHeader onClose={onClose} />
+      <div
+        ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
+        className="w-full max-w-md space-y-4 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)] p-5 shadow-[var(--shadow-float)]"
+      >
+        <EnrollModalHeader titleId={titleId} onClose={onClose} />
         {error && <InlineError message={error} />}
         <EnrollRangeFields people={people} meetings={meetings} fixedPerson={fixedPerson} fixedMeeting={fixedMeeting} personId={personId}
           newPersonName={newPersonName} meetingId={meetingId} channel={channel} startSec={startSec} endSec={endSec} onPersonChange={setPersonId}

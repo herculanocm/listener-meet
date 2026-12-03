@@ -131,7 +131,11 @@ export function MeetingHeader(props: {
   onReprocess: () => void; onDeleteScreen: () => void; onDeleteMeeting: () => void;
 }) {
   return (
-    <header className={`flex gap-3 border-b border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3 ${props.isCompact ? "flex-col items-stretch" : "flex-wrap items-center justify-between"}`}>
+    <header
+      data-meeting-header="true"
+      data-compact={props.isCompact ? "true" : "false"}
+      className={`flex gap-3 border-b border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3 ${props.isCompact ? "flex-col items-stretch" : "flex-wrap items-center justify-between"}`}
+    >
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <Button size="icon" variant="ghost" onClick={props.onBack} title="Voltar para reuniões"><ArrowLeft className="h-4 w-4" /></Button>
         <TitleBlock meetingId={props.meetingId} detail={props.detail} onSaveTitle={props.onSaveTitle} onToggleReview={props.onToggleReview} />
@@ -139,7 +143,7 @@ export function MeetingHeader(props: {
       <div className="flex flex-wrap items-center justify-end gap-2">
         {props.toast && <Badge tone="info">{props.toast}</Badge>}
         {props.detail.total_voices > 0 && (
-          <Button size="sm" variant={props.detail.pending_voices > 0 ? "primary" : "secondary"} onClick={props.onToggleReview}>
+          <Button size="sm" variant={!props.reviewOpen && props.detail.pending_voices > 0 ? "primary" : "secondary"} onClick={props.onToggleReview}>
             <Users className="h-4 w-4" /> {props.reviewOpen ? "Ocultar revisão" : "Revisar vozes"}
           </Button>
         )}
