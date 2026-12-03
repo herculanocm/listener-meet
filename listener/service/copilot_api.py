@@ -124,6 +124,8 @@ def accept_action_proposal(rt: ServiceRuntime, meeting_id: int, action_id: int, 
         origin_mid = int(action["meeting_id"])
         rt.enqueue_index(origin_mid, "edit")
         rt.bus.publish("meetings.changed", {"meeting_id": origin_mid, "reconciled_from": meeting_id})
+        if origin_mid != meeting_id:
+            rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     log.info("serviço: proposta de ação %d aceita na reunião %d", action_id, meeting_id)
     return {
         "ok": True,

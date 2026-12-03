@@ -222,14 +222,20 @@ def update_meeting(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) ->
 
     if rt.store.get_meeting(meeting_id) is None:
         raise KeyError(f"reunião {meeting_id} não encontrada")
+    changed = False
     if "title" in body:
         rt.store.update_title(meeting_id, str(body["title"]).strip())
         rt.enqueue_index(meeting_id, "edit")
+        changed = True
     if "goal" in body:
         rt.store.meetings.set_goal(meeting_id, str(body["goal"]))
+        changed = True
     if body.get("language") and rt.store.meetings.change_language(meeting_id, str(body["language"])):
         request_reprocess(rt.store, meeting_id)
         rt.launch_worker(light=False)
+        changed = True
+    if changed:
+        rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return get_meeting_detail(rt, meeting_id)
 
 
@@ -292,6 +298,7 @@ def edit_summary(rt: ServiceRuntime, meeting_id: int, kind: str, body: dict[str,
         raise KeyError(f"resumo {kind} ainda não existe para a reunião {meeting_id}")
     rt.store.summaries.set_text_edited(int(row["id"]), str(body.get("text") or ""))
     rt.enqueue_index(meeting_id, "edit")
+    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return get_meeting_detail(rt, meeting_id)
 
 
@@ -304,6 +311,8 @@ def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]
     res = llm_requests.request(rt.store, meeting_id, tasks, mode, origin="workspace")
     if res.job_id is not None:
         rt.launch_worker(light=True)
+    if not res.refused:
+        rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return {"request_id": res.request_id, "job_id": res.job_id, "waiting": res.waiting,
             "outcome": str(res.outcome), "refused": res.refused}
 
@@ -312,6 +321,7 @@ def add_meeting_marker(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]
     t_ms = int(body.get("t_ms") or 0)
     note = str(body.get("note") or "").strip()
     mid = rt.store.add_marker(meeting_id, t_ms, note)
+    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return {"id": mid, "meeting_id": meeting_id, "t_ms": t_ms, "note": note}
 
 
@@ -343,6 +353,8 @@ def post_meeting_chat(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any])
         raise ValueError("escreva uma pergunta")
     stop = threading.Event()
     res = chat_task.run_chat(rt.store, meeting_id, question, emit=lambda _c: None, cancelled=stop.is_set)
+    if res.error is None:
+        rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return {
         "ok": res.error is None, "error": res.error, "text": res.text,
         "citations": [{"t_ms": c.t_ms, "segment_id": c.segment_id} for c in res.citations],
@@ -358,11 +370,13 @@ def update_action(rt: ServiceRuntime, action_id: int, body: dict[str, Any]) -> d
     row = rt.store.actions.get(action_id)
     if row is None:
         raise KeyError(f"ação {action_id} não encontrada")
+    meeting_id = int(row["meeting_id"])
     if "status" in body:
         rt.store.actions.set_status(action_id, ActionStatus(str(body["status"])))
     if "text" in body:
         rt.store.actions.set_text(action_id, str(body["text"]).strip())
-    rt.enqueue_index(int(row["meeting_id"]), "edit")
+    rt.enqueue_index(meeting_id, "edit")
+    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     updated = rt.store.actions.get(action_id)
     return dict(updated) if updated else {}
 

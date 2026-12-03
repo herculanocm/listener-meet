@@ -71,6 +71,9 @@ def confirm_voice(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> 
         pid = review.confirm(rt.store, cluster_id, int(raw_pid) if raw_pid is not None else None)
     rt.enqueue_index(meeting_id, "review")
     _release_deferred(rt, meeting_id)
+    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id, "person_id": pid})
+    if mode == "new":
+        rt.bus.publish("people.changed", {"person_id": pid})
     return {"person_id": pid, "review": get_meeting_review(rt, meeting_id)}
 
 
@@ -78,6 +81,7 @@ def merge_voice(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> di
     review.merge(rt.store, int(body["cluster_id"]), int(body["into_cluster_id"]))
     rt.enqueue_index(meeting_id, "review")
     _release_deferred(rt, meeting_id)
+    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return get_meeting_review(rt, meeting_id)
 
 
@@ -85,6 +89,7 @@ def ignore_voice(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> d
     review.ignore(rt.store, int(body["cluster_id"]))
     rt.enqueue_index(meeting_id, "review")
     _release_deferred(rt, meeting_id)
+    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return get_meeting_review(rt, meeting_id)
 
 
@@ -92,6 +97,7 @@ def finish_review(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
     review.finish(rt.store, meeting_id)
     rt.enqueue_index(meeting_id, "review", now=True)
     _release_deferred(rt, meeting_id, force=True)
+    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return get_meeting_review(rt, meeting_id)
 
 
