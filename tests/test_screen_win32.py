@@ -136,3 +136,11 @@ def test_without_the_source_app_window_each_meeting_app_is_tried_in_order(deskto
     assert found.meeting_window(None, "", ("zoom.exe", "slack.exe")).app == "slack.exe"
     assert found.meeting_window(400, "spotify.exe", ("ms-teams.exe",)).app == "ms-teams.exe"     # o app da fonte sem janela
     assert found.meeting_window(None, "") is None and found.meeting_window(None, "", ("zoom.exe",)) is None
+
+
+def test_the_screen_modules_never_log_the_image_the_summary_or_the_title():
+    """A-38 (D-053): nenhum módulo da tela passa ao log a imagem, a miniatura, o resumo, o título da janela ou o serviço."""
+    from tests.log_privacy import F510_ALLOWED_CALLS, F521_FORBIDDEN, F521_MODULES, FORBIDDEN, leaks
+
+    assert {m.name: leaks(m, F521_FORBIDDEN, F510_ALLOWED_CALLS) for m in F521_MODULES} == {m.name: [] for m in F521_MODULES}
+    assert leaks(F521_MODULES[-1], FORBIDDEN) == []                       # `win32/screen.py`: nem título nem nome

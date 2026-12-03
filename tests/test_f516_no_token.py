@@ -1,6 +1,6 @@
 """F5.16: sem o token do Hugging Face, a reunião sai transcrita mesmo assim. O L é o usuário; o R fica sem voz nem pessoa
 ("Desconhecido"); nada de diarização, casamento, vetor automático nem download do pyannote; o job e o `job_done` dizem o
-motivo; a reunião aberta e a fila mostram como resolver (U-139). Com o token, tudo como antes (os testes da F2 seguem)."""
+motivo. Com o token, tudo como antes (os testes da F2 seguem)."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 
-from listener.config.defaults import HF_PROVIDER_ID
 from listener.model import JobKind, JobStatus, MeetingStatus
 from listener.pipeline import no_diarization
 from tests.fake_pipeline import FakeDeps
@@ -127,24 +126,12 @@ def test_the_marks_are_read_from_the_timings():
     assert no_diarization.notice(False) == no_diarization.NOTICE_MISSING and no_diarization.notice(True) == no_diarization.NOTICE_PRESENT
 
 
-def test_the_queue_row_says_who_spoke_is_missing(platform, store):
-    from listener.ui.queue_rows import job_row_texts
+def test_key_and_token_messages_point_to_the_keys_group(store, tmp_path, forget_models):
+    from listener.pipeline.base import PermanentError
+    from listener.pipeline.models import download_pyannote
+    from listener.pipeline.types import JobConfig
+    from listener.rag.index import embedder_status
 
-    mid, job_id = _processed_without_token(platform, store)
-    texts = job_row_texts(store.jobs.get(job_id), store.get_meeting(mid), "")
-    assert texts[-1] == no_diarization.QUEUE_NOTE
-
-
-def test_the_open_meeting_shows_how_to_solve_it(qtbot, platform, store):
-    from listener.ui.meeting import MeetingWindow
-
-    mid, _job = _processed_without_token(platform, store)
-    win = MeetingWindow(store, mid)
-    qtbot.addWidget(win)
-    assert win.message.text() == no_diarization.NOTICE_MISSING and not win.message_bar.isHidden()
-    store.upsert_provider(HF_PROVIDER_ID, "huggingface", api_key="hf_teste")
-    win.reload_header()
-    assert win.message.text() == no_diarization.NOTICE_PRESENT
-    win.show_message("Ata copiada (texto e formatação).")
-    win.reload_header()
-    assert win.message.text() == "Ata copiada (texto e formatação)."                     # o resultado de outra ação fica
+    assert embedder_status(store).reason.endswith("(Configurações, Chaves de acesso)")
+    with pytest.raises(PermanentError, match="Configurações, Chaves de acesso"):
+        download_pyannote(JobConfig(models_dir=str(tmp_path)), "", lambda *_a: None)

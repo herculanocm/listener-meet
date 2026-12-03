@@ -1,21 +1,15 @@
-"""F6.1 Lote 1B (D-122, U-192): briefing pré-reunião local, glossário histórico e `WarmupBriefingCard` no `WarmupPane`."""
+"""F6.1 Lote 1B (D-122, U-192): briefing pré-reunião local e glossário histórico."""
 from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import pytest
-from PySide6.QtCore import QPoint
-
 from listener.llm import briefing, glossary_task, prompts
 from listener.llm.prompts.common import Person
 from listener.model import ActionStatus, SummaryKind, SummaryStatus
 from listener.store.actions import ActionInsert
 from listener.store.summaries import SummaryInsert
-
-pytest.importorskip("PySide6")
-pytest.importorskip("pytestqt")
 
 ROOT = Path(__file__).resolve().parent.parent
 KEY = "sk-chave-de-teste-ABCDEFGH12345678"
@@ -167,65 +161,7 @@ def test_glossary_prompt_and_request_glossary_with_historical_terms(store, monke
     assert "FIDC" in req_payload[1]["text"]
 
 
-def test_warmup_briefing_card_and_pane_suggest_goal_at_720px(qtbot, store, platform):
-    from listener.ui.warmup_briefing import WarmupBriefingCard
-    from listener.ui.warmup_pane import WarmupPane
-
-    ana, _bruno, _other, _m1, _a_ids = _seed_history(store)
-
-    # Teste isolado do WarmupBriefingCard
-    card = WarmupBriefingCard()
-    qtbot.addWidget(card)
-    assert card.isHidden() and not card.collapsible.is_open()
-    b = briefing.build_briefing(store, [ana])
-    assert b is not None
-    card.set_briefing(b)
-    assert not card.isHidden() and not card.collapsible.is_open()
-    assert "1 atrasada" in card.collapsible.header.text()
-    assert "Validar SLA do custodiante" in card.items_label.text()
-    emitted: list[str] = []
-    card.goal_suggested.connect(emitted.append)
-    card.collapsible.expand()
-    card.btn_suggest_goal.click()
-    assert emitted == [b.suggested_goal]
-    card.set_briefing(None)
-    assert card.isHidden() and not card.collapsible.is_open()
-
-    # Integração no WarmupPane (offline, sem chave LLM): editingFinished atualiza briefing e 1 clique preenche goal_edit
-    pane = WarmupPane(platform, store, show_cancel=False)
-    qtbot.addWidget(pane)
-    pane.resize(960, 720)
-    pane.show()
-    qtbot.waitExposed(pane)
-    assert pane.briefing_card.isHidden() and not pane.more_options.is_open()
-    assert pane.scroll_area.isAncestorOf(pane.briefing_card)
-
-    pane.participants_edit.setText("Ana Souza")
-    pane.participants_edit.editingFinished.emit()
-    assert not pane.briefing_card.isHidden()
-    assert not pane.briefing_card.collapsible.is_open()
-
-    pane.briefing_card.collapsible.expand()
-    pane.briefing_card.btn_suggest_goal.click()
-    assert pane.live.goal_edit.text() == b.suggested_goal
-    assert pane.goal_edit.text() == b.suggested_goal
-    assert pane.more_options.is_open()
-
-    # Botão Gravar continua completamente visível dentro de 720 px com briefing e Mais opções expandidos
-    qtbot.wait(20)
-    pos = pane.record_btn.mapTo(pane, QPoint(0, 0))
-    assert pane.record_btn.isVisibleTo(pane)
-    assert pos.y() >= 0 and pos.y() + pane.record_btn.height() <= pane.height()
-
-    # Limpar participantes esconde o cartão novamente
-    pane.participants_edit.setText("")
-    pane.participants_edit.editingFinished.emit()
-    assert pane.briefing_card.isHidden()
-    pane.shutdown()
-
-
 def test_lote1b_files_respect_400_line_limit():
-    for rel in ("listener/llm/briefing.py", "listener/llm/glossary_task.py", "listener/llm/prompts/glossary.py",
-                "listener/ui/warmup_briefing.py", "listener/ui/warmup_live.py", "listener/ui/warmup_pane.py"):
+    for rel in ("listener/llm/briefing.py", "listener/llm/glossary_task.py", "listener/llm/prompts/glossary.py"):
         lines = len((ROOT / rel).read_text(encoding="utf-8").splitlines())
         assert lines <= 400, f"{rel} tem {lines} linhas (limite 400)"

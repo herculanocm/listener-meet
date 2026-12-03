@@ -1,12 +1,11 @@
 """F5 L2: sincronia e diff dos trechos (`rag.index.sync_text`), vetores pelo fake (`fill_vectors`: lotes, normalização,
 assinatura, `mu` refeito ao dobrar, `llm_calls` por lote, trecho mudado no meio), o job `index` sem embedder e sem rede, a
-retentativa do `embed`, a varredura, o encadeamento pelo pesado e pelo `llm` e a espera do `on_edited` no app."""
+retentativa do `embed`, a varredura e o encadeamento pelo pesado e pelo `llm`."""
 from __future__ import annotations
 
 import asyncio
 import json
 from collections.abc import Sequence
-from datetime import datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -305,138 +304,6 @@ def test_index_job_end_to_end_in_the_light_worker_with_the_fake_llm(tmp_path, st
     info = json.loads(row["timings_json"])["index"]
     assert row["status"] == JobStatus.DONE and row["progress"] == 1.0 and info["vectors"] == 5 and info["calls"] == 1
     assert store.rag.coverage(MODEL) == {"chunks": 5, "meetings": 1, "vectors": 5, "missing": 0}
-
-
-def _launch_spy(c: Any, monkeypatch: Any) -> list[bool]:
-    launched: list[bool] = []
-
-    def launch(light: bool = False) -> bool:
-        launched.append(light)
-        return True
-
-    monkeypatch.setattr(c, "launch_worker", launch)
-    return launched
-
-
-def _not_before(store: Store, job_id: int) -> datetime | None:
-    raw = json.loads(store.jobs.get(job_id)["params_json"]).get("not_before")
-    return datetime.fromisoformat(raw) if raw else None
-
-
-def test_on_edited_queues_a_durable_delayed_index_and_conclude_or_close_expedite(qapp, platform, store, monkeypatch):
-    """R5-07 e R5-12: a edição põe o `index` na fila na hora, com "não antes de" agora + 30 s renovado a cada edição (o
-    job espera, não um timer do app: sobrevive ao app fechar); o leve sobe já; "Concluir" e fechar a revisão tiram a espera.
-    O relógio do claim é injetado: nada dorme de verdade."""
-    from listener.ui.controller import Controller
-
-    who = _people(store)
-    mid, _job = _meeting(store, who)
-    c = Controller(qapp, platform, store)
-    c.tray = None
-    launched = _launch_spy(c, monkeypatch)
-    try:
-        t0 = datetime.now().astimezone()
-        c.on_edited(mid, "edit")
-        (job,) = [int(j["id"]) for j in store.jobs.list_jobs(kinds=("index",))]
-        first = _not_before(store, job)
-        assert first is not None and timedelta(seconds=29) <= first - t0 <= timedelta(seconds=31) and launched == [True]
-        assert store.jobs.claim(pid=1, kinds=LIGHT_JOB_KINDS, now=(first - timedelta(seconds=1)).isoformat()) is None
-        c.on_edited(mid, "edit")                                                                     # renova, mesmo job
-        assert [int(j["id"]) for j in store.jobs.list_jobs(kinds=("index",))] == [job]
-        assert (_not_before(store, job) or first) >= first
-        c._review_closed(mid, 0)                                                                     # fechar: sem espera
-        assert _not_before(store, job) is None and json.loads(store.jobs.get(job)["params_json"])["reason"] == "edit"
-        assert store.jobs.claim(pid=1, kinds=LIGHT_JOB_KINDS)["id"] == job
-        store.jobs.finish(job, JobStatus.DONE)
-        c.on_edited(mid, "review", now=True)                                                         # "Concluir": na hora
-        (done, new) = [int(j["id"]) for j in store.jobs.list_jobs(kinds=("index",))][::-1]
-        assert done == job and _not_before(store, new) is None
-        c._review_closed(mid, 0)                                                                     # nada esperando: não mexe
-        assert len(store.jobs.list_jobs(kinds=("index",))) == 2
-    finally:
-        c.emergency_stop()
-
-
-def test_app_launches_the_light_worker_only_when_the_delayed_index_is_due(qapp, platform, store):
-    """R5-07: só esperar a edição assentar não lança um worker (seriam vários esperando, um a cada minuto de edição); o
-    polling da fila lança quando o `index` vence, e "Concluir" (sem espera) lança na hora."""
-    from listener.platform.common.process import worker_command
-    from listener.ui.controller import Controller
-
-    who = _people(store)
-    mid, _job = _meeting(store, who)
-    c = Controller(qapp, platform, store)
-    c.tray = None
-    try:
-        c.on_edited(mid, "edit")
-        assert platform.spawned == [] and store.jobs.delayed(LIGHT_JOB_KINDS) == 1
-        c._poll_queue()
-        assert platform.spawned == []                                                                # ainda na espera
-        c.on_edited(mid, "review", now=True)
-        assert [argv for argv, _env in platform.spawned] == [worker_command(light=True)]
-    finally:
-        c.emergency_stop()
-
-
-def test_summary_dialog_reports_a_new_title(qtbot, store):
-    """R5-07: o título salvo em "Gravação salva" também reindexa (o pesado pode já ter indexado com o antigo)."""
-    from listener.ui.summary import SummaryDialog
-
-    mid = store.create_meeting("Antigo", None, None, None)
-    store.finish_meeting(mid, 1000)
-    calls: list[tuple[Any, ...]] = []
-    dlg = SummaryDialog(store, mid, {"duration_s": 1.0}, on_edited=lambda *a, **k: calls.append(a))
-    qtbot.addWidget(dlg)
-    dlg.accept()
-    assert calls == []                                                                               # sem mudança: nada
-    dlg = SummaryDialog(store, mid, {"duration_s": 1.0}, on_edited=lambda *a, **k: calls.append(a))
-    qtbot.addWidget(dlg)
-    dlg.title_edit.setText("Orçamento 2027")
-    dlg.accept()
-    assert calls == [(mid, "edit")] and store.get_meeting(mid)["title"] == "Orçamento 2027"
-
-
-def test_review_dialog_and_llm_tabs_report_edits(qtbot, store):
-    from listener.model import ActionStatus
-    from listener.store.actions import ActionInsert
-    from listener.ui.review import ReviewDialog
-
-    who = _people(store)
-    mid, job = _meeting(store, who)
-    minutes = store.summaries.insert(SummaryInsert(mid, SummaryKind.MINUTES, "{}", "## Decisões\n\n- Aprovar.\n", "gemini", "m",
-                                                   "minutes/1.0", job, None, "pt-BR"))
-    store.summaries.insert(SummaryInsert(mid, SummaryKind.PRE_SUMMARY, "{}", "Pré.", "gemini", "m", "pre_summary/1.0", job, None, "pt-BR"))
-    (action,) = store.actions.insert_many([ActionInsert(mid, minutes, "Enviar", "Ana", None, None, None, None, job)])
-    calls: list[tuple[Any, ...]] = []
-    dlg = ReviewDialog(store, mid, on_edited=lambda *a, **k: calls.append((*a, k.get("now", False))))
-    qtbot.addWidget(dlg)
-    dlg.title_tab.title.setText("Orçamento final")
-    dlg.title_tab.save()
-    dlg.title_tab.save()                                                                           # sem mudança: não chama
-    dlg.text_tabs["minutes"].editor.setPlainText("## Decisões\n\n- Aprovar o orçamento.\n")
-    dlg.text_tabs["minutes"].save()
-    dlg.text_tabs["pre_summary"].editor.setPlainText("Outro pré-resumo.")
-    dlg.text_tabs["pre_summary"].save()                                                            # o pré-resumo não entra na busca
-    dlg.actions_tab._after_write(action, store.actions.set_status(action, ActionStatus.DONE))
-    assert calls == [(mid, "edit", False)] * 3
-    dlg.finish()
-    assert calls[-1] == (mid, "review", True)
-
-
-def test_controller_start_sweeps_in_a_task_and_launches_the_light_worker(qtbot, qapp, platform, store, monkeypatch):
-    from listener.ui.controller import Controller
-
-    who = _people(store)
-    mid, _job = _meeting(store, who)
-    c = Controller(qapp, platform, store)
-    c.tray = None
-    launched = _launch_spy(c, monkeypatch)
-    try:
-        c.start()
-        qtbot.waitUntil(lambda: True in launched, timeout=5000)
-        assert [j["meeting_id"] for j in store.jobs.list_jobs(kinds=("index",))] == [mid]
-    finally:
-        c.emergency_stop()
 
 
 def test_pause_mid_vectors_lets_batches_in_flight_finish_and_waits_outside_the_loop(store):

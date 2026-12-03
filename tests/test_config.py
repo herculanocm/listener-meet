@@ -1,6 +1,8 @@
+import pytest
+
 from listener.capture.recorder import RecordConfig, SourceSpec
 from listener.config.defaults import CAPTURE_KEYS, DEFAULTS, HOTKEY_KEYS, LABELS, SPECS, validate_setting
-from listener.model import SettingScope
+from listener.model import OpenTarget, SettingScope
 
 
 def test_specs_table_is_consistent():
@@ -70,3 +72,25 @@ def test_live_settings_follow_the_spec():
     assert validate_setting("live.summary_interval_min", "0") is None and validate_setting("live.summary_interval_min", "60") is None
     assert SPECS["live.names"].default is True and SPECS["live.in_widget"].default is True
     assert SPECS["live.enabled"].default is False  # D-129: desligada por padrão
+
+
+def test_open_target_includes_profiles():
+    assert OpenTarget.PROFILES == "profiles"
+    assert {t.value for t in OpenTarget} == {"history", "queue", "settings", "record", "profiles"}
+
+
+@pytest.mark.parametrize("raw", ["", "2026-01-01T00:00:00+00:00"])
+def test_the_switch_and_the_internal_keys_are_in_the_specs(raw):
+    assert SPECS["donate.enabled"].default is True and not SPECS["donate.enabled"].internal
+    assert SPECS["donate.enabled"].label == "Mostrar o convite para apoiar de vez em quando"
+    assert all(SPECS[k].internal for k in ("donate.next_at", "donate.shown", "donate.donated_at"))
+    assert SPECS["donate.next_at"].error(raw) is None and SPECS["donate.shown"].error("-1") is not None
+
+
+def test_upsert_preset_keeps_live_flags(store):
+    pid = store.upsert_preset("Teams", None, None, "app", "ms-teams.exe")
+    assert store.get_preset(pid)["live_enabled"] is None and store.get_preset(pid)["live_names"] is None   # nulo = padrão
+    assert store.upsert_preset("Teams", None, None, "app", "ms-teams.exe", live_enabled=False, live_names=True) == pid
+    assert (store.get_preset(pid)["live_enabled"], store.get_preset(pid)["live_names"]) == (0, 1)
+    store.upsert_preset("Teams", "1", "Mic", "app", "ms-teams.exe")                            # quem não sabe do ao vivo não apaga
+    assert (store.get_preset(pid)["live_enabled"], store.get_preset(pid)["live_names"]) == (0, 1)

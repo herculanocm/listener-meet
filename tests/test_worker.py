@@ -181,7 +181,6 @@ def test_light_worker_serves_only_llm_jobs_in_process(tmp_path, store, monkeypat
     from listener.llm import aio
     from listener.model import JobKind
     from listener.pipeline import worker
-    from listener.ui.queue import job_row_texts
 
     monkeypatch.setattr(aio._Stall, "on_stall", None)              # D-058: o `_serve` liga o vigia; volta desligado no fim
 
@@ -190,8 +189,6 @@ def test_light_worker_serves_only_llm_jobs_in_process(tmp_path, store, monkeypat
     store.finish_meeting(mid, 5000)
     heavy = store.jobs.enqueue(mid)
     llm = store.jobs.enqueue(mid, JobKind.LLM, {"tasks": ["minutes"], "parent_job_id": heavy})
-    texts = job_row_texts(store.jobs.get(llm), store.get_meeting(mid), "{}")
-    assert texts[2] == "IA" and texts[6] == "sem estimativa"
     assert worker._serve(store, once=True, idle_exit_s=0.0, poll_s=0.0, light=True) == 0
     row = store.jobs.get(llm)
     # o pai ainda não rodou: erro permanente antes de qualquer chamada (F3.1 R3-02), sem contar tentativa

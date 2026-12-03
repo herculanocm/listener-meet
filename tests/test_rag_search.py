@@ -26,7 +26,7 @@ from listener.rag.search import QueryVector, SearchHit, SignatureCache
 from listener.store import Store
 from listener.store.rag import SearchFilters
 from listener.store.segments import SegmentInsert
-from tests.test_rag_index import MODEL, _launch_spy, _meeting, _people, _pipeline_job, _ready
+from tests.test_rag_index import MODEL, _meeting, _people, _pipeline_job, _ready
 
 OTHER = [(0, 40, "carla", "O roteiro do marketing digital para o lançamento do produto."),
          (40, 90, "carla", "A campanha nas redes sociais começa em novembro com orçamento reduzido."),
@@ -340,11 +340,10 @@ def test_group_by_meeting_and_limit_per_meeting():
     assert [h.chunk_id for h in search.limit_per_meeting(hits, 1, 12)] == [1, 2, 5]
 
 
-def test_rag_settings_and_the_auto_index_switch(qtbot, qapp, platform, store, monkeypatch):
+def test_rag_settings_and_the_auto_index_switch(store):
     """`rag.auto_index` = vetores automáticos (decisão da revisão do L0 a L2): desligado, o `index` entra do mesmo jeito e
     grava trechos e FTS; só os vetores ficam de fora, com a nota, salvo o "reindexar" (forçado)."""
     from listener.pipeline.index_steps import IndexJobRunner
-    from listener.ui.controller import Controller
 
     specs = defaults.SPECS
     assert defaults.RAG_KEYS == ("rag.auto_index", "rag.top_k", "rag.max_per_meeting")
@@ -372,14 +371,6 @@ def test_rag_settings_and_the_auto_index_switch(qtbot, qapp, platform, store, mo
     assert index.sweep(store) == 0                                                                # sem vetores automáticos
     info = run_index(index.enqueue_index(store, mid, "reindex", force=True))                       # o pedido do usuário pede
     assert info["vectors"] == 5 and info["note"] == ""
-    c = Controller(qapp, platform, store)
-    c.tray = None
-    launched = _launch_spy(c, monkeypatch)
-    try:
-        c.on_edited(mid, "review", now=True)
-        assert launched == [True] and store.jobs.has_pending(kinds=("index",))                    # edição: fila e worker
-    finally:
-        c.emergency_stop()
 
 
 def test_fmt_usd_shows_four_places_below_one_cent():

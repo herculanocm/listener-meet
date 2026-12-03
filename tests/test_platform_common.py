@@ -1,8 +1,10 @@
+import sys
 from pathlib import Path
 
 import pytest
 
 from listener.config import bootstrap
+from listener.platform.base import text_scale_from_percent
 from listener.platform.common.hotkeys import parse_combo, to_pynput, validate_combo
 from listener.platform.common.paths import synced_folder_name
 
@@ -50,19 +52,21 @@ def test_pick_device_prefers_stable_id_then_exact_name_and_ignores_old_indexes()
     assert pick_device(devs, "{0.0.1.00000000}.{zzz}", "Webcam") is None
 
 
-@pytest.mark.parametrize(("n", "text"), [(0, "0 B"), (1023, "1023 B"), (1536, "1,5 KB"), (5 * 1024**3, "5,0 GB"), (2 * 1024**4, "2,0 TB")])
-def test_human_size(n, text):
-    from listener.ui.common import human_size
+@pytest.mark.parametrize(("value", "scale"), [(100, 1.0), (150, 1.5), (225, 2.25), (90, 1.0), (300, 2.25), ("150", 1.0),
+                                              (None, 1.0), (True, 1.0)])
+def test_text_scale_from_the_system_percent(value, scale):
+    assert text_scale_from_percent(value) == pytest.approx(scale)
 
-    assert human_size(n) == text
+
+@pytest.mark.skipif(sys.platform != "win32", reason="o registro só existe no Windows")
+def test_win32_text_scale_comes_from_the_system():
+    from listener.platform.win32.platform import Win32Platform
+
+    assert 1.0 <= Win32Platform().text_scale() <= 2.25
 
 
-def test_clamp_to_screens():
-    from listener.ui.common import clamp_to_screens
+@pytest.mark.skipif(sys.platform != "win32", reason="SetWindowDisplayAffinity só existe no Windows")
+def test_win32_capture_exclusion_refuses_an_invalid_window_without_raising():
+    from listener.platform.win32.platform import Win32Platform
 
-    screens = [(0, 0, 1920, 1040), (1920, 0, 2560, 1400)]
-    assert clamp_to_screens(100, 100, 320, 96, screens) == (100, 100)
-    assert clamp_to_screens(1900, 1000, 320, 96, screens[:1]) == (1600, 944)      # só um monitor: encosta na borda
-    assert clamp_to_screens(1900, 1000, 320, 96, screens) == (1920, 1000)         # dois: fica no que mais sobrepõe
-    assert clamp_to_screens(4300, 1350, 320, 96, screens) == (4160, 1304)
-    assert clamp_to_screens(-900, -900, 320, 96, screens) is None                 # monitor desplugado
+    assert Win32Platform().exclude_from_capture(0) is False

@@ -2,14 +2,11 @@
 F2: o worker em subprocesso real (`--worker --once`, `LISTENER_PIPELINE=fake`) é lançado já na coleta, quando
 `tests/test_worker.py` está na sessão, para o seu tempo de execução correr em paralelo ao resto da suíte. F4: o mesmo
 para o processo ao vivo (`--live`, `LISTENER_LIVE=fake`) quando `tests/test_live_child.py` está na sessão.
-D-050: suíte rápida e lenta. Todo teste com `qtbot` ou `qapp` ganha a marca `lento` (telas); subprocesso, tempo real e
-contas pesadas são marcados nos arquivos. O padrão local pula os lentos (`addopts` no pyproject); `--tudo` roda todos (o
-CI e antes de commitar). Os subprocessos da coleta só nascem quando os testes deles ficaram na seleção.
-F5.4 (A-03, A-09): o `qapp` da sessão sai com o tema aplicado como no app (esquema claro explícito: o offscreen não tem
-esquema, fonte do Windows nem `windows11`) e o estilo em Python sai no fim da sessão."""
+D-050: suíte rápida e lenta. Subprocesso, tempo real e contas pesadas são marcados `lento` nos arquivos. O padrão local
+pula os lentos (`addopts` no pyproject); `--tudo` roda todos (o CI e antes de commitar). Os subprocessos da coleta só
+nascem quando os testes deles ficaram na seleção."""
 from __future__ import annotations
 
-import gc
 import importlib.util
 import logging
 import os
@@ -30,22 +27,7 @@ from listener.store import Store
 from tests import hang_guard
 from tests.fake_platform import FakePlatform
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 hang_guard.arm(hang_guard.HANG_S * 2, "coleta")                 # F5.18: a coleta também já travou (16:13 de 07/11)
-
-
-@pytest.fixture(scope="session")
-def qapp(qapp: Any, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Any]:
-    """O `qapp` do pytest-qt com o tema da F5.4 (fonte, paleta e o `ThemeStyle` sobre o Fusion da plataforma falsa). Quem
-    pede `qtbot` ou `qapp` recebe este; os testes sem tela não criam o app. No fim, o estilo em Python sai antes da
-    derrubada do PySide (R-06)."""
-    from PySide6.QtCore import Qt
-
-    from listener.ui import theme
-
-    theme.apply(qapp, FakePlatform(tmp_path_factory.mktemp("tema")), Qt.ColorScheme.Light)
-    yield qapp
-    theme.release(qapp)
 
 
 @pytest.fixture(autouse=True)
@@ -61,30 +43,6 @@ def restore_logging() -> Iterator[None]:
     logger.handlers[:] = handlers
     logger.setLevel(level)
     logger.propagate = propagate
-
-
-@pytest.fixture(autouse=True)
-def collect_qt_garbage(request: pytest.FixtureRequest) -> Iterator[None]:
-    """Testes de interface terminam com a coleta de lixo na thread principal: um diálogo preso num ciclo de referências,
-    coletado depois por uma thread do gravador ou de pré-aquecimento, derruba o processo (segfault/abort do Qt fora da
-    thread da GUI, visto em 25/10 e na D-139). Drenar `DeferredDelete` antes do `gc.collect()` garante que widgets
-    fechados pelo `qtbot` sejam destruídos antes da coleta, soltando ciclos que eles seguravam."""
-    yield
-    if "qtbot" not in request.fixturenames and "qapp" not in request.fixturenames:
-        return
-    if "PySide6.QtCore" in sys.modules:
-        from PySide6.QtCore import QCoreApplication, QEvent
-
-        app = QCoreApplication.instance()
-        if app is not None:
-            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-            app.processEvents()
-        gc.collect()
-        if app is not None:
-            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-            app.processEvents()
-    else:
-        gc.collect()
 
 
 _TEMPLATE: dict[str, Path] = {}
@@ -224,9 +182,7 @@ def start_live_process(root: Path) -> dict[str, Any]:
     return {"proc": proc, "db": db, "root": root, "meeting_id": mid, "argv": argv}
 
 
-UI_FIXTURES = frozenset({"qtbot", "qapp"})
-SUBPROCESS_FILES = frozenset({"test_call_watch.py", "test_hang_guard.py", "test_instance.py", "test_instance_win.py",
-                              "test_live_child.py", "test_win32_devices.py", "test_worker.py"})
+SUBPROCESS_FILES = frozenset({"test_hang_guard.py", "test_live_child.py", "test_win32_devices.py", "test_worker.py"})
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -261,11 +217,8 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_itemcollected(item: pytest.Item) -> None:
-    """Telas (pytest-qt) são lentas por natureza: a marca vem da fixture, também para os testes de tela que vierem. D-091:
-    os arquivos que lançam o app ou um filho de verdade, com prazo, vão todos para um mesmo processo do xdist
+    """D-091: os arquivos que lançam filhos de verdade, com prazo, vão todos para um mesmo processo do xdist
     (`--dist loadgroup`): juntos em processos diferentes, disputavam a CPU e estouravam o prazo."""
-    if UI_FIXTURES & set(getattr(item, "fixturenames", ())):
-        item.add_marker(pytest.mark.lento)
     if item.path.name in SUBPROCESS_FILES:
         item.add_marker(pytest.mark.xdist_group("subprocesso"))
 

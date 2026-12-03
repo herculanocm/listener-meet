@@ -1,8 +1,8 @@
 """F5.6 L1a, Aceite 1 e 2 (A-45): a matriz sem pedido. Em cada caminho que antes gerava a ata sozinho (processar com 0 e com 2
-vozes pendentes, revisar até zerar e depois o Concluir, reprocessar, trocar o idioma, o ao vivo sem a caixa do parcial com o
-relógio falso, os nomes mudados sem clique) nenhuma chamada de ata, executivo, pré-resumo ou resumo parcial, contadas no
-`FakeProvider` compartilhado do caminho e em `llm_calls`; identidade, título e revisada saem sem clique. E o teste por AST: só
-`llm_requests` passa `requested`, o único jeito de `enqueue_llm_job` aceitar ata, executivo e pré-resumo."""
+vozes pendentes, revisar até zerar e depois o Concluir, reprocessar, trocar o idioma, os nomes mudados sem clique) nenhuma
+chamada de ata, executivo, pré-resumo ou resumo parcial, contadas no `FakeProvider` compartilhado do caminho e em `llm_calls`;
+identidade, título e revisada saem sem clique. E o teste por AST: só `llm_requests` passa `requested`, o único jeito de
+`enqueue_llm_job` aceitar ata, executivo e pré-resumo."""
 from __future__ import annotations
 
 import ast
@@ -96,18 +96,16 @@ def test_processing_with_two_voices_to_confirm(platform, store, fake):
     _core_only(store, fake)
 
 
-def test_reviewing_until_no_voice_is_left_and_concluding(qtbot, platform, store, fake):
-    from listener.ui.review import ReviewDialog
-
+def test_reviewing_until_no_voice_is_left_and_concluding(platform, store, fake):
     mid = _processed(platform, store)
     _drain(store, fake)
-    launched: list[bool] = []
-    dlg = ReviewDialog(store, mid, on_launch=launched.append)
-    qtbot.addWidget(dlg)
-    assert dlg.create_person("Ana", "CFO") and dlg.create_person("Bia")                      # a última voz resolvida
+    first, second = (c.cluster_id for c in review.pending(review.review_items(store, mid)))
+    review_person.create_person(store, first, "Ana", "CFO")
+    review_person.create_person(store, second, "Bia")                                        # a última voz resolvida
     assert summary_gate.pending_voices(store, mid) == 0
-    dlg.finish()                                                                              # e o Concluir
-    assert launched == [] and _drain(store, fake) == 0
+    assert llm_requests.release(store, mid, "revisão sem voz pendente") is None
+    review.finish(store, mid)                                                                # e o Concluir
+    assert llm_requests.release(store, mid, "concluir", force=True) is None and _drain(store, fake) == 0
     _core_only(store, fake)
 
 
@@ -129,10 +127,8 @@ def test_changing_the_language(platform, store, fake):
     _core_only(store, fake)
 
 
-def test_names_changed_without_a_click(qtbot, platform, store, fake):
+def test_names_changed_without_a_click(platform, store, fake):
     """A ata existe (gravada aqui sem a LLM) e um nome muda: o aviso acende, nada sai sozinho."""
-    from listener.ui.llm_tabs import LlmTabsGroup
-
     mid = _processed(platform, store)
     _drain(store, fake)
     parent = store.segments.current_job_id(mid)
@@ -143,54 +139,9 @@ def test_names_changed_without_a_click(qtbot, platform, store, fake):
     first, _second = (c.cluster_id for c in review.pending(review.review_items(store, mid)))
     review_person.create_person(store, first, "Ana", "CFO")
     assert summary_gate.names_changed(store, mid)
-    group = LlmTabsGroup(store, mid)
-    for widget in (group.title_tab, *group.text_tabs.values(), group.actions_tab, group.cost):
-        qtbot.addWidget(widget)
-    group.reload()
-    assert group.text_tabs[str(SummaryKind.MINUTES)].btn_extra.text() == "Atualizar a ata com os nomes"
     assert llm_requests.release(store, mid, "revisão sem voz pendente") is None and _drain(store, fake) == 0
     assert llm_requests.request_state(store, mid, llm_requests.Species.MINUTES).reasons == ("nomes",)
     _core_only(store, fake)
-
-
-def test_live_without_the_partial_box_on_the_fake_clock(qtbot, qapp, store, platform, monkeypatch, fake):
-    from listener.capture.recorder import RecordConfig, SourceSpec
-    from listener.llm import partial_task
-    from listener.model import AppState
-    from listener.store.captions import CaptionInsert
-    from listener.ui import controller as ctl
-
-    monkeypatch.setenv("LISTENER_LIVE", "fake")
-    monkeypatch.setenv("LISTENER_LLM", "fake")
-    store.set_setting("live.enabled", True)
-    _provider_ready(store)
-    real = partial_task.run_partial
-    monkeypatch.setattr(partial_task, "run_partial", lambda s, m, **kw: real(s, m, **{**kw, "provider": fake}))
-    c = ctl.Controller(qapp, platform, store, clock_factory=lambda: platform.clock)
-    c.tray = None
-    monkeypatch.setattr(ctl, "SummaryDialog", lambda *a, **k: type("D", (), {"exec": lambda self: None})())
-    monkeypatch.setattr(c, "notify", lambda _text: None)
-    now = [1000.0]
-    c.monotonic = lambda: now[0]
-    cfg = RecordConfig(source=SourceSpec("app", pid=4242, exe="meeting.exe", label="Reunião"), chunk_seconds=0.5, stop_timeout_s=1.0,
-                       retry_base_s=0.001)
-    try:
-        assert c.start_recording(cfg, {"title": "ao vivo"})
-        mid = c.recorder.meeting_id
-        assert c.live is not None and c._partial_meeting == mid and c._partial_timer.isActive()   # o disparo existe...
-        for i in range(4):                                                    # 4 intervalos vencidos, cada um com legenda nova
-            store.captions.insert(CaptionInsert(mid, "R", i * 5000, i * 5000 + 4000, f"fala {i}", None, None, None, "fake:small", 6000))
-            now[0] += 6 * 60
-            c._partial_tick()
-        assert not c._partial_tasks
-        platform.pump(1.5)
-        c.stop_recording()
-        qtbot.waitUntil(lambda: c.state == AppState.IDLE, timeout=5000)
-        _heavy(store)                                                         # o processamento que o "Parar" pôs na fila
-        assert _drain(store, fake) == 1
-        _core_only(store, fake)
-    finally:
-        c.emergency_stop()
 
 
 def test_the_core_runs_alone_and_reprocessing_never_adds_the_missing_minutes(platform, store):
@@ -244,20 +195,16 @@ def test_the_title_reads_the_opening_lines_cut_at_a_speaker_change(store):
 
 
 # ---------------------------------------------------------------- Aceite 1: quem enfileira a ata (AST, R-07)
-# o caminho da ata: o módulo e as funções dele que pedem, liberam, encadeiam ou enfileiram. F5.6 L1b: o `ask_now` das abas
-# saiu; a tela pede por `llm_ask.ask` (o popup antes) e só `llm_ask.submit` chama `request`
+# o caminho da ata: o módulo e as funções dele que pedem, liberam, encadeiam ou enfileiram
 TARGETS: dict[str, frozenset[str]] = {
     "llm_requests": frozenset({"request", "release", "after_pipeline", "_enqueue_or_join", "enqueue_or_join"}),
-    "llm_ask": frozenset({"ask", "submit"}), "llm_steps": frozenset({"enqueue_llm_job"})}
+    "llm_steps": frozenset({"enqueue_llm_job"})}
 # a lista fechada de quem chama (`chamado <- arquivo:Classe.função`): um chamador novo falha o teste até entrar aqui
 ALLOWED: frozenset[str] = frozenset({
     "after_pipeline <- runner.py:JobRunner._enqueue_llm", "after_pipeline <- llm_requests.py:request",
-    "release <- voices_pane.py:VoicesPane.release_summary", "release <- review_people_api.py:_release_deferred",
-    "request <- llm_ask.py:submit", "request <- meetings_api.py:request_generation", "submit <- llm_ask.py:ask",
-    "ask <- llm_tabs.py:LlmTabsGroup.ask", "ask <- summary.py:SummaryDialog.ask", "ask <- meeting_language.py:MeetingLanguage._ask_llm",
+    "release <- review_people_api.py:_release_deferred", "request <- meetings_api.py:request_generation",
     "_enqueue_or_join <- llm_requests.py:_apply", "_enqueue_or_join <- llm_requests.py:release",
     "enqueue_llm_job+requested <- llm_requests.py:_enqueue_or_join", "enqueue_llm_job <- llm_steps.py:enqueue_after_pipeline",
-    "enqueue_llm_job <- llm_tabs.py:request_llm_step",
     "job llm direto <- llm_steps.py:enqueue_llm_job", "job llm direto <- llm_steps.py:enqueue_test_job"})
 
 
@@ -331,9 +278,9 @@ def _calls(filename: str, source: str) -> set[str]:
 
 def test_only_the_closed_list_asks_for_the_minutes_executive_and_pre_summary():
     """`enqueue_llm_job` recusa ata, executivo e pré-resumo sem `requested` (`test_llm_steps`); no código do app, só a lista
-    fechada chama `request`, `release`, `after_pipeline`, `ask`, `submit`, `_enqueue_or_join` e `enqueue_llm_job` (só
-    `_enqueue_or_join` passa `requested`, ninguém escreve essas tarefas na chamada) e só `llm_steps` põe um job `llm` direto
-    na fila (`kind` por posição, por palavra-chave ou o literal)."""
+    fechada chama `request`, `release`, `after_pipeline`, `_enqueue_or_join` e `enqueue_llm_job` (só `_enqueue_or_join` passa
+    `requested`, ninguém escreve essas tarefas na chamada) e só `llm_steps` põe um job `llm` direto na fila (`kind` por
+    posição, por palavra-chave ou o literal)."""
     found: set[str] = set()
     for path in sorted((ROOT / "listener").rglob("*.py")):
         found |= _calls(path.name, path.read_text(encoding="utf-8"))

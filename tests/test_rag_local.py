@@ -3,7 +3,7 @@ estado e chave `local/multilingual-e5-small@384` (A-02), lotes de 8 um por vez (
 com 0,19 s por trecho até medir o próprio modelo (A-05), vetores adiados com a lease e completados pela varredura sem modelo
 confirmado (A-06, A-07), também quando a gravação para antes de o job concluir (R10-05), a falha passageira do local refeita
 pela varredura (R10-04), o local nunca completa as reuniões antigas sem o "Reindexar agora" (Q3), o vetor da consulta sem
-custo e o worker leve com 2 threads e as versões no log (A-03). As telas estão em `tests/test_rag_local_ui.py`."""
+custo e o worker leve com 2 threads e as versões no log (A-03)."""
 from __future__ import annotations
 
 import json
@@ -48,8 +48,6 @@ def _index_job(store: Store, mid: int) -> tuple[JobStatus, dict[str, Any]]:
 
 
 def test_embedder_status_key_and_reasons_of_the_local(store, tmp_path, monkeypatch):
-    from listener.ui.history import friendly_reason
-
     models = tmp_path / "modelos"
     store.set_setting("pipeline.models_dir", str(models))
     store.providers.ensure_local()
@@ -62,11 +60,6 @@ def test_embedder_status_key_and_reasons_of_the_local(store, tmp_path, monkeypat
     assert index.embedder_status(store).reason == local_embed.NO_EXTRA
     assert index.model_key("local", "multilingual-e5-small") == KEY and index.model_key("gemini", "g") == "gemini/g@768"
     assert index.is_local(KEY) and not index.is_local("gemini/g@768") and not index.is_local(None)
-    assert friendly_reason(local_embed.NOT_DOWNLOADED) == "a busca local ainda não foi baixada: prepare em Configurações (Busca)"
-    assert "extra local" in friendly_reason(local_embed.NO_EXTRA)
-    assert friendly_reason(local_embed.LOAD_FAILED) == "a busca local não abriu o modelo: prepare de novo em Configurações (Busca)"
-    run_failed = friendly_reason(local_embed.RUN_FAILED)                       # R10-07: falha de cálculo não pede preparo
-    assert run_failed.startswith("a busca local falhou nesta busca") and "prepare" not in run_failed
 
 
 def test_fill_vectors_with_the_local_goes_in_small_batches_one_at_a_time_and_free(store, local):

@@ -1,15 +1,12 @@
-"""F5.28 Lote 1B: revisão instantânea com cache de `ProfileRef`, partida e polling da fila por `data_version` + contador
-local, handoff antecipado pesado -> leve, `sync_text` pulado quando já sincronizado, `--live` sem anexos `audio_*` e com
-fila dedicada de gravação de `captions`, e checkpoint dos bancos de 32 KB mantendo `main` em 4000."""
+"""F5.28 Lote 1B: revisão instantânea com cache de `ProfileRef`, handoff antecipado pesado -> leve, `sync_text` pulado
+quando já sincronizado, `--live` sem anexos `audio_*` e com fila dedicada de gravação de `captions`, e checkpoint dos
+bancos de 32 KB mantendo `main` em 4000."""
 from __future__ import annotations
 
 import io
 import json
-import logging
-import sqlite3
 import threading
 import time
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -163,128 +160,6 @@ def test_profile_refs_cache_parity_invalidation_and_100_profiles_latency(store: 
     store.people.forget(victim)
     after_del = pipe_profiles.load_profile_refs(store, MODEL, ref_cos=REF_COS, max_refs=MAX_REFS)
     assert all(r.person_id != victim for r in after_del) and len(after_del) == 99
-
-
-def test_review_dialog_next_pending_calls_review_items_once(qtbot: Any, store: Store, monkeypatch: pytest.MonkeyPatch):
-    """`_next_pending` e `Enter` no `ReviewDialog` leem `review.review_items` uma única vez (sem dupla leitura)."""
-    pytest.importorskip("PySide6")
-    from listener.ui.review import ReviewDialog
-
-    ana = store.people.create_person("Ana")
-    mid = store.create_meeting("r", None, None, None)
-    job = store.jobs.enqueue(mid)
-    ids = store.segments.insert_clusters([
-        ClusterInsert(mid, job, "R", "SPK_0", 20_000, _unit(10), MODEL, ClusterStatus.AMBIGUOUS, person_id=ana, similarity=0.7),
-        ClusterInsert(mid, job, "R", "SPK_1", 20_000, _unit(11), MODEL, ClusterStatus.UNNAMED),
-    ])
-    dlg = ReviewDialog(store, mid)
-    qtbot.addWidget(dlg)
-    calls = 0
-    real_items = review.review_items
-
-    def spy_items(st: Store, m_id: int) -> list[review.ReviewItem]:
-        nonlocal calls
-        calls += 1
-        return real_items(st, m_id)
-
-    monkeypatch.setattr(review, "review_items", spy_items)
-    assert dlg.confirm_current() is True
-    assert calls == 1 and dlg.current_cluster_id() == ids["SPK_1"]
-
-
-def test_controller_start_runs_orphan_report_in_background_task(
-    qtbot: Any, qapp: Any, platform: Any, store: Store, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-):
-    """`Controller.start()` move `orphan_report()` para uma `Task` pós-abertura e loga `WARNING` no callback."""
-    pytest.importorskip("PySide6")
-    from PySide6.QtWidgets import QSystemTrayIcon
-
-    from listener.ui.controller import Controller
-
-    monkeypatch.setattr(QSystemTrayIcon, "isSystemTrayAvailable", staticmethod(lambda: False))
-    gate = threading.Event()
-    called = threading.Event()
-
-    def slow_orphans() -> dict[str, list[int]]:
-        called.set()
-        gate.wait(2.0)
-        return {"listener-audio-2026-01.db": [42]}
-
-    monkeypatch.setattr(store, "orphan_report", slow_orphans)
-    c = Controller(qapp, platform, store)
-    monkeypatch.setattr(c, "_start_sweep", lambda: None)
-    monkeypatch.setattr(c, "register_hotkeys", dict)
-    try:
-        with caplog.at_level(logging.WARNING, logger="listener.ui"):
-            t0 = time.perf_counter()
-            c.start()
-            assert time.perf_counter() - t0 < 0.5          # não bloqueou esperando `orphan_report`
-            assert called.wait(2.0)
-            gate.set()
-            qtbot.waitUntil(lambda: "pedaços de áudio sem reunião" in caplog.text, timeout=3000)
-    finally:
-        gate.set()
-        c.emergency_stop()
-
-
-def test_poll_queue_skips_unchanged_db_wakes_on_local_external_and_due_and_reuses_active_jobs(
-    qapp: Any, platform: Any, store: Store, monkeypatch: pytest.MonkeyPatch
-):
-    """`_poll_queue` pula leituras sem mudança, acorda com escrita local, externa (`data_version`) ou `not_before` vencido,
-    e repassa `active_jobs` já lidos para `launch_worker` sem reconsultar o SQLite."""
-    pytest.importorskip("PySide6")
-    from listener.ui.controller import Controller
-
-    clock = [datetime.now().astimezone()]
-    c = Controller(qapp, platform, store)
-    c.tray = None
-    c.now = lambda: clock[0]
-    counts = {"list": 0, "active": 0, "held": 0}
-    real_list, real_active, real_held = store.jobs.list_jobs, store.jobs.active, store.jobs.held_fresh
-
-    def spy_list(*a: Any, **k: Any) -> Any:
-        counts["list"] += 1
-        return real_list(*a, **k)
-
-    def spy_active(*a: Any, **k: Any) -> Any:
-        counts["active"] += 1
-        return real_active(*a, **k)
-
-    def spy_held(*a: Any, **k: Any) -> Any:
-        counts["held"] += 1
-        return real_held(*a, **k)
-
-    monkeypatch.setattr(store.jobs, "list_jobs", spy_list)
-    monkeypatch.setattr(store.jobs, "active", spy_active)
-    monkeypatch.setattr(store.jobs, "held_fresh", spy_held)
-    try:
-        c._poll_queue()
-        assert counts == {"list": 1, "active": 1, "held": 0}
-        c._poll_queue()
-        c._poll_queue()
-        assert counts == {"list": 1, "active": 1, "held": 0}                      # sem mudança: pulou!
-        # escrita local: sobe contador local e `launch_worker` reusa `active_jobs` (sem chamar `active` nem `held_fresh` de novo)
-        mid = store.create_meeting("m", None, None, None)
-        store.finish_meeting(mid, 1000)
-        store.jobs.enqueue(mid)
-        c._poll_queue()
-        assert counts == {"list": 2, "active": 2, "held": 0} and len(platform.spawned) == 1
-        # escrita externa por outra conexão: sobe `PRAGMA main.data_version`
-        with sqlite3.connect(str(store.main_path), autocommit=True) as ext:
-            ext.execute("UPDATE processing_jobs SET status = 'concluído', progress = 1.0 WHERE meeting_id = ?", (mid,))
-        c._poll_queue()
-        assert counts == {"list": 3, "active": 3, "held": 0}
-        # job `index` adiado com `not_before`: pula enquanto não venceu e acorda no vencimento sem escrita no banco
-        store.jobs.enqueue_index(mid, "edit", delay_s=30.0, now=clock[0].isoformat(timespec="milliseconds"))
-        c._poll_queue()
-        assert counts == {"list": 4, "active": 4, "held": 0} and len(platform.spawned) == 1
-        c._poll_queue()
-        assert counts == {"list": 4, "active": 4, "held": 0}                      # ainda antes do `not_before`
-        clock[0] = clock[0] + timedelta(seconds=31)
-        c._poll_queue()
-        assert counts == {"list": 5, "active": 5, "held": 0} and len(platform.spawned) == 2
-    finally:
-        c.emergency_stop()
 
 
 def test_heavy_worker_spawns_light_before_sync_text_and_respects_once(tmp_path: Path, store: Store, monkeypatch: pytest.MonkeyPatch):

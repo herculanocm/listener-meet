@@ -7,14 +7,18 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 
-from listener.ui import media_audio as ma
-from listener.ui import media_cues as mc
-from listener.ui.media_screen import FileClock, Shot, moments, shots
+from listener.media import audio as ma
+from listener.media import cues as mc
+from listener.media.guards import speeches_for
+from listener.media.pil_frames import BG_RGB, PilScreenVideoJob
+from listener.media.screen import FileClock, Shot, moments, shots
+from listener.service.export_controller import ExportController
 from tests.test_media_export import _speech_meeting
 
 W, H = 640, 360                                  # a tela gravada pequena: o vídeo a amplia para 1440 x 810
@@ -99,15 +103,12 @@ def test_a_hole_inside_a_pause_keeps_the_paused_screen_instead_of_flashing_the_d
 
 
 def _export(store: Any, mid: int, target: Path, tick: ma.Tick) -> dict[str, Any]:
-    """O vídeo com a tela, como o `save_video` monta (na thread da interface) e a tarefa grava (noutra thread)."""
-    from listener.ui.media_compose import screen_job
-    from listener.ui.media_save import speeches_for
-
+    """O vídeo com a tela via `PilScreenVideoJob`, gravado numa thread dedicada."""
     plan = ma.plan_audio(store, mid)
     assert plan is not None
     cues = mc.build_cues(speeches_for(store, mid, True), plan.pauses, plan.duration_ms)
-    job = screen_job(store, plan, "Orçamento 2027", "20/11/2026", cues)
-    assert job is not None and job.extra_bytes > 0
+    job = PilScreenVideoJob(store, plan, "Orçamento 2027", "20/11/2026", cues)
+    assert store.screen.total_bytes(mid) > 0
     result: dict[str, Any] = {"plan": plan, "cues": cues}
 
     def run() -> None:
@@ -150,7 +151,7 @@ def _expected(t_file: int) -> tuple[int, int, int] | None:
     return None
 
 
-def test_the_mp4_with_the_screen_is_1080p_with_its_tracks_and_each_recorded_frame_at_its_file_time(store, tmp_path, qapp):
+def test_the_mp4_with_the_screen_is_1080p_with_its_tracks_and_each_recorded_frame_at_its_file_time(store, tmp_path):
     pytest.importorskip("av")
     mid = _screen_meeting(store)
     (tmp_path / "saida").mkdir()
@@ -169,32 +170,31 @@ def test_the_mp4_with_the_screen_is_1080p_with_its_tracks_and_each_recorded_fram
     assert [p.name for p in out.parent.iterdir()] == ["tela.mp4"]
 
 
-def test_without_screen_the_video_shows_the_dark_screen_and_the_pause_cuts_the_screen_with_the_audio(store, tmp_path, qapp):
+def test_without_screen_the_video_shows_the_dark_screen_and_the_pause_cuts_the_screen_with_the_audio(store, tmp_path):
     pytest.importorskip("av")
-    from listener.ui.tokens import DARK
-
     mid = _screen_meeting(store)
     result = _export(store, mid, tmp_path / "tela.mp4", lambda _s, _f: False)
     out: Path = result["out"][0]
     _kinds, _size, frames = _read(out)
-    window = tuple(int(DARK.window[i: i + 2], 16) for i in (1, 3, 5))
     by_time = {t: (center, top) for t, center, top in frames}
     for t in (0, 7000):                                                      # antes do primeiro pedaço e no buraco de 9 a 10 s
-        assert _near(by_time[t][1], window), (t, by_time[t])                 # a tela escura da F5.19 inteira (o topo sem tela)
+        assert _near(by_time[t][1], BG_RGB), (t, by_time[t])                 # a tela escura da F5.19 inteira (o topo sem tela)
     assert _near(by_time[4000][0], COLORS[6])                                # na volta da pausa, o quadro de 6 s
     shown = [c for _t, c, _top in frames]
     assert not any(_near(c, COLORS[4], 6) or _near(c, COLORS[5], 6) for c in shown)   # os quadros pausados não saem
 
 
 def test_a_meeting_without_screen_keeps_the_f519_video(store):
-    from listener.ui.media_compose import screen_job
-
+    pytest.importorskip("av")
     mid = _speech_meeting(store)
     plan = ma.plan_audio(store, mid)
-    assert plan is not None and screen_job(store, plan, "t", "", []) is None
+    meeting = store.get_meeting(mid)
+    assert plan is not None and meeting is not None and store.screen.list_chunks(mid) == []
+    spec = ExportController(SimpleNamespace(store=store))._prepare_video_spec(mid, meeting, plan, {})  # type: ignore[arg-type]
+    assert spec["extra_bytes"] == 0
 
 
-def test_cancelling_the_screen_video_in_the_middle_leaves_nothing_behind(store, tmp_path, qapp):
+def test_cancelling_the_screen_video_in_the_middle_leaves_nothing_behind(store, tmp_path):
     pytest.importorskip("av")
     mid = _screen_meeting(store)
     folder = tmp_path / "saida"
@@ -209,46 +209,3 @@ def test_cancelling_the_screen_video_in_the_middle_leaves_nothing_behind(store, 
 
     result = _export(store, mid, target, tick)
     assert result["out"] == "cancelado" and target.read_bytes() == b"anterior" and [p.name for p in folder.iterdir()] == ["tela.mp4"]
-
-
-def test_save_video_from_the_menu_takes_the_screen_path_in_its_task(qtbot, store, tmp_path, monkeypatch):
-    """O "Salvar vídeo com legendas…" da reunião com tela: a estimativa de espaço com a tela, a tarefa da F5.19 (a tela anexada
-    na conexão dela enquanto a da interface também a tem) e o MP4 de 1920 x 1080."""
-    pytest.importorskip("av")
-    from listener.ui import media_save as msave
-    from listener.ui.meeting import MeetingWindow
-
-    mid = _screen_meeting(store)
-    win = MeetingWindow(store, mid)
-    qtbot.addWidget(win)
-    needs: list[int] = []
-    monkeypatch.setattr(msave, "space_problem", lambda _target, need: needs.append(need))
-    try:
-        assert win.media.save_video(str(tmp_path / "reuniao"), prefer_llm=True) is not None
-        qtbot.waitUntil(lambda: win.media.task is None, timeout=60_000)
-    finally:
-        msave._running.clear()
-    out = tmp_path / "reuniao.mp4"
-    _kinds, size, _frames = _read(out)
-    plan = ma.plan_audio(store, mid)
-    assert plan is not None and size == (1920, 1080) and win.message.text() == f"Salvo em {out}."
-    assert needs == [msave.estimate_bytes(True, "mp4", plan) + 2 * store.screen.total_bytes(mid)]
-
-
-def test_without_the_text_track_box_the_screen_video_has_only_video_and_audio(qtbot, store, tmp_path, monkeypatch):
-    """D-115: a caixa desmarcada também vale no vídeo com a tela."""
-    pytest.importorskip("av")
-    from listener.ui import media_save as msave
-    from listener.ui.meeting import MeetingWindow
-
-    win = MeetingWindow(store, _screen_meeting(store))
-    qtbot.addWidget(win)
-    monkeypatch.setattr(msave, "ask_text", lambda *_a, **_k: (True, False))
-    monkeypatch.setattr(win.media, "_ask_video", lambda _m: str(tmp_path / "v.mp4"))
-    try:
-        assert win.media.save_video() is not None
-        qtbot.waitUntil(lambda: win.media.task is None, timeout=60_000)
-    finally:
-        msave._running.clear()
-    kinds, size, _frames = _read(tmp_path / "v.mp4")
-    assert kinds == ["video", "audio"] and size == (1920, 1080)

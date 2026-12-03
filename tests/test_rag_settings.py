@@ -1,12 +1,9 @@
 """F5 L5: a estimativa do "reindexar" (trechos sem vetor do modelo ativo, tokens pelos caracteres ÷ 4, custo pela tabela,
-minutos pelos lotes de 64 e pela latência medida ou 2 s), o grupo "Busca" das Configurações ("Completar índice" e
-"Reindexar tudo…" com a confirmação, o worker leve lançado), a troca do embedder oferecendo "Reindexar agora" ou "Depois"
-(comportamento 4) e o `--check` do G5 só leitura: o bloco `rag` por reunião, o objeto geral no fim (cobertura, FTS,
-buscas fixas, U-027, custo por `llm_calls`) e o banco em v7 ("esquema anterior à F5")."""
+minutos pelos lotes de 64 e pela latência medida ou 2 s) e o `--check` do G5 só leitura: o bloco `rag` por reunião, o
+objeto geral no fim (cobertura, FTS, buscas fixas, U-027, custo por `llm_calls`) e o banco em v7 ("esquema anterior à F5")."""
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 
 import pytest
@@ -17,14 +14,12 @@ from listener.llm.types import LlmTask
 from listener.model import JobStatus, LlmCallStatus
 from listener.rag import chat_global, chunker, index, search
 from listener.store import Store
-from listener.store.schema import MAIN_SCHEMA_VERSION
 from listener.store.llm_calls import LlmCallInsert
+from listener.store.schema import MAIN_SCHEMA_VERSION
 from tests.test_main_check import _reports
 from tests.test_rag_chat import QUESTION, _llm_ready
 from tests.test_rag_index import MODEL, _meeting, _people, _pipeline_job, _ready
 from tests.test_rag_search import _other_meeting
-
-pytest.importorskip("PySide6")
 
 
 @pytest.fixture(autouse=True)
@@ -76,117 +71,6 @@ def test_reindex_estimate_counts_tokens_cost_and_minutes(store):
     store.providers.update_provider("gemini", api_key="")
     blocked = index.reindex_estimate(store)
     assert not blocked.ready and "sem chave" in blocked.reason and blocked.model_key == MODEL
-
-
-def test_settings_search_group_completes_and_reindexes_with_confirmation(qtbot, store, platform, monkeypatch):
-    from listener.ui import settings_min
-    from listener.ui.settings_min import SettingsDialog
-
-    a, b = _two(store, vectors_for_first=True)
-    launched: list[bool] = []
-    dlg = SettingsDialog(store, platform, {}, on_launch=launched.append)
-    qtbot.addWidget(dlg)
-    assert {"rag.auto_index", "rag.top_k", "rag.max_per_meeting"} <= set(dlg._editors) and dlg.editor("rag.top_k").raw() == "12"
-    status = dlg.index_status.text()
-    assert "2 de 2 reuniões processadas no índice" in status and "faltam" in status
-    assert "vetores de gemini-embedding-001, Gemini" in status and MODEL not in status            # U-036: o nome, não a chave
-    assert "embeddings prontos" in status and "completar:" in status and dlg.complete_btn.isEnabled()
-    asked: list[str] = []
-    answer = {"value": False}
-
-    def ask(_parent: object, text: str, yes: str, no: str) -> bool:
-        asked.append(f"{text}|{yes}|{no}")
-        return answer["value"]
-
-    monkeypatch.setattr(settings_min, "ask_reindex", ask)
-    dlg.complete_btn.click()                       # há vetores a pedir (com custo): a estimativa e a confirmação antes
-    assert len(asked) == 1 and asked[0].startswith("Completar o índice da busca?") and "sem vetor em 1 reunião" in asked[0]
-    assert asked[0].endswith("|Completar|Cancelar") and store.jobs.active(kinds=("index",)) == [] and launched == []   # Cancelar
-    answer["value"] = True
-    dlg.complete_btn.click()                                                              # só a reunião com trecho sem vetor
-    pending = {int(j["meeting_id"]): json.loads(j["params_json"]) for j in store.jobs.active(kinds=("index",))}
-    assert set(pending) == {b} and pending[b]["force"] is True and pending[b]["reason"] == "reindex" and launched == [True]
-    assert "1 reunião na fila do índice" in dlg.index_status.text() and store.rag.get_model(MODEL)["backfill"] == 0
-    answer["value"] = False
-    assert dlg.reindex_all() == 0 and len(store.jobs.active(kinds=("index",))) == 1                 # Cancelar: nada
-    assert "Refazer o índice de todas as reuniões processadas" in asked[2] and "|Reindexar|Cancelar" in asked[2]
-    answer["value"] = True
-    assert dlg.reindex_all() == 1 and {int(j["meeting_id"]) for j in store.jobs.active(kinds=("index",))} == {a, b}
-    assert store.rag.get_model(MODEL)["backfill"] == 1 and launched == [True, True]           # o modelo fica confirmado
-    store.providers.update_provider("gemini", api_key="")       # sem embeddings, completar é só trecho e FTS: sem custo, direto
-    empty = store.create_meeting("sem trechos", None, None, None)
-    store.finish_meeting(empty, 1000)
-    _pipeline_job(store, empty)
-    assert dlg.complete_index() == 1 and len(asked) == 4 and launched == [True, True, True]
-    top_k = dlg.editor("rag.top_k")
-    top_k.set_raw("3")                                    # A-14: o spin não aceita o 3; R-04: vale o padrão, gravado ao salvar
-    assert "Trechos por pergunta" in (top_k.saved_error or "") and top_k.raw() == "12" and dlg.validation_error() is None
-
-
-def test_completing_says_that_meetings_without_chunks_also_get_vectors(qtbot, store, platform, monkeypatch):
-    """R8-05: com os embeddings prontos, as reuniões ainda sem trechos entram com `force` e também recebem vetores: a
-    confirmação do "Completar índice" diz isso (o custo delas só se sabe depois do corte em trechos) em vez de "entram com o
-    índice por palavra", que só vale sem embeddings."""
-    from listener.ui import settings_min
-    from listener.ui.settings_min import SettingsDialog
-
-    a, b = _two(store)
-    for mid in (a, b):
-        index.fill_vectors(store, mid, provider=FakeProvider())                           # nenhum trecho sem vetor
-    empty = store.create_meeting("sem trechos", None, None, None)
-    store.finish_meeting(empty, 1000)
-    _pipeline_job(store, empty)
-    asked: list[str] = []
-
-    def ask(_parent: object, text: str, _yes: str, _no: str) -> bool:
-        asked.append(text)
-        return True
-
-    monkeypatch.setattr(settings_min, "ask_reindex", ask)
-    dlg = SettingsDialog(store, platform, {}, on_launch=lambda _light: None)
-    qtbot.addWidget(dlg)
-    assert dlg.complete_index() == 1 and len(asked) == 1 and "nenhum trecho sem vetor do modelo ativo" in asked[0]
-    assert "1 reunião ainda sem trechos, que também recebem vetores" in asked[0] and "por palavra" not in asked[0]
-    job = store.jobs.active(kinds=("index",))[0]
-    assert int(job["meeting_id"]) == empty and json.loads(job["params_json"])["force"] is True   # os vetores dela vêm
-    store.providers.update_provider("gemini", api_key="")                                # sem embeddings: só o índice por palavra
-    assert "1 reunião ainda sem trechos (entram com o índice por palavra)" in index.reindex_estimate(store).text()
-
-
-def test_changing_the_embedder_offers_reindexing_now_or_later(qtbot, store, platform, monkeypatch):
-    from listener.ui import settings_min
-    from listener.ui.settings_min import SettingsDialog
-
-    _two(store, vectors_for_first=True)
-    asked: list[str] = []
-    answer = {"value": False}
-
-    def ask(_parent: object, text: str, yes: str, no: str) -> bool:
-        asked.append(f"{text}|{yes}|{no}")
-        return answer["value"]
-
-    monkeypatch.setattr(settings_min, "ask_reindex", ask)
-    launched: list[bool] = []
-    dlg = SettingsDialog(store, platform, {}, on_launch=launched.append)
-    qtbot.addWidget(dlg)
-    dlg._save()                                                                           # nada mudou: nada a oferecer
-    assert asked == [] and dlg.result() == dlg.DialogCode.Accepted
-    dlg = SettingsDialog(store, platform, {}, on_launch=launched.append)
-    qtbot.addWidget(dlg)
-    tabs = dlg.provider_tabs
-    tabs.tab_by_id["openai"].key.setText("sk-teste-1234567890")
-    tabs.active_embed.setCurrentIndex(tabs.active_embed.findData("openai"))
-    dlg._save()                                                                           # "Depois": os vetores do gemini ficam
-    assert len(asked) == 1 and "openai/text-embedding-3-small@768" in asked[0] and asked[0].endswith("|Reindexar agora|Depois")
-    assert "voltar para ele não custa" in asked[0] and store.jobs.active(kinds=("index",)) == [] and launched == []
-    assert store.rag.count_vectors(MODEL) > 0
-    dlg = SettingsDialog(store, platform, {}, on_launch=launched.append)
-    qtbot.addWidget(dlg)
-    tabs = dlg.provider_tabs
-    tabs.active_embed.setCurrentIndex(tabs.active_embed.findData("gemini"))
-    answer["value"] = True
-    dlg._save()                                                                           # "Reindexar agora"
-    assert len(asked) == 2 and len(store.jobs.active(kinds=("index",))) == 2 and launched == [True]
 
 
 def _contents(db) -> dict[str, str]:

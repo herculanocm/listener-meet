@@ -1,12 +1,12 @@
 """F5.7 (L2), a matriz do Aceite 1, parte 2: as respostas ao aviso, o fim da chamada, a carência, o lembrete, o teto por hora,
-o diálogo modal, a gravação (`busy`) e o `mode()` (`listener/ui/call_rules.py`, sem Qt). Relógio manual."""
+o diálogo modal, a gravação (`busy`) e o `mode()` (`listener/detect/call_rules.py`). Relógio manual."""
 from __future__ import annotations
 
 from collections.abc import Callable
 
+from listener.detect.call_rules import (MODE_ARMING, MODE_IDLE, MODE_SLOW, MODE_STOPPED, ClosePrompt, EpisodeEnded, Params,
+                                        Pending, Prompt, State)
 from listener.platform.base import AppAudio
-from listener.ui.call_rules import (MODE_ARMING, MODE_IDLE, MODE_SLOW, MODE_STOPPED, ClosePrompt, EpisodeEnded, Params,
-                                    Pending, Prompt, State)
 from tests.fake_calls import Calls, act, chrome, teams, whatsapp
 
 TEAMS = "ms-teams.exe"

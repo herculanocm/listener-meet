@@ -74,3 +74,26 @@ def test_versions_line_and_excepthooks(tmp_path):
     assert "listener-meet" in text and "sqlite" in text and "teste 1" in text
     assert "exceção não tratada" in text and "ValueError: boom" in text and seen == ["ValueError: boom"]
     applog.set_crash_notifier(None)
+
+
+def test_the_opening_lines_never_carry_the_database_folder():
+    """D-053 / D-092: a linha de abertura do log do serviço, do worker e do ao vivo não leva a pasta do banco."""
+    import ast
+
+    from tests.log_privacy import ROOT
+
+    opening_modules = tuple(ROOT / p for p in ("listener/service/server.py", "listener/pipeline/worker.py", "listener/live/proc.py"))
+    for module in opening_modules:
+        tree = ast.parse(module.read_text(encoding="utf-8"))
+        calls = [
+            n for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and (
+                (isinstance(n.func, ast.Name) and n.func.id == "log_versions")
+                or any(k.arg == "target" and isinstance(k.value, ast.Name) and k.value.id == "log_versions" for k in n.keywords)
+            )
+        ]
+        assert calls, module
+        for call in calls:
+            keys = {k.value for d in ast.walk(call) if isinstance(d, ast.Dict) for k in d.keys if isinstance(k, ast.Constant)}
+            attrs = {a.attr for a in ast.walk(call) if isinstance(a, ast.Attribute)}
+            assert "banco" not in keys and "base_dir" not in attrs, module

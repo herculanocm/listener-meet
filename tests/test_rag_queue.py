@@ -1,5 +1,5 @@
 """F5 L1: a fila do índice (claim depois dos `llm`, um `index` pendente por reunião, filtros e linha agregada), o despacho da
-classe leve por `kind`, `--once` sem lançar o leve, o controlador e a fila ignorando os `index` (F5A-01 a F5A-05, F5A-16)."""
+classe leve por `kind` e `--once` sem lançar o leve (F5A-01 a F5A-05, F5A-16)."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from listener.model import HEAVY_JOB_KINDS, LIGHT_JOB_KINDS, PIPELINE_JOB_KINDS, JobKind, JobStatus, JobStep
+from listener.model import HEAVY_JOB_KINDS, LIGHT_JOB_KINDS, PIPELINE_JOB_KINDS, JobKind, JobStatus
 from listener.pipeline import estimate, worker
 from listener.store import Store
 
@@ -171,94 +171,6 @@ def test_once_worker_never_launches_the_light_worker(store, monkeypatch):
         sys.modules.pop("listener.pipeline.models", None)                        # o app nunca importa models.py (F2)
 
 
-class _Tray:
-    def __init__(self) -> None:
-        self.tips: list[str] = []
-        self.messages: list[str] = []
-
-    def set_queue_tip(self, text: str) -> None:
-        self.tips.append(text)
-
-    def showMessage(self, _title: str, text: str) -> None:  # noqa: N802
-        self.messages.append(text)
-
-    def set_state(self, _state: Any) -> None:
-        pass
-
-
-def test_controller_ignores_index_jobs_when_detecting_done_and_in_the_tip(qapp, platform, store, monkeypatch):
-    """F5A-05: com 60 `index` ativos, o pesado concluído ainda abre a revisão; a dica conta "índice N" à parte; um `index`
-    concluído não avisa nem abre nada."""
-    from listener.ui.controller import Controller
-
-    meetings = [_meeting(store, f"m{i}") for i in range(60)]
-    heavy_mid = _meeting(store, "Diretoria")
-    for mid in meetings:
-        store.jobs.enqueue_index(mid, "sweep")
-    job = store.jobs.enqueue(heavy_mid)
-    store.set_setting("ui.toast_seconds", "0")                       # F5.3: o balão da bandeja, que esta bandeja falsa registra
-    c = Controller(qapp, platform, store)
-    tray = _Tray()
-    c.tray = tray                                                                                   # type: ignore[assignment]
-    opened: list[int] = []
-    monkeypatch.setattr(c, "open_review", opened.append)
-    monkeypatch.setattr(c, "launch_worker", lambda light=False: False)
-    try:
-        c._poll_queue()
-        assert tray.tips[-1] == "1 na fila · índice 60" and opened == []
-        store.jobs.claim(pid=7, kinds=HEAVY_JOB_KINDS)
-        store.jobs.finish(job, JobStatus.DONE)
-        import numpy as np
-
-        from listener.model import ClusterStatus
-        from listener.store.segments import ClusterInsert
-
-        store.segments.insert_clusters([ClusterInsert(heavy_mid, job, "R", "SPK_0", 5000, np.ones(4, np.float32), "m",
-                                                      ClusterStatus.UNNAMED)])   # uma voz a confirmar: a revisão abre (D-055)
-        c._poll_queue()
-        assert opened == [heavy_mid] and tray.messages == ["Diretoria: pronta para revisão de falantes."]
-        assert tray.tips[-1] == "índice 60"
-        idx = store.jobs.list_jobs(1, kinds=("index",))[0]
-        store.jobs.claim(pid=8, kinds=LIGHT_JOB_KINDS)
-        store.jobs.finish(int(idx["id"]), JobStatus.DONE)
-        c._on_job_done(store.jobs.get(int(idx["id"])))
-        c._poll_queue()
-        assert opened == [heavy_mid] and len(tray.messages) == 1                                    # o índice não avisa nem abre
-    finally:
-        c.emergency_stop()
-
-
-def test_queue_dialog_shows_index_as_one_aggregated_row_and_retries_by_class(qtbot, store):
-    from listener.ui.queue import QueueDialog, index_row_texts
-
-    mid, other = _meeting(store, "Planejamento"), _meeting(store, "Comitê")
-    j_llm = store.jobs.enqueue(mid, JobKind.LLM, {"tasks": ["minutes"]})
-    store.jobs.claim(pid=1, kinds=("llm",))
-    store.jobs.finish(j_llm, JobStatus.ERROR, error="sem rede")
-    i1 = store.jobs.enqueue_index(mid, "pipeline")
-    store.jobs.enqueue_index(other, "sweep")
-    store.jobs.claim(pid=2, kinds=LIGHT_JOB_KINDS)
-    store.jobs.set_progress(i1, JobStep.INDEX_VECTORS, 0.4)
-    launched: list[bool] = []
-    dlg = QueueDialog(store, on_launch=launched.append)
-    qtbot.addWidget(dlg)
-    dlg._timer.stop()                                                                              # o banco fecha no fim do teste
-    assert dlg.table.rowCount() == 2                                                                 # o llm e a linha agregada
-    last = [dlg.table.item(1, c).text() for c in range(8)]
-    assert [last[0], *last[2:6]] == ["Índice: 2 reuniões", "índice", "rodando", "índice: vetores", "40 %"]
-    assert "pendentes" in dlg.status_label.text() and "0 ativos" in dlg.status_label.text()       # o rodapé sem os `index`
-    dlg.table.selectRow(1)
-    assert dlg.selected_job_id() is None
-    dlg.retry_selected()
-    assert launched == []                                                                            # a linha agregada não age
-    dlg.table.selectRow(0)
-    dlg.retry_selected()
-    assert launched == [True] and store.jobs.get(j_llm)["status"] == "pendente"                      # llm: o worker leve
-    assert index_row_texts({"meetings": 0, "errors": 0, "pending": 0}, None) is None
-    assert index_row_texts({"meetings": 1, "errors": 1, "pending": 1}, None)[:4] == ("Índice: 1 reunião (1 com erro)", "", "índice",
-                                                                                 "pendente")
-
-
 def test_chat_threads_rating_and_meeting_chat_unchanged(store):
     """v8: conversas do chat global (Q3) com mensagens de `meeting_id` nulo e "citação certa?" (U-027); o chat de uma reunião
     da F3 só vê as mensagens dela."""
@@ -282,27 +194,13 @@ def test_chat_threads_rating_and_meeting_chat_unchanged(store):
     assert store.chat.clear(mid) == 1 and len(store.chat.list_for_thread(first)) == 2
 
 
-def test_queue_estimates_llm_jobs_only_by_the_llm_job_tasks(qtbot, store, monkeypatch):
+def test_queue_estimates_llm_jobs_only_by_the_llm_job_tasks(store):
     """R5-05: os lotes de vetores (e o chat global) não entram na média que estima o job `llm` na fila."""
     from listener.llm.types import LLM_JOB_TASKS
     from listener.model import LlmCallStatus
     from listener.store.llm_calls import LlmCallInsert
-    from listener.ui.queue import QueueDialog
 
     mid = _meeting(store)
     for task, ms in [("minutes", 40_000), ("title", 40_000)] + [("rag_embed", 50)] * 18 + [("rag_chat", 900)]:
         store.llm_calls.insert(LlmCallInsert(mid, None, task, "gemini", "m", None, None, 1, 1, 0, 0, None, ms, LlmCallStatus.OK))
     assert store.llm_calls.avg_latency_ms(tasks=LLM_JOB_TASKS) == 40_000.0 and (store.llm_calls.avg_latency_ms() or 0) < 5000
-    seen: list[Any] = []
-    real = store.llm_calls.avg_latency_ms
-
-    def spy(*a: Any, **k: Any) -> float | None:
-        seen.append(k.get("tasks"))
-        return real(*a, **k)
-
-    monkeypatch.setattr(store.llm_calls, "avg_latency_ms", spy)
-    store.jobs.enqueue(mid, JobKind.LLM, {"tasks": ["minutes"]})
-    dlg = QueueDialog(store)
-    qtbot.addWidget(dlg)
-    dlg._timer.stop()                                                                              # o banco fecha no fim do teste
-    assert seen and tuple(seen[0]) == LLM_JOB_TASKS

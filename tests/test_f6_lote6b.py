@@ -1,5 +1,5 @@
 """Testes do Lote 6B da F6 (`D-120`, `U-007`): consultas agregadas, `clear_person`, `merge_people`, `split_profile`,
-`suggest_split_groups`, `delete_person(keep_names=...)`, `JobKind.EMBED_RANGE`, `unknown_voices` e `ProfilesPage`."""
+`suggest_split_groups`, `delete_person(keep_names=...)`, `JobKind.EMBED_RANGE` e `unknown_voices`."""
 from __future__ import annotations
 
 import json
@@ -206,82 +206,3 @@ def test_unknown_voices_groups_similar_clusters_and_assigns_batch(store: Store):
     assert store.profiles.profile_for(diego, MODEL)["n_samples"] == 2
     remaining = unknown_voices.list_unknown_groups(store, ref_cos=0.80)
     assert len(remaining) == 1 and remaining[0].cluster_ids == (cb1,)
-
-
-# ---------------------------------------------------------------- UI: ProfilesPage
-def test_profiles_page_me_card_search_and_dialogs(qtbot, store: Store):
-    from listener.ui.person import PersonData
-    from listener.ui.profiles_actions import DeletePersonDialog, EnrollRangeDialog, SplitProfileDialog
-    from listener.ui.profiles_page import ProfilesPage
-
-    me = store.upsert_me("Joana", role="Diretora", company="Acme")
-    ana = store.people.create_person("Ana", role="CFO", company="Beta")
-    bia = store.people.create_person("Bia", role="Designer", company="Gamma")
-    mid, jid = _done_meeting(store, "Planejamento")
-    ca = _add_voice(store, mid, jid, "SPK_0", _vec(0), status=ClusterStatus.CONFIRMED, person_id=ana)
-    store.profiles.confirm(ana, MODEL, _vec(0), mid, cluster_id=ca)
-    store.profiles.confirm(ana, MODEL, _vec(5), mid)
-    page = ProfilesPage(store, player=None)
-    qtbot.addWidget(page)
-    assert page.me_name.text() == "Joana" and "Diretora" in page.me_meta.text()
-    assert page.selected_person_id() == me and not page.btn_delete.isEnabled()
-    page.save_me(PersonData("Joana Alves", "VP", "Acme", "joana@acme.com"))
-    assert page.me_name.text() == "Joana Alves" and "VP" in page.me_meta.text()
-    page.search_edit.setText("designer")
-    assert page.people_tree.topLevelItemCount() == 1 and page.selected_person_id() == bia
-    assert page.detail_badge.text() == "Sem perfil de voz" and page.btn_delete.isEnabled()
-    del_dlg = DeletePersonDialog("Bia", page)
-    qtbot.addWidget(del_dlg)
-    assert del_dlg.keep_names() is True
-    del_dlg.radio_all.setChecked(True)
-    assert del_dlg.keep_names() is False
-    samples_ana = store.profiles.list_samples(ana)
-    suggested = profile_ops.suggest_split_groups(store, ana, ref_cos=0.80)
-    split_dlg = SplitProfileDialog("Ana", samples_ana, suggested, [], {mid: "Planejamento"}, page)
-    qtbot.addWidget(split_dlg)
-    split_dlg.group_combo.setCurrentIndex(1)
-    assert len(split_dlg.selected_sample_ids()) == 1
-    enroll_dlg = EnrollRangeDialog(store, ana, "Ana", None, page)
-    qtbot.addWidget(enroll_dlg)
-    assert enroll_dlg.params()["meeting_id"] == mid and enroll_dlg.params()["t1_ms"] == 5000
-    page.shutdown()
-
-
-def test_profiles_page_merge_split_delete_playback_and_unknown_tab(qtbot, store: Store):
-    from listener.ui.profiles_page import ProfilesPage
-
-    class FakePlayer:
-        def __init__(self) -> None:
-            self.played: list[tuple[int, int, int | None, str | None]] = []
-
-        def play_from(self, mid: int, t0: int, *, end_ms: int | None = None, channel: str | None = None, title: str = "") -> bool:
-            self.played.append((mid, t0, end_ms, channel))
-            return True
-
-    store.upsert_me("Joana")
-    ana = store.people.create_person("Ana", role="CFO")
-    bia = store.people.create_person("Bia")
-    mid, jid = _done_meeting(store, "Diretoria")
-    ca = _add_voice(store, mid, jid, "SPK_0", _vec(0), status=ClusterStatus.CONFIRMED, person_id=ana)
-    cu = _add_voice(store, mid, jid, "SPK_1", _vec(8), status=ClusterStatus.UNNAMED, speech_ms=9_000)
-    store.profiles.confirm(ana, MODEL, _vec(0), mid, cluster_id=ca)
-    store.profiles.confirm(ana, MODEL, _vec(5), mid)
-    edited: list[list[int]] = []
-    player = FakePlayer()
-    page = ProfilesPage(store, player=player, on_edited=edited.append)  # type: ignore[arg-type]
-    qtbot.addWidget(page)
-    assert page.tabs.tabText(1) == "Vozes desconhecidas (1)"
-    page.refresh(keep_person_id=ana)
-    assert page.play_selected_sample() and player.played[-1][0] == mid
-    assert page.unknown_view.play_selected() and player.played[-1][0] == mid
-    samples_ana = store.profiles.list_samples(ana)
-    new_id = page.split_selected(ana, [samples_ana[0]["id"]], "Carla")
-    assert new_id is not None and store.people.get_person(new_id)["name"] == "Carla"
-    assert page.merge_selected(ana, new_id) and store.people.get_person(new_id) is None
-    assert page.delete_selected(ana, keep_names=True) and store.people.get_person(ana) is not None
-    assert store.profiles.list_samples(ana) == []
-    assert page.delete_selected(bia, keep_names=False) and store.people.get_person(bia) is None
-    assert page.unknown_view.assign_selected(ana)
-    assert store.segments.get_cluster(cu)["person_id"] == ana and page.tabs.tabText(1) == "Vozes desconhecidas (0)"
-    assert edited
-    page.shutdown()

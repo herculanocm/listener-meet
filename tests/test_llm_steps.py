@@ -1,11 +1,11 @@
 """`LlmJobRunner` de ponta a ponta sobre uma reunião do pipeline falso (F3 L3): encadeamento pelo job da F2, CP11 nos pedidos
-(só pendentes), evidência conferida, ata com ações e Markdown do projeto, título, resumos, transcrição revisada com
-proteção, falha parcial e `retry` só das faltantes, `current_job_id` inalterado, custo em `llm_calls`, `config_json` sem
-chave, hierárquico, semáforo, cancelamento, lease ignorada e pausa manual respeitada, reprocessamento com transporte,
-`decision_source`, worker leve em processo com `LISTENER_LLM=fake`."""
+(só pendentes), evidência conferida, ata com ações e Markdown do projeto, título, resumos, transcrição revisada, falha parcial
+e `retry` só das faltantes, `current_job_id` inalterado, custo em `llm_calls`, `config_json` sem chave, hierárquico, semáforo,
+cancelamento, lease ignorada, pausa manual, reprocessamento com transporte, `decision_source` e worker leve com fake."""
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -13,7 +13,9 @@ from listener.capture.recorder import Recorder, SourceSpec
 from listener.llm.base import RequestTooLargeError, TransientError
 from listener.llm.fake import FakeProvider
 from listener.llm.jobconfig import LlmJobConfig
-from listener.llm.types import LlmTask
+from listener.llm.prompts.common import Line
+from listener.llm.registry import RetryingProvider
+from listener.llm.types import Completion, LlmTask, Usage
 from listener.model import ClusterStatus, DecisionSource, JobKind, JobStatus, JobStep, SummaryKind
 from listener.pipeline import llm_requests, llm_steps, review
 from listener.pipeline.llm_steps import LlmJobRunner
@@ -85,8 +87,7 @@ def test_pipeline_enqueues_llm_job_and_runner_writes_everything_with_parent_job_
     assert llm_steps.enqueue_llm_job(store, mid, ["minutes"], requested=True) is None         # sem provedor com chave: nada (comp. 6)
     _provider_ready(store)
     parent = _pipeline(store, mid)
-    jobs = store.jobs.for_meeting(mid)
-    llm_job = next(j for j in jobs if j["kind"] == "llm")
+    llm_job = next(j for j in store.jobs.for_meeting(mid) if j["kind"] == "llm")
     params = json.loads(llm_job["params_json"])
     assert params == {"tasks": ["identify", "title", "revise"], "parent_job_id": parent, "auto": True}   # F5.6 (A-05): o núcleo
     assert store.segments.current_job_id(mid) == parent
@@ -107,8 +108,7 @@ def test_pipeline_enqueues_llm_job_and_runner_writes_everything_with_parent_job_
     clusters = {c["cluster"]: c for c in store.segments.list_clusters(mid, parent)}
     spk0 = clusters["SPK_0"]
     assert spk0["llm_person_id"] == ana and spk0["llm_name"] == "Ana" and spk0["llm_confidence"] == 0.8
-    ev = json.loads(clusters["SPK_0"]["llm_evidence_json"])
-    assert ev[0]["quote"] == "Ana" and store.segments.get_cluster(clusters["SPK_0"]["id"])["status"] == "sem_nome"   # status intacto
+    assert json.loads(spk0["llm_evidence_json"])[0]["quote"] == "Ana" and store.segments.get_cluster(spk0["id"])["status"] == "sem_nome"
     assert clusters["SPK_1"]["llm_name"] is None and clusters["L"]["llm_name"] is None
     # ata, executivo, pré-resumo com o job_id do pai; ações com evidência e marca "sem evidência"
     minutes = store.summaries.current(mid, SummaryKind.MINUTES)
@@ -123,8 +123,7 @@ def test_pipeline_enqueues_llm_job_and_runner_writes_everything_with_parent_job_
     assert next(a for a in actions if a["segment_id"] is None)["text"] == "Ação sem evidência"
     assert store.summaries.current(mid, SummaryKind.EXECUTIVE)["text_llm"].startswith("Resumo executivo simulado")
     assert store.summaries.current(mid, SummaryKind.PRE_SUMMARY)["text_llm"].startswith("Pré-resumo simulado")
-    m = store.get_meeting(mid)
-    assert m["title_llm"] and m["title"] == "Planejamento 2027"                                      # título do usuário intacto
+    assert store.get_meeting(mid)["title_llm"] and store.get_meeting(mid)["title"] == "Planejamento 2027"  # título do usuário intacto
     assert store._q("SELECT COUNT(*) FROM revisions WHERE entity = 'meeting' AND field = 'title_llm'")[0][0] == 1
     # transcrição revisada só em text_llm; text original intacto (CP3)
     segs = store.segments.list_segments(mid, parent)
@@ -155,8 +154,6 @@ def test_partial_failure_keeps_done_tasks_and_retry_redoes_only_the_missing(plat
     fake = FakeProvider()
     for _ in range(3):
         fake.fail_next(TransientError("sem rede"), LlmTask.MINUTES)
-    from listener.llm.registry import RetryingProvider
-
     retrying = RetryingProvider(fake, sleep=lambda s: __import__("asyncio").sleep(0))
     store.jobs.request_cancel(next(j["id"] for j in store.jobs.for_meeting(mid) if j["kind"] == "llm"))
     llm_job = store.jobs.get(llm_steps.enqueue_llm_job(store, mid, ALL, requested=True))
@@ -173,10 +170,8 @@ def test_partial_failure_keeps_done_tasks_and_retry_redoes_only_the_missing(plat
     before = len(fake.requests)
     assert store.jobs.retry(int(llm_job["id"]), reset_config=True)
     job = store.jobs.claim(pid=2, config_json=llm_steps.llm_config_snapshot(store), kinds=("llm",))
-    status = LlmJobRunner(store, job, provider=retrying, heartbeat_thread=False).run()
-    assert status == JobStatus.DONE
-    redone = [r.task for r in fake.requests[before:]]
-    assert sorted(redone) == ["executive", "minutes", "pre_summary"]                                        # só as faltantes
+    assert LlmJobRunner(store, job, provider=retrying, heartbeat_thread=False).run() == JobStatus.DONE
+    assert sorted(r.task for r in fake.requests[before:]) == ["executive", "minutes", "pre_summary"]        # só as faltantes
     assert store.summaries.current(mid, SummaryKind.MINUTES) and store.summaries.current(mid, SummaryKind.EXECUTIVE)
     assert store._q("SELECT COUNT(*) FROM job_artifacts")[0][0] == 0
 
@@ -186,12 +181,10 @@ def test_hierarchical_minutes_by_window_and_on_request_too_large(platform, store
     mid = _record(platform, store)
     _provider_ready(store)
     _pipeline(store, mid)
-    llm_steps_tasks = ["minutes", "identify"]
     store.jobs.request_cancel(next(j["id"] for j in store.jobs.for_meeting(mid) if j["kind"] == "llm"))
-    assert llm_steps.enqueue_llm_job(store, mid, llm_steps_tasks, requested=True)
+    assert llm_steps.enqueue_llm_job(store, mid, ["minutes", "identify"], requested=True)
     store.providers.update_provider("gemini", models_json=[{"id": "fake-strong", "input_limit": 600}])   # cache de list_models()
-    small = FakeProvider(input_limit=600)                                                                  # janela minúscula: blocos
-    runner, status, _ = _run_llm(store, small)
+    runner, status, _ = _run_llm(store, FakeProvider(input_limit=600))                                     # janela minúscula: blocos
     assert status == JobStatus.DONE, store.jobs.get(runner.job_id)["error"]
     calls = [c for c in store.llm_calls.list_for_meeting(mid) if c["task"] == "minutes"]
     assert len(calls) >= 2 and all(c["strategy"].startswith("map_reduce:") for c in calls)
@@ -201,8 +194,7 @@ def test_hierarchical_minutes_by_window_and_on_request_too_large(platform, store
     store.providers.update_provider("gemini", models_json=[])
     big = FakeProvider()
     big.fail_next(RequestTooLargeError("request too large"), LlmTask.MINUTES)
-    runner, status, _ = _run_llm(store, big)
-    assert status == JobStatus.DONE
+    assert _run_llm(store, big)[1] == JobStatus.DONE
     strategies = [c["strategy"] for c in store.llm_calls.list_for_meeting(mid) if c["task"] == "minutes"][len(calls):]
     assert strategies[0] == "direct" and all(s.startswith("map_reduce") for s in strategies[1:]) and len(strategies) >= 2
     assert store.summaries.get(store.summaries.current(mid, SummaryKind.MINUTES)["id"])["status"] == "atual"
@@ -234,18 +226,14 @@ def test_cost_alert_skips_optional_tasks_and_semaphore_limits_parallelism(platfo
     store.set_setting("llm.max_parallel", 2)
     assert llm_steps.enqueue_llm_job(store, mid, ["executive", "pre_summary", "title"], requested=True)
     fake2 = FakeProvider(delay_s=0.005)
-    _, status, _ = _run_llm(store, fake2)
-    assert status == JobStatus.DONE and fake2.peak_parallel == 2
+    assert _run_llm(store, fake2)[1] == JobStatus.DONE and fake2.peak_parallel == 2
     # "gerar de novo" por fora do alerta: job de uma tarefa não é automático e não pula nada
     assert llm_steps.enqueue_llm_job(store, mid, ["executive"], requested=True)
     store.set_setting("llm.cost_alert_usd", 0.0000001)
-    _, status, _ = _run_llm(store, FakeProvider())
-    assert status == JobStatus.DONE and store.summaries.current(mid, SummaryKind.EXECUTIVE) is not None
+    assert _run_llm(store, FakeProvider())[1] == JobStatus.DONE and store.summaries.current(mid, SummaryKind.EXECUTIVE) is not None
 
 
 def test_cancel_manual_pause_and_ignored_lease(platform, store):
-    from datetime import datetime, timedelta
-
     store.upsert_me("Eu")
     mid = _record(platform, store)
     _provider_ready(store)
@@ -261,7 +249,7 @@ def test_cancel_manual_pause_and_ignored_lease(platform, store):
     assert llm_steps.enqueue_llm_job(store, mid, ["title"])
     polls: list[int] = []
 
-    def release(seconds: float) -> None:
+    def release(_seconds: float) -> None:
         polls.append(1)
         store.set_setting("pipeline.paused_manual", False)
 
@@ -277,9 +265,7 @@ def test_reprocess_keeps_minutes_moves_text_llm_and_relinks_actions(platform, st
     _provider_ready(store)
     first = _pipeline(store, mid)
     _ask(store, mid)
-    for _ in range(2):                                                                      # o núcleo e o pedido
-        _, status, _ = _run_llm(store)
-        assert status == JobStatus.DONE
+    assert [_run_llm(store)[1] for _ in range(2)] == [JobStatus.DONE, JobStatus.DONE]       # o núcleo e o pedido
     old_minutes = store.summaries.current(mid, SummaryKind.MINUTES)
     old_action = next(a for a in store.actions.list_for_meeting(mid) if a["segment_id"] is not None)
     old_seg_ids = {s["id"] for s in store.segments.list_segments(mid)}
@@ -306,8 +292,7 @@ def test_decision_source_and_accept_llm(platform, store):
     mid = _record(platform, store)
     _provider_ready(store)
     parent = _pipeline(store, mid)
-    _, status, _ = _run_llm(store)
-    assert status == JobStatus.DONE
+    assert _run_llm(store)[1] == JobStatus.DONE
     items = review.review_items(store, mid)
     with_llm = next(i for i in items if i.llm_name == "Ana")
     other = next(i for i in items if i.cluster_id != with_llm.cluster_id)
@@ -354,8 +339,7 @@ def test_light_worker_in_process_with_fake_provider(tmp_path, store, platform, m
     _pipeline(store, mid)
     llm_job = next(j for j in store.jobs.for_meeting(mid) if j["kind"] == "llm")
     _ask(store, mid, ["minutes"])
-    for _ in range(2):                                                                      # o núcleo e o pedido
-        assert worker._serve(store, once=True, idle_exit_s=0.0, poll_s=0.0, light=True) == 0
+    assert [worker._serve(store, once=True, idle_exit_s=0.0, poll_s=0.0, light=True) for _ in range(2)] == [0, 0]
     row = store.jobs.get(llm_job["id"])
     assert row["status"] == "concluído", row["error"]
     assert json.loads(row["config_json"])["provider_id"] == "gemini" and KEY not in row["config_json"]
@@ -366,8 +350,6 @@ def test_light_worker_in_process_with_fake_provider(tmp_path, store, platform, m
 
 
 def test_pure_helpers_blocks_revision_guard_and_config():
-    from listener.llm.prompts.common import Line
-
     lines = tuple(Line(i, i * 1000, "A" if i % 4 else "B", "palavra " * 10, "SPK_0" if i % 4 else "SPK_1") for i in range(40))
     blocks = llm_steps.split_blocks(lines, 60)
     assert len(blocks) >= 3 and sum(len(b) for b in blocks) == 40 and all(b[-1].speaker != b[0].speaker or len(b) <= 4 for b in blocks[:1])
@@ -419,14 +401,12 @@ def test_retry_after_reprocess_fails_permanently_without_calls(platform, store):
     flaky.fail_next(TransientError("sem rede"), LlmTask.IDENTIFY)
     runner, status, _ = _run_llm(store, flaky)
     assert status == JobStatus.ERROR and runner.parent_job_id == first
-    old_llm = runner.job_id
-    rep = _pipeline(store, mid, JobKind.REPROCESS)
+    old_llm, rep = runner.job_id, _pipeline(store, mid, JobKind.REPROCESS)
     pending = [j for j in store.jobs.for_meeting(mid) if j["kind"] == "llm" and j["status"] == "pendente"]
     assert len(pending) == 1 and json.loads(pending[0]["params_json"])["parent_job_id"] == rep
     assert store.jobs.retry(old_llm, reset_config=True)
     calls_before = len(store.llm_calls.list_for_meeting(mid))
-    fake = FakeProvider()
-    runner, status, _ = _run_llm(store, fake)                                            # o mais antigo sai primeiro da fila
+    runner, status, fake = _run_llm(store, FakeProvider())                                # o mais antigo sai primeiro da fila
     row = store.jobs.get(old_llm)
     assert runner.job_id == old_llm and status == JobStatus.ERROR and fake.requests == []
     assert llm_steps.STALE_TRANSCRIPT in row["error"] and row["attempts"] == 0                          # permanente: não conta
@@ -449,8 +429,7 @@ def test_meeting_without_speech_gets_no_llm_job_and_manual_job_fails_without_cal
     runner, status, fake = _run_llm(store)
     row = store.jobs.get(runner.job_id)
     assert status == JobStatus.ERROR and fake.requests == [] and llm_steps.STALE_TRANSCRIPT in row["error"]
-    assert row["attempts"] == 0 and store.summaries.current(mid, SummaryKind.MINUTES) is None
-    assert store.llm_calls.list_for_meeting(mid) == []
+    assert row["attempts"] == 0 and store.summaries.current(mid, SummaryKind.MINUTES) is None and not store.llm_calls.list_for_meeting(mid)
 
 
 def test_two_pending_llm_jobs_of_one_meeting_run_in_order(platform, store):
@@ -460,8 +439,7 @@ def test_two_pending_llm_jobs_of_one_meeting_run_in_order(platform, store):
     _provider_ready(store)
     parent = _pipeline(store, mid)
     regen = llm_steps.enqueue_llm_job(store, mid, ["title"])
-    pending = [j for j in store.jobs.for_meeting(mid) if j["kind"] == "llm" and j["status"] == "pendente"]
-    assert len(pending) == 2
+    assert len([j for j in store.jobs.for_meeting(mid) if j["kind"] == "llm" and j["status"] == "pendente"]) == 2
     first, status1, fake1 = _run_llm(store)
     second, status2, fake2 = _run_llm(store)
     assert (status1, status2) == (JobStatus.DONE, JobStatus.DONE) and first.job_id < second.job_id == regen
@@ -488,14 +466,11 @@ def test_hierarchical_minutes_resumes_from_saved_block_notes(platform, store):
     minutes = fake.calls(LlmTask.MINUTES)
     sent = minutes[0].messages[-1].text
     assert len(minutes) == 1 and "Notas do bloco 1" in sent and "NOTA-SALVA-DO-BLOCO" in sent
-    assert store.summaries.current(mid, SummaryKind.MINUTES) is not None
-    assert not store.jobs.artifact_indexes(job_id, JobStep.MINUTES)                                 # sucesso limpa
+    assert store.summaries.current(mid, SummaryKind.MINUTES) is not None and not store.jobs.artifact_indexes(job_id, JobStep.MINUTES)
 
 
 def test_identify_blocks_merge_by_best_confidence():
     """R3-14: no `identify` em blocos, cada voz fica com a sugestão de maior confiança entre os blocos."""
-    from listener.llm.types import Completion, Usage
-
     def comp(*speakers: dict) -> Completion:
         return Completion("", {"speakers": list(speakers)}, Usage(), "m", 1)
 
@@ -507,10 +482,8 @@ def test_identify_blocks_merge_by_best_confidence():
     assert {k: v["new_name"] for k, v in best.items()} == {"SPK_0": "Carla", "SPK_1": "Bia"}
 
 
-def test_controller_warns_once_per_session_without_provider(qapp, platform, store):
-    """R3-13: job pesado concluído sem provedor com chave -> "ata não gerada" uma vez por sessão; reunião sem falas não avisa."""
-    from listener.ui.controller import Controller
-
+def test_auto_skip_reason_without_provider_speech_or_auto_tasks(platform, store):
+    """R3-13: sem provedor com chave -> NO_PROVIDER; reunião sem falas -> NO_SPEECH; automáticas off ou com chave -> None."""
     store.upsert_me("Eu")
     mid = _record(platform, store)
     job = _pipeline(store, mid)
@@ -519,18 +492,5 @@ def test_controller_warns_once_per_session_without_provider(qapp, platform, stor
     store.set_setting("llm.auto_tasks", False)
     assert llm_steps.auto_skip_reason(store, mid, job) is None
     store.set_setting("llm.auto_tasks", True)
-    c = Controller(qapp, platform, store)
-    c.tray = None
-    notes: list[str] = []
-    c.notify = notes.append                                                                       # type: ignore[method-assign,assignment]
-    c.open_review = lambda m: None                                                                # type: ignore[method-assign,assignment,return-value]
-    try:
-        c._on_job_done(store.jobs.get(job))
-        c._on_job_done(store.jobs.get(job))
-        assert notes.count(llm_steps.NO_PROVIDER) == 1 and len(notes) == 3
-        _provider_ready(store)
-        c._no_llm_warned = False
-        c._on_job_done(store.jobs.get(job))
-        assert notes.count(llm_steps.NO_PROVIDER) == 1                                              # com chave: sem aviso
-    finally:
-        c.emergency_stop()
+    _provider_ready(store)
+    assert llm_steps.auto_skip_reason(store, mid, job) is None

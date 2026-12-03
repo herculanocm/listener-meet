@@ -97,7 +97,7 @@ def test_adapter_modules_are_not_imported_by_app_modules_statically():
     import ast
 
     root = Path(__file__).resolve().parent.parent / "listener"
-    app_files = [*(root / "ui").glob("*.py"), root / "__main__.py", root / "pipeline" / "runner.py", root / "pipeline" / "worker.py",
+    app_files = [*(root / "service").glob("*.py"), root / "__main__.py", root / "pipeline" / "runner.py", root / "pipeline" / "worker.py",
                  root / "pipeline" / "estimate.py", root / "pipeline" / "types.py", root / "pipeline" / "base.py",
                  root / "pipeline" / "windows.py", root / "pipeline" / "align.py", root / "pipeline" / "profiles.py",
                  root / "pipeline" / "stitch.py", root / "live" / "__init__.py", root / "live" / "client.py", root / "live" / "protocol.py",
@@ -121,14 +121,14 @@ def test_adapter_modules_are_not_imported_by_app_modules_statically():
 
 @pytest.mark.lento                                           # D-050: importa o app inteiro (1 a 3 s)
 def test_llm_sdks_are_not_imported_at_module_level_outside_the_adapters():
-    """Regra dura da F3 (F3A-24): `llm/registry.py`, `types.py`, `schema.py`, `base.py`, `fake.py`, `prompts/*`, `ui/*`, o
+    """Regra dura da F3 (F3A-24): `llm/registry.py`, `types.py`, `schema.py`, `base.py`, `fake.py`, `prompts/*`, `service/*`, o
     runner e o worker nunca importam `google`, `openai`, `anthropic`, `httpx`, `httpx2`, `truststore` nem `pydantic` no
     nível do módulo; só `llm/gemini.py`, `llm/openai.py` e `llm/anthropic.py` podem."""
     import ast
 
     root = Path(__file__).resolve().parent.parent / "listener"
     adapters = {"gemini.py", "openai.py", "anthropic.py"}
-    files = [p for p in (root / "llm").rglob("*.py") if p.name not in adapters] + list((root / "ui").glob("*.py")) + [
+    files = [p for p in (root / "llm").rglob("*.py") if p.name not in adapters] + list((root / "service").glob("*.py")) + [
         root / "pipeline" / "runner.py", root / "pipeline" / "worker.py", root / "pipeline" / "jobbase.py", root / "store" / "core.py",
         root / "__main__.py", *(root / "rag").glob("*.py"), root / "pipeline" / "index_steps.py"]
     steps = root / "pipeline" / "llm_steps.py"

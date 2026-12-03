@@ -276,7 +276,7 @@ def test_app_modules_do_not_import_models():
     import subprocess
 
     code = (
-        "import json, sys, listener.pipeline.runner, listener.ui.controller;"
+        "import json, sys, listener.pipeline.runner, listener.service.runtime;"
         "heavy={'torch','faster_whisper','pyannote','pyannote.audio','ctranslate2','listener.pipeline.whisper',"
         "'listener.pipeline.pyannote','listener.pipeline.models','onnxruntime','tokenizers'};"
         "print(json.dumps(sorted(heavy & set(sys.modules))))"

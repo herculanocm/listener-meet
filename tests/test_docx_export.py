@@ -2,24 +2,18 @@
 aninhamento, parágrafos, negrito, itálico, código e link como texto, `snake_case` e escapes intactos, delimitador sem par),
 a escrita atômica de bytes e o nome "AAAA-MM-DD título.docx", sem o python-docx; com ele (`importorskip`), o documento com
 as seções do .md relido pelo próprio python-docx (título, ficha, ata com os títulos no nível 2, resumos, ações, marcadores
-e a transcrição com o falante em negrito; texto do usuário sem virar Markdown; idioma pt-BR) e, na reunião aberta, o
-"Salvar .docx…" numa `Task`, o aviso do U-030 com o anterior intacto, o erro inesperado e o item desabilitado sem o extra.
-Revisão R9: título longo e caracteres de controle não quebram o .docx (R9-01); a falha vai para o log mesmo com a janela
-fechada no meio (R9-03); o parser não troca caracteres da área privada do texto e casa o par de ênfase mais curto (R9-05)."""
+e a transcrição com o falante em negrito; texto do usuário sem virar Markdown; idioma pt-BR).
+Revisão R9: título longo e caracteres de controle não quebram o .docx (R9-01); o parser não troca caracteres da área privada
+do texto e casa o par de ênfase mais curto (R9-05)."""
 from __future__ import annotations
 
 import io
-import logging
-import threading
 from dataclasses import replace
 
 import pytest
 
-from listener.model import SummaryKind
 from listener.rag import export
 from listener.rag.export import ExportAction, ExportLine, ExportMeeting, MdBlock, MdRun
-from listener.store.summaries import SummaryInsert
-from tests.test_rag_index import _meeting, _people
 
 ATA = ("## Contexto\n\nO fundo discutiu o **orçamento** de 2027\ncom a _auditoria_ externa.\n\n## Decisões\n\n"
        "- Aprovar a auditoria [01:10]\n- **Ana** — fechar o contrato _(sem evidência)_\n  - detalhe com snake_case_name\n"
@@ -151,101 +145,3 @@ def test_xml_text_keeps_what_the_xml_accepts():
     kept = "tab\tquebra\nretorno\r acentos ção, emoji 😀, <b>&amp;</b>, \x7f\x85 \ufdd0 \U0001ffff"
     assert _xml_text(kept) == kept
     assert _xml_text("a\x00b\x08c\x0bd\x0ce\x0ef\x1fg\ud800h\udfffi\ufffej\uffffk") == "abcdefghijk"
-
-
-def _meeting_window(qtbot, store):
-    from listener.ui.meeting import MeetingWindow
-
-    who = _people(store)
-    mid, job = _meeting(store, who)
-    minutes = "## Decisões\n\n- Aprovar a **auditoria** [01:10]\n"
-    store.summaries.insert(SummaryInsert(mid, SummaryKind.MINUTES, "{}", minutes, "gemini", "m", "minutes/1.0", job, None, "pt-BR"))
-    store.add_marker(mid, 70_000, "auditoria")
-    win = MeetingWindow(store, mid)
-    qtbot.addWidget(win)
-    return win, mid
-
-
-def test_save_docx_runs_in_a_task_and_warns_like_the_md(qtbot, store, tmp_path, monkeypatch):
-    docx = pytest.importorskip("docx")
-    from PySide6.QtWidgets import QMessageBox
-
-    from listener.rag import docx_export
-
-    win, _mid = _meeting_window(qtbot, store)
-    assert win.docx.action.text() == "Salvar .docx…" and win.docx.action.isEnabled()
-    assert win.docx.action in win.btn_export.menu().actions()
-    task = win.docx.save(str(tmp_path / "ata"))
-    assert task is not None and not win.docx.action.isEnabled() and win.docx.save(str(tmp_path / "outra")) is None   # um por vez
-    qtbot.waitUntil(lambda: win.docx.task is None, timeout=10000)
-    out = tmp_path / "ata.docx"
-    assert win.exported[-1] == str(out) and win.message.text() == f"Salvo em {out}." and win.docx.action.isEnabled()
-    texts = [p.text for p in docx.Document(str(out)).paragraphs]
-    assert texts[0] == "Orçamento 2027" and "Decisões" in texts and "Aprovar a auditoria [01:10]" in texts
-    assert any(t.startswith("[01:40] Bia: Concordo") for t in texts)
-    before = out.read_bytes()
-    warned: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warned.append(str(a[2]))))
-
-    def locked(*_a: object, **_k: object) -> None:          # o Word segura o arquivo: a troca do temporário falha (U-030)
-        raise PermissionError(13, "[WinError 5] Acesso negado: '.ata-x.tmp'")
-
-    monkeypatch.setattr(export, "write_atomic", locked)
-    win.docx.save(str(out))
-    qtbot.waitUntil(lambda: win.docx.task is None, timeout=10000)
-    assert "aberto em outro programa" in warned[-1] and "WinError" not in warned[-1] and out.read_bytes() == before
-
-    def broken(_m: ExportMeeting) -> bytes:                  # um defeito do python-docx: o motivo aparece, nada trava
-        raise ValueError("quebrou")
-
-    monkeypatch.setattr(docx_export, "meeting_docx", broken)
-    win.docx.save(str(out))
-    qtbot.waitUntil(lambda: win.docx.task is None, timeout=10000)
-    assert warned[-1].startswith("Não consegui gerar o .docx") and "quebrou" in warned[-1] and win.docx.action.isEnabled()
-
-
-def test_the_app_exit_waits_for_the_docx_and_the_item_is_disabled_without_the_extra(qtbot, store, tmp_path, monkeypatch):
-    pytest.importorskip("docx")
-    from listener.rag import docx_export
-    from listener.ui.docx_save import DOCX_MISSING
-
-    win, _mid = _meeting_window(qtbot, store)
-    task = win.docx.save(str(tmp_path / "saida.docx"))
-    win.shutdown()                                           # a saída do app espera o .docx antes de o banco fechar
-    assert task is not None and task.isFinished() and (tmp_path / "saida.docx").exists()
-    monkeypatch.setattr(docx_export, "docx_available", lambda: False)
-    bare, _ = _meeting_window(qtbot, store)
-    assert not bare.docx.action.isEnabled() and bare.docx.action.toolTip() == DOCX_MISSING
-    assert bare.btn_export.menu().toolTipsVisible()
-
-
-def test_a_failed_docx_is_logged_even_when_the_window_closed_meanwhile(qtbot, tmp_path, monkeypatch, caplog):
-    """R9-03: o usuário fecha a reunião durante a geração e a gravação falha (o Word segura o arquivo): sem janela não há
-    aviso, mas a linha vai para o log (a reunião, o caminho e o erro, nada do conteúdo). Antes, nem aviso nem log."""
-    pytest.importorskip("docx")
-    import shiboken6
-    from PySide6.QtWidgets import QWidget
-
-    from listener.ui.docx_save import DocxSaver
-
-    gate = threading.Event()
-
-    def locked(_path: object, _data: object) -> None:
-        gate.wait(5)                                         # a janela fecha antes de a gravação falhar
-        raise PermissionError(13, "Acesso negado")
-
-    monkeypatch.setattr(export, "write_atomic", locked)
-    window = QWidget()
-    saver = DocxSaver(window, 7, gather=lambda: ExportMeeting(7, "Comitê sigiloso", "", None), ask_path=lambda _d: None,
-                      saved=lambda _p: None, message=lambda _t: None)
-    with caplog.at_level(logging.WARNING, logger="listener.ui.docx"):
-        task = saver.save(str(tmp_path / "fechada.docx"))
-        assert task is not None
-        shiboken6.delete(window)                             # fechou: o `DocxSaver` some junto
-        assert not shiboken6.isValid(saver)
-        gate.set()
-        assert task.wait(5000)
-        qtbot.wait(50)                                       # o fim da tarefa não acha mais ninguém
-    lines = [r.getMessage() for r in caplog.records if r.name == "listener.ui.docx"]
-    assert len(lines) == 1 and "reunião 7" in lines[0] and "fechada.docx" in lines[0] and "Acesso negado" in lines[0]
-    assert "Comitê" not in lines[0]

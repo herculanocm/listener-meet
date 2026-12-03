@@ -3,7 +3,7 @@ anotados pelo tempo em que saíram."""
 from __future__ import annotations
 
 from listener.platform.base import AppAudio, AudioActivity
-from listener.ui.call_rules import CallRules, ClosePrompt, EpisodeEnded, Event, Params, Prompt
+from listener.detect.call_rules import CallRules, ClosePrompt, EpisodeEnded, Event, Params, Prompt
 from tests.fake_activity import FAKE_WATCHED
 
 

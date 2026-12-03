@@ -106,24 +106,6 @@ def test_concluding_forces_and_another_parent_or_a_queued_pipeline_holds(platfor
     assert released[-1]["data"]["request_id"] == asked.request_id
 
 
-def test_concluding_the_review_fires_the_names_request_once(qtbot, platform, store):
-    """P-01: o "Concluir" com voz sem nome dispara o pedido "quando todos tiverem nome", uma vez."""
-    from listener.ui.review import ReviewDialog
-
-    mid = _record(platform, store)
-    _provider_ready(store)
-    _pipeline(store, mid)
-    _names(store, mid, ["minutes", "executive"])
-    launched: list[bool] = []
-    dlg = ReviewDialog(store, mid, on_launch=launched.append)
-    qtbot.addWidget(dlg)
-    dlg.finish()
-    jobs = _llm_jobs(store, mid)
-    assert launched == [True] and len(jobs) == 2 and summary_gate.deferred(store, mid) is None
-    assert json.loads(jobs[-1]["params_json"])["tasks"] == ["minutes", "executive"]
-    assert llm_requests.release(store, mid, "concluir", force=True) is None and len(_llm_jobs(store, mid)) == 2
-
-
 def test_a_review_concluded_during_the_processing_does_not_hold_the_minutes(platform, store, caplog):
     """R-01: o "Concluir" durante o Whisper deixa a reunião `revisada` com voz sem nome por decisão do usuário (R2-11); o fim
     do processamento não adia o pedido feito antes dele (nada mais o liberaria). O feito depois espera (R-03)."""
@@ -165,57 +147,6 @@ def test_a_name_given_while_the_minutes_are_written_lights_the_refresh(platform,
     assert summary_gate.names_changed(store, mid)
 
 
-def test_the_tray_promises_the_wait_only_with_a_request_that_waits(qtbot, qapp, platform, store, monkeypatch, caplog):
-    """A-06: o aviso "a ata sai depois" só com um pedido "quando todos tiverem nome" que vai esperar: adiado, ou ainda por
-    consumir no instante entre o fim do job e o enfileiramento (A-12), salvo o feito antes do "Concluir" (R-01); o feito
-    depois espera (R-03). R-03 da F5.3: o log do balão leva o id e o texto, nunca o título, nem o pedaço depois de ": "."""
-    from listener.pipeline.runner import JobRunner
-    from listener.ui.controller import Controller
-
-    mid = _record(platform, store)
-    _provider_ready(store)
-    parent = _pipeline(store, mid)
-    store._x("UPDATE meetings SET title = ? WHERE id = ?", ("Conversa: Zuleica e Bia", mid))
-    c = Controller(qapp, platform, store)
-    c.tray = None
-    opened: list[int] = []
-    monkeypatch.setattr(c, "open_review", opened.append)
-    try:
-        caplog.clear()
-        with caplog.at_level("INFO", logger="listener.ui"):
-            c._on_job_done(store.jobs.get(parent))
-        assert opened == [mid] and "Zuleica" not in caplog.text
-        assert f"aviso na tela (pronto) sobre a reunião {mid}: pronta para revisão de falantes." in caplog.text   # sem pedido
-        rep = store.jobs.enqueue(mid, JobKind.REPROCESS)
-        _names(store, mid)                                                                    # preso ao reprocessamento
-        with monkeypatch.context() as m:
-            m.setattr(JobRunner, "_enqueue_llm", lambda self: None)                          # o aviso antes do enfileiramento
-            assert _pipeline_claimed(store) == rep
-        caplog.clear()
-        with caplog.at_level("INFO", logger="listener.ui"):
-            c._on_job_done(store.jobs.get(rep))
-        assert "pronta para revisão de falantes; a ata sai depois que as vozes forem identificadas." in caplog.text
-        with monkeypatch.context() as m:                                       # o "Concluir" e o pedido no mesmo milissegundo:
-            m.setattr("listener.store.meetings._now", lambda: "2099-01-01T00:00:00.000-03:00")  # a ordem é a dos eventos
-            review.finish(store, mid)
-            assert not c._summary_waits(mid)                                                  # R-01: o de antes do "Concluir"
-            _names(store, mid, ["executive"])                                                 # depois: espera (R-03)
-        assert c._summary_waits(mid)
-    finally:
-        c.emergency_stop()
-
-
-def _pipeline_claimed(store) -> int:
-    from listener.pipeline.runner import JobRunner
-    from tests.fake_pipeline import FakeDeps
-    from tests.test_llm_steps import SCRIPT
-    from tests.test_runner import CFG
-
-    job = store.jobs.claim(pid=1, kinds=(JobKind.MEETING, JobKind.REPROCESS))
-    assert JobRunner(store, FakeDeps(SCRIPT), job, config=CFG, heartbeat_thread=False).run() == JobStatus.DONE
-    return int(job["id"])
-
-
 def test_without_a_key_nothing_and_with_automatic_tasks_off_the_request_still_works(platform, store):
     mid = _record(platform, store)
     parent = _pipeline(store, mid)                                                            # sem provedor com chave
@@ -226,60 +157,6 @@ def test_without_a_key_nothing_and_with_automatic_tasks_off_the_request_still_wo
     assert enqueue_after_pipeline(store, mid, parent, JobKind.MEETING) is None and summary_gate.deferred(store, mid) is None
     job = _ask(store, mid, ["minutes"])                                                       # A-20: desligada, o pedido vale
     assert job is not None and [j["id"] for j in _llm_jobs(store, mid)] == [job]
-
-
-def test_the_review_releases_the_minutes_when_the_last_voice_is_named(qtbot, platform, store):
-    from listener.ui.review import ReviewDialog
-
-    mid = _record(platform, store)
-    _provider_ready(store)
-    _pipeline(store, mid)
-    _names(store, mid)
-    launched: list[bool] = []
-    dlg = ReviewDialog(store, mid, on_launch=launched.append)
-    qtbot.addWidget(dlg)
-    assert dlg.create_person("Ana", "CFO") and summary_gate.deferred(store, mid) is not None   # falta uma voz
-    assert dlg.create_person("Bia") and summary_gate.deferred(store, mid) is None             # a última: a ata sai
-    assert launched == [True] and len(_llm_jobs(store, mid)) == 2
-
-
-def test_the_minutes_tab_offers_generate_now_and_refresh_only_what_exists(qtbot, platform, store):
-    """A-02: "Gerar ata mesmo assim" é um pedido "agora" (o adiamento sai com ele) e "Atualizar a ata com os nomes" refaz só
-    as espécies que já têm versão atual (antes refazia executivo e pré-resumo junto)."""
-    from listener.ui.llm_tabs import LlmTabsGroup
-
-    mid = _record(platform, store)
-    _provider_ready(store)
-    _pipeline(store, mid)
-    _names(store, mid)
-    group = LlmTabsGroup(store, mid)
-    asked: list[tuple[str, ...]] = []
-
-    def now(_parent, q):                                                                      # F5.6 L1b: o popup, "agora"
-        asked.append(q.tasks)
-        return llm_requests.Mode.NOW
-
-    group.choose = now
-    ata = group.text_tabs[str(SummaryKind.MINUTES)]
-    for widget in (group.title_tab, *group.text_tabs.values(), group.actions_tab, group.cost):
-        qtbot.addWidget(widget)
-    group.reload()
-    assert ata.btn_extra.text() == "Gerar ata mesmo assim" and "espera a identificação de 2 vozes" in ata.notice.text()
-    assert not ata.btn_extra.isHidden()
-    ata.btn_extra.click()                                                                     # gera já, com as vozes sem nome
-    assert summary_gate.deferred(store, mid) is None and len(_llm_jobs(store, mid)) == 2
-    assert json.loads(_llm_jobs(store, mid)[-1]["params_json"])["tasks"] == ["minutes"]
-    _run_llm(store)                                                                           # o núcleo
-    _run_llm(store)                                                                           # a ata pedida
-    group.reload()
-    assert ata.btn_extra.isHidden()
-    review_person.create_person(store, _voices(store, mid)[0], "Ana", "CFO")                        # o nome chegou depois da ata
-    group.reload()
-    assert ata.btn_extra.text() == "Atualizar a ata com os nomes" and "Os nomes mudaram" in ata.notice.text()
-    ata.btn_extra.click()
-    refresh = json.loads(_llm_jobs(store, mid)[-1]["params_json"])["tasks"]
-    assert refresh == ["minutes"]                                                             # sem executivo nem pré-resumo
-    assert asked == [("minutes",), ("minutes",)]                                              # os dois pelo popup
 
 
 def test_a_request_is_never_cut_by_the_cost_alert(platform, store):

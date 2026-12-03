@@ -1,4 +1,4 @@
-"""F6.5 Etapa 1 (A, A2, A3; D-141): trava por pasta de banco, consulta do app antigo, recuperação na partida e U-217."""
+"""F6.5 Etapa 1 (A, A2, A3; D-141): trava por pasta de banco, recuperação na partida e U-217."""
 from __future__ import annotations
 
 import ast
@@ -15,7 +15,6 @@ import numpy as np
 import pytest
 
 from listener.capture.audio import encode_flac
-from listener.config import bootstrap
 from listener.model import JobKind, MeetingStatus
 from listener.platform.win32 import taskbar
 from listener.service import recovery
@@ -142,20 +141,17 @@ def test_service_lock_name_normalizes_case_dotdot_and_win32_83(tmp_path: Path) -
     assert folder.name.lower() not in names[0].lower()
 
 
-def test_legacy_lock_name_matches_ui_instance_and_avoids_ui_import(tmp_path: Path) -> None:
-    """B3: mesma fórmula de `listener/ui/instance.py:channel_name`, sem importar `listener.ui` em `recovery.py`."""
-    from listener.ui.instance import channel_name
-
-    for sub in ("cfg", "Config Com Espaço", "SUB/Pasta"):
-        p = tmp_path / sub
-        assert recovery.legacy_lock_name(p) == channel_name(p)
-        assert recovery.legacy_lock_name(Path(str(p).upper())) == channel_name(p)
+def test_recovery_avoids_ui_imports() -> None:
+    """Invariante F6.5: `recovery.py` não importa nenhum módulo de interface legada."""
     tree = ast.parse(Path(recovery.__file__).read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            assert all(not a.name.startswith("listener.ui") for a in node.names)
+            assert all(a.name.split(".")[:2] != ["listener", "ui"] for a in node.names)
         elif isinstance(node, ast.ImportFrom):
-            assert not (node.module or "").startswith("listener.ui") and (node.module or "") != "ui"
+            parts = (node.module or "").split(".")
+            assert parts[:2] != ["listener", "ui"] and parts != ["ui"]
+            if node.level and not node.module:
+                assert all(a.name != "ui" for a in node.names)
 
 
 def test_recovery_marks_recording_and_paused_clears_lease_and_enqueues(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -325,48 +321,15 @@ def test_second_service_fake_leaves_active_recording_and_lease_untouched(tmp_pat
         rt.shutdown()
 
 
-def test_legacy_app_running_skips_same_dir_only_and_win32_error_is_conservative(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+@pytest.mark.skipif(sys.platform != "win32", reason="mutex Win32 só existe no Windows")
+def test_win32_instance_exists_error_is_conservative(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Critério 10 e B3: app antigo vivo pula só na mesma pasta; erro na consulta Win32 conta como existente."""
-    legacy_dir = tmp_path / "banco-padrao"
-    legacy_dir.mkdir()
-    plat = FakePlatform(tmp_path / "plat")
-    bootstrap.write_db_dir(plat.config_dir(), legacy_dir)
-    plat.existing_instances.add(recovery.legacy_lock_name(plat.config_dir()))
-
-    store1 = Store(legacy_dir)
-    rt1 = ServiceRuntime(store1, plat)
-    try:
-        mid = _seed_active_meeting(store1)
-        store1.set_setting("pipeline.paused_until", "2099-01-01T00:00:00+00:00")
-        rep = recovery.recover_startup(rt1, legacy_dir / ".." / legacy_dir.name)
-        assert (rep.interrupted, rep.enqueued, rep.skipped_reason) == (0, 0, "legacy_app_running")
-        assert (store1.get_meeting(mid) or {})["status"] == MeetingStatus.RECORDING
-        assert store1.get_setting("pipeline.paused_until") == "2099-01-01T00:00:00+00:00"
-        assert rt1.bus.subscribe().empty()
-    finally:
-        rt1.shutdown()
-
-    other_dir = tmp_path / "outra-pasta"
-    store2 = Store(other_dir)
-    store2.set_setting("pipeline.auto_start", True)
-    plat.checked_instances.clear()
-    rt2 = ServiceRuntime(store2, plat)
-    try:
-        mid2 = _seed_active_meeting(store2)
-        rep2 = recovery.recover_startup(rt2, other_dir)
-        assert plat.checked_instances == []
-        assert (rep2.interrupted, rep2.enqueued, rep2.skipped_reason) == (1, 1, None)
-        assert (store2.get_meeting(mid2) or {})["status"] == MeetingStatus.INTERRUPTED
-    finally:
-        rt2.shutdown()
-
-    if sys.platform == "win32":
-        monkeypatch.setattr(taskbar, "_kernel32", lambda: (_ for _ in ()).throw(OSError("falha simulada")))
-        with caplog.at_level(logging.WARNING, logger="listener.platform.win32.taskbar"):
-            assert taskbar.Win32Taskbar().instance_exists("listener-meet-qualquer") is True
-        assert "assumindo ocupada" in caplog.text
+    """F6.5 (A3): erro na consulta Win32 de `instance_exists` conta como trava existente."""
+    monkeypatch.setattr(taskbar, "_kernel32", lambda: (_ for _ in ()).throw(OSError("falha simulada")))
+    with caplog.at_level(logging.WARNING, logger="listener.platform.win32.taskbar"):
+        assert taskbar.Win32Taskbar().instance_exists("listener-meet-qualquer") is True
+    assert "assumindo ocupada" in caplog.text
 
 
 def _kill_process_tree(pid: int) -> None:

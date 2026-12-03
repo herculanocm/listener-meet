@@ -1,7 +1,6 @@
-"""Chat e transcrição pela LLM (F3 L6): `StreamTask` (pedaços e cancelamento), reescrita de `[mm:ss]` para o segmento mais
-próximo, `run_chat` com o fake (histórico, custo, `chat_messages`), painel de chat com clique que toca o trecho,
-`LLMAudioTranscriber` (FLAC, palavras interpoladas, `speech_ms`, nome), `prepare_models` sem Whisper no modo `llm`, `deps_key`
-com provedor e modelo, estimativa do job `llm` pela latência média."""
+"""Chat e transcrição pela LLM (F3 L6): reescrita de `[mm:ss]` para o segmento mais próximo, `run_chat` com o fake
+(histórico, custo, `chat_messages`), `LLMAudioTranscriber` (FLAC, palavras interpoladas, `speech_ms`, nome), `prepare_models`
+sem Whisper no modo `llm`, `deps_key` com provedor e modelo, e latência média das chamadas `llm`."""
 from __future__ import annotations
 
 import pytest
@@ -10,12 +9,10 @@ from listener.llm import chat_task
 from listener.llm.fake import FakeProvider
 from listener.llm.prompts.common import Line
 from listener.llm.types import Capability, ProviderKind
-from listener.model import JobKind, JobStatus
+from listener.model import JobStatus
 from listener.pipeline import llm_audio
 from listener.pipeline.types import AudioWindow
 from tests.test_llm_steps import KEY, _pipeline, _provider_ready, _record, _run_llm
-
-pytest.importorskip("PySide6")
 
 
 @pytest.fixture
@@ -35,9 +32,7 @@ def _processed(platform, store) -> int:
     return mid
 
 
-def test_rewrite_citations_and_stream_task(qtbot):
-    from listener.ui.tasks import run_stream
-
+def test_rewrite_citations_and_nearest_segment():
     lines = [Line(10, 0, "Ana", "oi"), Line(11, 723_000, "Bia", "prazo"), Line(12, 730_000, "Ana", "ok")]
     html, cites = chat_task.rewrite_citations("Prazo fechado [12:03] e <b>fim</b> [59:59].\nLinha 2 [12:10]", lines)
     assert '<a href="listener://play?seg=11">[12:03]</a>' in html and "&lt;b&gt;" in html and "[59:59]" in html and "seg=None" not in html
@@ -45,43 +40,9 @@ def test_rewrite_citations_and_stream_task(qtbot):
     assert [(c.t_ms, c.segment_id) for c in cites] == [(723_000, 11), (3_599_000, None), (730_000, 12)]
     assert chat_task.nearest_segment(735_001, lines) is None and chat_task.citation_segment("listener://play?seg=7") == 7
     assert chat_task.citation_segment("x") is None
-    chunks: list[str] = []
-    done: list[object] = []
-
-    def slow(emit, cancelled):
-        for i in range(50):
-            if cancelled():
-                return f"parou em {i}"
-            emit(f"p{i} ")
-        return "completo"
-
-    task = run_stream(slow, None, chunks.append, done.append)
-    qtbot.waitUntil(lambda: bool(done), timeout=3000)
-    assert done == ["completo"] and len(chunks) == 50
-    import threading
-
-    gate = threading.Event()
-    chunks.clear()
-    done.clear()
-
-    def waits(emit, cancelled):
-        emit("a")
-        gate.wait(3.0)
-        return "cancelado" if cancelled() else "não cancelado"
-
-    task = run_stream(waits, None, chunks.append, done.append)
-    qtbot.waitUntil(lambda: chunks == ["a"], timeout=3000)
-    task.cancel()
-    gate.set()
-    qtbot.waitUntil(lambda: bool(done), timeout=3000)
-    assert done == ["cancelado"] and task.cancelled
 
 
-def test_run_chat_records_history_and_cost_and_panel_plays_citation(qtbot, platform, store, monkeypatch):
-    from listener.ui.chat import ChatPanel
-    from listener.ui.player import Player
-    from tests.fake_player import FakeOutputs
-
+def test_run_chat_records_history_and_cost(platform, store, monkeypatch):
     mid = _processed(platform, store)
     monkeypatch.setenv("LISTENER_LLM", "fake")
     with pytest.raises(ValueError, match="pergunta"):
@@ -101,57 +62,10 @@ def test_run_chat_records_history_and_cost_and_panel_plays_citation(qtbot, platf
     assert req[1]["text"].startswith("Data da reunião")                                                  # o prefixo
     assert "O que ficou decidido?" in "".join(m["text"] for m in req)                                    # e o histórico
     assert "Você:" in chat_task.history_html(store, mid, chat_task.transcript_lines(store, mid))
-    # painel: pergunta em streaming, status com citações e custo, clique toca pelo player (F5: do começo da fala até parar)
-    outputs = FakeOutputs()
-    player = Player(store, outputs)
-    panel = ChatPanel(store, mid, player=player, title=lambda: "Planejamento")
-    qtbot.addWidget(panel)
-    assert "Você:" in panel.view.toPlainText() and panel.lines
-    panel.question.setText("quem falou primeiro?")
-    panel.ask()
-    qtbot.waitUntil(lambda: bool(panel.answers), timeout=5000)
-    assert "1 citação clicável" in panel.status.text() and "US$" in panel.status.text() and panel.task is None
-    from PySide6.QtCore import QUrl
-
-    seg = next(c.segment_id for c in panel.answers[0].citations if c.segment_id is not None)
-    panel._link_clicked(QUrl(f"listener://play?seg={seg}"))
-    req = player.requests[-1]
-    assert panel.played and panel.played[0][0] in ("R", "L") and (req.meeting_id, req.t_ms) == (mid, panel.played[0][1])
-    assert req.channel is None and req.end_ms is None and req.title == "Planejamento"                # L e R até parar
-    qtbot.waitUntil(lambda: bool(outputs.opened and outputs.opened[0].chunks), timeout=3000)
-    player.shutdown()
-    panel._link_clicked(QUrl("listener://play?seg=999999"))
-    assert "não existe" in panel.status.text()
-    panel.close_panel()
     # sem provedor: erro claro
     store.providers.set_active("gemini", llm=False)
     with pytest.raises(ValueError, match="provedor"):
         chat_task.run_chat(store, mid, "x")
-
-
-def test_chat_panel_renders_the_partial_answer_while_streaming(qtbot, platform, store, monkeypatch):
-    """R3-06: a resposta aparece na view a cada pedaço, antes do `done`; o `reload()` final troca pela versão com citações."""
-    from listener.ui.chat import ChatPanel
-
-    mid = _processed(platform, store)
-    monkeypatch.setenv("LISTENER_LLM", "fake")
-    panel = ChatPanel(store, mid)
-    qtbot.addWidget(panel)
-    seen: list[tuple[int, bool]] = []
-    on_chunk = panel._on_chunk
-
-    def spy(piece: str) -> None:
-        on_chunk(piece)
-        seen.append((len(panel.view.toPlainText()), bool(panel.answers)))
-
-    panel._on_chunk = spy                                                  # type: ignore[method-assign]
-    panel.question.setText("o que ficou decidido?")
-    panel.ask()
-    assert "Você: o que ficou decidido?" in panel.view.toPlainText()
-    qtbot.waitUntil(lambda: bool(panel.answers), timeout=5000)
-    sizes = [n for n, _done in seen]
-    assert len(seen) >= 2 and not any(done for _n, done in seen) and sizes == sorted(sizes) and sizes[0] < sizes[-1]
-    assert panel.answers[0].text[:20] in panel.view.toPlainText() and 'seg=' in panel.view.toHtml()
 
 
 def test_llm_audio_transcriber_interpolates_words_and_models_skip_whisper(tmp_path, store, monkeypatch, forget_models):
@@ -227,15 +141,10 @@ def test_llm_audio_transcriber_interpolates_words_and_models_skip_whisper(tmp_pa
 def test_queue_estimates_llm_job_by_average_latency(store):
     from listener.model import LlmCallStatus
     from listener.store.llm_calls import LlmCallInsert
-    from listener.ui.queue import job_row_texts
 
     mid = store.create_meeting("r", None, None, None)
     store.finish_meeting(mid, 60_000)
-    jid = store.jobs.enqueue(mid, JobKind.LLM, {"tasks": ["identify", "minutes", "title"], "parent_job_id": 1})
-    store.jobs.claim(pid=1, kinds=("llm",))
-    store.jobs.set_progress(jid, "minutes", 0.33, {"llm": {"done": ["identify"], "cost_usd": 0}})
-    job = store.jobs.get(jid)
-    assert job_row_texts(job, None, "{}")[6] == "sem estimativa"
+    assert store.llm_calls.avg_latency_ms() is None
     for ms in (30_000, 90_000):
         store.llm_calls.insert(LlmCallInsert(mid, 1, "minutes", "gemini", "m", None, None, 1, 1, 0, 0, None, ms, LlmCallStatus.OK))
-    assert job_row_texts(job, None, "{}", store.llm_calls.avg_latency_ms() / 1000)[6] == "≈ 2 min"       # 60 s x 2 tarefas que faltam
+    assert store.llm_calls.avg_latency_ms() == pytest.approx(60_000.0)

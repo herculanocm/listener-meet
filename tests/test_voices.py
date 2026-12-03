@@ -65,6 +65,17 @@ def test_the_name_of_a_speech_follows_the_a15_table_matching_by_cluster_and_neve
     assert voices.numbering(clusters.values(), None, [{"cluster_id": 2, "t_start_ms": 0}]) is voices.NO_NAMES   # A-05
 
 
+def test_voices_are_numbered_by_first_speech_and_a_merge_takes_the_target_number():
+    clusters = [{"id": 10, "channel": "R", "cluster": "SPEAKER_03", "merged_into": None},
+                {"id": 11, "channel": "R", "cluster": "SPEAKER_00", "merged_into": None},
+                {"id": 12, "channel": "R", "cluster": "SPEAKER_01", "merged_into": 10},
+                {"id": 13, "channel": "R", "cluster": "SPEAKER_02", "merged_into": None},      # ainda sem fala: por último
+                {"id": 14, "channel": "L", "cluster": "L", "merged_into": None}]               # o canal do usuário fica fora
+    names = voices.number_voices(clusters, {10: 9_000, 11: 2_000, 12: 1_000})
+    assert names.by_cluster == {11: 2, 10: 1, 12: 1, 13: 3}                      # a mescla leva o grupo para a primeira fala dele
+    assert names.title(13, "Voz SPEAKER_02") == "Voz 3" and names.title(14, "Voz L") == "Voz L"
+
+
 def _voice_meeting(store: Any, ana: int, title: str = "Orçamento 2027") -> tuple[int, int]:
     """Reunião processada sem áudio: duas vozes sem pessoa no R (rótulos fora da ordem da fala) e a Ana pela fala gravada."""
     mid = store.create_meeting(title, None, None, None)

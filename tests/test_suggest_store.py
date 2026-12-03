@@ -126,3 +126,51 @@ def test_deleting_the_meeting_takes_the_suggestions_and_their_ratings(store):
     store.delete_meeting(mid)
     count: Any = store._q("SELECT COUNT(*) FROM suggestion_options WHERE suggestion_id = ?", (sid,))[0][0]
     assert store.suggestions.get(sid) is None and count == 0 and store.suggestions.get(other) is not None
+
+
+def test_the_f520_modules_never_log_the_text():
+    """R-03 da revisão do L3 (D-053, D-059): nenhum módulo da F5.20 passa a sugestão, o fio, o objetivo, o memorando, o dossiê
+    ou o primeiro nome do usuário ao log."""
+    from tests.log_privacy import F510_ALLOWED_CALLS, F520_FORBIDDEN, F520_MODULES, leaks
+
+    assert {m.name: leaks(m, F520_FORBIDDEN, F510_ALLOWED_CALLS) for m in F520_MODULES} == {m.name: [] for m in F520_MODULES}
+
+
+def test_the_check_reports_the_suggestions_and_the_gates(store):
+    from listener.__main__ import meeting_report
+    from listener.live.report import suggestions_report
+
+    mid = store.create_meeting("Orçamento", None, None, None)
+    assert suggestions_report(store, mid) == {"requests": 0}
+    _s1, (a, _b) = suggestion(store, mid, 60_000)
+    suggestion(store, mid, 120_000, status=SuggestStatus.CANCELLED)
+    store._x("UPDATE suggestions SET cost_estimated = 1, cost_usd = 0.002 WHERE status = 'cancelada'")
+    store.suggestions.set_rating(a, 1)
+    out = suggestions_report(store, mid)
+    assert (out["requests"], out["by_status"], out["options"], out["good"]) == (2, {"ok": 1, "cancelada": 1}, 4, 1)
+    assert out["first_ms"]["p50"] == 900 and out["useful_share"] == 1.0 and out["evidence_share"] == 0.0 and out["compaction"] == 0.2
+    assert out["cost_usd"] == 0.003 and out["cost_estimated_usd"] == 0.002
+    assert out["gates"]["first_p50"]["ok"] and out["gates"]["useful"]["ok"] and out["gates"]["evidence"]["ok"] is False
+    assert out["gates"]["compaction"]["ok"] is False                     # 20 % abaixo dos 25 %
+    assert meeting_report(store, mid)["suggestions"]["requests"] == 2
+
+
+def test_the_check_takes_the_times_from_the_good_ones_counts_used_and_gates_the_cost(store):
+    """R-03 e R-08 da revisão do L3: pedidos variados. Os tempos só dos que terminaram bem, a mediana com contagem par, o
+    "Usei" sozinho como útil, a compactação de todos os pedidos, os p95 contra os alvos e o custo por pedido (US$ 0,01)."""
+    from listener.live.report import suggestions_report
+
+    mid = store.create_meeting("Orçamento", None, None, None)
+    a, _ = suggestion(store, mid, 60_000)
+    b, (b1, _b2) = suggestion(store, mid, 120_000)
+    cx, _ = suggestion(store, mid, 180_000, status=SuggestStatus.CANCELLED)
+    for sid, first, total, raw, sent, cost in ((a, 1000, 4000, 1000, 600, 0.004), (b, 7000, 11_000, 3000, 2400, 0.004),
+                                               (cx, 50_000, 60_000, 2000, 2000, 0.034)):
+        store._x("UPDATE suggestions SET first_ms = ?, total_ms = ?, raw_chars = ?, input_chars = ?, cost_usd = ? WHERE id = ?",
+                 (first, total, raw, sent, cost, sid))
+    store.suggestions.set_used(b1, True)
+    out = suggestions_report(store, mid)
+    assert out["first_ms"]["n"] == 2 and out["first_ms"]["p50"] == 4000 and out["first_ms"]["p95"] == 7000
+    assert out["useful_share"] == 0.5 and out["compaction"] == round(1 - 5000 / 6000, 3)
+    assert out["gates"]["first_p95"]["ok"] is False and out["gates"]["total_p95"]["ok"] is False      # 7 s e 11 s
+    assert out["cost_per_request_usd"] == 0.014 and out["gates"]["cost"] == {"target": "<= 0.01", "value": 0.014, "ok": False}

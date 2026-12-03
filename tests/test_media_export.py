@@ -6,21 +6,25 @@ não é a da interface. O PyAV e o MP3 do libsndfile com `importorskip`/`skipif`
 from __future__ import annotations
 
 import itertools
+import logging
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import numpy as np
 import pytest
 import soundfile as sf
 
 from listener.capture.audio import encode_flac
+from listener.media import audio as ma
+from listener.media import cues as mc
+from listener.media import job as mj
+from listener.media import video as mv
+from listener.media.audio_source import Chunks
+from listener.media.guards import speeches_for
+from listener.media.pil_frames import BG_RGB, PilFrameRenderer
 from listener.model import EventType
 from listener.store.segments import SegmentInsert
-from listener.ui import media_audio as ma
-from listener.ui import media_cues as mc
-from listener.ui.player_source import Chunks
 from tests.test_rag_index import _pipeline_job
 
 SR = 16000
@@ -185,25 +189,21 @@ def test_format_for_honours_a_typed_extension_and_adds_the_chosen_one():
 
 
 # ---------------------------------------------------------------- vídeo
-def _video(store, tmp_path: Path, qapp) -> tuple[Path, list[tuple[int, mc.Screen]], ma.AudioPlan]:
-    from listener.ui.media_frames import FrameRenderer
-    from listener.ui.media_save import speeches_for
-    from listener.ui.media_video import write_video
-
+def _video(store, tmp_path: Path) -> tuple[Path, list[tuple[int, mc.Screen]], ma.AudioPlan]:
     mid = _speech_meeting(store)
     plan = ma.plan_audio(store, mid)
     assert plan is not None
     cues = mc.build_cues(speeches_for(store, mid, True), plan.pauses, plan.duration_ms)
     timeline = mc.screens(cues, plan.duration_ms)
-    renderer = FrameRenderer("Orçamento 2027", "07/11/2026", cues)
+    renderer = PilFrameRenderer("Orçamento 2027", "07/11/2026", cues)
     result: dict[str, object] = {}
     folder = tmp_path / "saida"
     folder.mkdir()
 
-    def run() -> None:                                                      # fora da thread da interface, como a tarefa
+    def run() -> None:                                                      # fora da thread principal, como o exportador
         try:
-            result["out"] = write_video(store, plan, timeline, renderer.render, folder / "reuniao.mp4", lambda _s, _f: False,
-                                        (renderer.width, renderer.height))
+            result["out"] = mv.write_video(store, plan, timeline, renderer.render, folder / "reuniao.mp4", lambda _s, _f: False,
+                                           (renderer.width, renderer.height))
         finally:
             store.close_thread()
 
@@ -217,9 +217,9 @@ def _video(store, tmp_path: Path, qapp) -> tuple[Path, list[tuple[int, mc.Screen
     return out, timeline, plan
 
 
-def test_the_mp4_has_h264_and_aac_the_file_length_and_a_frame_at_every_screen_change(store, tmp_path, qapp):
+def test_the_mp4_has_h264_and_aac_the_file_length_and_a_frame_at_every_screen_change(store, tmp_path):
     av = pytest.importorskip("av")
-    out, timeline, plan = _video(store, tmp_path, qapp)
+    out, timeline, plan = _video(store, tmp_path)
     with av.open(str(out)) as c:
         video, audio = c.streams.video[0], c.streams.audio[0]
         assert video.codec_context.name in ("h264", "mpeg4") and audio.codec_context.name == "aac"
@@ -234,12 +234,11 @@ def test_the_mp4_has_h264_and_aac_the_file_length_and_a_frame_at_every_screen_ch
     assert [p.name for p in out.parent.iterdir()] == ["reuniao.mp4"]
 
 
-def test_frame_renderer_draws_text_off_the_ui_thread_and_shrinks_long_text(qapp):
-    from listener.ui.media_frames import FrameRenderer
-    from listener.ui.tokens import DARK
+def test_frame_renderer_draws_text_off_the_ui_thread_and_shrinks_long_text():
+    from PIL import Image, ImageDraw
 
     cues = [mc.Cue(0, 1000, "Ana", "CFO", "Bom dia a todos.", 0), mc.Cue(1000, 2000, "Bia", "", "palavra " * 60, 1)]
-    renderer = FrameRenderer("Orçamento 2027", "07/11/2026", cues)
+    renderer = PilFrameRenderer("Orçamento 2027", "07/11/2026", cues)
     frames: dict[str, np.ndarray] = {}
 
     def run() -> None:
@@ -249,37 +248,31 @@ def test_frame_renderer_draws_text_off_the_ui_thread_and_shrinks_long_text(qapp)
     thread = threading.Thread(target=run)
     thread.start()
     thread.join(30)
-    background = np.array([int(DARK.window[i:i + 2], 16) for i in (1, 3, 5)], np.uint8)
+    background = np.array(BG_RGB, np.uint8)
     idle, both = frames["idle"], frames["both"]
     assert idle.shape == (720, 1280, 3) and both.dtype == np.uint8
     lower = slice(130, 720)
     assert np.all(idle[lower] == background)                                # sem legenda: só o fundo embaixo do título
     assert np.any(idle[:104] != background)                                 # o título e a data no topo
     assert np.mean(np.any(both[lower] != background, axis=2)) > 0.005       # o texto desenhado
-    from PySide6.QtCore import QRect
-    from PySide6.QtGui import QFontMetrics
 
-    def wrapped_height(text: str, fitted: Any) -> int:                     # a altura de verdade, sem o teto do `fit` (R-04)
-        return QFontMetrics(fitted.font).boundingRect(QRect(0, 0, renderer.text_w, 100_000), fitted.flags, text).height()
-
+    draw = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     longest = (LONG + " " + LONG)[: mc.MAX_CHARS + 1].rsplit(" ", 1)[0]     # uma legenda do tamanho máximo, inteira
     assert 100 <= len(longest) <= mc.MAX_CHARS
     crowded = "palavra " * 25                                               # 200 caracteres: encolhe mais
-    sizes = []
-    for text in (longest, crowded):                                         # a fonte do offscreen não é a do Windows: o
-        fitted = renderer.fit(text, renderer.look.text_px)                  # tamanho varia, a regra do `fit` não
-        lines = renderer.look.lines * QFontMetrics(fitted.font).lineSpacing()
-        assert wrapped_height(text, fitted) <= lines or fitted.font.pixelSize() == renderer.look.min_text_px
-        sizes.append(fitted.font.pixelSize())
-    assert renderer.look.min_text_px <= sizes[1] <= sizes[0] <= renderer.look.text_px and sizes[1] < renderer.look.text_px
+    line_heights: list[int] = []
+    for text in (longest, crowded):
+        _font, lines, lh, height = renderer._fit(draw, text, renderer.lk.text_px)
+        assert len(lines) <= renderer.lk.lines and height == len(lines) * lh
+        line_heights.append(lh)
+    min_lh, max_lh = round(renderer.lk.min_text_px * 1.28), round(renderer.lk.text_px * 1.28)
+    assert min_lh <= line_heights[1] <= line_heights[0] <= max_lh and line_heights[1] < max_lh
 
 
 def test_frame_times_put_one_frame_per_change_and_one_per_second_between():
-    from listener.ui.media_video import frame_times
-
     timeline = [(0, mc.IDLE), (2500, mc.Screen(0)), (2600, mc.Screen(1))]
-    assert list(frame_times(timeline, 4100)) == [(0, 0), (1000, 0), (2000, 0), (2500, 1), (2600, 2), (3600, 2)]
-    assert list(frame_times([], 4100)) == []
+    assert list(mv.frame_times(timeline, 4100)) == [(0, 0), (1000, 0), (2000, 0), (2500, 1), (2600, 2), (3600, 2)]
+    assert list(mv.frame_times([], 4100)) == []
 
 
 # ---------------------------------------------------------------- revisão de arquitetura (A-02, A-03, A-07, A-09, A-19)
@@ -293,8 +286,6 @@ def test_the_previous_cue_is_the_one_still_speaking_before_the_last_that_ended()
 
 
 def test_progress_tick_waits_while_recording_and_reports_only_changes():
-    from listener.ui import media_job as mj
-
     reports: list[tuple[str, int]] = []
     state = {"recording": True, "cancel": False}
     sleeps: list[float] = []
@@ -314,10 +305,6 @@ def test_progress_tick_waits_while_recording_and_reports_only_changes():
 
 
 def test_run_job_classifies_cancel_write_errors_and_bugs_without_the_path_in_the_log(tmp_path, caplog):
-    import logging
-
-    from listener.ui import media_job as mj
-
     target = tmp_path / "2026-11-07 Comitê sigiloso.mp4"
     noop = lambda _s, _f: False  # noqa: E731
 
@@ -326,7 +313,7 @@ def test_run_job_classifies_cancel_write_errors_and_bugs_without_the_path_in_the
             raise error
         return make
 
-    with caplog.at_level(logging.INFO, logger="listener.ui.media"):
+    with caplog.at_level(logging.INFO, logger=mj.log.name):
         assert mj.run_job("video", "mp4", 7, target, boom(AssertionError()), lambda: "sem arquivo", noop, 1.0).notice == "sem arquivo"
         assert mj.run_job("video", "mp4", 7, target, boom(ma.ExportCancelledError()), lambda: None, noop, 1.0) is mj.CANCELLED
         locked = mj.run_job("audio", "mp3", 7, target, boom(PermissionError(13, f"negado: '{target}.tmp'")), lambda: None, noop, 1.0)
@@ -335,13 +322,11 @@ def test_run_job_classifies_cancel_write_errors_and_bugs_without_the_path_in_the
     assert isinstance(locked, mj.JobFailure) and "player de áudio ou de vídeo" in locked.dialog and "Word" not in locked.dialog
     assert isinstance(full, mj.JobFailure) and ma.WRITE_FAILED in full.dialog
     assert isinstance(bug, mj.JobFailure) and bug.dialog.startswith("Não consegui gerar o vídeo") and "ValueError" in bug.dialog
-    logged = "\n".join(r.getMessage() for r in caplog.records if r.name == "listener.ui.media")
+    logged = "\n".join(r.getMessage() for r in caplog.records if r.name == mj.log.name)
     assert "reunião 7" in logged and "Comitê" not in logged and "ValueError" in logged and "cancelada" in logged
 
 
 def test_space_and_destination_checks_before_generating(tmp_path, monkeypatch):
-    from listener.ui import media_job as mj
-
     plan = ma.AudioPlan(1, SR, ("L", "R"), ((0, 3_600_000),), (), 3_600_000)
     assert mj.estimate_bytes(False, "wav", plan) == plan.frames * 2 + 44
     assert mj.estimate_bytes(True, "mp4", plan) > mj.estimate_bytes(False, "mp3", plan) > 0
@@ -383,8 +368,6 @@ def test_a_failed_soundfile_write_becomes_a_write_error_and_leaves_nothing(store
 
 def test_pick_codec_skips_codecs_that_do_not_exist_or_do_not_open():
     """A-03: só codificadores de CPU, na ordem, e o que não abre passa ao próximo."""
-    from listener.ui.media_video import CODECS, pick_codec
-
     class FakeContext:
         def __init__(self, name: str):
             self.name = name
@@ -401,7 +384,7 @@ def test_pick_codec_skips_codecs_that_do_not_exist_or_do_not_open():
                     raise ValueError("desconhecido")
                 return FakeContext(name)
 
-    assert CODECS == ("libx264", "libopenh264", "mpeg4") and pick_codec(FakeAv, (1280, 720)) == "mpeg4"
+    assert mv.CODECS == ("libx264", "libopenh264", "mpeg4") and mv.pick_codec(FakeAv, (1280, 720)) == "mpeg4"
 
     class NoCodecs:
         class CodecContext:
@@ -410,18 +393,10 @@ def test_pick_codec_skips_codecs_that_do_not_exist_or_do_not_open():
                 raise ValueError("nada")
 
     with pytest.raises(RuntimeError):
-        pick_codec(NoCodecs, (1280, 720))
+        mv.pick_codec(NoCodecs, (1280, 720))
 
 
 # ---------------------------------------------------------------- revisão do diff (R-01, R-03, R-04)
-def test_overall_percent_maps_both_passes_to_one_number():
-    from listener.ui.media_save import AUDIO, VIDEO, overall_percent
-
-    assert overall_percent(VIDEO, ma.PEAK, 100) == 5 and overall_percent(VIDEO, ma.WRITE, 0) == 5
-    assert overall_percent(VIDEO, ma.WRITE, 100) == 100
-    assert overall_percent(AUDIO, ma.PEAK, 50) == 15 and overall_percent(AUDIO, ma.WRITE, 50) == 65
-
-
 def _second_full_write() -> tuple[ma.Tick, list[float]]:
     """Um `tick` que deixa passar o último bloco (WRITE em 1,0) e cancela na conferência seguinte, a do fecho (R-01)."""
     full: list[float] = []
@@ -448,20 +423,16 @@ def test_cancel_after_the_audio_file_closes_keeps_the_previous_one(store, tmp_pa
     assert len(full) == 2 and target.read_bytes() == b"anterior" and [p.name for p in folder.iterdir()] == ["reuniao.wav"]
 
 
-def test_cancelling_the_real_mp4_leaves_nothing_open_or_behind(store, tmp_path, qapp):
+def test_cancelling_the_real_mp4_leaves_nothing_open_or_behind(store, tmp_path):
     """R-04 (b) e R-01: o `write_video` com o contêiner de verdade, cancelado no primeiro bloco (o PyAV fecha antes de o
     temporário sair, A-21) e depois do trailer com o `+faststart`; nos dois, o anterior fica e nada sobra."""
     pytest.importorskip("av")
-    from listener.ui.media_frames import FrameRenderer
-    from listener.ui.media_save import speeches_for
-    from listener.ui.media_video import write_video
-
     mid = _speech_meeting(store)
     plan = ma.plan_audio(store, mid)
     assert plan is not None
     cues = mc.build_cues(speeches_for(store, mid, True), plan.pauses, plan.duration_ms)
     timeline = mc.screens(cues, plan.duration_ms)
-    renderer = FrameRenderer("Orçamento 2027", "", cues)
+    renderer = PilFrameRenderer("Orçamento 2027", "", cues)
     folder = tmp_path / "saida"
     folder.mkdir()
     target = folder / "reuniao.mp4"
@@ -472,7 +443,7 @@ def test_cancelling_the_real_mp4_leaves_nothing_open_or_behind(store, tmp_path, 
 
         def body() -> None:
             try:
-                write_video(store, plan, timeline, renderer.render, target, tick, (renderer.width, renderer.height))
+                mv.write_video(store, plan, timeline, renderer.render, target, tick, (renderer.width, renderer.height))
             except ma.ExportCancelledError:
                 seen.append("cancelado")
             finally:

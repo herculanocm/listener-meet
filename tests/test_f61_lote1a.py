@@ -1,16 +1,12 @@
 """F6.1 Lote 6.1A (D-122): exclusão de reunião em `SearchFilters` (SQL + vetores), micro-RAG local ao vivo (FTS-only),
-dossiê vivo com `extra_person_ids` e `decisions`/`open_points` sem `email`/`notes`, recálculo assíncrono do dossiê em
-`SuggestHost.on_caption` com guarda contra corridas, e "Me situar" (`SuggestMode.ORIENT`) sem buraco com amostragem
-distribuída."""
+dossiê vivo com `extra_person_ids` e `decisions`/`open_points` sem `email`/`notes`, e "Me situar" (`SuggestMode.ORIENT`) sem
+buraco com amostragem distribuída."""
 from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 from pathlib import Path
 from typing import Any
-
-import pytest
 
 from listener.llm import prompts, suggest_memory
 from listener.llm.fake import FakeProvider, bag_of_words
@@ -168,7 +164,7 @@ def test_suggest_prompt_and_run_suggest_inject_memory_and_keep_none_byte_identic
     assert f"Memória de reuniões anteriores (use só se ajudar):\n- [R{old_id} 15/10/2026]" in sent
 
 
-# ---------------------------------------------------------------- 3. Dossiê vivo + SuggestHost.on_caption
+# ---------------------------------------------------------------- 3. Dossiê vivo
 def test_dossier_combines_extra_people_and_recent_minutes_without_email_or_notes(store: Store) -> None:
     me = store.upsert_me("Carla", email="carla-secreto@corp.test", role="CTO")
     ana = store.people.create_person("Ana Souza", email="ana-secreto@corp.test", role="CFO", notes="NOTA_PRIVADA_ANA")
@@ -217,52 +213,6 @@ def test_dossier_combines_extra_people_and_recent_minutes_without_email_or_notes
     for secret in ("ana-secreto@corp.test", "bruno-secreto@corp.test", "carla-secreto@corp.test",
                    "NOTA_PRIVADA_ANA", "NOTA_PRIVADA_BRUNO"):
         assert secret not in text
-
-
-def test_suggest_host_rebuilds_dossier_on_new_speaker_and_guards_race(qtbot: Any, store: Store, platform: Any,
-                                                                      monkeypatch: Any) -> None:
-    pytest.importorskip("PySide6")
-    from listener.ui import suggest_host
-    from tests.test_suggest_host import _bare
-
-    bruno = store.people.create_person("Bruno Lima", role="VP")
-    clara, davi = store.people.create_person("Clara Melo"), store.people.create_person("Davi")
-    old = store.create_meeting("Reunião Bruno", None, None, None, expected_people_json=json.dumps([bruno]))
-    sid = store.summaries.insert(SummaryInsert(old, SummaryKind.MINUTES,
-                                               json.dumps({"decisions": [{"text": "Fechar escopo com Bruno"}]}),
-                                               "## Ata", "fake", "m", "minutes/2.0", None, None, "pt-BR"))
-    store.actions.insert_many([ActionInsert(old, sid, "trazer proposta comercial", None, bruno, None, 1000, None, None)])
-
-    host, _notices = _bare(qtbot, store, platform, monkeypatch)
-    qtbot.waitUntil(lambda: host.dossier_task is None, timeout=3000)
-    assert host.dossier is None
-    host.on_caption({"id": 10, "channel": "R", "person_id": bruno, "text": "Oi pessoal.", "t_end_ms": 5000})
-    assert bruno in host._dossier_people
-    qtbot.waitUntil(lambda: host.dossier_task is None and host.dossier is not None, timeout=3000)
-    assert "trazer proposta comercial" in (host.dossier or "") and "Fechar escopo com Bruno" in (host.dossier or "")
-
-    gate, started = threading.Event(), threading.Event()
-    calls: list[tuple[int, ...]] = []
-    real_dossier = suggest_host.dossier_text
-
-    def gated(store_: Store, mid_: int, *, extra_person_ids: tuple[int, ...] = ()) -> str:
-        calls.append(tuple(extra_person_ids))
-        if len(calls) == 1:
-            started.set()
-            gate.wait(2.0)
-        return real_dossier(store_, mid_, extra_person_ids=extra_person_ids)
-
-    monkeypatch.setattr(suggest_host, "dossier_text", gated)
-    host.on_caption({"id": 11, "channel": "R", "person_id": clara, "text": "Cheguei.", "t_end_ms": 6000})
-    assert started.wait(2.0) and host.dossier_task is not None
-    host.on_caption({"id": 12, "channel": "R", "person_id": davi, "text": "Também.", "t_end_ms": 7000})
-    assert host._dossier_pending is True
-    gate.set()
-    qtbot.waitUntil(lambda: host.dossier_task is None and len(calls) == 2, timeout=3000)
-    assert calls == [tuple(sorted((bruno, clara))), tuple(sorted((bruno, clara, davi)))] and not host._dossier_pending
-    host.teardown()
-    host.on_caption({"id": 13, "channel": "R", "person_id": 9999, "text": "Depois de fechar.", "t_end_ms": 8000})
-    assert 9999 not in host._dossier_people and host.dossier_task is None
 
 
 # ---------------------------------------------------------------- 4. "Me situar" sem buraco

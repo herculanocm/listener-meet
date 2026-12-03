@@ -1,22 +1,19 @@
-"""D-067: a escolha única do "aparelho padrão de agora" fora do player. No Windows (com um `sounddevice` de mentira e o Core
-Audio trocado por funções): o fluxo do player e o "Testar 3 s" abrem no WASAPI pelo id (o mapa da leitura, R-02) ou pelo
-nome amigável inteiro e único do padrão de console de agora, nunca pelo nome cortado do MME nem por prefixo; o pedido
-explícito fora da lista ou ambíguo é `LookupError`, e sem como saber, `OutputUnknownError` (R-11); o padrão fora da lista cai
-na saída padrão WASAPI da leitura (R-12); o "Testar 3 s" vai para a saída escolhida (R-04); o microfone padrão e o do mudo
-são os do Core Audio, pelo id. O warm-up, com o `play_sound` de verdade, toca no aparelho de depois de cada troca. Portável:
-o medidor do "acompanha" que ficou num microfone que já não é o padrão reabre nele."""
+"""D-067: a escolha única do "aparelho padrão de agora". No Windows (com um `sounddevice` de mentira e o Core Audio trocado
+por funções): o fluxo de saída e o "Testar 3 s" abrem no WASAPI pelo id (o mapa da leitura, R-02) ou pelo nome amigável
+inteiro e único do padrão de console de agora, nunca pelo nome cortado do MME nem por prefixo; o pedido explícito fora da
+lista ou ambíguo é `LookupError`, e sem como saber, `OutputUnknownError` (R-11); o padrão fora da lista cai na saída padrão
+WASAPI da leitura (R-12); o "Testar 3 s" vai para a saída escolhida (R-04); o microfone padrão e o do mudo são os do Core
+Audio, pelo id; os módulos da D-067 mantêm nomes de aparelhos fora do log (D-053, A-22)."""
 from __future__ import annotations
 
 import sys
 import types
-from dataclasses import replace
 from typing import Any
 
 import numpy as np
 import pytest
 
-from listener.platform.base import AudioDevice, Endpoint
-from tests.fake_platform import BASE_ENDPOINTS, MIC
+from listener.platform.base import AudioDevice
 
 win32 = pytest.mark.skipif(sys.platform != "win32", reason="Win32Platform só existe no Windows")
 SPEAKERS_NAME = "Altofalantes (Realtek(R) Audio)"
@@ -255,60 +252,8 @@ def test_the_mic_list_takes_the_id_from_the_map_and_the_mute_follows_the_central
     assert set(win.roles) == {win.flows.ROLE_CONSOLE}                  # o console, como o gravador (não o multimídia)
 
 
-@win32
-@pytest.mark.lento
-def test_the_warmup_test_follows_each_switch_through_the_real_play_sound(qtbot, store, platform, win, monkeypatch):
-    """R-13 (b): o "Testar 3 s" do warm-up pelo `Win32Output.play_sound` de verdade (só o PortAudio e o Core Audio são de
-    mentira): toca no aparelho de depois de cada troca, ida e volta, e na saída escolhida quando há uma."""
-    from listener.capture.recorder import SourceSpec
-    from listener.model import SourceKind
-    from listener.ui.warmup import WarmupDialog
+def test_the_new_modules_keep_device_names_out_of_the_log():
+    """D-053 e A-22: o log leva o id do endpoint, nunca o nome do aparelho."""
+    from tests.log_privacy import D067_MODULES, leaks
 
-    monkeypatch.setattr(platform, "play_sound", win.plat.play_sound)
-    dlg = WarmupDialog(platform, store)
-    qtbot.addWidget(dlg)
-    try:
-        for endpoint in ("ep-alto", "ep-fone", "ep-alto"):
-            win.now[win.flows.FLOW_RENDER] = endpoint
-            dlg._testing, dlg._test_buffer = True, [np.zeros(16000, np.float32)]
-            dlg._finish_test()
-        monkeypatch.setattr(dlg.sources, "selected_spec", lambda: SourceSpec(SourceKind.SYSTEM, output_id="ep-fone"))
-        dlg._testing, dlg._test_buffer = True, [np.zeros(16000, np.float32)]
-        dlg._finish_test()
-        assert [p["device"] for p in win.sd.plays] == [4, 5, 4, 5] and {p["frames"] for p in win.sd.plays} == {16000}
-    finally:
-        dlg.reject()
-
-
-# ---------------------------------------------------------------- portável (a plataforma falsa)
-MIC2 = AudioDevice("fake-mic-2", "Mic Fone", "fake", 1, 16000, index=1)
-
-
-@pytest.mark.lento
-def test_the_follow_meter_left_on_an_old_mic_reopens_on_the_default_of_now(qtbot, platform):
-    """A lista não pôde ser relida (o player segura o PortAudio) e o padrão mudou para um microfone já conhecido: o medidor
-    do "acompanha" fecha e reabre nele; no escolhido, ou já no padrão, nada muda."""
-    from PySide6.QtWidgets import QComboBox
-
-    from listener.ui.devices import fill_mic_combo, refresh_mics
-
-    platform.devices = [MIC, MIC2]
-    platform.settle()
-    platform.other_streams = lambda: 1                                   # o player toca: o PortAudio não relê
-    combo = QComboBox()
-    qtbot.addWidget(combo)
-    fill_mic_combo(combo, platform.devices, "", None, follow=True)
-    assert combo.itemText(0) == "Padrão do Windows (acompanha)"            # sem o padrão: só o "acompanha"
-    meter = platform.open_mic(None, 16000, lambda *_: None)
-    closed: list[int] = []
-    kwargs: dict[str, Any] = {"meter_open": True, "close_meter": lambda: closed.append(1), "follow": True}
-    assert meter.device_id == MIC.id and refresh_mics(platform, combo, platform.devices, meter=meter, **kwargs) is None
-    assert combo.itemText(0) == f"Padrão do Windows (acompanha): agora {MIC.name}"   # F5.9 (item 8): o "agora X"
-    platform.endpoints = replace(BASE_ENDPOINTS, capture=(Endpoint(MIC.id, MIC.name), Endpoint(MIC2.id, MIC2.name)),
-                                 capture_default=MIC2.id, capture_comm=MIC2.id)
-    result = refresh_mics(platform, combo, platform.devices, meter=meter, **kwargs)
-    assert result is not None and result.reopen and closed == [1] and platform.refreshes == 0
-    assert combo.itemText(0) == f"Padrão do Windows (acompanha): agora {MIC2.name}" and combo.toolTip() == combo.itemText(0)
-    assert platform.open_mic(None, 16000, lambda *_: None).device_id == MIC2.id    # a reabertura vai para o padrão de agora
-    combo.setCurrentIndex(combo.findData(MIC.id))                        # o escolhido: fica
-    assert refresh_mics(platform, combo, platform.devices, meter=meter, **kwargs) is None and closed == [1]
+    assert {str(m): leaks(m) for m in D067_MODULES} == {str(m): [] for m in D067_MODULES}

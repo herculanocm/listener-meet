@@ -1,19 +1,18 @@
-"""Revisão de falantes e leitura (F2 L6): lógica sem Qt sobre um job do pipeline falso; revisão por teclado e leitura com
-clique em pytest-qt offscreen; abertura automática pelo controlador quando há clusters do job."""
+"""Revisão de falantes e leitura (F2 L6): lógica sem Qt sobre um job do pipeline falso."""
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 import pytest
 
+from listener.fmt import points
 from listener.model import ClusterStatus, EventType, MeetingStatus
 from listener.pipeline import review
 from listener.pipeline.review_suggest import similarity_to
 from listener.pipeline.runner import JobRunner
 from tests.fake_pipeline import FakeDeps
 from tests.test_runner import CFG, SCRIPT, _record
-
-pytest.importorskip("PySide6")
 
 
 @pytest.fixture
@@ -112,108 +111,6 @@ def test_clip_range_from_segments_or_stitch_and_transcript_rows(platform, store)
     assert rows[2].role == "" and rows[0].stamp == "00:00"
 
 
-def test_review_dialog_keyboard_and_audio(qtbot, platform, store, monkeypatch):
-    from PySide6.QtCore import Qt
-
-    from listener.ui.player import Player
-    from listener.ui.review import ReviewDialog
-    from tests.fake_player import FakeOutputs
-
-    mid, items = _processed(platform, store)
-    ana = store.people.create_person("Ana")
-    store.segments.update_cluster(items[0].cluster_id, person_id=ana, status=ClusterStatus.AMBIGUOUS, similarity=0.7, margin=0.03)
-    outputs = FakeOutputs()
-    player = Player(store, outputs)
-    dlg = ReviewDialog(store, mid, player=player)
-    qtbot.addWidget(dlg)
-    dlg.show()
-    assert dlg.list.count() == 2 and dlg.current_cluster_id() == items[0].cluster_id and "2 vozes para" in dlg.header.text()
-    assert dlg.list.hasFocus() or not dlg.isActiveWindow()                             # foco na lista ao abrir
-    assert "pela voz: Ana (similaridade 70 %, margem 3 pontos)" in dlg.list.item(0).text()   # U-177 (F5.25)
-    assert dlg.btn_confirm.text() == "É Ana" and dlg.btn_confirm.isEnabled()                    # U-098: o resultado, com o nome
-    qtbot.keyClick(dlg.list, Qt.Key.Key_Space)                                        # ouvir 5 s: pelo player único (F5)
-    channel, t0, t1 = dlg.played[0]
-    req = player.requests[0]
-    assert (req.meeting_id, req.t_ms, req.end_ms, req.channel) == (mid, t0, t1, channel) and t1 - t0 <= 5000
-    qtbot.waitUntil(lambda: not player.engine.alive and bool(outputs.opened), timeout=3000)
-    assert 0 < len(outputs.opened[0].frames) <= round((t1 - t0) * 16) and "close" in outputs.opened[0].calls   # um canal, só o trecho
-    qtbot.keyClick(dlg, Qt.Key.Key_Return)                                            # Enter: o principal ("É Ana")
-    assert store.segments.get_cluster(items[0].cluster_id)["status"] == ClusterStatus.CONFIRMED
-    assert dlg.current_cluster_id() == items[1].cluster_id                            # pula para a próxima pendente
-    qtbot.keyClick(dlg.list, Qt.Key.Key_Up)                                          # setas: na lista, como o usuário
-    assert dlg.current_cluster_id() == items[0].cluster_id
-    qtbot.keyClick(dlg.list, Qt.Key.Key_Down)
-    assert dlg.create_person("Bia", "CTO")
-    assert store.segments.get_cluster(items[1].cluster_id)["person_id"] == store.people.find_by_name("Bia")["id"]
-    assert dlg.header.text().startswith("Tudo confirmado")
-    dlg.list.setCurrentRow(1)
-    qtbot.keyClick(dlg, Qt.Key.Key_I)
-    assert store.segments.get_cluster(items[1].cluster_id)["status"] == ClusterStatus.IGNORED
-    dlg.list.setCurrentRow(1)
-    assert dlg.merge_into(items[0].cluster_id) and store.segments.get_cluster(items[1].cluster_id)["merged_into"] == items[0].cluster_id
-    assert dlg.btn_transcript.isEnabled()
-    dlg.finish()
-    assert store.get_meeting(mid)["status"] == MeetingStatus.REVIEWED and dlg.result() == dlg.DialogCode.Accepted
-
-
-def test_transcript_tab_lists_and_click_plays_from_first_word(qtbot, platform, store, monkeypatch):
-    from listener.ui.player import Player
-    from listener.ui.transcript import TranscriptTab
-    from tests.fake_player import FakeOutputs
-
-    mid, items = _processed(platform, store)
-    review.new_person(store, items[0].cluster_id, "Ana", role="CFO")
-    outputs = FakeOutputs()
-    player = Player(store, outputs)
-    dlg = TranscriptTab(store, mid, player=player)
-    qtbot.addWidget(dlg)
-    assert dlg.model.rowCount() == 3 and dlg.model.data(dlg.model.index(0), 0) == "[00:00] Ana — CFO: bom dia pessoal"
-    assert "canal R" in dlg.model.data(dlg.model.index(0), 3)
-    dlg.view.clicked.emit(dlg.model.index(2))
-    assert list(dlg.played) == [(1450, 2890)] and player.requests[0].t_ms == 1450        # primeira palavra 1600 ms - 150 ms
-    assert player.requests[0].end_ms is None and player.requests[0].channel is None        # F5: L e R até parar
-    qtbot.waitUntil(lambda: not player.engine.alive and bool(outputs.opened), timeout=3000)
-    assert len(outputs.opened[0].frames) == (3000 - 1450) * 16                            # do ponto até o fim da reunião
-    store._x("DELETE FROM segments WHERE meeting_id = ?", (mid,))
-    dlg.reload()
-    assert dlg.model.rowCount() == 0 and dlg.status.text().startswith("0 falas")
-
-
-def test_controller_opens_review_when_clusters_exist_and_on_done(qtbot, qapp, platform, store, monkeypatch):
-    from listener.model import JobStatus, JobStep
-    from listener.ui.controller import Controller
-
-    mid, _items = _processed(platform, store)
-    c = Controller(qapp, platform, store)
-    c.tray = None
-    try:
-        job_id = store.jobs.enqueue(mid)                                              # simula um job rodando com clusters gravados
-        store.jobs.claim(pid=7)
-        store.jobs.set_progress(job_id, JobStep.TRANSCRIBE_R, 0.6)
-        c._poll_queue()
-        assert mid in c._reviews and c._reviews[mid].isVisible() and c._reviews[mid].list.count() == 2
-        reloads = c._reviews[mid].reloads
-        c._poll_queue()
-        c._poll_queue()
-        assert len(c._reviews) == 1 and c._reviews[mid].reloads == reloads              # R2-26: sem mudança, sem reload
-        store.segments.insert_clusters([__import__("listener.store.segments", fromlist=["ClusterInsert"]).ClusterInsert(
-            mid, job_id, "R", "SPK_9", 10, None, None, ClusterStatus.UNNAMED)])
-        c._poll_queue()
-        assert c._reviews[mid].reloads == reloads + 1                                  # clusters mudaram: recarrega
-        t = c.open_transcript(mid)                                                     # F5: a reunião aberta, na transcrição
-        assert t.transcript.model.rowCount() == 3 and c.open_transcript(mid) is t        # job vigente: o concluído
-        assert t.tabs.currentWidget() is t.transcript
-        store.jobs.finish(job_id, JobStatus.DONE)
-        notes: list[str] = []
-        monkeypatch.setattr(c, "notify", notes.append)
-        c._poll_queue()
-        assert notes == ["Planejamento: pronta para revisão de falantes."]
-        c._reviews[mid].reject()
-        qtbot.waitUntil(lambda: mid not in c._reviews, timeout=2000)
-    finally:
-        c.emergency_stop()
-
-
 def test_reading_does_not_name_pending_voices_and_merge_into_suggestion_confirms_nobody(platform, store):
     """R2-07/R2-08: a sugestão guardada em `sem_nome` não vira nome na leitura nem pessoa numa mescla."""
     import numpy as np
@@ -294,3 +191,11 @@ def test_ignoring_or_merging_a_confirmed_voice_into_nobody_unlearns_it(platform,
     assert merged["person_id"] is None and merged["status"] == ClusterStatus.UNNAMED      # como no "Ignorar"
     review.confirm(store, second, ana)                                                    # e confirmar de novo ensina de novo
     assert _samples(store, ana)[0] == 2
+
+
+def test_the_voice_card_speaks_percent_and_points():
+    """U-177: o cartão da voz na mesma língua da janela; a margem de 1 diz "1 ponto"."""
+    item = review.ReviewItem(7, "SPK_1", "R", ClusterStatus.AMBIGUOUS, 60_000, 3, "Ana", 0.584, 0.012, None, True)
+    assert item.summary() == "pela voz: Ana (similaridade 58 %, margem 1 ponto)"
+    assert replace(item, similarity=-0.1, margin=None).summary() == "pela voz: Ana (similaridade 0 %)"
+    assert (points(0.0), points(0.03), points(0.105)) == ("0 pontos", "3 pontos", "11 pontos")

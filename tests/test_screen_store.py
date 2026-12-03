@@ -215,3 +215,31 @@ def test_the_settings_the_events_and_pyav_declared():
     lock = [line.split("==")[1].strip() for line in (ROOT / "requirements/windows.txt").read_text(encoding="utf-8").splitlines()
             if line.startswith("av==")]
     assert lock == ["19.0.2"] and SpecifierSet(pin.removeprefix("av")).contains(lock[0])
+
+
+def test_the_check_block_with_and_without_the_screen(store):
+    from listener.screen_rec.report import NO_SCREEN, screen_rec_report
+
+    mid, plain = _meeting(store), _meeting(store)
+    store.screen.ensure_file(mid)
+    for idx, (t0, t1) in enumerate(((0, 60_000), (60_000, 120_000), (125_000, 185_000))):     # 5 s sem tela: o monitor saiu
+        store.screen.insert_chunk(mid, idx=idx, t_start_ms=t0, t_end_ms=t1, frames=60, width=1920, height=1080, codec="libx264",
+                                  data=b"x" * 500_000)
+    store.add_event(mid, 0, EventType.SCREEN_START, {"monitor": 2, "width": 1920, "height": 1080})
+    store.add_event(mid, 120_000, EventType.SCREEN_LOST, {"monitor": 2})
+    store.add_event(mid, 120_000, EventType.SCREEN_STOP, {"reason": "perdido", "frames": 120, "skipped": 2, "failures": 0,
+                                                          "cycle_ms_p95": 120.0})
+    store.add_event(mid, 125_000, EventType.SCREEN_START, {"monitor": 2, "width": 1920, "height": 1080})
+    store.add_event(mid, 150_000, EventType.SCREEN_SWITCH, {"monitor": 1, "width": 1920, "height": 1080})
+    store.add_event(mid, 185_000, EventType.SCREEN_STOP, {"reason": "reuniao", "frames": 60, "skipped": 3, "failures": 1,
+                                                          "cycle_ms_p95": 80.0})
+    with Store.open_readonly(store.base_dir) as ro:
+        out, none = screen_rec_report(ro, mid), screen_rec_report(ro, plain)
+    assert none == {"enabled": False, "note": NO_SCREEN}
+    assert (out["chunks"], out["mb"], out["covered_ms"], out["frames"], out["fps_effective"]) == (3, 1.5, 180_000, 180, 1.0)
+    assert out["mb_per_hour"] == 30.0 and out["gate"]["disk"]["ok"] is True and out["idx_missing"] == 0
+    assert out["gaps"] == {"n": 1, "total_ms": 5000, "list": [{"idx": 2, "t_ms": 120_000, "gap_ms": 5000}]}
+    assert (out["skipped"], out["failures"], out["cycle_ms_p95"]) == (5, 1, 120.0)
+    assert [s["reason"] for s in out["sessions"]] == ["perdido", "reuniao"]
+    assert [(e["t_ms"], e["monitor"]) for e in out["lost"]] == [(120_000, 2)] and len(out["switches"]) == 1 == len(out["starts"]) - 1
+    assert out["sizes"] == ["1920x1080"] and out["codecs"] == ["libx264"]

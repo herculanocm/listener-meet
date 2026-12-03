@@ -1,14 +1,13 @@
 """F5.8: as partes puras de `scripts/build_exe.py`, sem empacotar. O comando do PyInstaller (em pasta, sem console, os
-pacotes que a análise não vê e os fakes de fora); a recusa em duas camadas (o `.exe` aberto, com `opener` injetado, e a
-pasta antiga trocada de lado e devolvida, também quando o build cai, e o `.old` que sobrou); o ICO escrito à mão; a versão do
-arquivo, o commit carimbado e o zip para compartilhar (D-081); o lançador; e a sonda sem caminho do usuário nos erros."""
+pacotes que a análise não vê e os fakes/legado de fora); a recusa em duas camadas (o `.exe` aberto, com `opener` injetado,
+e a pasta antiga trocada de lado e devolvida, também quando o build cai, e o `.old` que sobrou); a versão do arquivo, o
+commit carimbado e o zip para compartilhar (D-081); o lançador; e a sonda sem caminho do usuário nos erros."""
 from __future__ import annotations
 
 import importlib.util
 import json
 import os
 import re
-import struct
 import subprocess
 import sys
 import zipfile
@@ -20,7 +19,6 @@ from typing import Any
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-PNG = b"\x89PNG\r\n\x1a\n"
 
 
 def _load(name: str) -> ModuleType:
@@ -38,16 +36,18 @@ exe_probe = _load("exe_probe")
 
 def test_the_command_is_a_windowed_folder_without_the_fakes():
     cmd = build_exe.pyinstaller_command(Path("launcher.py"), Path("icone.ico"), Path("versao.txt"), ["numpy", "torch"])
-    for flag in ("--onedir", "--windowed", "--clean", "--noconfirm", "--exclude-module=tests", "--collect-submodules=listener",
-                 "--name=listener-meet-core", f"--distpath={build_exe.OUT / 'work' / 'pyinstaller-dist'}", "--icon=icone.ico",
-                 "--version-file=versao.txt", "--hidden-import=truststore", "--hidden-import=exe_probe",
-                 "--copy-metadata=numpy", "--copy-metadata=torch", "--python-option=X utf8"):
+    for flag in ("--onedir", "--windowed", "--clean", "--noconfirm", "--exclude-module=tests", "--exclude-module=PySide6",
+                 "--exclude-module=shiboken6", "--collect-submodules=listener", "--name=listener-meet-core",
+                 f"--distpath={build_exe.OUT / 'work' / 'pyinstaller-dist'}", "--icon=icone.ico", "--version-file=versao.txt",
+                 "--hidden-import=truststore", "--hidden-import=exe_probe", "--copy-metadata=numpy", "--copy-metadata=torch",
+                 "--python-option=X utf8"):
         assert flag in cmd
     for package in ("av", "filelock", "pyannote.audio"):
         assert f"--collect-submodules={package}" in cmd
-    for package in ("listener.ui.icons", "faster_whisper", "pyannote.audio", "lightning"):
+    for package in ("faster_whisper", "pyannote.audio", "lightning"):
         assert f"--collect-data={package}" in cmd
     assert "--onefile" not in cmd and cmd[-1] == "launcher.py" and cmd[1:3] == ["-m", "PyInstaller"]
+    assert build_exe.ICON.is_file()
 
 
 def test_the_refusal_when_the_old_exe_is_open(tmp_path):
@@ -209,20 +209,6 @@ def test_the_old_folder_comes_back_when_the_tauri_build_fails(tmp_path, monkeypa
     assert sorted(p.name for p in dist.parent.iterdir()) == ["listener-meet"]
 
 
-def test_ico_bytes_writes_one_png_per_size():
-    pngs = {256: PNG + b"g" * 30, 16: PNG + b"p", 48: PNG + b"m" * 5}
-    data = build_exe.ico_bytes(pngs)
-    reserved, kind, count = struct.unpack_from("<HHH", data, 0)
-    assert (reserved, kind, count) == (0, 1, 3)
-    seen = []
-    for i in range(count):
-        width, height, colors, _r, planes, bits, size, offset = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
-        assert data[offset:offset + size].startswith(PNG) and (colors, planes, bits) == (0, 1, 32)
-        seen.append((width, height, size))
-    assert seen == [(16, 16, len(pngs[16])), (48, 48, len(pngs[48])), (0, 0, len(pngs[256]))]     # 256 px vira 0
-    assert len(data) == 6 + 16 * 3 + sum(len(p) for p in pngs.values())
-
-
 def test_the_file_version_has_four_integer_parts():
     assert build_exe.version_tuple("0.4.0") == (0, 4, 0, 0)
     assert build_exe.version_tuple("1.2.3.4.5") == (1, 2, 3, 4)
@@ -329,24 +315,21 @@ def test_the_probe_errors_carry_no_user_path():
     assert exe_probe.scrub("sem caminho", "", "") == "sem caminho"
 
 
-def test_the_verdict_needs_the_jpeg_plugin_of_qt(qapp, platform, monkeypatch):
-    """F5.21 (A-36; R-09 da revisão do L3): o `qt()` lê o plugin JPEG do Qt de verdade, e sem ele o `.exe` não passa."""
-    from PySide6.QtGui import QImageWriter
-
-    import listener.platform
-    from listener.ui import common, theme
-
-    monkeypatch.setattr(listener.platform, "get_platform", lambda: platform)    # fora do Windows, a plataforma falsa
-    for module, name in ((theme, "apply"), (theme, "release"), (common, "install_translations")):
-        monkeypatch.setattr(module, name, lambda *_a, **_k: None)               # o `QApplication` é de todos os testes
-    report = {"stack": {"numpy": {"ok": True}}, "pyannote": {"ok": True}, "child_utf8_mode": {"value": "1"}, "tests_in_build": False,
-              "qt": {"effective_style": "fusion", "expected_style": "fusion", "pt_BR": True, "jpeg": True}}
-    assert exe_probe.verdict(report)
-    report["qt"]["jpeg"] = False
-    assert not exe_probe.verdict(report)
-    assert exe_probe.qt()["jpeg"] is True
-    monkeypatch.setattr(QImageWriter, "supportedImageFormats", staticmethod(list))
-    assert exe_probe.qt()["jpeg"] is False
+def test_the_verdict_requires_stack_utf8_and_no_tests_or_pyside6():
+    """Aceite 5: pilha, pyannote e UTF-8 no filho precisam passar, sem `tests` nem `PySide6` no build."""
+    base: dict[str, Any] = {
+        "stack": {"torch": {"ok": True}, "faster_whisper": {"ok": True}},
+        "pyannote": {"ok": True},
+        "child_utf8_mode": {"value": "1"},
+        "tests_in_build": False,
+        "pyside6_in_build": False,
+    }
+    assert exe_probe.verdict(base) is True
+    assert exe_probe.verdict({**base, "stack": {"torch": {"ok": False}}}) is False
+    assert exe_probe.verdict({**base, "pyannote": {"ok": False}}) is False
+    assert exe_probe.verdict({**base, "child_utf8_mode": {"value": "0"}}) is False
+    assert exe_probe.verdict({**base, "tests_in_build": True}) is False
+    assert exe_probe.verdict({**base, "pyside6_in_build": True}) is False
 
 
 def test_msvc_env_prepends_sdk_paths_and_is_file_writable(tmp_path):

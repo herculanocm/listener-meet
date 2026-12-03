@@ -1,15 +1,14 @@
 """F5.9 (item 4, pergunta 1): o app que não abre cai no sistema inteiro com `source_change{fallback, fallback_exe}`, e a
 gravação volta sozinha ao app quando a raiz nova dele aparece (`source_change{back}`), em até 5 s e fechando o loopback
 do sistema antes (A-15); a raiz que já falhou não é tentada de novo (cada tentativa fecharia o sistema: um buraco a cada
-5 s); a troca manual apaga `fallback_exe` e encerra a volta (D-067); a linha de alerta mostra o caso; o R perdido durante
-o fallback tenta o app antes do sistema."""
+5 s); a troca manual apaga `fallback_exe` e encerra a volta (D-067); o R perdido durante o fallback tenta o app antes do
+sistema."""
 from __future__ import annotations
 
 import logging
 
 from listener.capture.recorder import Recorder, SourceSpec
 from listener.model import DeviceReason, EventType, Health
-from listener.ui.recording_alerts import FALLBACK_TEXT, alert_line
 from tests.conftest import make_config
 from tests.fake_platform import FakePlatform
 
@@ -30,9 +29,9 @@ def _recorder(platform: FakePlatform, store, source: SourceSpec | None = None) -
     return Recorder(platform, store, store.create_meeting(None, None, None, None), cfg, clock=platform.clock, inline_worker=True)
 
 
-def test_the_app_that_does_not_open_falls_back_with_the_event_and_the_alert(tmp_path, store, caplog):
-    """O fallback no `start()`: um `source_change{fallback, fallback_exe}` só; o alerta "app sem loopback"; a raiz que
-    falhou segue lá e não é tentada de novo; `reopen_output` preserva o `fallback_exe`."""
+def test_the_app_that_does_not_open_falls_back_with_the_event(tmp_path, store, caplog):
+    """O fallback no `start()`: um `source_change{fallback, fallback_exe}` só; a raiz que falhou segue lá e não é
+    tentada de novo; `reopen_output` preserva o `fallback_exe`."""
     platform = FakePlatform(tmp_path, app_fail=True)
     rec = _recorder(platform, store)
     rec.start()
@@ -40,8 +39,6 @@ def test_the_app_that_does_not_open_falls_back_with_the_event_and_the_alert(tmp_
     assert rec.source.kind == "system" and rec.source.fallback_exe == EXE and rec.health()["R"] == Health.OK
     changes = _source_changes(store, rec.meeting_id)
     assert len(changes) == 1 and (changes[0]["reason"], changes[0]["fallback_exe"], changes[0]["kind"]) == ("fallback", EXE, "system")
-    line = alert_line(rec, rec.health(), None, None)
-    assert line is not None and line.text == FALLBACK_TEXT and line.button == "Dispositivos…"
     rec.check_devices()
     platform.pump(5.1)
     rec.check_devices()                                        # a raiz que falhou (4242) segue lá: nada a tentar
@@ -99,7 +96,6 @@ def test_the_source_goes_back_to_the_app_when_its_new_root_appears(tmp_path, sto
     rec.check_devices()
     platform.pump(0.5)
     assert (rec.source.kind, rec.source.pid, rec.source.fallback_exe) == ("app", 4243, "") and rec.health()["R"] == Health.OK
-    assert alert_line(rec, rec.health(), None, None) is None
     changes = _source_changes(store, rec.meeting_id)
     assert [c["reason"] for c in changes] == ["fallback", "back"] and (changes[1]["pid"], changes[1]["fallback_exe"]) == (4243, "")
     assert platform.loopbacks[-1].stop_calls == 1              # o loopback do sistema fechou antes (A-15)
@@ -124,7 +120,6 @@ def test_a_manual_switch_ends_the_return_and_a_manual_app_that_fails_is_a_fallba
     rec.check_devices()
     platform.pump(0.3)
     assert rec.source.kind == "system" and len(_source_changes(store, rec.meeting_id)) == 2
-    assert alert_line(rec, rec.health(), None, None) is None
     rec.stop()
     platform.app_fail = True
     other = _recorder(platform, store, SYSTEM)

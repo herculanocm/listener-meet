@@ -1,11 +1,11 @@
-"""F5.7 (L2), a matriz do Aceite 1, parte 1: quando cada regra avisa (`listener/ui/call_rules.py`, sem Qt). Relógio
+"""F5.7 (L2), a matriz do Aceite 1, parte 1: quando cada regra avisa (`listener/detect/call_rules.py`). Relógio
 manual, uma leitura por segundo; o sensor é de mentira."""
 from __future__ import annotations
 
 import pytest
 
+from listener.detect.call_rules import CallRules, Params, Prompt, default_apps, rule_for
 from listener.platform.base import KIND_BROWSER, KIND_MEETING, AppAudio, WatchedApp
-from listener.ui.call_rules import CallRules, Params, Prompt, default_apps, rule_for
 from tests.fake_activity import FAKE_WATCHED
 from tests.fake_calls import Calls, act, chrome, discord, teams, whatsapp, zoom
 
@@ -207,7 +207,7 @@ def test_the_rules_never_record():
     import ast
     import inspect
 
-    from listener.ui import call_rules
+    from listener.detect import call_rules
 
     tree = ast.parse(inspect.getsource(call_rules))
     names = {n.attr if isinstance(n, ast.Attribute) else n.id for n in ast.walk(tree) if isinstance(n, (ast.Attribute, ast.Name))}
@@ -222,7 +222,7 @@ def test_the_generic_rules_bring_no_executable_of_a_system():
     import ast
     import inspect
 
-    from listener.ui import call_rules
+    from listener.detect import call_rules
 
     watched = (WatchedApp("discord", "Discord", KIND_MEETING), WatchedApp("zoom", "Zoom", KIND_MEETING),
                WatchedApp("firefox", "Firefox", KIND_BROWSER))

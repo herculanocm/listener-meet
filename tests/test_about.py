@@ -74,14 +74,14 @@ def test_the_credits_list_every_main_library_without_importing_it():
     assert [name for name, _lic in shown] == [c.name for c in about.CREDITS]
     assert all(lic and len(lic) <= about.LICENSE_MAX for _name, lic in shown)
     names = {c.name for c in about.CREDITS}
-    assert {"Qt for Python (PySide6)", "SQLite", "faster-whisper", "pyannote.audio", "NumPy"} <= names
+    assert {"SQLite", "faster-whisper", "pyannote.audio", "NumPy"} <= names
     assert {name for name in HEAVY if name in sys.modules} == before                       # metadata não importa a biblioteca
     assert dict(shown)["SciPy"] == "BSD-3-Clause"                       # a metadata traz o texto inteiro: a reserva
 
 
 def test_the_support_info_has_versions_and_the_system_but_no_path():
-    text = about.support_info("3.12.10", "6.12.0", "Windows 11 Version 25H2")
-    assert text == f"listener-meet {about.VERSION}+dev\nPython 3.12.10\nQt 6.12.0\nSistema: Windows 11 Version 25H2"
+    text = about.support_info("3.12.10", "Windows 11 Version 25H2")
+    assert text == f"listener-meet {about.VERSION}+dev\nPython 3.12.10\nSistema: Windows 11 Version 25H2"
     assert "\\" not in text and "/" not in text
 
 
@@ -92,6 +92,6 @@ def test_the_build_id_comes_from_the_stamp_the_build_puts_in_the_package(tmp_pat
     assert (about.build_id(), about.version_label()) == ("dev", f"{about.VERSION} · dev")
     (tmp_path / about.STAMP_FILE).write_text("45fb4ad\n", encoding="utf-8")
     assert (about.build_id(), about.version_label()) == ("45fb4ad", f"{about.VERSION} · 45fb4ad")
-    assert about.support_info("3.12.10", "6.12.0", "Windows").startswith(f"listener-meet {about.VERSION}+45fb4ad\nPython ")
+    assert about.support_info("3.12.10", "Windows").startswith(f"listener-meet {about.VERSION}+45fb4ad\nPython ")
     (tmp_path / about.STAMP_FILE).write_text(" \n", encoding="utf-8")
     assert about.build_id() == "dev"

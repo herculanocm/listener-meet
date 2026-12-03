@@ -326,8 +326,6 @@ def test_a_request_follows_the_job_restored_by_the_undo(platform, store):
 def test_bind_never_holds_a_request_to_a_dead_processing(platform, store):
     """R-01: preso a um processamento cancelado ou com erro e sem substituto, o pedido vai para o próximo (a tela não promete
     "sai quando o processamento terminar"); com substituto, para ele."""
-    from listener.ui.llm_ask import submit
-
     mid = _record(platform, store)
     _provider_ready(store)
     dead = store.jobs.enqueue(mid)
@@ -338,14 +336,15 @@ def test_bind_never_holds_a_request_to_a_dead_processing(platform, store):
     assert _claim(store) == err
     store.jobs.finish(err, JobStatus.ERROR, error="falhou")
     assert _ask(store, mid, ["minutes"], after=err).outcome == llm_requests.Outcome.NEXT
-    assert submit(store, mid, ["minutes"], Mode.NOW, "teste").message == "Ata: sai quando a reunião for processada."
+    nxt = llm_requests.request(store, mid, ["minutes"], Mode.NOW, "teste")
+    assert nxt.outcome == llm_requests.Outcome.NEXT and nxt.after_job_id is None and nxt.job_id is None
     old = store.jobs.enqueue(mid)
     assert _claim(store) == old
     new = reprocess.request_reprocess(store, mid, "en").job_id                       # o que roda é cancelado e substituído
     res = _ask(store, mid, ["executive"], after=old)
     assert res.outcome == llm_requests.Outcome.BOUND and res.after_job_id == new
-    bound = submit(store, mid, ["executive"], Mode.NOW, "teste").message
-    assert bound == "Resumo executivo: sai quando o processamento da reunião terminar."
+    bound = llm_requests.request(store, mid, ["executive"], Mode.NOW, "teste")
+    assert bound.outcome == llm_requests.Outcome.BOUND and bound.after_job_id == new and bound.job_id is None
 
 
 def test_a_failed_chain_keeps_the_request_and_the_next_request_chains_first(platform, store, monkeypatch):
@@ -374,9 +373,7 @@ def test_a_failed_chain_keeps_the_request_and_the_next_request_chains_first(plat
 
 def test_without_a_key_at_the_end_the_request_stays_and_comes_out_with_the_key(platform, store):
     """R-04: a chave sai entre o pedido e o fim do processamento: nada é gasto nem marcado, o pedido segue "pedido"; o "agora"
-    sem chave tem a mensagem dele; com a chave de volta, o próximo pedido encadeia e leva o de antes."""
-    from listener.ui.llm_ask import submit
-
+    sem chave tem a recusa dele; com a chave de volta, o próximo pedido encadeia e leva o de antes."""
     mid = _record(platform, store)
     _provider_ready(store)
     job = store.jobs.enqueue(mid)
@@ -384,8 +381,8 @@ def test_without_a_key_at_the_end_the_request_stays_and_comes_out_with_the_key(p
     store.providers.update_provider("gemini", api_key="")
     assert _heavy(store) == job and _llm(store, mid) == [] and not _events(store, mid, EventType.LLM_RELEASED)
     assert llm_requests.request_state(store, mid, Species.MINUTES).state == State.REQUESTED
-    refused = submit(store, mid, ["minutes"], Mode.NOW, "teste")
-    assert (refused.job_id, refused.message) == (None, llm_requests.NO_KEY)
+    refused = llm_requests.request(store, mid, ["minutes"], Mode.NOW, "teste")
+    assert (refused.job_id, refused.outcome, refused.refused) == (None, llm_requests.Outcome.REFUSED, llm_requests.NO_KEY)
     _provider_ready(store)
     other = _ask(store, mid, ["executive"])
     assert [_tasks(store, j["id"]) for j in _llm(store, mid)] == [["identify", "title", "revise"], ["minutes", "executive"]]
@@ -424,3 +421,37 @@ def test_a_names_request_carried_by_the_reprocessing_waits_again(platform, store
     deferred = summary_gate.deferred(store, mid)
     assert deferred is not None and deferred.parent_job_id == rep and deferred.tasks == ("minutes",)
     assert [_tasks(store, j["id"]) for j in _llm(store, mid) if j["status"] == JobStatus.PENDING] == [["identify", "revise"]]
+
+
+def test_a_failure_on_a_replaced_transcript_is_not_failed_and_the_retry_asks(platform, store):
+    """L1b R-01: a falha sobre uma transcrição que o reprocessamento trocou deixa de ser "falhou" e passa a "desatualizado"."""
+    mid = _record(platform, store)
+    _provider_ready(store)
+    _pipeline(store, mid)
+    _run_llm(store)                                                                  # o núcleo
+    assert llm_requests.request(store, mid, ["minutes"], Mode.NOW, "teste").job_id is not None
+    _run_llm(store)                                                                  # uma ata existe
+    for _ in range(2):
+        assert llm_requests.request(store, mid, ["minutes"], Mode.NOW, "teste").job_id is not None
+        failed = store.jobs.claim(pid=2, kinds=("llm",))
+        assert failed is not None
+        store.jobs.finish(int(failed["id"]), JobStatus.ERROR, error="Ata falhou: tempo esgotado")
+        assert llm_requests.request_state(store, mid, Species.MINUTES).state == State.FAILED
+    job = reprocess.request_reprocess(store, mid, "en").job_id
+    assert job is not None and _heavy(store) == job
+    after = llm_requests.request_state(store, mid, Species.MINUTES)
+    assert after.state == State.STALE and llm_request_state.STALE_JOB in after.reasons   # não é mais "falhou"
+    retried = llm_requests.request(store, mid, ["minutes"], Mode.NOW, "teste")
+    assert retried.job_id is not None and retried.outcome == llm_requests.Outcome.QUEUED
+
+
+def test_the_cost_includes_the_core_left_pending_by_a_processing_without_a_key(platform, store):
+    """L1b: processada sem chave, o primeiro pedido leva identidade, título e revisada na frente da ata, contados no custo."""
+    mid = _record(platform, store)
+    _pipeline(store, mid)                                                            # sem chave: o encadeamento fica pendente
+    _provider_ready(store)
+    pending = llm_requests.estimate(store, mid, ["minutes"])
+    assert pending.core == ("identify", "title", "revise") and pending.tasks == ("minutes",)
+    assert llm_requests.request(store, mid, ["minutes"], Mode.NOW, "teste").job_id is not None
+    chained = llm_requests.estimate(store, mid, ["minutes"])
+    assert chained.core == () and chained.usd is not None and pending.usd is not None and pending.usd > chained.usd

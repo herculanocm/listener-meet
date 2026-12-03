@@ -1,5 +1,5 @@
-"""F6.2 Lote 6.2A (D-124, U-195): aprendizado de estilo da ata, termos corrigidos, `minutes.memo`,
-campos opcionais em `minutes.py`/`title.py` e UI em `settings_prompts.py`."""
+"""F6.2 Lote 6.2A (D-124, U-195): aprendizado de estilo da ata, termos corrigidos, `minutes.memo` e
+campos opcionais em `minutes.py`/`title.py`."""
 from __future__ import annotations
 
 import logging
@@ -235,61 +235,3 @@ def test_minutes_and_title_prompts_stay_byte_identical_when_optional_fields_empt
     )
     assert "Títulos curtos com sigla." in filled_title[1].text
     assert "- Reunião geral -> Comitê FIDC Q4" in filled_title[1].text
-
-
-# ---------------------------------------------------------------- UI Configurações -> Prompts (U-195)
-@pytest.fixture
-def platform(tmp_path: Any, clock: Any) -> Any:
-    from tests.fake_platform import FakePlatform
-
-    return FakePlatform(tmp_path, clock=clock, r_format=(16000, 1), system_format=(16000, 1))
-
-
-def test_settings_prompts_minutes_memo_box_and_suggested_terms(qtbot: Any, store: Store, platform: Any) -> None:
-    from listener.ui.settings_min import SettingsDialog
-    from listener.ui.settings_prompts import TASKS
-
-    assert TASKS[LlmTask.MINUTES_MEMO][0] == "Memorando da ata"
-    store.set_setting("minutes.memo", "Atas curtas e objetivas.")
-    store.set_setting("minutes.memo_at", "2026-11-22T15:30:00-03:00")
-    store.set_setting("minutes.memo_edits", "5")
-    store.set_setting("suggest.memo", "Prefere perguntas.")
-    m1 = _seed_meeting(store, title="Revisão FIDC", title_llm="Revisão fidec")
-    _seed_minutes(store, m1, "Analisar fidec.", "Analisar FIDC.")
-
-    dlg = SettingsDialog(store, platform, {})
-    qtbot.addWidget(dlg)
-    dlg.prompt_page_shown(dlg.prompt_page)
-
-    pane = dlg.select_prompt(LlmTask.MINUTES_MEMO)
-    assert pane.memo is not None and pane.terms_box is not None
-    assert pane.memo.edit.toPlainText() == "Atas curtas e objetivas."
-    assert "22/11/2026 às 15:30 com 5 edições" in pane.memo.info.text()
-    assert pane.memo.learn_box is not None and pane.memo.learn_box.isChecked() is True
-
-    pane.memo.edit.setPlainText("x" * 601)
-    problem = dlg.prompt_problem()
-    assert problem is not None and problem[0].endswith("o memorando tem 601 caracteres; o limite é 600.")
-    pane.memo.clear.click()
-    assert pane.memo.edit.toPlainText() == "" and dlg.prompt_problem() is None
-    pane.memo.edit.setPlainText("Atas em tópicos sem ações genéricas.")
-    pane.memo.learn_box.setChecked(False)
-
-    # CP3: promover termo corrigido exige clique explícito e sobrevive a `SettingsPane.save()` (`dlg._save()`)
-    dlg.editors["pipeline.glossary"].show("TermoManual")
-    assert "FIDC" in pane.terms_box.buttons and "FIDC" not in store.get_setting("pipeline.glossary")
-    pane.terms_box.buttons["FIDC"].click()
-    assert "FIDC" in store.get_setting("pipeline.glossary")
-    assert "FIDC" in dlg.editors["pipeline.glossary"].raw() and "TermoManual" in dlg.editors["pipeline.glossary"].raw()
-    assert "FIDC" not in pane.terms_box.buttons
-
-    # suggest_memo segue funcionando em paralelo sem interferência
-    sug_pane = dlg.select_prompt(LlmTask.SUGGEST_MEMO)
-    assert sug_pane.memo is not None and sug_pane.memo.edit.toPlainText() == "Prefere perguntas."
-    sug_pane.memo.edit.setPlainText("Opções curtas.")
-
-    assert dlg._save() is True
-    assert "FIDC" in store.get_setting("pipeline.glossary") and "TermoManual" in store.get_setting("pipeline.glossary")
-    assert store.get_setting("minutes.memo") == "Atas em tópicos sem ações genéricas."
-    assert store.get(SPECS["minutes.learn"]) is False
-    assert store.get_setting("suggest.memo") == "Opções curtas."

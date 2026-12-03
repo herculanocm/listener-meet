@@ -222,10 +222,6 @@ class FakePlatform(Platform):
         return Frame(img.tobytes(), w, h, w * 4)
 
     @override
-    def ui_style(self) -> str:
-        return "Fusion"                                       # F5.4 (A-03): o offscreen não tem o `windows11`
-
-    @override
     def list_input_devices(self) -> list[AudioDevice]:
         return list(self.devices)
 

@@ -1,11 +1,10 @@
 """F5.3 L1, trocar o idioma de uma reunião gravada (U-046, A-05, A-06, perguntas 3 e 9): o helper único de reprocessar
 (gravando recusa; pendente só troca o idioma do job e solta as janelas já transcritas; rodando cancela e reenfileira; o
-"Reprocessar" da fila não duplica um ativo); o runner grava `meetings.language` com `revisions` só ao concluir (cancelado
-ou com erro, fica o antigo); depois da troca, todas as tarefas da LLM entram como pedido manual, sem a espera da U-042 e sem
-o corte do alerta de custo, mesmo com as automáticas desligadas; a reunião aberta mostra o idioma, pergunta com tempo e
-custo e mostra "pt-BR → en (reprocessando)". R-08: voltar ao idioma que a reunião já tem desfaz a troca ainda não aplicada
-sem custo a mais (o job criado só para ela sai, na fila ou rodando; um processamento que já existia volta a ser o que era),
-e o botão volta a oferecer o outro idioma."""
+reprocessamento comum não duplica um ativo); o runner grava `meetings.language` com `revisions` só ao concluir (cancelado ou
+com erro, fica o antigo); depois da troca, o núcleo da LLM entra como pedido manual, sem a espera da U-042 e sem o corte do
+alerta de custo, mesmo com as automáticas desligadas. R-08: voltar ao idioma que a reunião já tem desfaz a troca ainda não
+aplicada sem custo a mais (o job criado só para ela sai, na fila ou rodando; um processamento que já existia volta a ser o
+que era)."""
 from __future__ import annotations
 
 import json
@@ -13,7 +12,7 @@ import json
 import pytest
 
 from listener.llm.types import LlmTask
-from listener.model import EventType, JobKind, JobStatus, MeetingStatus, SummaryKind
+from listener.model import EventType, JobKind, JobStatus, SummaryKind
 from listener.pipeline import reprocess, summary_gate
 from listener.pipeline.llm_steps import TASKS_AFTER_MEETING
 from listener.pipeline.runner import JobRunner
@@ -104,24 +103,12 @@ def test_running_is_cancelled_and_requeued_and_the_language_lands_only_when_done
     assert store.segments.current_job_id(mid) == job
 
 
-def test_the_queue_reprocess_goes_through_the_helper(qtbot, store):
-    from listener.ui.queue import QueueDialog
-
-    mid = store.create_meeting("t", None, None, None)                                # gravando: o helper recusa
-    store.jobs.enqueue(mid)
-    dlg = QueueDialog(store)
-    qtbot.addWidget(dlg)
-    dlg.table.selectRow(0)
-    assert dlg.reprocess_selected() is None and "sendo gravada" in dlg.message.text() and len(store.jobs.for_meeting(mid)) == 1
-
-
 # ---------------------------------------------------------------- as tarefas da LLM depois da troca (A-06; F5.6 item 12)
-def test_after_a_language_change_only_the_core_goes_as_a_manual_request(qtbot, qapp, platform, store):
+def test_after_a_language_change_only_the_core_goes_as_a_manual_request(platform, store):
     """F5.6 (A-05, item 12): a troca refaz só o núcleo (identidade, título, revisada) como pedido manual; ata, executivo e
     pré-resumo ficam "desatualizados" pelo idioma, sem job nem adiamento."""
     from listener.pipeline import llm_requests
     from listener.store.summaries import SummaryInsert
-    from listener.ui.controller import Controller
 
     mid = _processed(platform, store, "pt")                                          # sem chave: nenhum job llm ainda
     old = store.segments.current_job_id(mid)
@@ -141,13 +128,8 @@ def test_after_a_language_change_only_the_core_goes_as_a_manual_request(qtbot, q
     states = llm_requests.request_states(store, mid)
     for sp in llm_requests.Species:
         assert states[sp].state == llm_requests.State.STALE and "idioma" in states[sp].reasons and "transcrição" in states[sp].reasons
-    c = Controller(qapp, platform, store)
-    c.tray = None
     store.set_setting("llm.auto_tasks", True)
-    try:
-        assert not c._summary_waits(mid)                                             # o mesmo critério do worker: sem pedido
-    finally:
-        c.emergency_stop()
+    assert not llm_requests.summary_waits(store, mid)                                # o mesmo critério do worker: sem pedido
 
 
 def test_the_manual_core_after_the_change_skips_nothing_and_comes_out_in_english(platform, store):
@@ -163,45 +145,6 @@ def test_the_manual_core_after_the_change_skips_nothing_and_comes_out_in_english
     assert {r.task for r in fake.requests} == {"identify", "title", "revise"}       # F5.6: nada de ata sem pedido
     assert store.summaries.current(mid, SummaryKind.MINUTES) is None and fake.calls(LlmTask.REVISE)
     assert "em inglês." in fake.calls(LlmTask.TITLE)[0].messages[0].text                # o título no idioma novo
-
-
-# ---------------------------------------------------------------- a reunião aberta (U-046)
-def test_the_open_meeting_shows_the_language_and_asks_before_reprocessing(qtbot, platform, store):
-    from listener.ui.meeting import MeetingWindow
-    from listener.ui.meeting_language import RECORDING_TIP, change_question
-
-    mid = _processed(platform, store, "pt")
-    assert "sem chave da IA" in change_question(store, mid, "en")
-    _provider_ready(store)
-    launched: list[bool] = []
-    win = MeetingWindow(store, mid, on_launch=launched.append)
-    qtbot.addWidget(win)
-    bar = win.language_bar
-    assert bar.text == "Idioma: pt-BR" and bar.action.text() == "Trocar para Inglês (en)…" and bar.action.isEnabled()
-    asked: list[tuple[str, str]] = []
-
-    def no(_parent, text, yes, _boxes=None):                                         # None: cancelou
-        asked.append((text, yes))
-
-    bar.confirm = no
-    bar.action.trigger()
-    text, yes = asked[0]
-    assert yes == "Reprocessar em Inglês (en)" and not reprocess.active_jobs(store, mid) and launched == []
-    assert "Tempo estimado: " in text and "refaz a separação de vozes" in text and "custo estimado: US$" in text
-    assert "desatualizados" in text and "versão anterior" not in text and "pré-resumo" not in text      # F5.6 (R-06)
-    assert "marque abaixo" in text                                                   # F5.6 L1b (A-49): as caixas
-    assert "refaz o título, a identificação das vozes e a transcrição revisada" in text
-    bar.confirm = lambda *_a: frozenset()
-    bar.action.trigger()
-    job = reprocess.pending_language(store, mid)
-    assert job is not None and job[1] == "en" and launched == [False] and f"job {job[0]}" in win.message.text()
-    assert bar.text == "Idioma: pt-BR → en (reprocessando)" and bar.action.text() == "Voltar para Português (pt-BR)…"
-    _done, status = _run_heavy(store, FakeDeps(SCRIPT_EN))
-    win.reload()
-    assert status == JobStatus.DONE and bar.text == "Idioma: en" and bar.action.text() == "Trocar para Português (pt-BR)…"
-    store.meetings.set_status(mid, MeetingStatus.RECORDING)                          # gravando: desabilitado
-    win.reload_header()
-    assert not bar.action.isEnabled() and bar.action.toolTip() == RECORDING_TIP
 
 
 # ---------------------------------------------------------------- desfazer a troca ainda não aplicada (R-08)
@@ -252,52 +195,3 @@ def test_undoing_a_change_already_running_stops_it_and_keeps_what_existed(platfo
     assert store.jobs.cancel_requested(swap.job_id) and back.job_id not in (None, swap.job_id)
     redo = store.jobs.get(back.job_id)
     assert redo["kind"] == JobKind.REPROCESS and redo["status"] == JobStatus.PENDING and reprocess.target_language(redo) is None
-
-
-def test_the_open_meeting_offers_to_undo_and_then_the_other_language_again(qtbot, platform, store):
-    from listener.ui.meeting import MeetingWindow
-
-    mid = _processed(platform, store, "pt")
-    win = MeetingWindow(store, mid)
-    qtbot.addWidget(win)
-    bar = win.language_bar
-    asked: list[tuple[str, str]] = []
-
-    def yes(_parent, text, button, _boxes=None):
-        asked.append((text, button))
-        return frozenset()
-
-    bar.confirm = yes
-    bar.action.trigger()                                                                # pt-BR -> en, na fila
-    assert bar.text == "Idioma: pt-BR → en (reprocessando)" and bar.action.text() == "Voltar para Português (pt-BR)…"
-    bar.action.trigger()                                                                # desistiu antes de rodar
-    text, button = asked[-1]
-    assert button == "Desfazer a troca" and text.startswith("Desfazer a troca para Inglês (en)?") and "Tempo estimado" not in text
-    assert "a IA não refaz nada" in text and "desfeita" in win.message.text()
-    assert bar.text == "Idioma: pt-BR" and bar.action.text() == "Trocar para Inglês (en)…" and not reprocess.active_jobs(store, mid)
-
-
-def test_a_cancelled_or_failed_language_change_leaves_the_reprocessing_header(qtbot, qapp, platform, store, monkeypatch):
-    """R-07: a troca de idioma cancelada na fila ou que termina com erro não deixa a reunião aberta em "(reprocessando)" com
-    o botão oferecendo o idioma errado: o polling da fila relê o cabeçalho dela quando um job da reunião acaba assim."""
-    from listener.ui.controller import Controller
-
-    mid = _processed(platform, store, "pt")
-    c = Controller(qapp, platform, store)
-    c.tray = None
-    monkeypatch.setattr(c, "notify", lambda _text: None)
-    try:
-        bar = c.open_meeting(mid).language_bar
-        for end in ("cancelado", "erro"):
-            job = reprocess.request_reprocess(store, mid, "en").job_id
-            assert job is not None
-            bar.reload()
-            assert bar.text == "Idioma: pt-BR → en (reprocessando)"
-            if end == "cancelado":
-                assert store.jobs.request_cancel(job) == JobStatus.CANCELLED
-            else:
-                store.jobs.finish(job, JobStatus.ERROR, "falhou")
-            c._poll_queue()
-            assert (bar.text, bar.action.text()) == ("Idioma: pt-BR", "Trocar para Inglês (en)…"), end
-    finally:
-        c.emergency_stop()

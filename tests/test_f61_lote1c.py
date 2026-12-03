@@ -1,6 +1,6 @@
 """F6.1 Lote 6.1C (D-122, U-193, U-194): resumos de tela na ata (direta e hierárquica por janela de bloco),
-reconciliação de ações abertas entre reuniões (sem fechar automaticamente, CP3), faixa de confirmação/descarte em
-`ActionsTab` e aviso explícito de busca lexical (`hybrid=False`) no agente semântico."""
+reconciliação de ações abertas entre reuniões (sem fechar automaticamente, CP3) e aviso explícito de busca lexical
+(`hybrid=False`) no agente semântico."""
 from __future__ import annotations
 
 import json
@@ -221,68 +221,9 @@ def test_runner_persists_resolved_actions_without_closing_old_action(store: Stor
     saved = json.loads(str((store.summaries.current(m2, SummaryKind.MINUTES) or {}).get("data_json") or "{}"))
     assert len(saved["resolved_actions"]) == 1 and saved["resolved_actions"][0]["segment_ids"] == [seg_ids[0]]
     assert len(pending_proposals(store, m2)) == 1
-
-
-def _seed_proposals(store: Store) -> tuple[int, int, int, int]:
-    ana = store.people.create_person("Ana")
-    m1, j1, _ = _meeting_with_segments(store, "Reunião 1", [(0, 1000, "oi", ana)])
-    s1 = store.summaries.insert(SummaryInsert(m1, SummaryKind.MINUTES, "{}", "# Ata 1", "gemini", "m", "minutes/2.0", j1, None, "pt"))
-    a_done, a_ignore, a_disc = store.actions.insert_many([
-        ActionInsert(m1, s1, "Enviar relatório", "Ana", ana, "2026-10-15", 1000, None, j1),
-        ActionInsert(m1, s1, "Falar com jurídico", "Ana", ana, "2026-10-16", 2000, None, j1),
-        ActionInsert(m1, s1, "Abrir chamado antigo", "Ana", ana, None, 3000, None, j1),
-    ])
-    m2, j2, _ = _meeting_with_segments(store, "Reunião 2", [(0, 1000, "oi", ana)])
-    data = {
-        "context": "ok", "decisions": [], "actions": [], "highlights": [], "open_points": [], "next_steps": [],
-        "resolved_actions": [
-            {"action_id": a_done, "status": "feita", "reason": "Enviado por e-mail", "segment_ids": [],
-             "text": "Enviar relatório", "owner": "Ana", "meeting_title": "Reunião 1"},
-            {"action_id": a_ignore, "status": "feita", "reason": "Falso positivo", "segment_ids": [],
-             "text": "Falar com jurídico", "owner": "Ana", "meeting_title": "Reunião 1"},
-            {"action_id": a_disc, "status": "descartada", "reason": "Cancelado na reunião", "segment_ids": [],
-             "text": "Abrir chamado antigo", "owner": "Ana", "meeting_title": "Reunião 1"},
-        ],
-    }
-    store.summaries.insert(SummaryInsert(m2, SummaryKind.MINUTES, json.dumps(data, ensure_ascii=False), "# Ata 2",
-                                         "gemini", "m", "minutes/2.0", j2, None, "pt"))
-    return m2, a_done, a_ignore, a_disc
-
-
-def test_actions_tab_proposals_confirm_and_ignore(qtbot: Any, store: Store):
-    pytest.importorskip("PySide6")
-    from PySide6.QtWidgets import QPushButton
-
-    from listener.ui.actions_table import ActionsTab
-
-    m2, a_done, a_ignore, a_disc = _seed_proposals(store)
-    edited: list[bool] = []
-    tab = ActionsTab(store, m2, on_edited=lambda: edited.append(True))
-    qtbot.addWidget(tab)
-    tab.show()
-    tab.reload()
-    assert tab.proposals_box.isVisible()
-
-    btn_done = next(b for b in tab.proposals_box.findChildren(QPushButton)
-                    if b.text() == "Marcar como feita" and b.property("proposal_action_id") == a_done)
-    btn_done.click()
-    assert (store.actions.get(a_done) or {}).get("status") == ActionStatus.DONE and edited == [True]
-
-    btn_ign = next(b for b in tab.proposals_box.findChildren(QPushButton)
-                   if b.text() == "Ignorar" and b.property("proposal_action_id") == a_ignore)
-    btn_ign.click()
-    assert (store.actions.get(a_ignore) or {}).get("status") == ActionStatus.OPEN
-
-    btn_disc = next(b for b in tab.proposals_box.findChildren(QPushButton)
-                    if b.text() == "Marcar como descartada" and b.property("proposal_action_id") == a_disc)
-    btn_disc.click()
-    assert (store.actions.get(a_disc) or {}).get("status") == ActionStatus.DISCARDED
-    assert not tab.proposals_box.isVisible() and pending_proposals(store, m2) == []
-
-    tab2 = ActionsTab(store, m2)
-    qtbot.addWidget(tab2)
-    tab2.reload()
-    assert not tab2.proposals_box.isVisible() and ignore_proposal(store, m2, a_ignore) is False
+    assert ignore_proposal(store, m2, old_aid) is True
+    assert pending_proposals(store, m2) == [] and (store.actions.get(old_aid) or {}).get("status") == ActionStatus.OPEN
+    assert ignore_proposal(store, m2, old_aid) is False
 
 
 # ---------------------------------------------------------------- 3. Agente semântico e hybrid=False (U-194)

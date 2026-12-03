@@ -1,23 +1,19 @@
-"""F5.3 L4 (U-049 a U-051), o gravador e as decisões sem Qt: `switch_mic` conhecido sem reiniciar o PortAudio,
+"""F5.3 L4 (U-049 a U-051), o gravador e as decisões de troca de dispositivo: `switch_mic` conhecido sem reiniciar o PortAudio,
 desconhecido com o player solto antes e o reinício, falha que reabre o anterior, depois de parado sem efeito (A-17); o
 buraco vira silêncio e chega ao ao vivo como `GAP`; o microfone que acompanha relê quando o padrão muda (A-20); toda
 reabertura do R fecha o loopback anterior antes (A-15, a contagem do fake); a saída escolhida que some cai na padrão e volta
-(A-16); as decisões da vigia e a prioridade da linha de alerta (A-21); eventos e log sem o nome do aparelho (A-22)."""
+(A-16); eventos e log sem o nome do aparelho (A-22)."""
 from __future__ import annotations
 
 import json
 import logging
 
-import pytest
-
 from listener.capture.chunker import TapFlag
-from listener.capture.recorder import REREAD_REFUSED, STOPPED_TEXT, DeviceSwitch, Recorder, SourceSpec
+from listener.capture.recorder import REREAD_REFUSED, STOPPED_TEXT, SourceSpec
 from listener.model import DeviceReason, EventType, Health
 from listener.platform.base import AudioDevice, Endpoint, Endpoints
 from tests.conftest import make_config
-from tests.fake_platform import BASE_ENDPOINTS, MIC, SPEAKERS, FakePlatform
-
-pytest.importorskip("PySide6")
+from tests.fake_platform import BASE_ENDPOINTS, MIC, SPEAKERS
 
 PERSON = "Fulano"                                            # o nome de pessoa que o nome do aparelho traz (A-22)
 BT = AudioDevice("bt-1", f"AirPods de {PERSON} Hands-Free", "fake", 1, 16000, index=1)
@@ -214,59 +210,6 @@ def test_events_and_log_never_carry_the_device_name(platform, store, recorder_fa
     assert PERSON not in dumped and PERSON not in caplog.text
 
 
-# ---------------------------------------------------------------- decisões da vigia e a linha de alerta (sem Qt)
-def test_the_watch_decides_from_the_reading_alone():
-    from listener.ui.recording_devices import comm_hint, mic_action, output_action
-
-    both = with_bt()
-    assert mic_action(both, None, MIC.id) is None                                       # acompanha e nada mudou
-    assert mic_action(with_bt(mic=BT.id), None, MIC.id) == (DeviceReason.DEFAULT, False)
-    assert mic_action(both, BT, MIC.id) == (DeviceReason.BACK, True)                     # o escolhido voltou
-    assert mic_action(both, BT, BT.id) is None
-    assert mic_action(BASE_ENDPOINTS, BT, BT.id) == (DeviceReason.MISSING, False)       # sumiu: o padrão no lugar
-    assert mic_action(BASE_ENDPOINTS, BT, MIC.id) is None                               # já no padrão
-    app = SourceSpec("app", pid=1, exe="teams.exe")
-    assert output_action(with_bt(out=BT_OUT.id), app, "") is None                       # o app segue o app
-    assert output_action(with_bt(out=BT_OUT.id), SYSTEM, SPEAKERS.id) == DeviceReason.DEFAULT
-    chosen = SourceSpec("system", output_id=BT_OUT.id)
-    assert output_action(both, chosen, SPEAKERS.id) == DeviceReason.BACK and output_action(both, chosen, BT_OUT.id) is None
-    assert output_action(BASE_ENDPOINTS, chosen, BT_OUT.id) == DeviceReason.MISSING
-    assert comm_hint(with_bt(comm=BT_HFP.id), SYSTEM, SPEAKERS.id) == BT_HFP                   # A-20: a de comunicação difere
-    assert comm_hint(with_bt(comm=BT_HFP.id), SYSTEM, BT_HFP.id) is None and comm_hint(both, SYSTEM, SPEAKERS.id) is None
-
-
-def test_the_alert_line_puts_the_channels_first(platform, store, recorder_factory):
-    from listener.ui.recording_devices import ACTION_DEVICES, ACTION_USE, Alert, alert_line
-
-    rec = recorder_factory()
-    rec.start()
-    platform.pump(0.2)
-    novo = Alert("novo: AirPods", "Usar", ACTION_USE)
-    ok = {"L": Health.OK, "R": Health.OK, "db": Health.OK}
-    assert alert_line(rec, ok, None, None) is None and alert_line(rec, ok, novo, None) == novo
-    lost = alert_line(rec, {**ok, "L": Health.LOST, "db": Health.ALERT}, novo, None)
-    assert lost is not None and lost.text.startswith("microfone desconectado")                # o canal antes do banco
-    assert alert_line(rec, {**ok, "db": Health.ALERT}, novo, None).text.startswith("banco não responde")  # type: ignore[union-attr]
-    assert alert_line(rec, {**ok, "db": Health.WARN}, novo, None) == novo                       # o aviso antes do banco lento
-    quiet = alert_line(rec, {**ok, "R": Health.ALERT}, novo, BT_HFP)
-    assert quiet is not None and BT_HFP.name in quiet.text and "(comunicação)" in quiet.tip            # F5.11 (U-116): na dica
-    assert (quiet.button, quiet.action) == ("Dispositivos…", ACTION_DEVICES)
-    rec.stop()
-
-
-def test_without_core_audio_the_panel_lists_portaudio_without_new():
-    """Comportamento da spec: sem pycaw ou com o Core Audio falhando, os microfones são os do PortAudio, sem "novo"; a saída
-    fica no "acompanha" e no "Outro app…", e o escolhido que saiu segue marcado na lista."""
-    from listener.ui.devices_panel import NO_CORE_AUDIO, OTHER_APP, OUT_FOLLOW, mic_rows, output_rows, panel_notes
-
-    mics = mic_rows(None, [MIC, BT], None, frozenset())
-    assert [r.text for r in mics] == ["Padrão do Windows (acompanha)", MIC.name, BT.name] and mics[0].current
-    assert all("novo" not in r.text for r in mics) and NO_CORE_AUDIO in panel_notes(None, SYSTEM, mics)
-    assert [r.key for r in output_rows(None, SYSTEM, frozenset())] == [OUT_FOLLOW, OTHER_APP]
-    gone = mic_rows(BASE_ENDPOINTS, [], BT, BASE_ENDPOINTS.ids())
-    assert gone[-1].current and gone[-1].text == f"{BT.name} (saiu: gravando no padrão)"
-
-
 # ---------------------------------------------------------------- revisão do L4
 def test_a_failed_back_switch_restores_the_microphone_that_was_recording(platform, store, recorder_factory):
     """R-01: o escolhido saiu e a gravação seguiu no padrão; ele volta mas não abre (o perfil de chamada falhou): a troca
@@ -341,46 +284,6 @@ def test_an_output_switch_that_fails_brings_back_the_previous_source_or_stays_lo
     assert system.reopen_output(DeviceReason.DEFAULT) is False             # sem exceção: a vigia segue viva
     assert not system.output_open and "R" in system.snapshot.lost
     system.stop()
-
-
-def test_the_watch_leaves_a_lost_channel_to_the_reopening(qapp, tmp_path, store, monkeypatch):
-    """F5.9 (item 2): o canal perdido pertence à reabertura de 5 s: a vigia de 2 s não troca o microfone de um canal em
-    `Health.LOST` (com o L nunca aberto, `mic_action` mandaria ao padrão em paralelo) e segue cuidando do outro canal; o
-    widget diz "não iniciou"."""
-    from listener.ui.recording_alerts import alert_line
-    from listener.ui.recording_devices import RecordingDevices
-
-    platform = FakePlatform(tmp_path, mic_fail=True)
-    rec = Recorder(platform, store, store.create_meeting("t", "meeting", None, None), make_config(source=SYSTEM),
-                   clock=platform.clock, inline_worker=True)
-    rec.start()
-    health = rec.health()
-    assert health["L"] == Health.LOST and health["R"] == Health.OK
-    assert alert_line(rec, health, None, None).text == "microfone não iniciou; tentando de novo…"
-    watch = RecordingDevices(platform, rec)
-    calls: list[str] = []
-
-    def switch_mic(*_a: object, **_k: object) -> DeviceSwitch:
-        calls.append("mic")
-        return DeviceSwitch(True, MIC.id)
-
-    def reopen_output(*_a: object, **_k: object) -> bool:
-        calls.append("out")
-        return True
-
-    monkeypatch.setattr(rec, "switch_mic", switch_mic)
-    monkeypatch.setattr(rec, "reopen_output", reopen_output)
-    watch._follow(with_bt(mic=BT.id, out=BT_OUT.id))                      # o padrão mudou nos dois canais
-    assert calls == ["out"]                                                # o L perdido fica com a reabertura
-    platform.mic_fail = False
-    platform.pump(5.1)
-    rec.check_devices()
-    platform.pump(0.5)
-    assert rec.health()["L"] == Health.OK
-    watch._follow(with_bt(mic=BT.id, out=BT_OUT.id))
-    assert calls == ["out", "mic", "out"]
-    watch.stop()
-    rec.stop()
 
 
 def test_a_name_id_never_reaches_the_events_or_the_log(platform, store, recorder_factory, caplog):

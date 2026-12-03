@@ -1,9 +1,8 @@
-"""F5.3 L1, idioma (U-044, U-045, A-01 a A-04, A-07; Aceite 1 com os fakes): as conversões num lugar só; o "Idioma padrão"
-das Configurações gravado pelo código do combo, logo depois das chaves, e a adoção única do `llm.output_language = en`
-antigo na abertura; o warm-up com o idioma da reunião (o glossário pedido nele) e a reunião nascendo com ele; a reunião em
-inglês do warm-up até a ata, sem detecção, com toda saída da LLM em inglês (o pedido diz "inglês") e o snapshot antigo com
-`output_language` carregando; a legenda ao vivo e a transcrição pela LLM no idioma da reunião desde a primeira janela; a
-alta precisão em inglês sem desligar a opção (A-04); a ata, o .md e o .docx no idioma da ata (en-US)."""
+"""F5.3 L1, idioma (U-044, U-045, A-01 a A-04, A-07; Aceite 1 com os fakes): as conversões num lugar só; a adoção única do
+`llm.output_language = en` antigo; a reunião em inglês até a ata, sem detecção, com toda saída da LLM em inglês (o pedido diz
+"inglês") e o snapshot antigo com `output_language` carregando; a legenda ao vivo e a transcrição pela LLM no idioma da
+reunião desde a primeira janela; a alta precisão em inglês sem desligar a opção (A-04); a ata, o .md e o .docx no idioma da
+ata (en-US)."""
 from __future__ import annotations
 
 import io
@@ -80,43 +79,16 @@ def test_the_conversions_live_in_one_place(store):
     assert [tuple(r) for r in rev] == [("language", "en", "pt", "usuario")]
 
 
-def test_settings_language_group_saves_the_code_of_the_combo(qtbot, store, platform):
-    from listener.ui.keys import KEYS_TITLE
-    from listener.ui.settings_min import SettingsDialog
-
-    dlg = SettingsDialog(store, platform, {})
-    qtbot.addWidget(dlg)
-    assert [dlg.nav.item(i).text() for i in range(2)] == [KEYS_TITLE, "Idioma e avisos"]   # F5.4 L3: a página logo depois
-    combo = dlg.language_combo
-    assert dlg.page("Idioma e avisos").isAncestorOf(combo) and dlg.editor("app.language").widget is combo
-    assert [combo.itemText(i) for i in range(combo.count())] == ["Português (pt-BR)", "Inglês (en)"]
-    assert combo.currentData() == "pt-BR" and "llm.output_language" not in dlg._editors
-    combo.setCurrentIndex(combo.findData("en"))
-    assert dlg.validation_error() is None
-    dlg._save()
-    assert dlg.result() == dlg.DialogCode.Accepted and store.get_setting("app.language") == "en"   # o código, não o rótulo
-    again = SettingsDialog(store, platform, {})
-    qtbot.addWidget(again)
-    assert again.language_combo.currentText() == "Inglês (en)"
-
-
-def test_the_old_english_output_language_is_adopted_once_on_opening(qtbot, qapp, store, platform):
-    from listener.ui.controller import Controller
-
+def test_the_old_english_output_language_is_adopted_once_on_opening(store):
     store.set_setting("llm.output_language", "en")                                 # a linha da F3 (a chave saiu da tabela)
-    c = Controller(qapp, platform, store)
-    c.tray = None
-    try:
-        c.start()
-        assert store.get_setting("app.language") == "en" and store.get_setting("llm.output_language") == "en"   # a antiga fica
-        store.set_setting("app.language", "pt-BR")                                 # o usuário voltou: não adota de novo
-        assert language.adopt_legacy(store) is False and store.get_setting("app.language") == "pt-BR"
-        store._x("DELETE FROM settings WHERE key = ?", ("app.language",))
-        for old in ("pt-BR", "auto", "es"):
-            store.set_setting("llm.output_language", old)
-            assert language.adopt_legacy(store) is False and store.get_setting("app.language", "") == ""
-    finally:
-        c.emergency_stop()
+    assert language.adopt_legacy(store) is True
+    assert store.get_setting("app.language") == "en" and store.get_setting("llm.output_language") == "en"   # a antiga fica
+    store.set_setting("app.language", "pt-BR")                                     # o usuário voltou: não adota de novo
+    assert language.adopt_legacy(store) is False and store.get_setting("app.language") == "pt-BR"
+    store._x("DELETE FROM settings WHERE key = ?", ("app.language",))
+    for old in ("pt-BR", "auto", "es"):
+        store.set_setting("llm.output_language", old)
+        assert language.adopt_legacy(store) is False and store.get_setting("app.language", "") == ""
 
 
 def test_an_old_llm_snapshot_with_output_language_still_loads():
@@ -152,77 +124,7 @@ def test_an_old_processed_meeting_without_language_stays_portuguese(platform, st
     assert f"job {job}: transcrição em pt (a reunião não tinha idioma: gravado agora)" in caplog.text
 
 
-# ---------------------------------------------------------------- warm-up
-def test_the_warmup_brings_the_default_and_asks_the_glossary_in_the_combo_language(qtbot, store, platform, monkeypatch):
-    from listener.llm.glossary_task import GlossaryResult
-    from listener.ui import warmup as wu
-
-    store.set_setting("app.language", "en")
-    asked: list[str | None] = []
-
-    def fake_glossary(_store, _title, _participants, language=None, should_stop=None):
-        asked.append(language)
-        return GlossaryResult(("Budget",), ())
-
-    monkeypatch.setattr(wu, "request_glossary", fake_glossary)
-    dlg = wu.WarmupDialog(platform, store)
-    qtbot.addWidget(dlg)
-    assert dlg.language_combo.currentData() == "en" and dlg.language_combo.currentText() == "Inglês (en)"
-    dlg.title_edit.setText("Budget 2027")
-    dlg.request_glossary()
-    qtbot.waitUntil(lambda: "Budget" in dlg.glossary_edit.text(), timeout=3000)
-    assert asked == ["en"]
-    dlg.language_combo.setCurrentIndex(dlg.language_combo.findData("pt-BR"))      # trocar depois não refaz o glossário
-    qtbot.wait(50)
-    assert asked == ["en"] and dlg.glossary_requests == 1
-    _cfg, fields = dlg.result_config()
-    assert fields["language"] == "pt-BR"
-    dlg.reject()
-
-
-def test_from_the_warmup_combo_to_the_minutes_in_english(qtbot, qapp, store, platform, monkeypatch, no_summary_gate):
-    """Aceite 1 com os fakes, de ponta a ponta: o combo do warm-up em Inglês, a reunião gravada pelo controlador já nasce em
-    `en`, o processamento transcreve em `en` desde a primeira janela e a LLM escreve a ata em inglês. Sem o combo, o padrão."""
-    from listener.capture.recorder import RecordConfig
-    from listener.ui import controller as ctl
-    from listener.ui import warmup as wu
-
-    store.upsert_me("Me")
-    dlg = wu.WarmupDialog(platform, store)
-    qtbot.addWidget(dlg)
-    dlg.language_combo.setCurrentIndex(dlg.language_combo.findData("en"))
-    _cfg, fields = dlg.result_config()
-    dlg.reject()
-    c = ctl.Controller(qapp, platform, store, clock_factory=lambda: platform.clock)
-    c.tray = None
-    monkeypatch.setattr(ctl, "SummaryDialog", lambda *a, **k: type("D", (), {"exec": lambda self: None})())
-    cfg = RecordConfig(source=SourceSpec("app", pid=4242, exe="meeting.exe", label="Reunião"), chunk_seconds=0.5, stop_timeout_s=1.0,
-                       retry_base_s=0.001)
-    try:
-        assert c.start_recording(cfg, fields)
-        mid = c.recorder.meeting_id
-        platform.pump(1.5)
-        c.stop_recording()
-        qtbot.waitUntil(lambda: c.state.value == "idle", timeout=5000)
-        assert store.get_meeting(mid)["language"] == "en"
-        _provider_ready(store)
-        deps = FakeDeps(SCRIPT_EN)
-        _job, status = _run_heavy(store, deps)                                     # o job que o "Parar" pôs na fila
-        assert status == JobStatus.DONE and deps.scripted.calls and {call[2] for call in deps.scripted.calls} == {"en"}
-        _runner, status, fake = _run_llm(store)                                    # o núcleo
-        assert _ask(store, mid) is not None                                         # F5.6: a ata a pedido
-        _runner, status2, fake = _run_llm(store, fake)
-        assert status == status2 == JobStatus.DONE and all(ENGLISH in r.messages[0].text for r in fake.requests)
-        assert store.summaries.current(mid, SummaryKind.MINUTES)["text_llm"].startswith("## Context")
-        assert c.start_recording(cfg, {"title": "sem o combo"})
-        assert store.get_meeting(c.recorder.meeting_id)["language"] == "pt"
-        c.stop_recording()
-        qtbot.waitUntil(lambda: c.state.value == "idle", timeout=5000)
-    finally:
-        c.emergency_stop()
-
-
-# ---------------------------------------------------------------- Aceite 1 (fakes): inglês do warm-up até a ata
+# ---------------------------------------------------------------- Aceite 1 (fakes): inglês até a ata
 def test_an_english_meeting_comes_out_in_english_without_detection(platform, store, caplog, no_summary_gate):
     from listener.rag import export
     from listener.rag.chunker import parse_minutes

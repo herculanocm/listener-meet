@@ -1,6 +1,6 @@
-"""F5.28 lote 1D (D-118): estimativa leve de revisão na UI (sem `build_context` nem `words_json`), exportação de áudio e
-vídeo com decodificação FLAC em passe único e limpeza do temporário, `libx264` multi-thread offline (`offline_video_threads`)
-e `xdist_group("subprocesso")` restrito apenas aos testes com subprocesso real nos três arquivos destravados."""
+"""F5.28 lote 1D (D-118): exportação de áudio e vídeo com decodificação FLAC em passe único e limpeza do temporário,
+`libx264` multi-thread offline (`offline_video_threads`) e `xdist_group("subprocesso")` restrito apenas aos testes com
+subprocesso real."""
 from __future__ import annotations
 
 import os
@@ -15,51 +15,19 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from listener.model import ClusterStatus
-from listener.store.segments import ClusterInsert, SegmentInsert
 from listener.media import audio as ma
 from listener.media import audio_source as ps
 from listener.media import cues as mc
+from listener.media import pil_frames as pf
 from listener.media import video as mv
-from listener.ui import media_compose as mcomp
-from listener.ui import media_video_dialog as mvd
+from listener.model import ClusterStatus
+from listener.store.segments import ClusterInsert, SegmentInsert
 from tests import conftest as test_conftest
-from tests.test_llm_steps import _provider_ready
-from tests.test_media_export import _audio_meeting, _speech_meeting
+from tests.test_media_export import _audio_meeting
 from tests.test_rag_index import _pipeline_job
 
 
-# ---------------------------------------------------------------- 1. estimativa leve de revisão na UI
-def test_revise_cost_uses_light_sql_without_build_context_or_words_json(store, monkeypatch):
-    from listener.pipeline import llm_steps
-
-    mid = _speech_meeting(store)
-    store._x("UPDATE segments SET words_json = ? WHERE meeting_id = ?", ('[[0, 500, "Bom"], [500, 1000, "dia"]]', mid))
-
-    def forbid(*_a: object, **_k: object) -> Any:
-        raise AssertionError("revise_cost não deve montar Context nem ler words_json na thread da interface")
-
-    monkeypatch.setattr(llm_steps, "build_context", forbid)
-    monkeypatch.setattr(store.segments, "list_segments", forbid)
-
-    assert mvd.revise_cost(store, mid) is None                               # sem provedor pronto com chave
-    _provider_ready(store)
-    cost = mvd.revise_cost(store, mid)
-    assert cost is not None and cost > 0
-
-    empty_mid = _audio_meeting(store)
-    _pipeline_job(store, empty_mid)                                          # job concluído, mas 0 segmentos
-    empty_cost = mvd.revise_cost(store, empty_mid)
-    assert empty_cost is not None and empty_cost > 0 and empty_cost <= cost
-
-    no_job_mid = _audio_meeting(store)                                       # sem job de pipeline concluído
-    assert mvd.revise_cost(store, no_job_mid) is None
-
-    store._x("UPDATE providers SET fast_model = 'modelo-sem-preco-cadastrado'")
-    assert mvd.revise_cost(store, mid) is None
-
-
-# ---------------------------------------------------------------- 2. decodificação FLAC em passe único
+# ---------------------------------------------------------------- 1. decodificação FLAC em passe único
 def test_write_audio_reads_and_decodes_each_flac_chunk_at_most_once(store, tmp_path, monkeypatch):
     # 20 s em pedaços de 2 s = 10 pedaços por canal (bem acima de CHUNKS_KEPT=3); soma 1,2 > CEILING exercita ganho < 1
     mid = _audio_meeting(store, seconds=20, left=0.5, right=0.7, pause=(6000, 8000), tone=True)
@@ -91,9 +59,8 @@ def test_write_audio_reads_and_decodes_each_flac_chunk_at_most_once(store, tmp_p
     assert float(np.max(np.abs(data))) == pytest.approx(ma.CEILING, abs=0.002)
 
 
-def test_write_video_reads_and_decodes_each_flac_chunk_at_most_once(store, tmp_path, monkeypatch, qapp):
+def test_write_video_reads_and_decodes_each_flac_chunk_at_most_once(store, tmp_path, monkeypatch):
     pytest.importorskip("av")
-    from listener.ui.media_frames import FrameRenderer
 
     mid = _audio_meeting(store, seconds=20, left=0.5, right=0.7, pause=(6000, 8000), tone=True)
     job = _pipeline_job(store, mid)
@@ -104,7 +71,7 @@ def test_write_video_reads_and_decodes_each_flac_chunk_at_most_once(store, tmp_p
     assert plan is not None
     cues = [mc.Cue(0, 3000, "Ana", "CFO", "Bom dia.")]
     timeline = mc.screens(cues, plan.duration_ms)
-    renderer = FrameRenderer("Reunião longa", "22/11/2026", cues)
+    renderer = pf.PilFrameRenderer("Reunião longa", "22/11/2026", cues)
 
     reads: Counter[tuple[str, int]] = Counter()
     decodes = 0
@@ -203,37 +170,29 @@ def test_video_stream_and_compose_use_offline_video_threads_and_honour_explicit_
         seen_threads.append(threads)
         return target, 1
 
-    monkeypatch.setattr(mcomp, "write_pictures", fake_write_pictures)
+    monkeypatch.setattr(pf, "write_pictures", fake_write_pictures)
     mid = _audio_meeting(store)
     plan = ma.plan_audio(store, mid)
     assert plan is not None
-    job: Any = mcomp.ScreenJob.__new__(mcomp.ScreenJob)
-    job.store, job.plan, job.screen_bytes = store, plan, 0
-    job.band, job.full = SimpleNamespace(), SimpleNamespace()
+    job = pf.PilScreenVideoJob(store, plan, "Reunião", "22/11/2026", [])
 
     job.write(tmp_path / "a.mp4", lambda _s, _f: False, [])
     job.write(tmp_path / "b.mp4", lambda _s, _f: False, [], threads=1)
     assert seen_threads == [4, 1]
 
 
-# ---------------------------------------------------------------- 4. xdist_group("subprocesso") granular
+# ---------------------------------------------------------------- 3. xdist_group("subprocesso") granular
 def _xdist_groups(fn: Any) -> list[str]:
     marks = getattr(fn, "pytestmark", ())
     return [str(m.args[0]) for m in marks if m.name == "xdist_group" and m.args]
 
 
 def test_subprocess_xdist_group_is_restricted_to_real_subprocess_tests():
-    for name in ("test_rag_ui.py", "test_setup_l4.py", "test_language_l3.py"):
-        assert name not in test_conftest.SUBPROCESS_FILES
+    expected = {"test_hang_guard.py", "test_live_child.py", "test_win32_devices.py", "test_worker.py"}
+    assert set(test_conftest.SUBPROCESS_FILES) == expected
+    assert "test_setup_l4.py" not in test_conftest.SUBPROCESS_FILES
 
-    from tests import test_language_l3, test_rag_ui, test_setup_l4
-
-    assert _xdist_groups(test_rag_ui.test_app_exit_with_the_network_stuck_exits_with_code_0) == ["subprocesso"]
-    assert _xdist_groups(test_rag_ui.test_history_lists_filters_searches_and_opens_at_the_hit) == []
-    assert _xdist_groups(test_rag_ui.test_meeting_window_opens_at_a_point_exports_and_stops_its_sound_on_close) == []
+    from tests import test_setup_l4
 
     assert _xdist_groups(test_setup_l4.test_the_cli_reads_the_token_from_stdin_and_answers_one_json_line) == ["subprocesso"]
-    assert _xdist_groups(test_setup_l4.test_settings_tests_the_typed_token_before_saving_and_cancels_when_it_changes) == []
-
-    assert _xdist_groups(test_language_l3.test_every_widget_alert_fits_in_two_lines_with_the_app_font) == ["subprocesso"]
-    assert _xdist_groups(test_language_l3.test_no_parenthesized_plural_left_in_the_app) == []
+    assert _xdist_groups(test_setup_l4.test_a_check_stuck_in_native_code_becomes_no_answer_within_the_deadline) == []
