@@ -110,6 +110,11 @@ as chamadas sem reunião.
   espera de até 5 s pelo `server_port` antes do `shutdown` quando o pai já morreu na partida; o `isdigit` de
   `LISTENER_PARENT_PID` (só a casca escreve a variável); a faixa medida no mesmo milissegundo nas duas abas da
   sonda (as duas são lidas na mesma volta do CDP).
+- **Vida dos canais e thread dos aparelhos, F6.6 etapas 1 a 3 (D-150):** aceitos o `_QueueTask.run` que guarda
+  `BaseException` (o sinal de parada chega ao tratador e não vira `KeyboardInterrupt`); o passo de 1 s que espera
+  até 10 s na fila sem segurar a parada; o canal lido da mensagem (`canal L`) quando a F5.9 não o grava nos dados;
+  a visibilidade da ilha e o aviso pendente no `localStorage` (só canal e hora, por 10 s); `server.py` com 400
+  linhas, no limite (dividir ao mexer).
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL
