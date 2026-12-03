@@ -5,7 +5,7 @@ precisão" realinha as palavras com wav2vec2 pelo WhisperX quando instalado (`pi
 Whisper em qualquer falha. Idioma sem modelo de alinhamento (o inglês, A-04): os tempos do Whisper, com uma linha no log
 por job e sem desligar a opção no processo (antes, o `en` caía na pasta de modelos, falhava e desligava a alta precisão
 das reuniões seguintes do mesmo worker). Importações preguiçosas: o módulo carrega sem torch; só o worker instancia.
-Escrito às cegas no WSL seguindo `scripts/medir.py`; verificado no Windows com os modelos (B4)."""
+Verificado no Windows com os modelos (B4)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -24,7 +24,7 @@ MIN_SILENCE_MS = 500
 NO_SPEECH_MAX = 0.6
 LOGPROB_MIN = -1.0
 HALLUCINATION_SILENCE_S = 2.0
-ALIGN_MODELS = {"pt": "jonatasgrosman/wav2vec2-large-xlsr-53-portuguese"}      # mesmo do F0 (`scripts/medir.py`)
+ALIGN_MODELS = {"pt": "jonatasgrosman/wav2vec2-large-xlsr-53-portuguese"}      # modelo de alinhamento da F0
 
 
 class FasterWhisperTranscriber:

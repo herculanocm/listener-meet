@@ -3,7 +3,7 @@
 mais a lista de trechos sobrepostos, `min_speakers`/`max_speakers` (nunca `num_speakers`), sonda Q8 (`speaker_embeddings`
 do resultado e o id do modelo de embedding do pipeline, logados na primeira execução); embeddings por turno com
 wespeaker (`Inference(window="whole")`). Importações preguiçosas: o módulo carrega sem torch. Escrito às cegas no WSL
-seguindo `scripts/medir.py`; verificado no Windows com o token (B4).
+verificado no Windows com o token (B4).
 F5.18: `on_progress` vira o `hook` do pipeline (PF-01: o runner confere o cancelamento e a lease a cada lote, na thread de
 cálculo); o lote dos embeddings sai de `pipeline.embedding_batch` (PF-03), em trechos de verdade com o caminho novo do PF-04
 (`lean_diarization.py`: o tronco do wespeaker uma vez por trecho) e em pares (trechos x falantes locais) no caminho original;
@@ -40,7 +40,7 @@ def _permanent(e: BaseException, repo: str) -> PermanentError | None:
 
 
 def _from_pretrained(factory: Any, repo: str, token: str) -> Any:
-    """`token=` (pyannote.audio 3.1+/4) com fallback para `use_auth_token=` (versões anteriores), como em `medir.py`."""
+    """`token=` (pyannote.audio 3.1+/4) com fallback para `use_auth_token=` (versões anteriores)."""
     try:
         return factory(repo, token=token or None)
     except TypeError:
