@@ -19,7 +19,7 @@ recente (`--no-quiet-check` desliga). O banco real nunca é escrito; o token do 
 Opções comuns: `--out PASTA` (um JSON por rodada, `<sonda>-<data-hora>.json`; padrão `%LOCALAPPDATA%/listener-meet/perf-out`,
 criada se faltar), `--runs N` (3; `diar` e `weights` 1), `--minutes M` (corte do áudio, 5; `echo` e `replay` 0 = a reunião
 inteira), `--audio ARQ` (wav/flac; estéreo dá L e R) OU `--meeting ID` (o áudio real do banco, `decode_range` em `mode=ro`,
-canal `--channel R`), `--p-cores`/`--no-p-cores` (prende aos núcleos P pela máscara de `probe_ui.performance_mask`; ligado
+canal `--channel R`), `--p-cores`/`--no-p-cores` (prende aos núcleos P pela máscara de `perf.common.performance_mask`; ligado
 por padrão só nas sondas de uma ou duas threads: echo, pack, embed, sqlite e tls; nas de 12 threads e nas de disputa fica
 desligado, senão a medida não representa o worker), `--torch-threads N` (o padrão da fórmula `cpu_count - 2`, lido antes de
 importar numpy e torch), `--language` (padrão: o da reunião). Cada JSON traz o subcomando, os parâmetros, `platform.machine`,

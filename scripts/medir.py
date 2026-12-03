@@ -74,7 +74,7 @@ def version(mod: str) -> str:
 # ----------------------------------------------------------------------------
 def cmd_env(_args) -> None:
     out("python", version=sys.version.split()[0], exe=sys.executable, cpu=platform.processor(), cores=os.cpu_count())
-    out("versoes", **{m: version(m) for m in ("numpy", "soundfile", "sounddevice", "proctap", "PySide6", "torch",
+    out("versoes", **{m: version(m) for m in ("numpy", "soundfile", "sounddevice", "proctap", "torch",
                                              "torchaudio", "whisperx", "faster_whisper", "ctranslate2",
                                              "pyannote.audio", "sqlite_vec", "google.genai", "openai", "anthropic")})
     try:

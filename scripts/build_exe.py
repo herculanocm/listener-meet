@@ -19,12 +19,11 @@ requirements/build-windows.txt` (só de build, D-068; o app nunca importa o PyIn
   pasta fica inteira, com um aviso. Um `.old` que sobrou de um build morto volta sozinho se for a única pasta; com uma pasta
   nova ao lado, o build recusa e a escolha é do dono.
 - O lançador, gerado em `build/exe/launcher/`, chama `listener.__main__.main`; `--probe` roda `scripts/exe_probe.py`.
-- Leva o que a análise do PyInstaller não vê (medido em 30/10): os submódulos de `listener`, os dados dos ícones, do VAD
+- Leva o que a análise do PyInstaller não vê (medido em 30/10): os submódulos de `listener`, os dados do VAD
   do faster-whisper, do pyannote.audio e do lightning, os pacotes inteiros `av`, `filelock` e `pyannote.audio`, o
-  `truststore` e a metadata de cada distribuição que o app carrega; os fakes (`tests`) ficam fora.
+  `truststore` e a metadata de cada distribuição que o app carrega; `tests`, `PySide6` e `shiboken6` ficam fora.
 - Modo UTF-8 no executável (`--python-option X utf8`): o Python embutido ignora o `PYTHONUTF8` dos filhos.
-- Ícone (U-095): um ICO com PNGs de 16 a 256 px da marca da bandeja no estado ocioso, desenhados num subprocesso Qt
-  offscreen.
+- Ícone (U-095): `ui/src-tauri/icons/icon.ico`, o mesmo da casca Tauri v2.
 - `build/exe/build-info.json`: tempo, tamanho, número de arquivos, as versões do PyInstaller e do hooks-contrib e os
   módulos que a sondagem da metadata não importou (também no stderr, só os nomes).
 """
@@ -36,18 +35,17 @@ import json
 import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
-import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 OUT = ROOT / "build" / "exe"
+ICON = ROOT / "ui" / "src-tauri" / "icons" / "icon.ico"
 NAME = "listener-meet"
 EXE = f"{NAME}.exe"
 CORE_NAME = "listener-meet-core"
@@ -60,18 +58,18 @@ REFUSAL = ("feche o listener-meet; se já fechou, um processamento em segundo pl
 INTERRUPTED = ("sobrou listener-meet.old de um build anterior ao lado de listener-meet: se esse build terminou certo, a "
                "boa é listener-meet; se ele foi interrompido, a boa é a .old. Apague a que não vale e rode de novo")
 # as distribuições do log de versões (log.py, worker.py, live/proc.py), além das que a sondagem achar carregadas
-METADATA = ("numpy", "scipy", "soundfile", "sounddevice", "proc-tap", "PySide6", "PyAudioWPatch", "pycaw", "faster-whisper", "ctranslate2",
+METADATA = ("numpy", "scipy", "soundfile", "sounddevice", "proc-tap", "PyAudioWPatch", "pycaw", "faster-whisper", "ctranslate2",
             "onnxruntime", "torch", "torchaudio", "pyannote-audio", "huggingface_hub", "google-genai", "openai", "anthropic",
             "truststore", "httpx", "tokenizers", "lightning", "torchmetrics")
 METADATA_SKIP = frozenset({"listener-meet"})       # a do próprio app (instalado editável) traria o caminho do repositório
-# dados lidos em tempo de execução: os ícones, o VAD (onnx) do faster-whisper, a configuração da telemetria do pyannote
+# dados lidos em tempo de execução: o VAD (onnx) do faster-whisper, a configuração da telemetria do pyannote
 # (lida na importação) e o version.info do lightning
-DATA_PACKAGES = ("listener.ui.icons", "faster_whisper", "pyannote.audio", "lightning")
+DATA_PACKAGES = ("faster_whisper", "pyannote.audio", "lightning")
 # importações que a análise estática não vê: o PyAV importa submódulos Cython de dentro do C (`av._cyutil`); o filelock 4
 # importa por nome num `__getattr__` preguiçoso (`filelock._soft`); o pyannote.audio acha as classes pelo nome do YAML
 WHOLE_PACKAGES = ("av", "filelock", "pyannote.audio")
 HIDDEN = ("truststore", "exe_probe")               # o truststore entra por nome (llm/registry.py); a sonda pelo lançador
-ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
+EXCLUDES = ("tests", "PySide6", "shiboken6")       # salvaguarda contra fakes e resquício Qt num venv sujo
 # o Python embutido ignora o `PYTHONUTF8` do `worker_env` (medido em 30/10: `utf8_mode` 0 no filho): o modo UTF-8 vai no
 # próprio executável, para o app e para todos os filhos, como os filhos do venv já rodam
 UTF8_OPTION = "X utf8"
@@ -95,18 +93,6 @@ from importlib.metadata import packages_distributions
 dists = packages_distributions()
 loaded = sorted({d for m in list(sys.modules) for d in dists.get(m.split(".")[0], [])})
 print(json.dumps({"dists": loaded, "failed": sorted(set(failed))}))
-"""
-ICON_PROBE = """
-import sys
-from pathlib import Path
-from PySide6.QtWidgets import QApplication
-app = QApplication(sys.argv[:1])
-from listener.model import AppState
-from listener.ui.tray import icon_pixmap
-out = Path(sys.argv[1])
-for size in map(int, sys.argv[2:]):
-    if not icon_pixmap(AppState.IDLE, size).save(str(out / f"{size}.png"), "PNG"):
-        sys.exit(f"não salvei o ícone de {size} px")
 """
 LAUNCHER = '''"""Entrada do listener-meet.exe, gerada por scripts/build_exe.py (F5.8): o mesmo despacho de `python -m listener`;
 `--probe` roda a sonda do build (scripts/exe_probe.py)."""
@@ -144,19 +130,6 @@ def version_tuple(version: str) -> tuple[int, int, int, int]:
     return a, b, c, d
 
 
-def ico_bytes(pngs: Mapping[int, bytes]) -> bytes:
-    """Um ICO com um PNG por tamanho (o formato que o Windows aceita do Vista em diante): o diretório de 6 bytes, uma
-    entrada de 16 por imagem (256 px vira 0 na largura e na altura) e os PNGs em seguida, do menor ao maior."""
-    sizes = sorted(pngs)
-    offset = 6 + 16 * len(sizes)
-    entries: list[bytes] = []
-    for size in sizes:
-        dim = 0 if size >= 256 else size
-        entries.append(struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(pngs[size]), offset))
-        offset += len(pngs[size])
-    return struct.pack("<HHH", 0, 1, len(sizes)) + b"".join(entries) + b"".join(pngs[s] for s in sizes)
-
-
 def pyinstaller_command(launcher: Path, icon: Path, version_file: Path, dists: Sequence[str],
                         stamp_file: Path | None = None, distpath: Path | None = None) -> list[str]:
     """O comando do PyInstaller, em pasta e sem console; o carimbo do commit entra no pacote `listener` (D-081)."""
@@ -164,7 +137,8 @@ def pyinstaller_command(launcher: Path, icon: Path, version_file: Path, dists: S
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed", f"--name={CORE_NAME}",
            f"--distpath={target_dist}", f"--workpath={OUT / 'work'}", f"--specpath={OUT}", f"--paths={ROOT}",
            f"--paths={ROOT / 'scripts'}", f"--icon={icon}", f"--version-file={version_file}", "--collect-submodules=listener",
-           "--exclude-module=tests", f"--python-option={UTF8_OPTION}", "--log-level=WARN"]
+           f"--python-option={UTF8_OPTION}", "--log-level=WARN"]
+    cmd += [f"--exclude-module={m}" for m in EXCLUDES]
     cmd += [f"--collect-data={p}" for p in DATA_PACKAGES]
     cmd += [f"--collect-submodules={p}" for p in WHOLE_PACKAGES]
     cmd += [f"--hidden-import={m}" for m in HIDDEN]
@@ -262,8 +236,7 @@ def settle(dist: Path, old: Path | None, ok: bool) -> str | None:
 
 # ---------------------------------------------------------------- etapas com efeito
 def subprocess_env() -> dict[str, str]:
-    return dict(os.environ, PYTHONPATH=str(ROOT), QT_QPA_PLATFORM="offscreen", PYANNOTE_METRICS_ENABLED="0",
-                HF_HUB_OFFLINE="1", PYTHONUTF8="1")
+    return dict(os.environ, PYTHONPATH=str(ROOT), PYANNOTE_METRICS_ENABLED="0", HF_HUB_OFFLINE="1", PYTHONUTF8="1")
 
 
 def loaded_distributions() -> tuple[list[str], list[str]]:
@@ -272,14 +245,6 @@ def loaded_distributions() -> tuple[list[str], list[str]]:
                           text=True, encoding="utf-8", check=True)
     probe = json.loads(done.stdout.strip().splitlines()[-1])
     return sorted((set(METADATA) | set(probe["dists"])) - METADATA_SKIP), list(probe["failed"])
-
-
-def write_icon(path: Path) -> None:
-    """Os PNGs da marca desenhados num subprocesso Qt offscreen (o build não abre janela) e juntados num ICO."""
-    with tempfile.TemporaryDirectory(prefix="listener-icon-") as tmp:
-        subprocess.run([sys.executable, "-c", ICON_PROBE, tmp, *map(str, ICON_SIZES)], env=subprocess_env(), check=True)  # noqa: S603
-        pngs = {size: (Path(tmp) / f"{size}.png").read_bytes() for size in ICON_SIZES}
-    path.write_bytes(ico_bytes(pngs))
 
 
 class Prepared(NamedTuple):
@@ -293,12 +258,13 @@ class Prepared(NamedTuple):
 
 def prepare(version: str, stamp: str = "dev") -> Prepared:
     """O lançador, o ícone, o arquivo de versão, o carimbo do commit e a lista da metadata, todos em `build/exe/`."""
+    if not ICON.is_file():
+        raise FileNotFoundError(f"ícone do build ausente: {ICON}")
     for sub in ("launcher", "stamp"):
         (OUT / sub).mkdir(parents=True, exist_ok=True)
     launcher = OUT / "launcher" / "listener_meet.py"
     launcher.write_text(LAUNCHER, encoding="utf-8")
-    icon = OUT / f"{NAME}.ico"
-    write_icon(icon)
+    icon = ICON
     version_file = OUT / "version-info.txt"
     ver_txt = VERSION_INFO.format(v=version_tuple(version), s=version, ps=f"{version}+{stamp}", name=CORE_NAME, exe=CORE_EXE)
     version_file.write_text(ver_txt, encoding="utf-8")

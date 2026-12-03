@@ -6,7 +6,7 @@ faz parte do produto. Roda no venv do Windows (`.venv/Scripts/python.exe`).
 
 Sem `--encode` (o go/no-go do Aceite): escolhe o maior monitor (ou o `--monitor N`, na numeração da F5.21, da esquerda para
 a direita) e roda o `ScreenRecorder` com o BitBlt real da plataforma por `--seconds`, num processo filho que pede os pixels
-físicos (`use_physical_pixels`: sem o Qt, o monitor com escala sairia em pixels lógicos) e se rebaixa a abaixo do normal
+físicos (`use_physical_pixels`: sem DPI awareness, o monitor com escala sairia em pixels lógicos) e se rebaixa a abaixo do normal
 (`lower_own_priority`), como o filho `--screen` vai fazer. O filho imprime uma linha JSON: a CPU do processo em % de um núcleo
 (o delta de `psutil.Process().cpu_times()` sobre o tempo de parede, medido no próprio filho, depois de importar o PyAV e
 abrir o codificador), os ms do print, da redução com a codificação e do ciclo dos dois (p50 e p95), os bytes por hora
@@ -15,7 +15,7 @@ chave do sistema) e o codificador. Nenhuma imagem é guardada. Os bytes por hora
 medida: uma área de trabalho parada é quase só quadros pulados pelo codificador (veja `--encode` para slides).
 
 Com `--encode` (a escolha do CRF e do intervalo de quadros-chave do `segment.py`): slides sintéticos de 1920 x 1080 (texto
-de vários tamanhos e uma tabela de letra pequena, desenhados pelo Qt fora da tela, um slide novo a cada 40 s) a um quadro por
+de vários tamanhos e uma tabela de letra pequena, desenhados com Pillow, um slide novo a cada 40 s) a um quadro por
 segundo, em pedaços de 60 s, em três cenários: `slides`; `slides+camera` (um quadrado de 320 x 180 que muda a cada quadro,
 como a câmera de quem apresenta); `rolagem` (a tabela rolando 24 px por quadro, o pior caso). Uma linha JSON por cenário,
 CRF e intervalo: MB por hora, ms de codificação p50 e p95 e o PSNR do texto pequeno decodificado contra o original."""
@@ -98,40 +98,47 @@ def _record(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------- o CRF e o intervalo de quadros-chave (slides sintéticos)
-def _slides(n: int) -> list[Any]:
-    """`n` slides BGRA de W x H desenhados pelo Qt fora da tela: título, tópicos e uma tabela de letra pequena."""
-    if sys.platform != "win32":                   # no Windows, o "offscreen" não acha as fontes (sai tudo em quadrados)
-        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    import numpy as np
-    from PySide6.QtCore import QRect, Qt
-    from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter
+def _font(size: int, bold: bool = False) -> Any:
+    from PIL import ImageFont
 
-    _app = QGuiApplication.instance() or QGuiApplication([])
+    names = ("segoeuib.ttf", "arialbd.ttf") if bold else ("segoeui.ttf", "arial.ttf")
+    for name in names:
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _slides(n: int) -> list[Any]:
+    """`n` slides BGRA de W x H desenhados com Pillow: título, tópicos e uma tabela de letra pequena."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    f_title, f_body, f_small = _font(48, bold=True), _font(28), _font(13)
     out = []
     for k in range(n):
-        img = QImage(W, H, QImage.Format.Format_ARGB32)
-        img.fill(QColor(250, 250, 252))
-        p = QPainter(img)
-        p.fillRect(0, 0, W, 120, QColor(20, 60, 120))
-        p.setPen(QColor(255, 255, 255))
-        p.setFont(QFont("Segoe UI", 40, QFont.Weight.Bold))
-        p.drawText(QRect(60, 20, W - 120, 90), Qt.AlignmentFlag.AlignVCenter, f"Resultados do trimestre {k + 1}: carteira e risco")
-        p.setPen(QColor(30, 30, 30))
-        p.setFont(QFont("Segoe UI", 22))
+        img = Image.new("RGBA", (W, H), (250, 250, 252, 255))
+        d = ImageDraw.Draw(img)
+        d.rectangle((0, 0, W, 120), fill=(20, 60, 120, 255))
+        d.text((60, 34), f"Resultados do trimestre {k + 1}: carteira e risco", fill=(255, 255, 255, 255), font=f_title)
         for i in range(6):
-            p.drawText(80, 200 + i * 48, f"• Item {k}.{i}: inadimplência de {3.1 + i * 0.4 + k:.1f}% no cedente {chr(65 + i)} em 90 dias")
-        p.setFont(QFont("Segoe UI", 10))
+            txt = f"• Item {k}.{i}: inadimplência de {3.1 + i * 0.4 + k:.1f}% no cedente {chr(65 + i)} em 90 dias"
+            d.text((80, 175 + i * 48), txt, fill=(30, 30, 30, 255), font=f_body)
         x, y, w, h = TABLE
+        cw, ch = w // 7, h // 24
         for r in range(24):
             for c in range(7):
-                p.drawRect(x + c * (w // 7), y + r * (h // 24), w // 7, h // 24)
-                p.drawText(x + c * (w // 7) + 4, y + r * (h // 24) + 14, f"{(r * 7 + c) * 1234.56 + k:,.2f}")
-        p.fillRect(1300, 520, 500, 300, QColor(230, 236, 245))
+                rx, ry = x + c * cw, y + r * ch
+                d.rectangle((rx, ry, rx + cw, ry + ch), outline=(30, 30, 30, 255))
+                d.text((rx + 4, ry + 3), f"{(r * 7 + c) * 1234.56 + k:,.2f}", fill=(30, 30, 30, 255), font=f_small)
+        d.rectangle((1300, 520, 1800, 820), fill=(230, 236, 245, 255))
         for i in range(8):
-            p.fillRect(1330 + i * 58, 800 - (i * 23 + k * 11) % 260, 40, (i * 23 + k * 11) % 260, QColor(40, 110, 200))
-        p.end()
-        arr = np.frombuffer(img.constBits(), np.uint8, count=W * H * 4).reshape(H, W, 4).copy()
-        out.append(arr)
+            bh = (i * 23 + k * 11) % 260
+            d.rectangle((1330 + i * 58, 800 - bh, 1370 + i * 58, 800), fill=(40, 110, 200, 255))
+        rgba = np.asarray(img, dtype=np.uint8)
+        bgra = rgba[:, :, [2, 1, 0, 3]].copy()
+        out.append(bgra)
     return out
 
 

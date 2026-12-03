@@ -23,9 +23,11 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]          # scripts/perf/common.py -> raiz do checkout
 SCRIPTS = ROOT / "scripts"
-for _p in (str(ROOT), str(SCRIPTS)):                 # o pacote deste checkout e os scripts vizinhos (probe_ui, rag_probe)
+for _p in (str(ROOT), str(SCRIPTS)):                 # o pacote deste checkout e os scripts vizinhos (rag_probe)
     if _p not in sys.path:
         sys.path.insert(0, _p)
+
+CPU_SET_ENTRY = 32                                   # bytes de um SYSTEM_CPU_SET_INFORMATION (CpuSetInformation)
 
 HF_PROVIDER = "huggingface"
 DISTS = ("torch", "ctranslate2", "faster-whisper", "pyannote.audio", "onnxruntime")
@@ -73,12 +75,33 @@ def versions() -> dict[str, str]:
     return found
 
 
+def performance_mask() -> int:
+    """Núcleos P (grupo 0, maior EfficiencyClass) no Windows híbrido; 0 fora dele ou em CPU homogênea."""
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.GetSystemCpuSetInformation.argtypes = (ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG),
+                                               wintypes.HANDLE, wintypes.ULONG)
+    size = wintypes.ULONG(0)
+    k32.GetSystemCpuSetInformation(None, 0, ctypes.byref(size), k32.GetCurrentProcess(), 0)
+    buf = ctypes.create_string_buffer(size.value)
+    if not size.value or not k32.GetSystemCpuSetInformation(buf, size, ctypes.byref(size), k32.GetCurrentProcess(), 0):
+        return 0
+    raw, cpus, offset = buf.raw, [], 0
+    while offset + CPU_SET_ENTRY <= size.value:
+        length, kind = int.from_bytes(raw[offset:offset + 4], "little"), int.from_bytes(raw[offset + 4:offset + 8], "little")
+        if kind == 0 and int.from_bytes(raw[offset + 12:offset + 14], "little") == 0:
+            cpus.append((raw[offset + 14], raw[offset + 18]))
+        offset += max(length, CPU_SET_ENTRY)
+    classes = {ec for _lp, ec in cpus}
+    return sum(1 << lp for lp, ec in cpus if ec == max(classes)) if len(classes) > 1 else 0
+
+
 def cpu_mask() -> int:
-    """A máscara dos núcleos P (`probe_ui.performance_mask`); 0 fora do Windows ou numa CPU homogênea."""
+    """A máscara dos núcleos P (`performance_mask`); 0 fora do Windows ou numa CPU homogênea."""
     if sys.platform != "win32":
         return 0
-    from probe_ui import performance_mask
-
     try:
         return performance_mask()
     except Exception:
@@ -89,12 +112,19 @@ def pin_p_cores() -> int:
     """Prende o processo (e os filhos que nascerem depois) aos núcleos P; devolve a máscara usada (0 = não prendeu)."""
     if sys.platform != "win32":
         return 0
-    from probe_ui import pin_to_performance_cores
+    from ctypes import wintypes
 
     try:
-        return pin_to_performance_cores()
+        mask = performance_mask()
+        if mask:
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            k32.SetProcessAffinityMask.argtypes = (wintypes.HANDLE, ctypes.c_size_t)
+            if not k32.SetProcessAffinityMask(k32.GetCurrentProcess(), mask):
+                return 0
     except Exception:
         return 0
+    return mask
 
 
 def env_info() -> dict[str, Any]:

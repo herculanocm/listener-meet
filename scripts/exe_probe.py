@@ -1,5 +1,5 @@
-"""Sonda do executável (F5.8, Aceite 5). No `.exe`: `listener-meet.exe --probe > sonda.json` (o lançador do build a chama;
-sem console, o JSON só sai com o stdout redirecionado). No venv, para comparar: `.venv\\Scripts\\python.exe
+"""Sonda do executável core (F5.8/F6, Aceite 5). No `.exe`: `listener-meet-core.exe --probe > sonda.json` (o lançador do
+build a chama; sem console, o JSON só sai com o stdout redirecionado). No venv, para comparar: `.venv\\Scripts\\python.exe
 scripts\\exe_probe.py`.
 
 Uma linha JSON com:
@@ -9,18 +9,16 @@ Uma linha JSON com:
   segmentação, o wespeaker e o PLDA pelo módulo gravado no modelo), e a conferência de dependências dele (lê a metadata);
 - o `sys.flags.utf8_mode` aqui e num filho lançado como o app lança os seus (o mesmo executável, `spawn_child` com as flags
   de criação e o `worker_env`);
-- o estilo efetivo do Qt por baixo do tema (um plugin ausente cai calado no padrão), a tradução pt-BR e se `tests` (os
-  fakes) entrou no build;
+- se `tests` (os fakes) ou `PySide6` entraram por engano no build;
 - o commit que o build gravou no pacote e o Sobre mostra (D-081; "dev" no venv), só informativo.
-Sai com 0 quando tudo bate com o Aceite 5. Não abre microfone, não toca som, não abre janela (Qt offscreen) nem lê o perfil
-do usuário (só o caminho de quem chama decide `APPDATA`; nada aqui o lê).
+Sai com 0 quando tudo bate com o Aceite 5. Não abre microfone, não toca som, não abre janela nem lê o perfil do usuário
+(só o caminho de quem chama decide `APPDATA`; nada aqui o lê).
 """
 from __future__ import annotations
 
 import importlib
 import importlib.util
 import json
-import os
 import re
 import subprocess
 import sys
@@ -138,38 +136,11 @@ def child() -> dict[str, Any]:
     return _step(run)
 
 
-def qt() -> dict[str, Any]:
-    """O estilo efetivo por baixo do `ThemeStyle` (o que o Qt de fato criou), o esperado pela plataforma e a tradução; F5.21
-    (A-36): o plugin JPEG do Qt, que a tela das sugestões usa (o app ainda não usava nenhum plugin de formato de imagem)."""
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtGui import QImageWriter
-    from PySide6.QtWidgets import QApplication, QProxyStyle, QStyleFactory
-
-    from listener.platform import get_platform
-    from listener.ui import theme
-    from listener.ui.common import install_translations
-
-    platform = get_platform()
-    existing = QApplication.instance()
-    app = existing if isinstance(existing, QApplication) else QApplication(sys.argv[:1])
-    translated = install_translations(app) is not None
-    theme.apply(app, platform)
-    style = app.style()
-    base = style.baseStyle() if isinstance(style, QProxyStyle) else style
-    available = QStyleFactory.keys()                           # os plugins de estilo que o Qt achou
-    out = {"effective_style": base.name().lower(), "expected_style": platform.ui_style().lower(), "pt_BR": translated,
-           "styles": [k.lower() for k in available], "qpa": QApplication.platformName(),
-           "jpeg": b"jpeg" in [bytes(f.data()) for f in QImageWriter.supportedImageFormats()]}
-    theme.release(app)
-    return out
-
-
 def verdict(report: dict[str, Any]) -> bool:
-    """O Aceite 5: tudo importou, o pyannote achou as classes, UTF-8 no filho, o estilo esperado, pt-BR, o JPEG (F5.21) e sem
-    `tests`."""
+    """O Aceite 5: tudo importou, o pyannote achou as classes, UTF-8 no filho, sem `tests` e sem `PySide6`."""
     return (all(step["ok"] for step in report["stack"].values()) and report["pyannote"]["ok"]
-            and report["child_utf8_mode"].get("value") == "1" and report["qt"]["effective_style"] == report["qt"]["expected_style"]
-            and report["qt"]["pt_BR"] and report["qt"].get("jpeg", False) and not report["tests_in_build"])
+            and report["child_utf8_mode"].get("value") == "1"
+            and not report["tests_in_build"] and not report.get("pyside6_in_build", False))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -179,10 +150,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     from listener.about import build_id
 
-    report: dict[str, Any] = {"frozen": bool(getattr(sys, "frozen", False)), "executable": Path(sys.executable).name,
+    frozen = bool(getattr(sys, "frozen", False))
+    report: dict[str, Any] = {"frozen": frozen, "executable": Path(sys.executable).name,
                               "utf8_mode": sys.flags.utf8_mode, "stack": stack(), "pyannote": pyannote(),
-                              "child_utf8_mode": child(), "qt": qt(), "build": build_id(),
-                              "tests_in_build": bool(getattr(sys, "frozen", False)) and importlib.util.find_spec("tests") is not None}
+                              "child_utf8_mode": child(), "build": build_id(),
+                              "tests_in_build": frozen and importlib.util.find_spec("tests") is not None,
+                              "pyside6_in_build": frozen and importlib.util.find_spec("PySide6") is not None}
     report["ok"] = verdict(report)
     print(json.dumps(report, ensure_ascii=False), flush=True)
     return 0 if report["ok"] else 1
