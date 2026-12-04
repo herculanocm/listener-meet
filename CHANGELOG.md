@@ -3,6 +3,25 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.30.0 (2026-12-03)
+- `F6.10` (`D-160`, `U-224`): modelos de ata por tipo de reunião:
+  - Core e banco (`listener/llm/minutes_templates.py`, `prompts/minutes.py`, `pipeline/llm_steps.py`,
+    `llm_hierarchical.py`, migração `v13` + `_down_v13`): cinco modelos embutidos editáveis (*Padrão*, *1:1*,
+    *Alinhamento técnico*, *Cliente / Comercial*, *Entrevista*), instrução customizável em `settings`
+    (`minutes_template.<id>`, `<= 1.500` chars, mascarada no log via `prompt_settings.shown`), preservação byte a byte
+    de `minutes/2.2` quando `padrao`, composição com `minutes.memo` no passe único e no modo hierárquico, versionamento
+    `+tpl:<id>` e `data_json["_template"]`.
+  - Serviço (`listener/service/minutes_templates_api.py`, `meetings_api.py`, `recording_setup.py`): rotas
+    `GET/PUT/POST /api/minutes-templates*`, `PATCH /api/meetings/{id}` (`minutes_template`),
+    `POST /api/meetings/{id}/generate` (`template`) e `POST /api/recording/start` (`minutes_template`).
+  - Interface (`ui/`): seletor **Modelo de ata** (`MinutesTemplateSelect`) no Pré-voo e na aba **Resumo & Ata** junto
+    de **Gerar de novo** e do selo `Modelo: <nome>`; editor com restauração em **Configurações -> Prompts -> Ata e
+    ações** (`MinutesTemplatesCard`); fluxo CDP `ui/bench/f610/minutes_templates.flow.mjs`.
+  - Verificação (`0.30.0`): revisão independente em 2 rodadas (`revisor-etapa`: `pronto para validação`, 0 bloqueios);
+    `ruff`, `mypy` win/linux (385 arquivos), `tsc`, `vite build` (`2,96 s`), `probe.mjs` (`flows f610`, `bench 1i/1k`,
+    `contrast 252/252`, `layout 1100/700`, `budget 270,83 KB <= 280`) e `pytest --tudo -n 4`
+    (`1.385 passed, 11 skipped` em `61,65 s`).
+
 ## 0.29.0 (2026-12-03)
 - `F6.12` (`D-159`, `U-222`, `U-223`): re-identificação retroativa de vozes e alerta de referência ruim:
   - Core (`listener/pipeline/voice_reid.py`, `voice_health.py`): varredura retroativa em CPU pura sobre embeddings já

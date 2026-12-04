@@ -76,7 +76,11 @@ famílias antigas, o `budget_tokens`.
   due_date AAAA-MM-DD | null, segment_ids}], highlights: [{marker_id, text, segment_ids}], open_points, next_steps}` e,
   condicionalmente quando há ações abertas para reconciliar (F6.1), `resolved_actions: [{action_id, status ("feita" |
   "descartada"), reason, segment_ids}]`. A LLM recebe a data da reunião (mais `minutes.memo` e ações descartadas na
-  `minutes/2.2`, F6.2) e devolve datas absolutas; o projeto só valida o formato.
+  `minutes/2.2`, F6.2) e devolve datas absolutas; o projeto só valida o formato. F6.10: modelos de ata por tipo de
+  reunião (`padrao`, `one_on_one`, `tecnica`, `cliente`, `entrevista`, editáveis em `minutes_template.<id>`) entram como
+  bloco de foco (`_template_block`) no passe único e no modo hierárquico, compondo com `minutes.memo`; modelos
+  não-padrão (ou customizados) anexam `+tpl:<id>` (`+u<hash>` se editado) em `prompt_version` e gravam
+  `data_json["_template"]` (o modelo `padrao` sem customização mantém `minutes/2.2` byte a byte).
 - `minutes_memo` (F6.2, classe rápida, `minutes_memo/1.0`): `{memo}` (até 600 caracteres sobre preferências de estilo,
   estrutura e tom das atas, ações e títulos, a partir de edições humanas recentes).
 - `executive` (texto até 1500 caracteres) e `pre_summary` (até 600) recebem a ata validada, não a transcrição; `title`

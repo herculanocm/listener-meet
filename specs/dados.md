@@ -20,14 +20,14 @@ que muda. A verdade executável está em `listener/store/schema.py` e `core.py`.
 ## Tabelas
 A coluna "Esquema" diz a versão do `main` em que a tabela mudou pela última vez. Quase toda tabela tem também
 `created_at` ou `updated_at`; `schema_migrations` guarda as migrações aplicadas em cada arquivo. Tabelas e colunas
-conferidas contra um banco novo na v12.
+conferidas contra um banco novo na v13.
 | Tabela | Arquivo | Colunas principais | Feature | Esquema |
 | --- | --- | --- | --- | --- |
 | settings | main | key PK, value, scope (`now` ou `next_recording`), updated_at | F1 | v1 |
 | presets | main | id, name UNIQUE, mic_device_id, mic_device_name, source_kind (`app` ou `system`), source_exe, sample_rate, is_in_room; colunas legadas v7 `live_enabled` e `live_names` preservadas no esquema sem novas escritas (CP3, D-157) | F1 | v7 |
 | people | main | id, name, email, role, company, notes, is_me | F1 | v1 |
 | providers | main | id PK texto, kind, api_key, model (F3: modelo de embeddings), params (JSON), is_active_llm, is_active_embed, fast_model, strong_model, models_json (cache de `list_models()`), tested_at, latency_ms, base_url (nulo, P9); linhas `gemini`, `openai`, `anthropic` (Gemini ativo por padrão, CP14), `huggingface` (token, CP10) e `local` (F5.1, só embeddings na CPU, sem chave, criada sob demanda por `ensure_local`) | F1, F2, F3, F5.1 | v6 |
-| meetings | main | id, title, title_llm (F3: sugestão da LLM, com `revisions`), started_at, ended_at, duration_ms, platform, preset_id, status, expected_participants, is_in_room, notes, audio_file (v3), language (v4, D-013), glossary e expected_people_json (v6: warm-up), goal (v10, F6.1: "Meu objetivo nesta reunião", definido no pré-voo ou durante a gravação; nunca no "Perguntar à base"), screen_file (v12, F5.27: o arquivo da tela; nulo = nunca gravou a tela; fica depois de "Apagar a tela", e "tem tela" quer dizer "tem pedaços"). Status: gravando, pausada, gravada, cancelada, interrompida, processada, revisada | F1, F2, F3, F5.27, F6.1 | v12 |
+| meetings | main | id, title, title_llm (F3: sugestão da LLM, com `revisions`), started_at, ended_at, duration_ms, platform, preset_id, status, expected_participants, is_in_room, notes, audio_file (v3), language (v4, D-013), glossary e expected_people_json (v6: warm-up), goal (v10, F6.1: "Meu objetivo nesta reunião", definido no pré-voo ou durante a gravação; nunca no "Perguntar à base"), screen_file (v12, F5.27: o arquivo da tela; nulo = nunca gravou a tela; fica depois de "Apagar a tela", e "tem tela" quer dizer "tem pedaços"), minutes_template (v13, F6.10: modelo de ata escolhido; nulo equivale a `"padrao"`). Status: gravando, pausada, gravada, cancelada, interrompida, processada, revisada | F1, F2, F3, F5.27, F6.1, F6.10 | v13 |
 | screen_chunks | tela do mês (`listener-screen-AAAA-MM.db`) | id, meeting_id, idx, t_start_ms, t_end_ms (o pedaço cobre exatamente [t_start_ms, t_end_ms) no tempo da sessão; entre dois pedaços não houve tela), frames, width e height (o quadro fixo do pedaço), codec (o nome do FFmpeg, `libx264`), mp4 BLOB (um MP4 fragmentado autocontido que começa num quadro-chave, pts em ms relativos a t_start_ms); UNIQUE(meeting_id, idx); sem FK entre arquivos: órfãos só são reportados (CP3) | F5.27 | v12 |
 | audio_chunks | audio_AAAA_MM (um por mês; `audio` = legado) | id, meeting_id, channel (L ou R), idx, t_start_ms, frames, sample_rate, gap_frames, flac BLOB; UNIQUE(meeting_id, channel, idx); sem FK entre arquivos: órfãos só são reportados (CP3) | F1 | v1 |
 | markers | main | id, meeting_id (FK cascade), t_ms, note | F1 | v1 |
@@ -87,6 +87,7 @@ Os padrões e a lista completa estão em `listener/config/defaults.py`; o tipo, 
 | `pipeline.*` | `auto_start`, `pause_on_record`, `transcriber`, `whisper_model`, `whisper_hq`, `whisper_window_s`, `diar_window_s`, `torch_threads`, `models_dir`, `glossary`, `threshold`, `margin`, `ref_cos` e `max_refs` (referências de voz), `embedding_batch` (lote dos embeddings da diarização, em trechos), `echo_gate` (eco do L zerado fora da sala presencial); internas: `paused_until`, `paused_manual`, `rtf_json` |
 | `llm.*` | `ask_last`, `auto_tasks`, `cost_alert_usd`, `max_parallel`, `audio_second_opinion`, `glossary_enabled`, `store_payloads`, `proxy_url`, `ca_bundle`, `system_certs` |
 | `minutes.*` | F6.2: `learn` (aprendizado de estilo da ata); internas: `memo`, `memo_at`, `memo_edits` |
+| `minutes_template.<id>` | F6.10: instrução customizada (até 1.500 caracteres) por modelo de ata (`padrao`, `one_on_one`, `tecnica`, `cliente`, `entrevista`); mascarada no log via `prompt_settings.shown` |
 | `screen_rec.*` | F5.27: `fps` (1, de 1 a 5) e `max_side` (1920, de 960 a 3840), que valem no próximo pedaço, mesmo gravando; interna: `monitor` (a chave do último monitor escolhido, gravada pelo controller ao começar) |
 | `rag.*` | `auto_index` (vetores automáticos), `top_k`, `max_per_meeting`; "perguntar à base": `sql_strong`, `sql_max_rows`, `sql_timeout_s` e as guardas `sql_max_cost_usd`, `sql_max_minutes`, `sql_max_rounds`; interna: `vector_version` (contador que o cache das assinaturas compara) |
 | `donate.*` | F5.12: `enabled` (convite para apoiar); internas: `next_at`, `shown`, `donated_at` |
@@ -107,6 +108,7 @@ Os padrões e a lista completa estão em `listener/config/defaults.py`; o tipo, 
 | v10 | `suggestions`, `suggestion_options`, `meetings.goal`; com volta, que apaga as sugestões, as avaliações e os objetivos (só a pedido, CP3) |
 | v11 | `suggestion_screens`, `suggestions.screen_summary`, `suggestion_options.screen`; com volta |
 | v12 | `meetings.screen_file`, religando as reuniões aos arquivos da tela já na pasta; com volta, que só tira a coluna (os arquivos da tela ficam, CP3, e a ida seguinte religa) |
+| v13 | `meetings.minutes_template` (F6.10: modelo de ata por tipo de reunião); com volta (`MAIN_DOWNS[13]`), que remove a coluna preservando as reuniões |
 
 A volta de uma migração fica em `store/downgrade.py` e roda só pela linha de comando, com o app fechado: `python -m
 listener --downgrade <pasta do banco> <versão>`. Os arquivos de áudio têm v1 (tabela) e v2 (datas); os da tela, v1.

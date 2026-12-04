@@ -5,4 +5,4 @@ Pacotes: platform/ (tudo que depende do sistema operacional), capture/ (gravaç�
 store/ (SQLite), service/ (serviço local HTTP/SSE), config/ (ponteiro do banco e padrões), model.py (estados), pipeline/ e llm/.
 A versão mora só aqui; o `pyproject.toml` lê daqui (`dynamic`).
 """
-__version__ = "0.29.0"
+__version__ = "0.30.0"

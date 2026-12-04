@@ -168,6 +168,16 @@ as chamadas sem reunião.
   L); `bench 1j` contabilizando `/api/people` + `/api/people/voice-health` preservando `GET /api/people <= 5` SQL e
   carga preguiçosa de `/api/people/unknown`.
 
+- **Modelos de ata por tipo de reunião, F6.10 (0.30.0, D-160):** revisão independente (`revisor-etapa`, 2ª rodada:
+  `pronto para validação`, 0 bloqueios); corrigidos após a 1ª rodada (`ad276ef`): mascaramento de `minutes_template.*`
+  no log `DEBUG` via `prompt_settings.shown` em `listener/store/settings.py:_shown` (`B1`), restauração do padrão ao
+  salvar texto vazio em `save_template_guidance` + sincronização imediata do rascunho em `MinutesTemplatesCard.tsx`
+  (`B2`), remoção do campo fora de escopo `include_screen` (`B3`), leitura tolerante `template_from_data_json` contra
+  `data_json="null"` (`C1`), cobertura completa de modo hierárquico/regeneração/HTTP 400 (`C2`), acessibilidade
+  `aria-pressed`/`aria-label`/`maxLength` (`C3`), `main_version = self._version(conn, "main")` (`C5`) e extração de
+  `TemplateEditorBody` (`<= 50` L). Aceitos: `BUILTIN_MINUTES_TEMPLATES` estático em `MinutesTemplateSelect.tsx` (zero
+  fetch extra em Pré-voo e Reunião); `meetings_api.py` em `398` L (dividir na próxima feature).
+
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL
 curto na thread da interface; as listas de apps de reunião em `platform.py` e `activity.py`; riscos sem chamador
