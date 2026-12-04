@@ -12,6 +12,7 @@ revisão, as pessoas, as reuniões e os resumos; o `data_version` não serve, to
 10 min para o caminho de escrita que ela não vê. Sem Qt."""
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -38,6 +39,7 @@ log = get_logger("rag.semantic")
 CACHE_TTL_S = 600.0
 WEEKDAYS = ("segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo")
 DAY = 3                                  # posição do `dia` na linha de `_reunioes`
+SERIES_ID = 15                           # posição de `serie_id` na linha de `_reunioes` (F6.11)
 
 
 def _stamp(col: str) -> str:
@@ -47,9 +49,10 @@ def _stamp(col: str) -> str:
 
 TABLES: tuple[str, ...] = (
     "CREATE TEMP TABLE _agora(hoje TEXT, hora TEXT, dia_semana TEXT, fuso TEXT, filtrado INTEGER NOT NULL)",
+    "CREATE TEMP TABLE _series(serie_id INTEGER PRIMARY KEY, nome TEXT, descricao TEXT)",
     ("CREATE TEMP TABLE _reunioes(reuniao_id INTEGER PRIMARY KEY, job_id INTEGER, titulo TEXT, dia TEXT, hora TEXT, mes TEXT, "
      "dia_semana TEXT, duracao_min REAL, estado TEXT, plataforma TEXT, presencial INTEGER, idioma TEXT, participantes_previstos TEXT, "
-     "tem_falas INTEGER, tem_ata INTEGER)"),
+     "tem_falas INTEGER, tem_ata INTEGER, serie_id INTEGER, serie TEXT)"),
     ("CREATE TEMP TABLE _falantes(reuniao_id INTEGER, person_id INTEGER, cluster_id INTEGER, cluster TEXT, role_at_time TEXT, "
      "channel TEXT, falante TEXT, pessoa_id INTEGER, cargo TEXT)"),
     "CREATE INDEX temp.idx_falantes ON _falantes(reuniao_id, cluster_id)",
@@ -57,15 +60,19 @@ TABLES: tuple[str, ...] = (
     ("CREATE TEMP TABLE _participacao(reuniao_id INTEGER, pessoa_id INTEGER, falante TEXT, cargo TEXT, canal TEXT, falas INTEGER, "
      "fala_min REAL, primeira_fala TEXT)"),
 )
-INSERTS: tuple[tuple[str, str], ...] = (("meetings", "INSERT INTO temp._reunioes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-                                        ("speakers", "INSERT INTO temp._falantes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-                                        ("participation", "INSERT INTO temp._participacao VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
-                                        ("people", "INSERT INTO temp._pessoas VALUES (?, ?, ?, ?, ?)"))
+INSERTS: tuple[tuple[str, str], ...] = (
+    ("series", "INSERT INTO temp._series VALUES (?, ?, ?)"),
+    ("meetings", "INSERT INTO temp._reunioes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+    ("speakers", "INSERT INTO temp._falantes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+    ("participation", "INSERT INTO temp._participacao VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
+    ("people", "INSERT INTO temp._pessoas VALUES (?, ?, ?, ?, ?)"),
+)
 # os valores fixos do app nas visões (estado da ata, espécie, ação superada) são as constantes de `model.py`, escritas aqui
 VIEWS: dict[str, str] = {
     "agora": "SELECT hoje, hora, dia_semana, fuso FROM temp._agora",
+    "series": "SELECT serie_id, nome, descricao FROM temp._series",
     "reunioes": ("SELECT reuniao_id, titulo, dia, hora, mes, dia_semana, duracao_min, estado, plataforma, presencial, idioma, "
-                 "participantes_previstos, tem_falas, tem_ata FROM temp._reunioes"),
+                 "participantes_previstos, tem_falas, tem_ata, serie_id, serie FROM temp._reunioes"),
     "pessoas": "SELECT pessoa_id, nome, cargo, empresa, eu FROM temp._pessoas",
     "participacao": "SELECT reuniao_id, pessoa_id, falante, cargo, canal, falas, fala_min, primeira_fala FROM temp._participacao",
     "falas": (f"SELECT s.id AS fala_id, s.meeting_id AS reuniao_id, {_stamp('s.t_start_ms')} AS inicio, s.t_start_ms AS inicio_ms, "  # noqa: S608
@@ -108,24 +115,30 @@ class BuildStopped(Exception):  # noqa: N818 - o nome diz o que houve: quem pedi
 class Layer:
     """O que vai às TEMP, de todas as reuniões (os filtros são aplicados ao abrir a sandbox)."""
     fingerprint: tuple[Any, ...]
-    meetings: tuple[tuple[Any, ...], ...]          # `_reunioes`, com o job vigente
+    meetings: tuple[tuple[Any, ...], ...]          # `_reunioes`, com o job vigente e série
     speakers: tuple[tuple[Any, ...], ...]          # `_falantes`: um por grupo de `speakers()`
     participation: tuple[tuple[Any, ...], ...]     # `_participacao`
     people: tuple[tuple[Any, ...], ...]            # `_pessoas`: todas (os filtros são de reunião)
     built_ms: float
+    series: tuple[tuple[Any, ...], ...] = ()       # `_series`: todas (F6.11)
 
     def visible(self, filters: SearchFilters | None) -> frozenset[int]:
-        """As reuniões dos filtros da aba Reuniões: o período pelo dia local e a pessoa entre quem falou."""
+        """As reuniões dos filtros: período pelo dia local, pessoa entre quem falou e série (F6.11)."""
         keep = {int(m[0]) for m in self.meetings}
         if filters is None or not filters.active:
             return frozenset(keep)
         if filters.meeting_ids:
             keep &= {int(i) for i in filters.meeting_ids}
+        if filters.exclude_meeting_ids:
+            keep -= {int(i) for i in filters.exclude_meeting_ids}
         day = {int(m[0]): str(m[DAY] or "") for m in self.meetings}
         if filters.date_from:
             keep = {i for i in keep if day[i] >= str(filters.date_from)}
         if filters.date_to:
             keep = {i for i in keep if day[i] and day[i] <= str(filters.date_to)}
+        if filters.series_id is not None:
+            wanted_series = int(filters.series_id)
+            keep &= {int(m[0]) for m in self.meetings if m[SERIES_ID] == wanted_series}
         if filters.person_ids:
             wanted = {int(p) for p in filters.person_ids}
             keep &= {int(p[0]) for p in self.participation if p[1] is not None and int(p[1]) in wanted}
@@ -140,7 +153,15 @@ def fingerprint(store: Store) -> tuple[Any, ...]:
     people = store._q("SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM people")[0]
     meetings = store._q("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM meetings")[0]
     summaries = store._q("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM summaries")[0]
-    return tuple(tuple(r) for r in (jobs, revision, people, meetings, summaries))
+    if store.schema_version() >= 14:
+        srows = store._q("SELECT id, name, COALESCE(description, '') FROM series ORDER BY id")
+        h = hashlib.blake2b(digest_size=8)
+        for sr in srows:
+            h.update(f"{sr[0]}:{sr[1]}:{sr[2]}\0".encode())
+        series: tuple[Any, ...] = (len(srows), h.hexdigest())
+    else:
+        series = (0, "")
+    return tuple(tuple(r) for r in (jobs, revision, people, meetings, summaries, series))
 
 
 def weekday(day: str | None) -> str | None:
@@ -157,14 +178,17 @@ def stamp(t_ms: int | None) -> str | None:
     return f"{s // 60:02d}:{s % 60:02d}"
 
 
-def _meeting_row(m: Mapping[str, Any], job: int | None, spoken: bool, minutes: bool) -> tuple[Any, ...]:
+def _meeting_row(m: Mapping[str, Any], job: int | None, spoken: bool, minutes: bool,
+                 series_names: Mapping[int, str]) -> tuple[Any, ...]:
     started = str(m.get("started_at") or "")
     day = started[:10] or None
     dur = m.get("duration_ms")
+    sid = int(m["series_id"]) if m.get("series_id") is not None else None
+    sname = series_names.get(sid) if sid is not None else None
     return (int(m["id"]), job, effective_title(m), day, started[11:16] or None, started[:7] or None, weekday(day),
             round(int(dur) / 60000, 1) if dur is not None else None, m.get("status"), m.get("platform") or None,
             int(bool(m.get("is_in_room"))), m.get("language") or None, m.get("expected_participants") or None, int(spoken),
-            int(minutes))
+            int(minutes), sid, sname)
 
 
 def _speaker_rows(mid: int, job: int | None, clusters: Sequence[Mapping[str, Any]], spoken: Sequence[Mapping[str, Any]],
@@ -200,6 +224,9 @@ def build(store: Store, should_stop: Callable[[], bool] | None = None, fp: tuple
     t0 = time.perf_counter()
     fp = fp if fp is not None else fingerprint(store)
     people = {int(p["id"]): dict(p) for p in store.people.list_people()}
+    series_list = store.series.list_all() if store.schema_version() >= 14 else []
+    series_names = {int(s["id"]): str(s["name"]) for s in series_list}
+    series_rows = tuple((int(s["id"]), str(s["name"]), s.get("description") or None) for s in series_list)
     clusters: dict[int, list[dict[str, Any]]] = {}
     for c in store.segments.light_clusters():
         clusters.setdefault(int(c["meeting_id"]), []).append(c)
@@ -216,12 +243,12 @@ def build(store: Store, should_stop: Callable[[], bool] | None = None, fp: tuple
         spoken = store.segments.speakers(mid, job)
         mine = [c for c in clusters.get(mid, ()) if job is None or c.get("job_id") == job]
         rows = _speaker_rows(mid, job, mine, spoken, people)
-        meetings.append(_meeting_row(m, job, bool(spoken), mid in minutes))
+        meetings.append(_meeting_row(m, job, bool(spoken), mid in minutes, series_names))
         speakers += [r[:9] for r in rows]
         participation += _participation(rows)
     took = round((time.perf_counter() - t0) * 1000, 1)
     log.info("camada semântica montada: %d reunião(ões), %d falante(s), em %.1f ms", len(meetings), len(speakers), took)
-    return Layer(fp, tuple(meetings), tuple(speakers), tuple(participation), _people_rows(people.values()), took)
+    return Layer(fp, tuple(meetings), tuple(speakers), tuple(participation), _people_rows(people.values()), took, series_rows)
 
 
 def _people_rows(people: Iterable[Mapping[str, Any]]) -> tuple[tuple[Any, ...], ...]:
@@ -269,7 +296,8 @@ def now_row(now: datetime, filtered: bool) -> tuple[Any, ...]:
 
 def fill(layer: Layer, visible: frozenset[int], now: datetime, filtered: bool) -> Callable[[sqlite3.Connection], None]:
     """O que a sandbox roda na transação de abertura: as TEMP só com as reuniões visíveis e as visões por cima."""
-    rows = {"meetings": [m for m in layer.meetings if m[0] in visible], "speakers": [s for s in layer.speakers if s[0] in visible],
+    rows = {"series": list(layer.series), "meetings": [m for m in layer.meetings if m[0] in visible],
+            "speakers": [s for s in layer.speakers if s[0] in visible],
             "participation": [p for p in layer.participation if p[0] in visible], "people": list(layer.people)}
 
     def run(conn: sqlite3.Connection) -> None:

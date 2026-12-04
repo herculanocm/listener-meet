@@ -245,7 +245,8 @@ class _Run:
         if cap < ar.MIN_QUERY_CHARS:
             return ar.search_skipped(ref, s, ar.NOT_RUN)
         base = self.filters or SearchFilters()
-        filters = SearchFilters(base.person_ids, base.date_from, base.date_to, s.meeting_ids or base.meeting_ids)
+        filters = SearchFilters(base.person_ids, base.date_from, base.date_to, s.meeting_ids or base.meeting_ids,
+                                base.exclude_meeting_ids, base.series_id)
         got = retrieve(self.store, s.text, filters, lambda mid: f"R{mid}", should_stop=self.stopped)
         if got.vector_cost_usd is not None:
             self.spent += got.vector_cost_usd

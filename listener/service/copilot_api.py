@@ -53,14 +53,16 @@ def _serialize_briefing_point(item: Any) -> dict[str, Any]:
 
 
 def get_preflight_briefing(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
-    """Briefing pré-reunião puramente local (U-192), nunca lê `email` ou `notes` (D-057)."""
+    """Briefing pré-reunião puramente local (U-192 + F6.11), nunca lê `email` ou `notes` (D-057)."""
     from ..llm.briefing import build_briefing
+    from .series_api import parse_optional_series_id
 
     participants = str(body.get("participants") or "").strip()
     raw_ids = body.get("person_ids") or []
+    series_id = parse_optional_series_id(body.get("series_id"))
     try:
         resolved_ids = _resolve_person_ids(rt, participants, raw_ids)
-        briefing = build_briefing(rt.store, resolved_ids) if resolved_ids else None
+        briefing = build_briefing(rt.store, resolved_ids, series_id=series_id) if (resolved_ids or series_id is not None) else None
     except sqlite3.Error as e:
         log.debug("serviço: briefing pré-reunião indisponível (%s)", type(e).__name__)
         return {"resolved_person_ids": [], "briefing": None}
@@ -209,14 +211,16 @@ def promote_term(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def request_preflight_glossary(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
-    """Sugere termos de glossário e participantes resolvidos para o Pré-voo (Lote W2.2, F6)."""
+    """Sugere termos de glossário e participantes resolvidos para o Pré-voo (Lote W2.2, F6 + F6.11)."""
     from ..llm.glossary_task import merge_glossary, request_glossary
+    from .series_api import parse_optional_series_id
 
     title = str(body.get("title") or "").strip() or None
     participants = str(body.get("participants") or "").strip() or None
     language = str(body.get("language") or "").strip() or None
     current = str(body.get("glossary") or "")
-    if not title and not participants:
+    series_id = parse_optional_series_id(body.get("series_id"))
+    if not title and not participants and series_id is None:
         return {
             "terms": [],
             "merged_glossary": current.strip(),
@@ -226,7 +230,7 @@ def request_preflight_glossary(rt: ServiceRuntime, body: dict[str, Any]) -> dict
             "error": None,
             "cost_usd": None,
         }
-    res = request_glossary(rt.store, title, participants, language=language)
+    res = request_glossary(rt.store, title, participants, language=language, series_id=series_id)
     merged = merge_glossary(res.terms, current) if res.terms else current.strip()
     expected_ids = sorted({int(pid) for _name, pid in res.people})
     return {

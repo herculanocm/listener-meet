@@ -117,7 +117,7 @@ def test_the_local_day_of_a_meeting_late_in_the_evening_and_the_meeting_columns(
         now = _rows(box, "SELECT * FROM agora")
         utc = _rows(box, "SELECT date('2026-10-29T22:30:00.000-03:00')")
     assert row == (mid, "Fechamento", "2026-10-29", "22:30", "2026-10", "quinta", 90.5, "gravada", "ms-teams.exe", 0, "pt", "Ana, Bia",
-                   0, 0)
+                   0, 0, None, None)
     assert utc == [("2026-10-30",)]                                          # o que o `date()` do SQLite faria: o dia seguinte
     assert titles == [("Fechamento",), ("Só da LLM",)] and now == [("2026-10-30", "14:05", "sexta", "-03:00")]
 

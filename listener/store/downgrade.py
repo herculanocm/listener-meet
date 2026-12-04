@@ -1,8 +1,8 @@
 """F5.10 (v9): a volta das migrações do arquivo principal, pela linha de comando e com o app fechado
 (`python -m listener --downgrade <pasta do banco> 8`). Cada volta roda inteira num `BEGIN IMMEDIATE`: desfaz o que a
 migração fez, apaga a linha dela em `schema_migrations` e põe o `user_version` na anterior; uma falha no meio desfaz tudo.
-A v9, a v10 (F5.20), a v11 (F5.21), a v12 (F5.27) e a v13 (F6.10) têm volta (`MAIN_DOWNS`): a v8 para trás reconstrói tabelas e não
-volta. Abre o arquivo direto (o `Store` do app migraria de novo); os arquivos de áudio e da tela não mudam. Apaga as colunas
+A v9, a v10 (F5.20), a v11 (F5.21), a v12 (F5.27), a v13 (F6.10) e a v14 (F6.11) têm volta (`MAIN_DOWNS`): a v8 para trás
+reconstrói tabelas e não volta. Abre o arquivo direto (o `Store` do app migraria de novo); os arquivos de áudio e da tela não
 e as tabelas da versão e o que estava nelas (os passos das respostas; as sugestões, as avaliações e os objetivos; as telas
 das sugestões; o apontador da tela, que a ida seguinte refaz): só por pedido do usuário (CP3). O log leva as versões, nunca
 o conteúdo."""
@@ -62,7 +62,15 @@ def _down_v13(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE main.meetings DROP COLUMN minutes_template")
 
 
-MAIN_DOWNS: dict[int, Down] = {9: _down_v9, 10: _down_v10, 11: _down_v11, 12: _down_v12, 13: _down_v13}
+def _down_v14(conn: sqlite3.Connection) -> None:
+    """A v14 de volta (F6.11): remove índice `idx_meetings_series`, coluna `meetings.series_id` e tabela `series` (CP3)."""
+    conn.execute("DROP INDEX IF EXISTS main.idx_meetings_series")
+    if "series_id" in _columns(conn, "meetings"):
+        conn.execute("ALTER TABLE main.meetings DROP COLUMN series_id")
+    conn.execute("DROP TABLE IF EXISTS main.series")
+
+
+MAIN_DOWNS: dict[int, Down] = {9: _down_v9, 10: _down_v10, 11: _down_v11, 12: _down_v12, 13: _down_v13, 14: _down_v14}
 
 
 def current_version(conn: sqlite3.Connection) -> int:

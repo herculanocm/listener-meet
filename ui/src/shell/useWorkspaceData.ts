@@ -10,6 +10,7 @@ import type {
   QueueSnapshot,
   RecordingState,
   RecordingSummary,
+  SeriesItem,
   SettingsBundle,
   ThemeMode,
 } from "../api/types";
@@ -25,7 +26,7 @@ import {
   useRecording,
 } from "../state/recording";
 
-type ResourceKey = "status" | "meetings" | "people" | "actions" | "settings" | "queue";
+type ResourceKey = "status" | "meetings" | "people" | "actions" | "settings" | "queue" | "series";
 type QueueProgressPatch = Record<number, { step: string; progress: number }>;
 
 const COALESCE_MS = 500;
@@ -117,6 +118,8 @@ function dispatchWorkspaceEvent(name: string, data: Record<string, unknown>, cb:
     cb.schedule(...keys);
   } else if (name === "people.changed") {
     cb.schedule("people", "meetings", "actions");
+  } else if (name === "series.changed") {
+    cb.schedule("series", "meetings", "actions");
   } else if (name === "queue.changed") {
     cb.schedule("queue");
   } else if (name === "queue.progress") {
@@ -126,7 +129,7 @@ function dispatchWorkspaceEvent(name: string, data: Record<string, unknown>, cb:
     cb.schedule("settings", "status");
   } else if (name === "resync") {
     cb.setReconnecting(false);
-    cb.schedule("status", "meetings", "people", "actions", "settings", "queue");
+    cb.schedule("status", "meetings", "people", "actions", "settings", "queue", "series");
   } else if (name === "connection.state") {
     cb.setReconnecting(data.connected === false);
   } else if (name === "recording.stopped") {
@@ -218,6 +221,7 @@ function useWorkspaceResources() {
     actionsRes: useResource<{ overdue_count: number }>(ready ? "actions" : null, (s) => api.get("/api/actions", { signal: s })),
     settingsRes: useResource<SettingsBundle>(ready ? "settings" : null, (s) => api.get("/api/settings", { signal: s })),
     queueRes: useResource<QueueSnapshot>(ready ? "queue" : null, (s) => api.get("/api/queue", { signal: s })),
+    seriesRes: useResource<{ series: SeriesItem[] }>(ready ? "series" : null, (s) => api.get("/api/series", { signal: s })),
   };
 }
 
@@ -263,7 +267,7 @@ function useTauriConnectionControl(reloadStatus: () => void) {
       await retryTauriService();
       setReconnecting(false);
       reconnectEventsNow();
-      for (const k of ["status", "meetings", "people", "actions", "settings", "queue"] as const) invalidate(k);
+      for (const k of ["status", "meetings", "people", "actions", "settings", "queue", "series"] as const) invalidate(k);
       reloadStatus();
     } catch {
       // erro já publicado via onTauriServiceError
@@ -287,7 +291,7 @@ function buildSectionErrors(
 // Estado global de dados do Workspace via useResource e store externo da gravação (F6.3, 1E.1, 0B.4, F6.5 C)
 export function useWorkspaceData(onNavigateSection: (section: NavSection) => void) {
   const res = useWorkspaceResources();
-  const { statusRes, status, meetingsRes, peopleRes, actionsRes, settingsRes, queueRes } = res;
+  const { statusRes, status, meetingsRes, peopleRes, actionsRes, settingsRes, queueRes, seriesRes } = res;
   const { theme, playbackRate, setTheme, cycleTheme, changeRate, resetOverrides } = useThemeAndRate(status);
   const { tauriServiceError, reconnecting, setReconnecting, retryTauriConnection } = useTauriConnectionControl(statusRes.reload);
   const [pendingCallOverride, setPendingCallOverride] = useState<PendingCallInfo | null | undefined>(undefined);
@@ -317,9 +321,11 @@ export function useWorkspaceData(onNavigateSection: (section: NavSection) => voi
     status, statusError: statusRes.error, reloadStatus: statusRes.reload,
     tauriServiceError, reconnecting, retryTauriConnection,
     meetings: meetingsRes.data?.meetings ?? [], people: peopleRes.data?.people ?? [],
+    series: seriesRes.data?.series ?? [],
     presets: settingsRes.data?.presets ?? [], overdueActions: actionsRes.data?.overdue_count ?? 0,
     queue, theme, playbackRate, pendingCall, preflightHint, postSummary,
     setPreflightHint, setPostSummary, setTheme, cycleTheme, changeRate, refreshQueue: queueRes.reload,
+    refreshSeries: () => invalidate("series"),
     refreshMeetings: () => { invalidate("meetings"); invalidate("actions"); },
     refreshActions: () => { invalidate("actions"); invalidate("meetings"); },
     refreshPeople: () => { invalidate("people"); invalidate("meetings"); },

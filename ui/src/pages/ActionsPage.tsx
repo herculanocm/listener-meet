@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { CheckSquare, ExternalLink } from "lucide-react";
 import { api, onEvent } from "../api/client";
-import type { ActionItemRow, PersonItem } from "../api/types";
+import type { ActionItemRow, PersonItem, SeriesItem } from "../api/types";
 import { Badge, Button, EmptyState, InlineError, ListRow, Skeleton } from "../components/Primitives";
+import { SeriesSelect } from "../components/SeriesSelect";
 import { formatShortDate, formatStamp, relativeDue } from "../lib/format";
 import { invalidate, useResource } from "../lib/useResource";
 
@@ -10,8 +11,9 @@ function useActionsEventSync(): void {
   useEffect(() => {
     const offMeetings = onEvent("meetings.changed", () => invalidate("actions:"));
     const offPeople = onEvent("people.changed", () => invalidate("actions:"));
+    const offSeries = onEvent("series.changed", () => invalidate("actions:"));
     const offResync = onEvent("resync", () => invalidate("actions:"));
-    return () => { offMeetings(); offPeople(); offResync(); };
+    return () => { offMeetings(); offPeople(); offSeries(); offResync(); };
   }, []);
 }
 
@@ -26,6 +28,7 @@ function ActionRow({
 }) {
   const owner = action.owner || action.owner_text || "Sem dono";
   const stamp = action.t_ms != null ? ` · [${formatStamp(action.t_ms)}]` : "";
+  const seriesPart = action.series_name ? ` · ${action.series_name}` : "";
 
   return (
     <ListRow
@@ -40,7 +43,7 @@ function ActionRow({
         />
       }
       title={action.text}
-      subtitle={`${owner} · ${action.meeting_title}${stamp}`}
+      subtitle={`${owner} · ${action.meeting_title}${seriesPart}${stamp}`}
       meta={
         action.overdue ? (
           <span className="text-xs font-medium text-[var(--danger-text)] tabular-nums" title={formatShortDate(action.due)}>
@@ -82,7 +85,12 @@ function ActionGroup({ title, items, tone, onDone, onOpen }: ActionGroupProps) {
   );
 }
 
-function ActionsHeader({ people, personId, onChange }: { people: PersonItem[]; personId: string; onChange: (id: string) => void }) {
+function ActionsHeader({
+  people, series, personId, seriesId, onChangePerson, onChangeSeries,
+}: {
+  people: PersonItem[]; series: SeriesItem[]; personId: string; seriesId: string;
+  onChangePerson: (id: string) => void; onChangeSeries: (id: string) => void;
+}) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
@@ -91,36 +99,55 @@ function ActionsHeader({ people, personId, onChange }: { people: PersonItem[]; p
           Todas as ações pendentes extraídas das atas vigentes, com atalho direto para a evidência em áudio.
         </p>
       </div>
-      <select
-        value={personId}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-8 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text)]"
-      >
-        <option value="">Todos os responsáveis</option>
-        {people.map((p) => (
-          <option key={p.id} value={String(p.id)}>{p.name} {p.is_me ? "(você)" : ""}</option>
-        ))}
-      </select>
+      <div className="flex flex-wrap items-center gap-2">
+        {series.length > 0 && (
+          <SeriesSelect
+            value={seriesId} onChange={onChangeSeries} series={series}
+            emptyLabel="Todas as séries" testId="actions-series-filter" ariaLabel="Filtrar ações por série"
+          />
+        )}
+        <select
+          value={personId}
+          onChange={(e) => onChangePerson(e.target.value)}
+          aria-label="Filtrar ações por responsável"
+          className="h-8 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text)]"
+        >
+          <option value="">Todos os responsáveis</option>
+          {people.map((p) => (
+            <option key={p.id} value={String(p.id)}>{p.name} {p.is_me ? "(você)" : ""}</option>
+          ))}
+        </select>
+      </div>
     </div>
   );
 }
 
-// Ações abertas com ListRow, prazo relativo em --danger-text (U-211), Skeleton e InlineError (F6.3, 1J.2, U-207, U-213)
+// Ações abertas com ListRow, prazo relativo em --danger-text (U-211), Skeleton e InlineError (F6.3, 1J.2, U-207, U-213, F6.11)
 export function ActionsPage({
   people,
+  series = [],
   onOpenMeeting,
   onChanged,
 }: {
   people: PersonItem[];
+  series?: SeriesItem[];
   onOpenMeeting: (meetingId: number, seekMs?: number | null) => void;
   onChanged: () => void;
 }) {
   const [personId, setPersonId] = useState("");
+  const [seriesId, setSeriesId] = useState("");
   const [actionError, setActionError] = useState("");
   useActionsEventSync();
+  const effectiveSeriesId = seriesId && series.some((s) => String(s.id) === seriesId) ? seriesId : "";
 
-  const actionsRes = useResource<{ actions: ActionItemRow[] }>(`actions:open:${personId || "all"}`, (signal) =>
-    api.get<{ actions: ActionItemRow[] }>(`/api/actions${personId ? `?person_id=${personId}` : ""}`, { signal }),
+  const actionsRes = useResource<{ actions: ActionItemRow[] }>(
+    `actions:open:${personId || "all"}:${effectiveSeriesId || "all"}`,
+    (signal) => {
+      const qs = new URLSearchParams();
+      if (personId) qs.set("person_id", personId);
+      if (effectiveSeriesId) qs.set("series_id", effectiveSeriesId);
+      return api.get<{ actions: ActionItemRow[] }>(`/api/actions${qs.toString() ? `?${qs.toString()}` : ""}`, { signal });
+    },
   );
 
   const markDone = async (id: number) => {
@@ -137,7 +164,10 @@ export function ActionsPage({
   const actions = actionsRes.data?.actions ?? [];
   return (
     <div className="mx-auto w-full max-w-[1200px] space-y-4 p-4">
-      <ActionsHeader people={people} personId={personId} onChange={setPersonId} />
+      <ActionsHeader
+        people={people} series={series} personId={personId} seriesId={effectiveSeriesId}
+        onChangePerson={setPersonId} onChangeSeries={setSeriesId}
+      />
       {actionsRes.error && <InlineError message={actionsRes.error.message} onRetry={actionsRes.reload} />}
       {actionError && <InlineError message={actionError} />}
       {actionsRes.loading && !actionsRes.data ? (

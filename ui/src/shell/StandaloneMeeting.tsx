@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, getConnectionState, isTauriShell, onEvent, reconnectEventsNow, retryTauriService } from "../api/client";
 import { getTauriServiceError, onTauriServiceError } from "../api/connection";
-import type { AppStatus, PersonItem } from "../api/types";
+import type { AppStatus, PersonItem, SeriesItem } from "../api/types";
 import { InlineError } from "../components/Primitives";
 import { ReconnectingBanner } from "../components/ReconnectingBanner";
 import { UiToastHost } from "../components/UiToastHost";
@@ -18,6 +18,7 @@ function useStandaloneSync(theme: AppStatus["theme"] | undefined, onReconnectCha
 
   useEffect(() => {
     const offPeople = onEvent("people.changed", () => invalidate("people"));
+    const offSeries = onEvent("series.changed", () => invalidate("series"));
     const offMeetings = onEvent("meetings.changed", (d) => { if (d.person_id != null) invalidate("people"); });
     const offSettings = onEvent("settings.changed", () => invalidate("status"));
     const offConn = onEvent("connection.state", (d) => onReconnectChange(d.connected === false));
@@ -25,6 +26,7 @@ function useStandaloneSync(theme: AppStatus["theme"] | undefined, onReconnectCha
       onReconnectChange(false);
       invalidate("status");
       invalidate("people");
+      invalidate("series");
     });
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
     const onSys = () => {
@@ -33,6 +35,7 @@ function useStandaloneSync(theme: AppStatus["theme"] | undefined, onReconnectCha
     mq?.addEventListener?.("change", onSys);
     return () => {
       offPeople();
+      offSeries();
       offMeetings();
       offSettings();
       offConn();
@@ -64,7 +67,12 @@ export function StandaloneMeeting({ meetingId }: { meetingId: number }) {
   const peopleRes = useResource<{ people: PersonItem[] }>("people", (signal) =>
     api.get<{ people: PersonItem[] }>("/api/people", { signal }),
   );
-  const reloadAll = useCallback(() => { statusRes.reload(); peopleRes.reload(); }, [statusRes.reload, peopleRes.reload]);
+  const seriesRes = useResource<{ series: SeriesItem[] }>("series", (signal) =>
+    api.get<{ series: SeriesItem[] }>("/api/series", { signal }),
+  );
+  const reloadAll = useCallback(() => {
+    statusRes.reload(); peopleRes.reload(); seriesRes.reload();
+  }, [statusRes.reload, peopleRes.reload, seriesRes.reload]);
   const { reconnecting, setReconnecting, tauriErr, retryTauri } = useStandaloneTauriRetry(reloadAll);
   useStandaloneSync(statusRes.data?.theme, setReconnecting);
 
@@ -89,6 +97,7 @@ export function StandaloneMeeting({ meetingId }: { meetingId: number }) {
         <MeetingDetailView
           meetingId={meetingId}
           people={peopleRes.data?.people ?? []}
+          series={seriesRes.data?.series ?? []}
           playbackRate={currentRate}
           onChangeRate={changeRate}
           onBack={() => window.close()}

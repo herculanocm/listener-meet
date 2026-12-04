@@ -14,6 +14,8 @@ export interface MeetingItem {
   participants: string[];
   has_screen: boolean;
   pre_summary: string;
+  series_id?: number | null;
+  series_name?: string | null;
 }
 
 export interface SummaryDoc {
@@ -50,6 +52,8 @@ export interface ActionItemRow {
   overdue?: boolean;
   t_ms: number | null;
   status: string;
+  series_id?: number | null;
+  series_name?: string | null;
 }
 
 export interface ActionProposalItem {
@@ -87,6 +91,8 @@ export interface MeetingDetail {
   goal: string | null;
   glossary: string | null;
   minutes_template?: string;
+  series_id?: number | null;
+  series_name?: string | null;
   has_screen: boolean;
   participants: string[];
   pending_voices: number;
@@ -177,6 +183,14 @@ export interface ChatMessageRow {
         hibrida?: boolean | null;
       }[];
     }[];
+    filtros?: {
+      texto?: string;
+      pessoas?: number[];
+      de?: string | null;
+      ate?: string | null;
+      reunioes?: number[];
+      serie?: number | null;
+    } | null;
     rounds?: { queries?: { sql: string; params?: unknown[]; rows?: number }[] }[];
   } | null;
   cost_usd?: number | null;

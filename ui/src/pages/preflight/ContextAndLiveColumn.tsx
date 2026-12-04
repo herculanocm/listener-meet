@@ -1,8 +1,9 @@
 import { Sliders } from "lucide-react";
-import type { DeviceSnapshot, PreMeetingBriefing } from "../../api/types";
+import type { DeviceSnapshot, PreMeetingBriefing, SeriesItem } from "../../api/types";
 import { MinutesTemplateSelect } from "../../components/MinutesTemplateSelect";
 import { PreMeetingBriefingCard } from "../../components/PreMeetingBriefingCard";
 import { Card, Switch } from "../../components/Primitives";
+import { PreflightSeriesField } from "../../components/SeriesSelect";
 import { MonitorPickerCard } from "../MonitorPickerCard";
 
 const INPUT_CLS =
@@ -42,6 +43,8 @@ function ContextCard(props: {
   goal: string;
   language: string;
   minutesTemplate: string;
+  series: SeriesItem[];
+  seriesId: number | null;
   glossary: string;
   briefing: PreMeetingBriefing | null;
   glossaryBusy: boolean;
@@ -51,11 +54,17 @@ function ContextCard(props: {
   onChangeGoal: (v: string) => void;
   onChangeLanguage: (v: string) => void;
   onChangeMinutesTemplate: (v: string) => void;
+  onSelectSeries: (id: number | null, createdItem?: SeriesItem) => void;
+  onSeriesCreated: () => void;
   onChangeGlossary: (v: string) => void;
 }) {
   return (
     <Card title="Contexto da reunião (opcional)" subtitle="Ajuda a transcrição e os resumos nos nomes e termos">
       <div className="space-y-3">
+        <PreflightSeriesField
+          series={props.series} seriesId={props.seriesId}
+          onSelect={props.onSelectSeries} onCreated={props.onSeriesCreated} inputClass={INPUT_CLS}
+        />
         <label className="block">
           <span className="text-xs leading-4 font-medium text-[var(--text-secondary)]">Título</span>
           <input value={props.title} onChange={(e) => props.onChangeTitle(e.target.value)} placeholder="Ex.: Alinhamento semanal de produto" className={INPUT_CLS} />
@@ -135,6 +144,8 @@ export function ContextAndLiveColumn(props: {
   goal: string;
   language: string;
   minutesTemplate: string;
+  series: SeriesItem[];
+  seriesId: number | null;
   glossary: string;
   briefing: PreMeetingBriefing | null;
   glossaryBusy: boolean;
@@ -149,6 +160,8 @@ export function ContextAndLiveColumn(props: {
   onChangeGoal: (v: string) => void;
   onChangeLanguage: (v: string) => void;
   onChangeMinutesTemplate: (v: string) => void;
+  onSelectSeries: (id: number | null, createdItem?: SeriesItem) => void;
+  onSeriesCreated: () => void;
   onChangeGlossary: (v: string) => void;
   onToggleInRoom: (v: boolean) => void;
   onToggleScreen: (v: boolean) => void;

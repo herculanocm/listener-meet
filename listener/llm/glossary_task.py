@@ -168,8 +168,8 @@ def _finish_glossary(store: Store, cfg: LlmJobConfig, req: Request, comp: Any, e
 
 
 def request_glossary(store: Store, title: str | None, participants: str | None, language: str | None = None,
-                     should_stop: Callable[[], bool] | None = None) -> GlossaryResult:
-    """Chamada síncrona (roda numa `Task`): casa localmente, reúne termos históricos dos participantes resolvidos,
+                     should_stop: Callable[[], bool] | None = None, *, series_id: int | None = None) -> GlossaryResult:
+    """Chamada síncrona (roda numa `Task`): casa localmente, reúne termos históricos dos participantes/série,
     pergunta à LLM o resto e grava em `llm_calls` (reunião nula). `language` é o idioma da reunião (qualquer código);
     `should_stop()` verdadeiro durante a espera cancela a chamada (R8-04): erro "cancelado", sem termos."""
     from ..config.defaults import SPECS
@@ -179,7 +179,10 @@ def request_glossary(store: Store, title: str | None, participants: str | None, 
     if not store.get(SPECS["llm.glossary_enabled"]):
         return GlossaryResult((), tuple(resolved))
     resolved_ids = [pid for _raw, pid in resolved]
-    historical = collect_recent_terms(store, resolved_ids) if resolved_ids else ()
+    historical = collect_recent_terms(store, resolved_ids, series_id=series_id) if (resolved_ids or series_id is not None) else ()
+    has_manual = bool((title or "").strip() or (participants or "").strip())
+    if not has_manual:
+        return GlossaryResult(_dedupe_terms(historical), tuple(resolved))
     if store.providers.active_with_key("llm") is None:
         return GlossaryResult(_dedupe_terms(historical), tuple(resolved),
                               error="sem chave da IA: informe em Configurações, Chaves de acesso")

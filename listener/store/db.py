@@ -26,6 +26,7 @@ from .providers import ProvidersRepo
 from .rag import RagRepo
 from .screen import ScreenRepo
 from .segments import SegmentsRepo
+from .series import SeriesRepo
 from .settings import SettingsRepo
 from .summaries import SummariesRepo
 
@@ -55,6 +56,7 @@ class Store:
         self.chat = ChatRepo(self.core)
         self.screen = ScreenRepo(self.core)                 # F5.27: a tela gravada, nos arquivos mensais da tela
         self.rag = RagRepo(self.core)
+        self.series = SeriesRepo(self.core)                 # F6.11: séries/projetos para reuniões recorrentes
         if role == StoreRole.APP:
             self.providers.refresh_seeds()            # F5.14 (item 8): depois das migrações, só no papel que escreve e migra
         if (self.base_dir / LEGACY_AUDIO_FILE).exists() and LEGACY_AUDIO_FILE not in space.pending(self.core):
@@ -181,9 +183,9 @@ class Store:
     def create_meeting(self, title: str | None, platform: str | None, preset_id: int | None,
                        expected_participants: str | None, is_in_room: bool = False, glossary: str | None = None,
                        expected_people_json: str | None = None, language: str | None = None, goal: str | None = None,
-                       minutes_template: str | None = None) -> int:
+                       minutes_template: str | None = None, series_id: int | None = None) -> int:
         return self.meetings.create_meeting(title, platform, preset_id, expected_participants, is_in_room, glossary, expected_people_json,
-                                            language, goal, minutes_template)
+                                            language, goal, minutes_template, series_id)
 
     def get_meeting(self, meeting_id: int) -> MeetingRow | None:
         return self.meetings.get_meeting(meeting_id)

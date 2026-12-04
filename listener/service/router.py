@@ -14,6 +14,7 @@ from .router_sub import (
     dispatch_minutes_templates,
     dispatch_people,
     dispatch_review,
+    dispatch_series,
     parse_int as _parse_int,
 )
 
@@ -118,6 +119,7 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         "queue": lambda: _dispatch_queue(rt, method, rest),
         "learning": lambda: _dispatch_learning(rt, method, rest, body),
         "minutes-templates": lambda: dispatch_minutes_templates(rt, method, rest, body),
+        "series": lambda: dispatch_series(rt, method, rest, body),
     }
     if handler := routes.get(head):
         return handler()

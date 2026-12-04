@@ -74,22 +74,26 @@ def _is_overdue(due: str | None, today_iso: str) -> bool:
     return bool(_ISO_DATE_RE.match(raw)) and raw < today_iso
 
 
-def _ordered_meetings(store: Store, pids: Sequence[int]) -> tuple[list[int], dict[int, dict[str, Any]]]:
-    uniq = sorted({int(pid) for pid in pids})
-    if not uniq:
-        return [], {}
-    marks = ", ".join("?" for _ in uniq)
-    rows = store._q(
-        f"SELECT meeting_id AS m FROM segments WHERE person_id IN ({marks}) "  # noqa: S608
-        f"UNION SELECT meeting_id FROM clusters WHERE person_id IN ({marks}) OR llm_person_id IN ({marks}) "
-        f"UNION SELECT meeting_id FROM captions WHERE person_id IN ({marks}) "
-        f"UNION SELECT meeting_id FROM action_items WHERE owner_person_id IN ({marks}) "
-        "UNION SELECT mt.id FROM meetings mt, "
-        "  json_each(CASE WHEN json_valid(mt.expected_people_json) THEN mt.expected_people_json ELSE '[]' END) je "
-        f"  WHERE je.value IN ({marks})",
-        (*uniq, *uniq, *uniq, *uniq, *uniq, *uniq),
-    )
-    mids = {int(r["m"]) for r in rows}
+def _ordered_meetings(store: Store, pids: Sequence[int], *,
+                      series_id: int | None = None) -> tuple[list[int], dict[int, dict[str, Any]]]:
+    if series_id is not None:
+        mids = set(store.series.meeting_ids(int(series_id)))
+    else:
+        uniq = sorted({int(pid) for pid in pids})
+        if not uniq:
+            return [], {}
+        marks = ", ".join("?" for _ in uniq)
+        rows = store._q(
+            f"SELECT meeting_id AS m FROM segments WHERE person_id IN ({marks}) "  # noqa: S608
+            f"UNION SELECT meeting_id FROM clusters WHERE person_id IN ({marks}) OR llm_person_id IN ({marks}) "
+            f"UNION SELECT meeting_id FROM captions WHERE person_id IN ({marks}) "
+            f"UNION SELECT meeting_id FROM action_items WHERE owner_person_id IN ({marks}) "
+            "UNION SELECT mt.id FROM meetings mt, "
+            "  json_each(CASE WHEN json_valid(mt.expected_people_json) THEN mt.expected_people_json ELSE '[]' END) je "
+            f"  WHERE je.value IN ({marks})",
+            (*uniq, *uniq, *uniq, *uniq, *uniq, *uniq),
+        )
+        mids = {int(r["m"]) for r in rows}
     if not mids:
         return [], {}
     meta = store.meetings.titles_for(mids)
@@ -98,13 +102,13 @@ def _ordered_meetings(store: Store, pids: Sequence[int]) -> tuple[list[int], dic
 
 
 def _collect_actions(store: Store, pid_set: set[int], meeting_ids: set[int], max_actions: int,
-                     today_iso: str) -> tuple[tuple[BriefingAction, ...], tuple[BriefingAction, ...]]:
+                     today_iso: str, *, series_id: int | None = None) -> tuple[tuple[BriefingAction, ...], tuple[BriefingAction, ...]]:
     overdue: list[BriefingAction] = []
     open_items: list[BriefingAction] = []
-    for row in store.actions.list_open():
+    for row in store.actions.list_open(series_id=series_id):
         owner_id = row.get("owner_person_id")
         mid = int(row["meeting_id"])
-        if owner_id not in pid_set and mid not in meeting_ids:
+        if series_id is None and owner_id not in pid_set and mid not in meeting_ids:
             continue
         text = str(row.get("text") or "").strip()
         if not text:
@@ -203,15 +207,15 @@ def suggest_goal(overdue_actions: Sequence[BriefingAction], open_actions: Sequen
 
 
 def build_briefing(store: Store, person_ids: Sequence[int], *, max_actions: int = 5, max_points: int = 4,
-                   max_meetings: int = 3) -> PreMeetingBriefing | None:
-    """Monta o briefing pré-reunião local para `person_ids`; devolve `None` sem dados relevantes."""
+                   max_meetings: int = 3, series_id: int | None = None) -> PreMeetingBriefing | None:
+    """Monta o briefing pré-reunião local para `person_ids` e/ou `series_id`; devolve `None` sem dados relevantes."""
     pids = _unique_ids(person_ids)
-    if not pids:
+    if not pids and series_id is None:
         return None
-    ordered_mids, meta = _ordered_meetings(store, pids)
+    ordered_mids, meta = _ordered_meetings(store, pids, series_id=series_id)
     recent_mids = ordered_mids[:max_meetings]
     today_iso = datetime.now(UTC).astimezone().date().isoformat()
-    overdue, open_actions = _collect_actions(store, set(pids), set(ordered_mids), max_actions, today_iso)
+    overdue, open_actions = _collect_actions(store, set(pids), set(ordered_mids), max_actions, today_iso, series_id=series_id)
     open_points, decisions = _collect_points_and_decisions(store, recent_mids, meta, max_points)
     if not (overdue or open_actions or open_points or decisions):
         return None
@@ -248,17 +252,19 @@ def _title_terms(text: str | None) -> list[str]:
 
 
 def collect_recent_terms(store: Store, person_ids: Sequence[int], *, max_meetings: int = 5,
-                         max_terms: int = 12) -> tuple[str, ...]:
-    """Reúne termos únicos de `meetings.glossary` e siglas/termos distintos de títulos (`title` / `title_llm`)
-    das últimas reuniões dos `person_ids`, sem ler `notes` nem `email` (`D-057`)."""
+                         max_terms: int = 12, series_id: int | None = None) -> tuple[str, ...]:
+    """Reúne termos únicos de `series.glossary`, `meetings.glossary` e siglas/termos distintos de títulos (`title` /
+    `title_llm`) das últimas reuniões dos `person_ids` ou da série, sem ler `notes` nem `email` (`D-057`)."""
     pids = _unique_ids(person_ids)
-    if not pids or max_meetings <= 0 or max_terms <= 0:
-        return ()
-    ordered_mids, _meta = _ordered_meetings(store, pids)
-    recent_mids = ordered_mids[:max_meetings]
-    if not recent_mids:
+    if (not pids and series_id is None) or max_meetings <= 0 or max_terms <= 0:
         return ()
     glossary_pool: list[str] = []
+    if series_id is not None:
+        srow = store.series.get(int(series_id))
+        if srow and srow.get("glossary"):
+            glossary_pool.extend(t.strip() for t in re.split(r"[,;\n]", str(srow["glossary"])) if t.strip())
+    ordered_mids, _meta = _ordered_meetings(store, pids, series_id=series_id)
+    recent_mids = ordered_mids[:max_meetings]
     title_pool: list[str] = []
     for mid in recent_mids:
         meeting = store.get_meeting(mid)

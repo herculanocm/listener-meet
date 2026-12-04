@@ -160,6 +160,8 @@ function PreflightSection({
     <PreflightPage
       recording={recording}
       presets={data.presets}
+      series={data.series}
+      onSeriesCreated={data.refreshSeries}
       sourceHint={data.preflightHint}
       onConsumeHint={() => data.setPreflightHint(null)}
       onRecordingChange={data.refreshRecording}
@@ -189,6 +191,7 @@ function ActivePageView({
       <MeetingsPage
         meetings={data.meetings}
         people={data.people}
+        series={data.series}
         selectedId={meetingId}
         initialSeekMs={seekMs}
         playbackRate={data.playbackRate}
@@ -200,9 +203,16 @@ function ActivePageView({
     );
   }
   if (section === "actions") {
-    return <ActionsPage people={data.people} onOpenMeeting={(id, s) => onOpenMeeting(id, s ?? null)} onChanged={data.refreshActions} />;
+    return (
+      <ActionsPage
+        people={data.people} series={data.series}
+        onOpenMeeting={(id, s) => onOpenMeeting(id, s ?? null)} onChanged={data.refreshActions}
+      />
+    );
   }
-  if (section === "ask") return <AskBasePage onOpenMeeting={(id, s) => onOpenMeeting(id, s ?? null)} />;
+  if (section === "ask") {
+    return <AskBasePage series={data.series} people={data.people} onOpenMeeting={(id, s) => onOpenMeeting(id, s ?? null)} />;
+  }
   if (section === "people") {
     return <PeoplePage people={data.people} meetings={data.meetings} onChanged={data.refreshPeople} onOpenMeeting={(id) => onOpenMeeting(id)} />;
   }

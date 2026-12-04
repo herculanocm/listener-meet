@@ -112,11 +112,26 @@ def dispatch_minutes_templates(rt: ServiceRuntime, method: str, rest: list[str],
     raise KeyError("rota de modelos de ata inválida")
 
 
+def dispatch_series(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+    from . import series_api
+
+    if not rest and method == "GET":
+        return series_api.list_series(rt)
+    if not rest and method == "POST":
+        return series_api.create_series(rt, body)
+    if len(rest) == 1 and method == "PATCH":
+        return series_api.update_series(rt, parse_int(rest[0]), body)
+    if len(rest) == 1 and method == "DELETE":
+        return series_api.delete_series(rt, parse_int(rest[0]))
+    raise KeyError("rota de séries inválida")
+
+
 __all__ = [
     "dispatch_meeting_proposals",
     "dispatch_meeting_screen",
     "dispatch_minutes_templates",
     "dispatch_people",
     "dispatch_review",
+    "dispatch_series",
     "parse_int",
 ]

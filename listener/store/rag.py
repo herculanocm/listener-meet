@@ -97,14 +97,15 @@ class VectorInsert:
 
 @dataclass(frozen=True, slots=True)
 class SearchFilters:
-    """Filtros da busca (F5 item 4: pessoa, período, reunião; F6.1: exclusão de reuniões), aplicados nas duas listas antes do
-    top-k: pessoas (qualquer uma delas no trecho, por `json_each` em `person_ids`), período pela data da reunião (`AAAA-MM-DD`,
-    inclusivo nas duas pontas), reuniões incluídas e reuniões excluídas. Vazio = sem filtro."""
+    """Filtros da busca (F5 item 4: pessoa, período, reunião; F6.1: exclusão de reuniões; F6.11: série), aplicados nas duas
+    listas antes do top-k: pessoas (qualquer uma delas no trecho, por `json_each` em `person_ids`), período pela data da reunião
+    (`AAAA-MM-DD`, inclusivo nas duas pontas), reuniões incluídas, reuniões excluídas e `series_id`. Vazio = sem filtro."""
     person_ids: tuple[int, ...] = ()
     date_from: str | None = None
     date_to: str | None = None
     meeting_ids: tuple[int, ...] = ()
     exclude_meeting_ids: tuple[int, ...] = ()
+    series_id: int | None = None
 
     def __post_init__(self) -> None:
         for d in (self.date_from, self.date_to):
@@ -113,7 +114,8 @@ class SearchFilters:
 
     @property
     def active(self) -> bool:
-        return bool(self.person_ids or self.date_from or self.date_to or self.meeting_ids or self.exclude_meeting_ids)
+        return bool(self.person_ids or self.date_from or self.date_to or self.meeting_ids
+                    or self.exclude_meeting_ids or self.series_id is not None)
 
     def sql(self) -> tuple[str, tuple[Any, ...], bool]:
         """(" AND ..." sobre `c` = `rag_chunks` e `m` = `meetings`, parâmetros, precisa do JOIN com `meetings`)."""
@@ -135,7 +137,10 @@ class SearchFilters:
         if self.date_to:
             parts.append("substr(m.started_at, 1, 10) <= ?")
             params.append(self.date_to)
-        return "".join(f" AND {p}" for p in parts), tuple(params), bool(self.date_from or self.date_to)
+        if self.series_id is not None:
+            parts.append("m.series_id = ?")
+            params.append(int(self.series_id))
+        return "".join(f" AND {p}" for p in parts), tuple(params), bool(self.date_from or self.date_to or self.series_id is not None)
 
 
 class FtsHit(NamedTuple):
@@ -323,6 +328,17 @@ class RagRepo:
         ids = np.fromiter((r[0] for r in rows), np.int64, len(rows))
         dates = np.array([str(r[1]).encode("utf-8", "replace") for r in rows], dtype="S10") if rows else np.zeros(0, "S10")
         return ids, dates
+
+    def meeting_series(self) -> tuple[np.ndarray, np.ndarray]:
+        """(meeting_ids, series_ids) das reuniões vinculadas a uma série: filtro `series_id` em numpy (F6.11)."""
+        if self.core.main_version < 14:
+            return np.zeros(0, np.int64), np.zeros(0, np.int64)
+        cur = self.core.conn().cursor()
+        cur.row_factory = None
+        rows = cur.execute("SELECT id, series_id FROM meetings WHERE series_id IS NOT NULL").fetchall()
+        mids = np.fromiter((r[0] for r in rows), np.int64, len(rows))
+        sids = np.fromiter((r[1] for r in rows), np.int64, len(rows))
+        return mids, sids
 
     def set_signatures(self, rows: Sequence[tuple[int, bytes]]) -> int:
         """Regrava assinaturas (id de `rag_vectors`, sig) na transação de quem chama (o `mu` refeito vale para todas)."""

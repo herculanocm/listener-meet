@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from ..config import language
 from ..config.defaults import SPECS
 from ..model import SourceKind
+from .series_api import parse_optional_series_id
 
 if TYPE_CHECKING:
     from ..platform.base import AudioDevice
@@ -56,6 +57,7 @@ def create_session_meeting(rt: ServiceRuntime, payload: dict[str, Any], src: Any
     raw_ids = payload.get("expected_people_ids")
     pids = sorted({int(x) for x in raw_ids if isinstance(x, int) and not isinstance(x, bool)}) if isinstance(raw_ids, list) else []
     expected_json = json.dumps(pids) if pids else None
+    series_id = parse_optional_series_id(payload.get("series_id"))
     mid = rt.store.create_meeting(
         title=title, platform=src.exe or src.kind,
         preset_id=int(payload["preset_id"]) if payload.get("preset_id") else None,
@@ -65,6 +67,7 @@ def create_session_meeting(rt: ServiceRuntime, payload: dict[str, Any], src: Any
         expected_people_json=expected_json,
         language=lang, goal=str(payload.get("goal") or "").strip() or None,
         minutes_template=str(payload.get("minutes_template") or "").strip() or None,
+        series_id=series_id,
     )
     raw_calls = payload.get("glossary_call_ids")
     if isinstance(raw_calls, list):

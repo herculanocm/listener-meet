@@ -84,7 +84,8 @@ def describe(filters: SearchFilters | None) -> str:
         return ""
     parts = (f"pessoa {', '.join(str(p) for p in filters.person_ids)}" if filters.person_ids else "",
              f"desde {filters.date_from}" if filters.date_from else "", f"até {filters.date_to}" if filters.date_to else "",
-             f"reuniões {', '.join(str(m) for m in filters.meeting_ids)}" if filters.meeting_ids else "")
+             f"reuniões {', '.join(str(m) for m in filters.meeting_ids)}" if filters.meeting_ids else "",
+             f"série {filters.series_id}" if filters.series_id is not None else "")
     return " · ".join(p for p in parts if p)
 
 

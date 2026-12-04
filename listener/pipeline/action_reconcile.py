@@ -31,11 +31,11 @@ class OpenActionRef:
 
 
 def load_open_actions(store: Store, meeting_id: int, person_ids: Collection[int], *,
-                      limit: int = DEFAULT_OPEN_LIMIT) -> tuple[OpenActionRef, ...]:
-    """Lê ações abertas de outras reuniões relevantes a `person_ids`, sem `email` nem `notes` (D-057)."""
-    if not person_ids:
+                      limit: int = DEFAULT_OPEN_LIMIT, series_id: int | None = None) -> tuple[OpenActionRef, ...]:
+    """Lê ações abertas de outras reuniões relevantes a `person_ids` e/ou `series_id`, sem `email` nem `notes` (D-057)."""
+    if not person_ids and series_id is None:
         return ()
-    rows = store.actions.list_open_for_people(list(person_ids), exclude_meeting_id=meeting_id, limit=limit)
+    rows = store.actions.list_open_for_people(list(person_ids), exclude_meeting_id=meeting_id, limit=limit, series_id=series_id)
     out: list[OpenActionRef] = []
     for r in rows:
         text = str(r.get("text") or "").strip()

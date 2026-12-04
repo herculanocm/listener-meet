@@ -221,7 +221,8 @@ class SignatureCache:
         self.vids, self.chunk_ids = rows.vids, rows.chunk_ids
         self.words = vectors.as_words(rows.sigs) if len(rows.vids) else np.zeros((0, 0), np.uint64)
         meeting_ids, dates = store.rag.meeting_dates()
-        self.filter_data = VectorIndex(rows.meeting_ids, rows.offsets, rows.person_ids, meeting_ids, dates)
+        series_mids, series_ids = store.rag.meeting_series()
+        self.filter_data = VectorIndex(rows.meeting_ids, rows.offsets, rows.person_ids, meeting_ids, dates, series_mids, series_ids)
         self.chunks = store.rag.count_chunks()
         row = store.rag.get_model(self.model)
         self.mu = row["mu"] if row is not None else None

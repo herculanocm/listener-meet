@@ -42,6 +42,7 @@ class MeetingRow(TypedDict, total=False):
     goal: str | None                   # F6.1: "Meu objetivo nesta reunião" (pré-voo e gravação)
     screen_file: str | None            # F5.27: o arquivo mensal da tela (nulo: reunião sem tela)
     minutes_template: str | None       # F6.10: modelo de ata escolhido (nulo: "padrao")
+    series_id: int | None              # F6.11: série/projeto da reunião (nulo: sem série)
 
 
 class PresetRow(TypedDict, total=False):
@@ -118,14 +119,15 @@ class MeetingsRepo:
     def create_meeting(self, title: str | None, platform: str | None, preset_id: int | None,
                        expected_participants: str | None, is_in_room: bool = False, glossary: str | None = None,
                        expected_people_json: str | None = None, language: str | None = None, goal: str | None = None,
-                       minutes_template: str | None = None) -> int:
+                       minutes_template: str | None = None, series_id: int | None = None) -> int:
         """Cria a reunião já apontando para o arquivo de áudio do mês (criado e migrado aqui, antes do primeiro pedaço).
         F3: `glossary` e `expected_people_json` vêm do warm-up (F3A-11). F5.3 (A-01): `language` é o idioma escolhido no
         warm-up, gravado como código do Whisper; sem ele, fica nulo e o runner usa o padrão. F5.20 (U-156): `goal` é o
-        "Meu objetivo nesta reunião" do warm-up (vazio vira nulo). F6.10: `minutes_template` escolhe o modelo de ata."""
+        "Meu objetivo nesta reunião" do warm-up (vazio vira nulo). F6.10: `minutes_template`. F6.11: `series_id`."""
         from ..llm.minutes_templates import normalize_template_id
 
         tpl = normalize_template_id(minutes_template, allow_none=True)
+        sid = self._validate_series_id(series_id)
         started = _now()
         audio_file = audio_file_for(started)
         self.core.attach(audio_file)
@@ -137,11 +139,22 @@ class MeetingsRepo:
         if self.core.main_version >= 13:
             cols.append("minutes_template")
             vals.append(tpl)
+        if self.core.main_version >= 14:
+            cols.append("series_id")
+            vals.append(sid)
         marks = ", ".join("?" for _ in cols)
         return self.core.insert(                         # F5.6 (A-34): o id acima do piso, nunca o de uma reunião excluída
             f"INSERT INTO meetings(id, {', '.join(cols)}) VALUES ({next_id_sql(MEETINGS[0])}, {marks})",  # noqa: S608
             (MEETINGS[1], *vals),
         )
+
+    def _validate_series_id(self, series_id: int | None) -> int | None:
+        if series_id is None:
+            return None
+        sid = int(series_id)
+        if self.core.main_version < 14 or not self.core.q("SELECT 1 FROM series WHERE id = ?", (sid,)):
+            raise ValueError(f"série {sid} não encontrada")
+        return sid
 
     def get_meeting(self, meeting_id: int) -> MeetingRow | None:
         rows = self.core.q("SELECT * FROM meetings WHERE id = ?", (meeting_id,))
@@ -160,23 +173,35 @@ class MeetingsRepo:
                 out[int(r["id"])] = dict(r)
         return out
 
-    def overview(self, date_from: str | None = None, date_to: str | None = None) -> list[dict[str, Any]]:
+    def overview(self, date_from: str | None = None, date_to: str | None = None,
+                 series_id: int | None = None) -> list[dict[str, Any]]:
         """Lista do Histórico (F5 item 8) numa consulta: a reunião, o custo somado das chamadas de LLM dela e o job vigente
         (o pipeline concluído mais recente; sem ele, o maior já gravado nos clusters), da mais recente para a mais antiga;
-        período pela data da reunião (`AAAA-MM-DD`, inclusivo)."""
-        where, params = "", []
+        período pela data da reunião (`AAAA-MM-DD`, inclusivo) e filtro opcional por `series_id` (F6.11)."""
+        where = ""
+        params: list[Any] = []
         if date_from:
             where += " AND substr(m.started_at, 1, 10) >= ?"
             params.append(date_from)
         if date_to:
             where += " AND substr(m.started_at, 1, 10) <= ?"
             params.append(date_to)
+        has_series = self.core.main_version >= 14
+        if series_id is not None:
+            if not has_series:
+                return []
+            where += " AND m.series_id = ?"
+            params.append(int(series_id))
+        series_sel = ", m.series_id, sr.name AS series_name" if has_series else ""
+        series_join = " LEFT JOIN series sr ON sr.id = m.series_id" if has_series else ""
         rows = self.core.q(
             "SELECT m.id, m.title, m.title_llm, m.started_at, m.duration_ms, m.status, m.expected_participants, "  # noqa: S608
             "(SELECT SUM(l.cost_usd) FROM llm_calls l WHERE l.meeting_id = m.id) AS cost_usd, "
             "COALESCE((SELECT MAX(j.id) FROM processing_jobs j WHERE j.meeting_id = m.id AND j.kind IN (?, ?) AND j.status = ?), "
-            "(SELECT MAX(c.job_id) FROM clusters c WHERE c.meeting_id = m.id)) AS job_id "
-            f"FROM meetings m WHERE 1 = 1{where} ORDER BY m.started_at DESC, m.id DESC", (*PIPELINE_JOB_KINDS, JobStatus.DONE, *params))
+            f"(SELECT MAX(c.job_id) FROM clusters c WHERE c.meeting_id = m.id)) AS job_id{series_sel} "
+            f"FROM meetings m{series_join} WHERE 1 = 1{where} ORDER BY m.started_at DESC, m.id DESC",
+            (*PIPELINE_JOB_KINDS, JobStatus.DONE, *params),
+        )
         return [dict(r) for r in rows]
 
     def finish_meeting(self, meeting_id: int, duration_ms: int, status: MeetingStatus = MeetingStatus.RECORDED) -> None:
@@ -271,6 +296,21 @@ class MeetingsRepo:
         with self.core.transaction():
             self.core.execute("UPDATE meetings SET minutes_template = ? WHERE id = ?", (after, meeting_id))
             self.add_revision("meeting", meeting_id, "minutes_template", before, after, author)
+        return True
+
+    def set_series(self, meeting_id: int, series_id: int | None, author: str = "usuario") -> bool:
+        """F6.11: vincula, troca ou desvincula (`None`) a reunião de uma série, com `revisions` e invalidação vetorial."""
+        m = self.get_meeting(meeting_id)
+        if m is None:
+            return False
+        after = self._validate_series_id(series_id)
+        before = m.get("series_id")
+        if before == after:
+            return False
+        with self.core.transaction():
+            self.core.execute("UPDATE meetings SET series_id = ? WHERE id = ?", (after, meeting_id))
+            self.add_revision("meeting", meeting_id, "series_id", before, after, author)
+            bump_vector_version(self.core)
         return True
 
     def set_glossary(self, meeting_id: int, glossary: str | None, expected_people_json: str | None) -> None:

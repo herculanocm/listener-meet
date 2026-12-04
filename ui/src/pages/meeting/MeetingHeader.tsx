@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, AudioLines, ExternalLink, MoreHorizontal, RefreshCw, Trash2, Users } from "lucide-react";
 import { invokeTauri } from "../../api/client";
-import type { MeetingDetail } from "../../api/types";
+import type { MeetingDetail, SeriesItem } from "../../api/types";
 import { MeetingExportMenu } from "../../components/MeetingExportMenu";
 import { Badge, Button } from "../../components/Primitives";
+import { SeriesSelect } from "../../components/SeriesSelect";
 import { formatDate, formatDuration, formatUsd, plural } from "../../lib/format";
 import { playerTimeStore } from "./playerTimeStore";
 
@@ -67,7 +68,11 @@ function MoreActionsMenu({
   );
 }
 
-function HeaderMetadata({ detail, onToggleReview }: { detail: MeetingDetail; onToggleReview: () => void }) {
+function HeaderMetadata({
+  detail, series, onSaveSeries, onToggleReview,
+}: {
+  detail: MeetingDetail; series: SeriesItem[]; onSaveSeries: (sid: number | null) => void; onToggleReview: () => void;
+}) {
   return (
     <div className="mt-0.5 flex flex-wrap items-center gap-2 px-1 text-xs leading-4 text-[var(--text-muted)]">
       <span>{formatDate(detail.started_at)}</span>
@@ -77,6 +82,17 @@ function HeaderMetadata({ detail, onToggleReview }: { detail: MeetingDetail; onT
       <span>{detail.language}</span>
       {detail.cost_usd > 0 && (
         <><span>·</span><span className="tabular-nums">{formatUsd(detail.cost_usd)}</span></>
+      )}
+      {series.length > 0 && (
+        <SeriesSelect
+          value={detail.series_id != null ? String(detail.series_id) : ""}
+          onChange={(v) => onSaveSeries(v ? Number(v) : null)}
+          series={series}
+          emptyLabel="Sem série"
+          testId="meeting-series-select"
+          ariaLabel="Série da reunião"
+          className="h-6 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-1.5 text-xs text-[var(--text)]"
+        />
       )}
       {detail.pending_voices > 0 && (
         <button type="button" onClick={onToggleReview} className="cursor-pointer">
@@ -88,9 +104,10 @@ function HeaderMetadata({ detail, onToggleReview }: { detail: MeetingDetail; onT
 }
 
 function TitleBlock({
-  meetingId, detail, onSaveTitle, onToggleReview,
+  meetingId, detail, series, onSaveTitle, onSaveSeries, onToggleReview,
 }: {
-  meetingId: number; detail: MeetingDetail; onSaveTitle: (nextTitle: string) => Promise<boolean>; onToggleReview: () => void;
+  meetingId: number; detail: MeetingDetail; series: SeriesItem[];
+  onSaveTitle: (nextTitle: string) => Promise<boolean>; onSaveSeries: (sid: number | null) => void; onToggleReview: () => void;
 }) {
   const [draft, setDraft] = useState(detail.title);
   const dirtyRef = useRef(false);
@@ -118,16 +135,17 @@ function TitleBlock({
         }}
         className="type-subtitle w-full min-w-0 truncate rounded-[4px] bg-transparent px-1 text-[var(--text)] hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-app)]"
       />
-      <HeaderMetadata detail={detail} onToggleReview={onToggleReview} />
+      <HeaderMetadata detail={detail} series={series} onSaveSeries={onSaveSeries} onToggleReview={onToggleReview} />
     </div>
   );
 }
 
-// Cabeçalho responsivo da reunião com dirty guard no título e empilhamento < 760 px (F6.3, 1F.1, U-209, U-215)
+// Cabeçalho responsivo da reunião com dirty guard no título e empilhamento < 760 px (F6.3, 1F.1, U-209, U-215, F6.11)
 export function MeetingHeader(props: {
-  meetingId: number; detail: MeetingDetail; isCompact: boolean; reviewOpen: boolean; toast: string;
+  meetingId: number; detail: MeetingDetail; series?: SeriesItem[]; isCompact: boolean; reviewOpen: boolean; toast: string;
   onBack: () => void; onToggleReview: () => void; onOpenReview: () => void; onFlash: (msg: string) => void;
-  onSaveTitle: (nextTitle: string) => Promise<boolean>; onOpenEnroll: (startSec: number) => void;
+  onSaveTitle: (nextTitle: string) => Promise<boolean>; onSaveSeries?: (sid: number | null) => void;
+  onOpenEnroll: (startSec: number) => void;
   onReprocess: () => void; onDeleteScreen: () => void; onDeleteMeeting: () => void;
 }) {
   return (
@@ -138,7 +156,10 @@ export function MeetingHeader(props: {
     >
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <Button size="icon" variant="ghost" onClick={props.onBack} title="Voltar para reuniões"><ArrowLeft className="h-4 w-4" /></Button>
-        <TitleBlock meetingId={props.meetingId} detail={props.detail} onSaveTitle={props.onSaveTitle} onToggleReview={props.onToggleReview} />
+        <TitleBlock
+          meetingId={props.meetingId} detail={props.detail} series={props.series ?? []}
+          onSaveTitle={props.onSaveTitle} onSaveSeries={props.onSaveSeries ?? (() => {})} onToggleReview={props.onToggleReview}
+        />
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2">
         {props.toast && <Badge tone="info">{props.toast}</Badge>}

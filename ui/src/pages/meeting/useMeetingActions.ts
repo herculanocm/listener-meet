@@ -31,6 +31,12 @@ export function useMeetingCrudActions(
     } catch (e) { reportError("salvar o título", e, () => void saveTitle(nextTitle)); return false; }
   }, [clearError, detail, flash, meetingId, reloadAll, reportError]);
 
+  const saveSeries = useCallback((nextSeriesId: number | null) => run("atualizar a série da reunião", async () => {
+    await api.patch(`/api/meetings/${meetingId}`, { series_id: nextSeriesId });
+    flash(nextSeriesId != null ? "Série atualizada" : "Série removida");
+    reloadAll();
+  }, () => void saveSeries(nextSeriesId)), [flash, meetingId, reloadAll, run]);
+
   const requestGen = useCallback((species: "minutes" | "summary", opts?: { template?: string }) => run(
     species === "minutes" ? "gerar a ata" : "gerar o resumo",
     async () => {
@@ -61,7 +67,7 @@ export function useMeetingCrudActions(
     await runDelete();
   }, [detail, runDelete]);
 
-  return { saveTitle, requestGen, reprocess, deleteScreen, deleteMeeting };
+  return { saveTitle, saveSeries, requestGen, reprocess, deleteScreen, deleteMeeting };
 }
 
 // Ações de interação da reunião: tarefas, propostas, chat e marcadores (F6.7)

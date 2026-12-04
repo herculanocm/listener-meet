@@ -44,6 +44,9 @@ VIEWS: tuple[View, ...] = (
     View("agora", "uma linha só: o agora do computador do usuário, no fuso dele (use para 'hoje', 'este mês', 'atrasada')", (
         _c("hoje", "t", "AAAA-MM-DD"), _c("hora", "t", "HH:MM, 24 h"),
         _c("dia_semana", "t", "segunda, terça, quarta, quinta, sexta, sábado ou domingo"), _c("fuso", "t", "o deslocamento, ex. -03:00"))),
+    View("series", "séries e projetos que agrupam reuniões recorrentes (F6.11)", (
+        _c("serie_id", "i", "a série/projeto"), _c("nome", "t", NAME_HINT),
+        _c("descricao", "t", "descrição curta; nulo sem descrição"))),
     View("reunioes", "uma linha por reunião gravada (só as dos filtros da aba Reuniões, quando há)", (
         _c("reuniao_id", "i", ID), _c("titulo", "t", "o título do usuário ou, sem ele, o sugerido pela LLM; nulo sem título"),
         _c("dia", "t", "AAAA-MM-DD local do início; compare com dia BETWEEN ? AND ?"), _c("hora", "t", "HH:MM local do início"),
@@ -55,7 +58,9 @@ VIEWS: tuple[View, ...] = (
         _c("presencial", "i", "1 = sala de reunião presencial, 0 = online"), _c("idioma", "t", "pt ou en; nulo = o padrão"),
         _c("participantes_previstos", "t", "como o usuário digitou antes de gravar: quem foi convidado, não quem falou"),
         _c("tem_falas", "i", "1 = processada, com falas; 0 = sem processamento (sem falas nem participação)"),
-        _c("tem_ata", "i", "1 = tem ata; a ata só existe quando o usuário pede")),
+        _c("tem_ata", "i", "1 = tem ata; a ata só existe quando o usuário pede"),
+        _c("serie_id", "i", "id da série/projeto (veja series); nulo sem série"),
+        _c("serie", "t", "nome da série/projeto; nulo sem série")),
         ("o dia é o local: nunca use date() nem datetime() sobre ele (convertem para UTC)",)),
     View("pessoas", "as pessoas cadastradas (sem e-mail nem notas)", (
         _c("pessoa_id", "i", "a pessoa"), _c("nome", "t", NAME_HINT), _c("cargo", "t", "o cargo atual da ficha; nulo sem cargo"),
@@ -133,11 +138,14 @@ EXAMPLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
      "WHERE c.mes = substr(g.hoje, 1, 7)"), ()),
     ("O que foi decidido na última reunião com ata?", ("SELECT i.reuniao_id, i.inicio, i.texto FROM ata_itens i WHERE i.tipo = 'decisao' "
      "AND i.reuniao_id = (SELECT max(reuniao_id) FROM reunioes WHERE tem_ata = 1)"), ()),
+    ("Quantas reuniões em cada série?", ("SELECT s.nome AS serie, count(r.reuniao_id) AS reunioes FROM series s "
+     "LEFT JOIN reunioes r ON r.serie_id = s.serie_id GROUP BY s.serie_id ORDER BY 2 DESC"), ()),
 )
 # tabelas do arquivo que nenhuma visão lê, e por quê (o teste confere que toda tabela está aqui, numa visão ou no FTS)
 DENIED: dict[str, str] = {
     "settings": "configurações", "presets": "presets de gravação", "providers": "chaves de API (CP10)",
     "people": "lida pelo app para montar pessoas, sem e-mail nem notas",
+    "series": "lida pelo app para montar series",
     "meetings": "lida pelo app para montar reunioes, sem as notas", "events": "eventos do gravador e da fila",
     "revisions": "histórico de edições", "captions": "legendas ao vivo (a transcrição final está em falas)",
     "voice_profiles": "perfis de voz", "voice_embeddings": "vetores de voz", "rag_vectors": "vetores da busca por sentido",

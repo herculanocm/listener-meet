@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { MeetingDetail, PersonItem } from "../../api/types";
+import type { MeetingDetail, PersonItem, SeriesItem } from "../../api/types";
 import { EnrollRangeModal } from "../../components/EnrollRangeModal";
 import { InlineReviewPanel } from "../../components/InlineReviewPanel";
 import { PlayerDock } from "../../components/PlayerDock";
@@ -20,6 +20,7 @@ import { useMeetingData } from "./useMeetingData";
 export interface MeetingDetailViewProps {
   meetingId: number;
   people: PersonItem[];
+  series?: SeriesItem[];
   playbackRate: number;
   onChangeRate: (r: number) => void;
   onBack: () => void;
@@ -142,7 +143,7 @@ function MeetingLoadedModals({
 }
 
 interface MeetingLoadedShellProps {
-  onRootEl: (el: HTMLDivElement | null) => void; meetingId: number; people: PersonItem[]; playbackRate: number;
+  onRootEl: (el: HTMLDivElement | null) => void; meetingId: number; people: PersonItem[]; series: SeriesItem[]; playbackRate: number;
   onChangeRate: (r: number) => void; onBack: () => void; isCompact: boolean; toast: string; flash: (msg: string) => void;
   actionError: ActionErrorState | null; onClearError: () => void;
   transcriptMode: "revised" | "original"; onToggleTranscriptMode: () => void;
@@ -185,9 +186,9 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
   return (
     <div ref={p.onRootEl} className="flex h-full min-w-0 flex-col overflow-hidden">
       <MeetingHeader
-        meetingId={p.meetingId} detail={detail} isCompact={p.isCompact} reviewOpen={reviewOpen} toast={p.toast}
+        meetingId={p.meetingId} detail={detail} series={p.series} isCompact={p.isCompact} reviewOpen={reviewOpen} toast={p.toast}
         onBack={p.onBack} onToggleReview={() => setReviewOpen((v) => !v)} onOpenReview={() => setReviewOpen(true)}
-        onFlash={p.flash} onSaveTitle={p.crud.saveTitle}
+        onFlash={p.flash} onSaveTitle={p.crud.saveTitle} onSaveSeries={(sid) => void p.crud.saveSeries(sid)}
         onOpenEnroll={(startSec) => setEnrollDraft({ startSec, endSec: startSec + 5, channel: "R" })}
         onReprocess={() => void p.crud.reprocess()} onDeleteScreen={() => void p.crud.deleteScreen()} onDeleteMeeting={() => void p.crud.deleteMeeting()}
       />
@@ -259,7 +260,7 @@ export function MeetingDetailContent(props: MeetingDetailViewProps) {
 
   return (
     <MeetingLoadedShell
-      onRootEl={setRootEl} meetingId={props.meetingId} people={props.people} playbackRate={props.playbackRate}
+      onRootEl={setRootEl} meetingId={props.meetingId} people={props.people} series={props.series ?? []} playbackRate={props.playbackRate}
       onChangeRate={props.onChangeRate} onBack={props.onBack} isCompact={isCompact} toast={toast} flash={flash}
       actionError={actionError} onClearError={clearError}
       transcriptMode={transcriptMode} onToggleTranscriptMode={() => setTranscriptMode((m) => (m === "revised" ? "original" : "revised"))}

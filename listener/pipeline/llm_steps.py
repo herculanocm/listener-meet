@@ -356,13 +356,14 @@ def build_context(store: Store, meeting_id: int, parent_job_id: int) -> Context:
                      output_code(meeting_language(store, meeting)), str(meeting.get("glossary") or ""), tuple(speakers.values()))
     all_cands = [Person(pid, str(p["name"]), str(p.get("role") or ""), str(p.get("company") or "")) for pid, p in people.items()]
     anchor_ids = set(speakers) | {p.id for p in expected}
+    series_id = int(meeting["series_id"]) if meeting.get("series_id") is not None else None
     ranked, _ = cooccurrence.rank_candidates(store, all_cands, anchor_ids, get_id=lambda p: p.id, get_name=lambda p: p.name,
-                                           exclude_meeting_id=meeting_id)
+                                             exclude_meeting_id=meeting_id, series_id=series_id)
     minutes_memo, discarded, title_ex = _learning_signals(store)
     tpl = minutes_templates.resolve_for_meeting(store, meeting)
     return Context(meeting, ctx, segments, clusters, people, tuple(lines), tuple(identify), by_id, tuple(ranked),
                    {m.id: m.note for m in markers}, tuple(raw_lines),
-                   load_open_actions(store, meeting_id, anchor_ids), minutes_memo, discarded, title_ex,
+                   load_open_actions(store, meeting_id, anchor_ids, series_id=series_id), minutes_memo, discarded, title_ex,
                    tpl.id, tpl.guidance, tpl.version_suffix)
 
 

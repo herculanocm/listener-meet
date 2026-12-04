@@ -123,6 +123,8 @@ function useMeetingSseSync(
         }
       } else if (name === "people.changed") {
         coal.schedule("speakers");
+      } else if (name === "series.changed") {
+        coal.schedule("all");
       } else if (name === "resync") {
         coal.schedule("all");
       } else if (name === "settings.changed") {

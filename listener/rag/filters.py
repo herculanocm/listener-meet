@@ -18,16 +18,19 @@ from ..store.rag import SearchFilters
 
 
 class VectorIndex(NamedTuple):
-    """O que a máscara precisa de cada vetor do cache, na ordem dos vetores, mais as datas das reuniões."""
+    """O que a máscara precisa de cada vetor do cache, na ordem dos vetores, mais as datas e séries das reuniões."""
     meeting_ids: np.ndarray      # int64, por vetor
     offsets: np.ndarray          # int32 (n + 1): as pessoas do vetor i são `person_ids[offsets[i]:offsets[i + 1]]`
     person_ids: np.ndarray       # int32
     meeting_index: np.ndarray    # int64: os ids das reuniões com data
     meeting_dates: np.ndarray    # S10: a data (`AAAA-MM-DD`) de cada uma
+    series_meeting_ids: np.ndarray = np.zeros(0, np.int64)  # int64: reuniões com série
+    series_ids: np.ndarray = np.zeros(0, np.int64)          # int64: series_id de cada uma
 
 
 def empty_index() -> VectorIndex:
-    return VectorIndex(np.zeros(0, np.int64), np.zeros(1, np.int32), np.zeros(0, np.int32), np.zeros(0, np.int64), np.zeros(0, "S10"))
+    return VectorIndex(np.zeros(0, np.int64), np.zeros(1, np.int32), np.zeros(0, np.int32), np.zeros(0, np.int64),
+                       np.zeros(0, "S10"), np.zeros(0, np.int64), np.zeros(0, np.int64))
 
 
 def vector_mask(filters: SearchFilters, idx: VectorIndex) -> np.ndarray | None:
@@ -42,6 +45,9 @@ def vector_mask(filters: SearchFilters, idx: VectorIndex) -> np.ndarray | None:
     if filters.date_from or filters.date_to:
         allowed = meetings_between(idx.meeting_index, idx.meeting_dates, filters.date_from, filters.date_to)
         mask &= np.isin(idx.meeting_ids, allowed)
+    if filters.series_id is not None:
+        allowed_series = idx.series_meeting_ids[idx.series_ids == int(filters.series_id)]
+        mask &= np.isin(idx.meeting_ids, allowed_series)
     if filters.person_ids:
         mask &= people_mask(idx.offsets, idx.person_ids, filters.person_ids)
     return mask

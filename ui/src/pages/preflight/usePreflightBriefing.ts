@@ -20,19 +20,23 @@ export function mergeTerms(terms: string[], current: string): string {
   return out.join(", ");
 }
 
-export function useBriefingPreview(participants: string) {
+export function useBriefingPreview(participants: string, seriesId: number | null = null) {
   const [briefing, setBriefing] = useState<PreMeetingBriefing | null>(null);
 
   useEffect(() => {
     const raw = participants.trim();
-    if (!raw) {
+    if (!raw && seriesId == null) {
       setBriefing(null);
       return;
     }
     const ctrl = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const res = await api.post<BriefingResponse>("/api/recording/briefing", { participants: raw }, { signal: ctrl.signal });
+        const res = await api.post<BriefingResponse>(
+          "/api/recording/briefing",
+          { participants: raw, ...(seriesId != null ? { series_id: seriesId } : {}) },
+          { signal: ctrl.signal },
+        );
         if (!ctrl.signal.aborted) setBriefing(res.briefing);
       } catch {
         if (!ctrl.signal.aborted) setBriefing(null);
@@ -42,7 +46,7 @@ export function useBriefingPreview(participants: string) {
       ctrl.abort();
       window.clearTimeout(timer);
     };
-  }, [participants]);
+  }, [participants, seriesId]);
 
   return { briefing, setBriefing };
 }
@@ -52,17 +56,26 @@ function formatGlossaryStatus(res: GlossarySuggestResponse): string {
   const n = res.terms.length;
   const k = res.people.length;
   const peopleNote = k > 0 ? `; ${plural(k, "participante com ficha", "participantes com ficha")}` : "";
+  if (res.call_id == null) {
+    if (n === 0 && k === 0) return "";
+    return n > 0 ? `${plural(n, "termo", "termos")} do histórico da série${peopleNote}` : peopleNote.replace(/^;\s*/, "");
+  }
   return `${plural(n, "termo sugerido", "termos sugeridos")} pela IA${peopleNote}`;
 }
 
 function refreshBriefingWithIds(
   participants: string,
   personIds: number[],
+  seriesId: number | null,
   signal: AbortSignal,
   setBriefing: React.Dispatch<React.SetStateAction<PreMeetingBriefing | null>>,
 ) {
   void api
-    .post<BriefingResponse>("/api/recording/briefing", { participants, person_ids: personIds }, { signal })
+    .post<BriefingResponse>(
+      "/api/recording/briefing",
+      { participants, person_ids: personIds, ...(seriesId != null ? { series_id: seriesId } : {}) },
+      { signal },
+    )
     .then((br) => {
       if (!signal.aborted && br.briefing) setBriefing(br.briefing);
     })
@@ -74,6 +87,7 @@ async function fetchGlossarySuggestion(opts: {
   participants: string;
   language: string;
   glossary: string;
+  seriesId: number | null;
   signal: AbortSignal;
   setGlossary: React.Dispatch<React.SetStateAction<string>>;
   setGlossaryCallIds: React.Dispatch<React.SetStateAction<number[]>>;
@@ -83,7 +97,10 @@ async function fetchGlossarySuggestion(opts: {
 }) {
   const res = await api.post<GlossarySuggestResponse>(
     "/api/recording/glossary",
-    { title: opts.title, participants: opts.participants, language: opts.language, glossary: opts.glossary },
+    {
+      title: opts.title, participants: opts.participants, language: opts.language, glossary: opts.glossary,
+      ...(opts.seriesId != null ? { series_id: opts.seriesId } : {}),
+    },
     { signal: opts.signal },
   );
   if (opts.signal.aborted) return;
@@ -93,7 +110,7 @@ async function fetchGlossarySuggestion(opts: {
   }
   if (res.expected_people_ids.length > 0) {
     opts.setExpectedPeopleIds(res.expected_people_ids);
-    refreshBriefingWithIds(opts.participants, res.expected_people_ids, opts.signal, opts.setBriefing);
+    refreshBriefingWithIds(opts.participants, res.expected_people_ids, opts.seriesId, opts.signal, opts.setBriefing);
   }
   opts.setGlossaryStatus(formatGlossaryStatus(res));
 }
@@ -103,11 +120,12 @@ interface GlossarySuggestOpts {
   participants: string;
   language: string;
   glossary: string;
+  seriesId: number | null;
   setGlossary: React.Dispatch<React.SetStateAction<string>>;
   setBriefing: React.Dispatch<React.SetStateAction<PreMeetingBriefing | null>>;
 }
 
-export function useGlossarySuggest({ title, participants, language, glossary, setGlossary, setBriefing }: GlossarySuggestOpts) {
+export function useGlossarySuggest({ title, participants, language, glossary, seriesId, setGlossary, setBriefing }: GlossarySuggestOpts) {
   const [glossaryStatus, setGlossaryStatus] = useState("");
   const [glossaryBusy, setGlossaryBusy] = useState(false);
   const [expectedPeopleIds, setExpectedPeopleIds] = useState<number[]>([]);
@@ -118,7 +136,7 @@ export function useGlossarySuggest({ title, participants, language, glossary, se
   useEffect(() => {
     const t = title.trim();
     const p = participants.trim();
-    if (!t && !p) {
+    if (!t && !p && seriesId == null) {
       setGlossaryStatus("");
       setGlossaryBusy(false);
       setExpectedPeopleIds([]);
@@ -129,7 +147,7 @@ export function useGlossarySuggest({ title, participants, language, glossary, se
       setGlossaryBusy(true);
       try {
         await fetchGlossarySuggestion({
-          title: t, participants: p, language, glossary: glossaryRef.current, signal: ctrl.signal,
+          title: t, participants: p, language, glossary: glossaryRef.current, seriesId, signal: ctrl.signal,
           setGlossary, setGlossaryCallIds, setExpectedPeopleIds, setBriefing, setGlossaryStatus,
         });
       } catch {
@@ -142,7 +160,7 @@ export function useGlossarySuggest({ title, participants, language, glossary, se
       ctrl.abort();
       window.clearTimeout(timer);
     };
-  }, [title, participants, language, setBriefing, setGlossary]);
+  }, [title, participants, language, seriesId, setBriefing, setGlossary]);
 
   return { glossaryStatus, glossaryBusy, expectedPeopleIds, glossaryCallIds };
 }

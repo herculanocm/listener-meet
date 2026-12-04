@@ -25,8 +25,10 @@ def search_meetings(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any
     if not query:
         return {"query": "", "hybrid": False, "reason": "", "groups": [], "total_hits": 0}
     person_id = int(params["person_id"]) if params.get("person_id", "").isdigit() else None
+    series_id = int(params["series_id"]) if params.get("series_id", "").isdigit() else None
     date_from, date_to = period_dates(params.get("period"))
-    filters = SearchFilters(person_ids=(person_id,) if person_id is not None else (), date_from=date_from, date_to=date_to)
+    filters = SearchFilters(person_ids=(person_id,) if person_id is not None else (),
+                            date_from=date_from, date_to=date_to, series_id=series_id)
     status = rag_index.embedder_status(rt.store)
     qvec = rag_search.embed_query(rt.store, query, status=status) if (params.get("semantic", "1") != "0" and status.ready) else None
     cache = rag_search.signature_cache(rt.store, status.model_key) if status.model_key else None
@@ -79,8 +81,9 @@ def list_open_actions(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, A
     from .meetings_api import is_overdue, period_dates
 
     person_id = int(params["person_id"]) if params.get("person_id", "").isdigit() else None
+    series_id = int(params["series_id"]) if params.get("series_id", "").isdigit() else None
     date_from, date_to = period_dates(params.get("period"))
-    rows = rt.store.actions.list_open(person_id=person_id, date_from=date_from, date_to=date_to)
+    rows = rt.store.actions.list_open(person_id=person_id, date_from=date_from, date_to=date_to, series_id=series_id)
     items: list[dict[str, Any]] = []
     overdue_count = 0
     for r in rows:
@@ -100,6 +103,8 @@ def list_open_actions(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, A
             "overdue": overdue,
             "t_ms": r.get("t_ms"),
             "status": str(r.get("status") or "aberta"),
+            "series_id": r.get("series_id"),
+            "series_name": r.get("series_name"),
         })
     return {"actions": items, "total": len(items), "overdue_count": overdue_count}
 
@@ -127,17 +132,47 @@ def get_ask_thread(rt: ServiceRuntime, thread_id: int) -> dict[str, Any]:
     }
 
 
-def post_ask_message(rt: ServiceRuntime, thread_id: int, body: dict[str, Any]) -> dict[str, Any]:
-    from ..rag import agent as rag_agent
+def _parse_int_tuple(raw: Any, field: str) -> tuple[int, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise TypeError(f"{field} inválido")
+    out: list[int] = []
+    for item in raw:
+        if isinstance(item, bool):
+            raise TypeError(f"{field} inválido")
+        val = int(item)
+        if val <= 0:
+            raise ValueError(f"{field} inválido")
+        out.append(val)
+    return tuple(out)
+
+
+def _ask_filters(body: dict[str, Any]) -> Any:
     from ..store.rag import SearchFilters
     from .meetings_api import period_dates
+    from .series_api import parse_optional_series_id
+
+    person_id = parse_optional_series_id(body.get("person_id"))
+    person_ids = _parse_int_tuple(body.get("person_ids"), "person_ids") or ((person_id,) if person_id is not None else ())
+    meeting_ids = _parse_int_tuple(body.get("meeting_ids"), "meeting_ids")
+    series_id = parse_optional_series_id(body.get("series_id"))
+    date_from, date_to = period_dates(body.get("period"))
+    if body.get("date_from"):
+        date_from = str(body["date_from"])
+    if body.get("date_to"):
+        date_to = str(body["date_to"])
+    return SearchFilters(person_ids=person_ids, date_from=date_from, date_to=date_to,
+                         meeting_ids=meeting_ids, series_id=series_id)
+
+
+def post_ask_message(rt: ServiceRuntime, thread_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    from ..rag import agent as rag_agent
 
     question = str(body.get("question") or "").strip()
     if not question:
         raise ValueError("escreva uma pergunta")
-    person_id = int(body["person_id"]) if body.get("person_id") else None
-    date_from, date_to = period_dates(body.get("period"))
-    filters = SearchFilters(person_ids=(person_id,) if person_id is not None else (), date_from=date_from, date_to=date_to)
+    filters = _ask_filters(body)
     stop = threading.Event()
     ans = rag_agent.run_agent(rt.store, thread_id, question, filters=filters, emit=lambda _c: None,
                               cancelled=stop.is_set, memory_rss=rt.platform.memory_rss)
@@ -165,7 +200,9 @@ def replay_ask_query(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]
     params = body.get("params") or []
     if not sql:
         raise ValueError("consulta vazia")
-    with rag_semantic.open_sandbox(rt.store, memory_rss=rt.platform.memory_rss) as box:
+    filters = _ask_filters(body)
+    with rag_semantic.open_sandbox(rt.store, filters=filters if filters.active else None,
+                                   memory_rss=rt.platform.memory_rss) as box:
         res = box.run(sql, params, max_rows=200, timeout_s=3.0)
     return {"columns": list(res.columns), "rows": [list(r) for r in res.rows],
             "truncated": res.total > len(res.rows), "error": res.message if res.error else None}

@@ -41,7 +41,7 @@ def build(rounds: Sequence[Round], stop: str, ms: float, cost_usd: float | None,
     return {"versao": VERSION, "modelo": model, "parou": stop, "ms": round(ms, 1),
             "custo_usd": None if cost_usd is None else round(cost_usd, 6), "sem_preco": unpriced,
             "filtros": {"texto": label, "pessoas": list(filters.person_ids), "de": filters.date_from, "ate": filters.date_to,
-                        "reunioes": list(filters.meeting_ids)} if active and filters is not None else None,
+                        "reunioes": list(filters.meeting_ids), "serie": filters.series_id} if active and filters is not None else None,
             "consultas": len(ran), "erros": sum(1 for t in ran if t["status"] == "erro"), "buscas": len(searched),
             "linhas": sum(int(t["linhas"] or 0) for t in ran), "rodadas": [r.trace() for r in rounds]}
 
@@ -61,7 +61,8 @@ def filters_of(trace: dict[str, Any]) -> SearchFilters | None:
         return None
     try:
         return SearchFilters(tuple(int(p) for p in f.get("pessoas") or ()), f.get("de"), f.get("ate"),
-                             tuple(int(m) for m in f.get("reunioes") or ()))
+                             tuple(int(m) for m in f.get("reunioes") or ()),
+                             series_id=int(f["serie"]) if f.get("serie") is not None else None)
     except (TypeError, ValueError):
         return None
 

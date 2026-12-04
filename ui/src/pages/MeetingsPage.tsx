@@ -1,8 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderClock, Monitor, Plus, Search, Sparkles } from "lucide-react";
 import { api } from "../api/client";
-import type { MeetingItem, PersonItem, SearchResponse } from "../api/types";
+import type { MeetingItem, PersonItem, SearchResponse, SeriesItem } from "../api/types";
 import { Badge, Button, EmptyState, InlineError, ListRow, Skeleton } from "../components/Primitives";
+import { SeriesSelect } from "../components/SeriesSelect";
 import {
   dateGroup,
   formatDate,
@@ -72,6 +73,7 @@ const MeetingRow = memo(function MeetingRow({ row, onSelect }: { row: FormattedM
       title={
         <span className="flex flex-wrap items-center gap-2">
           <span className="truncate font-semibold text-[var(--text)]">{m.title}</span>
+          {m.series_name && <Badge tone="accent">{m.series_name}</Badge>}
           <Badge tone={STATUS_TONE[m.status] || "neutral"} className={m.status === "processada" ? "text-[var(--status-done)]" : ""}>{m.status}</Badge>
           {row.pendingLabel && <Badge tone="warning">{row.pendingLabel}</Badge>}
           {m.has_screen && <Badge tone="info"><Monitor className="h-4 w-4" /> Tela</Badge>}
@@ -93,8 +95,10 @@ const MeetingRow = memo(function MeetingRow({ row, onSelect }: { row: FormattedM
 interface FiltersBarProps {
   query: string; onQueryChange: (v: string) => void;
   personId: string; onPersonChange: (v: string) => void;
+  seriesId: string; onSeriesChange: (v: string) => void;
   period: string; onPeriodChange: (v: string) => void;
   people: PersonItem[];
+  series: SeriesItem[];
 }
 
 function MeetingsFiltersBar(p: FiltersBarProps) {
@@ -106,6 +110,12 @@ function MeetingsFiltersBar(p: FiltersBarProps) {
           placeholder="Buscar em todas as reuniões (palavras ou sentido)…"
           className="h-8 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] pl-8 pr-3 text-sm text-[var(--text)]" />
       </div>
+      {p.series.length > 0 && (
+        <SeriesSelect
+          value={p.seriesId} onChange={p.onSeriesChange} series={p.series}
+          emptyLabel="Todas as séries" testId="meetings-series-filter" ariaLabel="Filtrar por série"
+        />
+      )}
       <select value={p.personId} onChange={(e) => p.onPersonChange(e.target.value)} aria-label="Filtrar por pessoa"
         className="h-8 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text)]">
         <option value="">Todas as pessoas</option>
@@ -161,7 +171,7 @@ function SearchResultsSection(p: SearchResultsProps) {
         {p.searchRes && <span>{plural(p.searchRes.total_hits, "trecho encontrado", "trechos encontrados")}{p.searchRes.reason ? ` · ${p.searchRes.reason}` : ""}</span>}
       </div>
       {p.searchRes && p.searchRes.groups.length === 0 ? (
-        <EmptyState icon={<Sparkles className="h-4 w-4" />} title="Nenhum trecho encontrado" description="Tente outros termos ou remova o filtro de pessoa e período." />
+        <EmptyState icon={<Sparkles className="h-4 w-4" />} title="Nenhum trecho encontrado" description="Tente outros termos ou remova o filtro de série, pessoa e período." />
       ) : (
         p.searchRes?.groups.map((grp) => <SearchGroupCard key={grp.meeting_id} grp={grp} onSelectMeeting={p.onSelectMeeting} />)
       )}
@@ -181,7 +191,7 @@ function MeetingsListSection(p: MeetingsListProps) {
   if (p.groups.length === 0) {
     return p.hasFilter ? (
       <EmptyState icon={<FolderClock className="h-4 w-4" />} title="Nenhuma reunião encontrada"
-        description="Nenhuma reunião corresponde ao filtro de pessoa ou período selecionado."
+        description="Nenhuma reunião corresponde ao filtro de série, pessoa ou período selecionado."
         action={<Button variant="secondary" onClick={p.onClearFilters}>Limpar filtros</Button>} />
     ) : (
       <EmptyState icon={<FolderClock className="h-4 w-4" />} title="Nenhuma reunião gravada ainda"
@@ -206,8 +216,8 @@ function MeetingsListSection(p: MeetingsListProps) {
   );
 }
 
-// Busca e filtragem com AbortController via useResource (F6.3, 1G.1, 1G.3)
-function useMeetingsQueries(query: string, personId: string, period: string) {
+// Busca e filtragem com AbortController via useResource (F6.3, 1G.1, 1G.3, F6.11)
+function useMeetingsQueries(query: string, personId: string, seriesId: string, period: string) {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   useEffect(() => {
     const clean = query.trim();
@@ -217,22 +227,24 @@ function useMeetingsQueries(query: string, personId: string, period: string) {
   }, [query]);
 
   const hasQuery = Boolean(debouncedQuery);
-  const hasFilter = Boolean(personId || period !== "all");
+  const hasFilter = Boolean(personId || seriesId || period !== "all");
 
   const searchRes = useResource<SearchResponse>(
-    hasQuery ? `meetings:search:${debouncedQuery}:${personId}:${period}` : null,
+    hasQuery ? `meetings:search:${debouncedQuery}:${personId}:${seriesId}:${period}` : null,
     (signal) => {
       const qs = new URLSearchParams({ q: debouncedQuery, period });
       if (personId) qs.set("person_id", personId);
+      if (seriesId) qs.set("series_id", seriesId);
       return api.get<SearchResponse>(`/api/search?${qs.toString()}`, { signal });
     },
   );
 
   const filteredRes = useResource<{ meetings: MeetingItem[] }>(
-    !hasQuery && hasFilter ? `meetings:list:${personId}:${period}` : null,
+    !hasQuery && hasFilter ? `meetings:list:${personId}:${seriesId}:${period}` : null,
     (signal) => {
       const qs = new URLSearchParams();
       if (personId) qs.set("person_id", personId);
+      if (seriesId) qs.set("series_id", seriesId);
       if (period !== "all") qs.set("period", period);
       return api.get<{ meetings: MeetingItem[] }>(`/api/meetings${qs.toString() ? `?${qs.toString()}` : ""}`, { signal });
     },
@@ -244,6 +256,7 @@ function useMeetingsQueries(query: string, personId: string, period: string) {
 interface MeetingsPageProps {
   meetings: MeetingItem[];
   people: PersonItem[];
+  series?: SeriesItem[];
   selectedId: number | null;
   initialSeekMs: number | null;
   playbackRate: number;
@@ -253,14 +266,16 @@ interface MeetingsPageProps {
   onRefresh: () => void;
 }
 
-// Página de listagem e busca de reuniões (F6.3, 1G.1, 1G.2, 1G.3)
+// Página de listagem e busca de reuniões (F6.3, 1G.1, 1G.2, 1G.3, F6.11)
 export function MeetingsPage({
-  meetings, people, selectedId, initialSeekMs, playbackRate, onChangeRate, onSelectMeeting, onNewRecording, onRefresh,
+  meetings, people, series = [], selectedId, initialSeekMs, playbackRate, onChangeRate, onSelectMeeting, onNewRecording, onRefresh,
 }: MeetingsPageProps) {
   const [query, setQuery] = useState("");
   const [personId, setPersonId] = useState("");
+  const [seriesId, setSeriesId] = useState("");
   const [period, setPeriod] = useState("all");
-  const { hasQuery, hasFilter, searchRes, filteredRes } = useMeetingsQueries(query, personId, period);
+  const effectiveSeriesId = seriesId && series.some((s) => String(s.id) === seriesId) ? seriesId : "";
+  const { hasQuery, hasFilter, searchRes, filteredRes } = useMeetingsQueries(query, personId, effectiveSeriesId, period);
 
   const onSelectRef = useRef(onSelectMeeting);
   onSelectRef.current = onSelectMeeting;
@@ -272,7 +287,7 @@ export function MeetingsPage({
   if (selectedId !== null) {
     return (
       <MeetingDetailView
-        meetingId={selectedId} people={people} playbackRate={playbackRate} onChangeRate={onChangeRate} initialSeekMs={initialSeekMs}
+        meetingId={selectedId} people={people} series={series} playbackRate={playbackRate} onChangeRate={onChangeRate} initialSeekMs={initialSeekMs}
         onBack={() => { onSelectMeeting(null); invalidate("meetings:"); onRefresh(); }}
         onDeleted={() => { onSelectMeeting(null); invalidate("meetings:"); onRefresh(); }}
       />
@@ -290,13 +305,17 @@ export function MeetingsPage({
         </div>
         <Button variant="secondary" onClick={onNewRecording}><Plus className="h-4 w-4" /> Nova gravação</Button>
       </div>
-      <MeetingsFiltersBar query={query} onQueryChange={setQuery} personId={personId} onPersonChange={setPersonId} period={period} onPeriodChange={setPeriod} people={people} />
+      <MeetingsFiltersBar
+        query={query} onQueryChange={setQuery} personId={personId} onPersonChange={setPersonId}
+        seriesId={effectiveSeriesId} onSeriesChange={setSeriesId} period={period} onPeriodChange={setPeriod}
+        people={people} series={series}
+      />
       {hasQuery ? (
         <SearchResultsSection searchRes={searchRes.data} searching={searchRes.loading} error={searchRes.error} onRetry={searchRes.reload} onSelectMeeting={onSelectMeeting} />
       ) : (
         <MeetingsListSection
           loading={hasFilter ? filteredRes.loading : false} error={hasFilter ? filteredRes.error : null} onRetry={filteredRes.reload}
-          groups={groups} hasFilter={hasFilter} onClearFilters={() => { setPersonId(""); setPeriod("all"); }} onNewRecording={onNewRecording} onSelect={handleSelect}
+          groups={groups} hasFilter={hasFilter} onClearFilters={() => { setPersonId(""); setSeriesId(""); setPeriod("all"); }} onNewRecording={onNewRecording} onSelect={handleSelect}
         />
       )}
     </div>

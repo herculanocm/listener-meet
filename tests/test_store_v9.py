@@ -1,6 +1,6 @@
 """F5.10 L2 (Dados): as migrações com volta do banco principal (`v9` `chat_messages.trace_json`, `v10` `meetings.goal` +
 tabelas de sugestões preservadas no esquema, `v11` tabelas/colunas de tela preservadas no esquema, `v12` `screen_file`, `v13`
-`minutes_template`). Up, down e
+`minutes_template`, `v14` `series`). Up, down e
 up com os ids intactos; o app v8 abre o banco depois da volta; a volta recusa o que não tem volta e o banco de um app mais
 novo; uma falha no meio desfaz só a versão em que caiu; a linha de comando `--downgrade`; e `meetings.goal` na criação, na
 troca (`set_goal`) e em `revisions`."""

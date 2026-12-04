@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import type { PresetItem, RecordingState } from "../api/types";
+import type { PresetItem, RecordingState, SeriesItem } from "../api/types";
 import { InlineError } from "../components/Primitives";
 import { ActiveRecordingView } from "./ActiveRecordingView";
 import { ContextAndLiveColumn } from "./preflight/ContextAndLiveColumn";
@@ -12,12 +12,16 @@ import { usePreflightForm } from "./preflight/usePreflightForm";
 function PreflightContent({
   recording,
   presets,
+  series,
+  onSeriesCreated,
   dev,
   form,
   onOpenMeeting,
 }: {
   recording: RecordingState;
   presets: PresetItem[];
+  series: SeriesItem[];
+  onSeriesCreated: () => void;
   dev: ReturnType<typeof usePreflightDevices>;
   form: ReturnType<typeof usePreflightForm>;
   onOpenMeeting: (id: number) => void;
@@ -38,12 +42,13 @@ function PreflightContent({
         />
         <ContextAndLiveColumn
           title={form.title} participants={form.participants} goal={form.goal} language={form.language}
-          minutesTemplate={form.minutesTemplate}
+          minutesTemplate={form.minutesTemplate} series={series} seriesId={form.seriesId}
           glossary={form.glossary} briefing={form.briefing} glossaryBusy={form.glossaryBusy} glossaryStatus={form.glossaryStatus}
           inRoom={form.inRoom} monitors={dev.devices.monitors} recordScreen={form.recordScreen}
           monitorKey={dev.monitorKey} active={!recording.active}
           onChangeTitle={form.setTitle} onChangeParticipants={form.setParticipants} onChangeGoal={form.setGoal}
-          onChangeLanguage={form.setLanguage} onChangeMinutesTemplate={form.setMinutesTemplate} onChangeGlossary={form.setGlossary}
+          onChangeLanguage={form.setLanguage} onChangeMinutesTemplate={form.setMinutesTemplate}
+          onSelectSeries={form.selectSeries} onSeriesCreated={onSeriesCreated} onChangeGlossary={form.setGlossary}
           onToggleInRoom={form.setInRoom}
           onToggleScreen={form.setRecordScreen} onSelectMonitor={dev.setMonitorKey}
         />
@@ -56,6 +61,8 @@ function PreflightContent({
 export function PreflightPage({
   recording,
   presets,
+  series = [],
+  onSeriesCreated = () => {},
   sourceHint,
   onConsumeHint,
   onRecordingChange,
@@ -63,6 +70,8 @@ export function PreflightPage({
 }: {
   recording: RecordingState;
   presets: PresetItem[];
+  series?: SeriesItem[];
+  onSeriesCreated?: () => void;
   sourceHint?: { exe: string; label?: string } | null;
   onConsumeHint?: () => void;
   onRecordingChange: () => void;
@@ -80,7 +89,7 @@ export function PreflightPage({
   const form = usePreflightForm({
     micId: dev.micId, sourceKind: dev.sourceKind, sourcePid: dev.sourcePid,
     sourceExe: dev.sourceExe, sourceLabel: dev.sourceLabel, monitorKey: dev.monitorKey,
-    onRecordingChange, onApplyPresetDevices: applyPresetDevices,
+    series, onRecordingChange, onApplyPresetDevices: applyPresetDevices,
   });
 
   if (recording.active) {
@@ -94,7 +103,10 @@ export function PreflightPage({
 
   return (
     <div className="flex min-h-full w-full flex-col">
-      <PreflightContent recording={recording} presets={presets} dev={dev} form={form} onOpenMeeting={onOpenMeeting} />
+      <PreflightContent
+        recording={recording} presets={presets} series={series} onSeriesCreated={onSeriesCreated}
+        dev={dev} form={form} onOpenMeeting={onOpenMeeting}
+      />
       <PreflightFooter
         sourceLabel={dev.sourceLabel} recordScreen={form.recordScreen}
         busy={form.busy} onStart={() => void form.start()}
