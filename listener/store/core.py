@@ -32,7 +32,7 @@ from .attached import AttachedFiles
 from .schema import (AUDIO_DATE_COLUMNS, AUDIO_MIGRATIONS, AUDIO_NEW_FILE, AUDIO_PAGE_SIZE, AUDIO_SCHEMA_VERSION, CHAT_V8_INDEXES,
                      CHAT_V8_TABLE, FTS5_MISSING, MAIN_DATE_COLUMNS, MAIN_MIGRATIONS, MAIN_SCHEMA_VERSION, MAIN_V4_COLUMNS,
                      MAIN_V5_COLUMNS, MAIN_V6_COLUMNS, MAIN_V6_INDEXES, MAIN_V7_COLUMNS, MAIN_V7_INDEXES, MAIN_V8_RAG, MAIN_V9_COLUMNS,
-                     MAIN_V10_COLUMNS, MAIN_V11_COLUMNS, MAIN_V12_COLUMNS,
+                     MAIN_V10_COLUMNS, MAIN_V11_COLUMNS, MAIN_V12_COLUMNS, MAIN_V13_COLUMNS,
                      RAG_TABLES, RAG_TRIGGERS, fts5_error)
 from .screen_file import relink_meetings, screen_files
 
@@ -275,10 +275,15 @@ def _main_v12_screen_file(core: Core, conn: sqlite3.Connection, schema: str) -> 
     relink_meetings(conn, schema, core.base_dir)
 
 
+def _main_v13_minutes_template(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
+    """F6.10: `meetings.minutes_template`, modelo de ata por tipo de reunião (a volta é `store/downgrade.py`)."""
+    _add_columns(conn, schema, MAIN_V13_COLUMNS)
+
+
 MAIN_PY_MIGRATIONS: dict[int, PyMigration] = {2: _main_v2_dates, 3: _main_v3_audio_file, 4: _main_v4_pipeline,
                                               5: _main_v5_review_columns, 6: _main_v6_llm, 7: _main_v7_live, 8: _main_v8_rag,
                                               9: _main_v9_trace, 10: _main_v10_suggest, 11: _main_v11_screen,
-                                              12: _main_v12_screen_file}
+                                              12: _main_v12_screen_file, 13: _main_v13_minutes_template}
 AUDIO_PY_MIGRATIONS: dict[int, PyMigration] = {2: _audio_v2_dates}
 
 
@@ -313,7 +318,7 @@ class Core:
         conn = self.conn()
         if role == StoreRole.APP:
             self._migrate_main(conn)
-            self.main_version = MAIN_SCHEMA_VERSION
+            self.main_version = self._version(conn, "main")
         else:
             self.main_version = self._version(conn, "main") if self._has_table(conn, "main", "schema_migrations") else 0
             if self.main_version > MAIN_SCHEMA_VERSION:

@@ -1,22 +1,35 @@
+import { useEffect, useState } from "react";
 import type React from "react";
-import { CheckSquare, Edit3, Monitor, Play, Save, Sparkles, X } from "lucide-react";
+import { CheckSquare, Edit3, Monitor, Play, RefreshCw, Save, Sparkles, X } from "lucide-react";
 import type { ActionItemRow, ActionProposalItem, MeetingDetail, TimelineData } from "../../api/types";
 import { ActionProposalsBanner } from "../../components/ActionProposalsBanner";
-import { Button, EmptyState, MarkdownView } from "../../components/Primitives";
+import { MinutesTemplateSelect, minutesTemplateLabel } from "../../components/MinutesTemplateSelect";
+import { Badge, Button, EmptyState, MarkdownView } from "../../components/Primitives";
 import { TimelineView } from "../../components/TimelineView";
 import { formatShortDate, formatStamp } from "../../lib/format";
 import { MeetingScreenPanel } from "./MeetingScreenPanel";
 
 export type MeetingLeftTab = "doc" | "screen" | "timeline";
+export type RequestGenFn = (species: "minutes" | "summary", opts?: { template?: string }) => void;
 
 function MinutesControls({
-  hasMinutes, hasExecutive, editingMinutes, onStartEdit, onCancelEdit, onSaveMinutes, onRequestGen,
+  hasMinutes, hasExecutive, editingMinutes, selectedTemplate, onChangeTemplate,
+  onStartEdit, onCancelEdit, onSaveMinutes, onRequestGen,
 }: {
   hasMinutes: boolean; hasExecutive: boolean; editingMinutes: boolean;
-  onStartEdit: () => void; onCancelEdit: () => void; onSaveMinutes: () => void; onRequestGen: (s: "minutes" | "summary") => void;
+  selectedTemplate: string; onChangeTemplate: (v: string) => void;
+  onStartEdit: () => void; onCancelEdit: () => void; onSaveMinutes: () => void; onRequestGen: RequestGenFn;
 }) {
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-1.5">
+      {!editingMinutes && (
+        <MinutesTemplateSelect
+          value={selectedTemplate}
+          onChange={onChangeTemplate}
+          testId="meeting-minutes-template"
+          className="h-7 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-2 text-xs text-[var(--text)]"
+        />
+      )}
       {hasMinutes ? (
         editingMinutes ? (
           <>
@@ -24,10 +37,17 @@ function MinutesControls({
             <Button size="sm" variant="primary" onClick={onSaveMinutes}><Save className="h-3.5 w-3.5" /> Salvar ata</Button>
           </>
         ) : (
-          <Button size="sm" variant="ghost" onClick={onStartEdit}><Edit3 className="h-3.5 w-3.5" /> Editar</Button>
+          <>
+            <Button size="sm" variant="ghost" data-testid="minutes-regenerate-btn" onClick={() => onRequestGen("minutes", { template: selectedTemplate })}>
+              <RefreshCw className="h-3.5 w-3.5" /> Gerar de novo
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onStartEdit}><Edit3 className="h-3.5 w-3.5" /> Editar</Button>
+          </>
         )
       ) : (
-        <Button size="sm" variant="primary" onClick={() => onRequestGen("minutes")}><Sparkles className="h-3.5 w-3.5" /> Gerar ata e ações</Button>
+        <Button size="sm" variant="primary" data-testid="minutes-generate-btn" onClick={() => onRequestGen("minutes", { template: selectedTemplate })}>
+          <Sparkles className="h-3.5 w-3.5" /> Gerar ata e ações
+        </Button>
       )}
       {!hasExecutive && <Button size="sm" variant="ghost" onClick={() => onRequestGen("summary")}>Gerar resumo</Button>}
     </div>
@@ -36,8 +56,8 @@ function MinutesControls({
 
 function DocTabHeader(props: {
   leftTab: MeetingLeftTab; onTabChange: (tab: MeetingLeftTab) => void;
-  detail: MeetingDetail; editingMinutes: boolean;
-  onStartEdit: () => void; onCancelEdit: () => void; onSaveMinutes: () => void; onRequestGen: (s: "minutes" | "summary") => void;
+  detail: MeetingDetail; editingMinutes: boolean; selectedTemplate: string; onChangeTemplate: (v: string) => void;
+  onStartEdit: () => void; onCancelEdit: () => void; onSaveMinutes: () => void; onRequestGen: RequestGenFn;
 }) {
   const tabs: { id: MeetingLeftTab; label: string; testId?: string; icon?: React.ReactNode }[] = [
     { id: "doc", label: "Resumo & Ata" },
@@ -64,7 +84,8 @@ function DocTabHeader(props: {
       {props.leftTab === "doc" && (
         <MinutesControls
           hasMinutes={Boolean(props.detail.summaries.minutes)} hasExecutive={Boolean(props.detail.summaries.executive)}
-          editingMinutes={props.editingMinutes} onStartEdit={props.onStartEdit} onCancelEdit={props.onCancelEdit}
+          editingMinutes={props.editingMinutes} selectedTemplate={props.selectedTemplate} onChangeTemplate={props.onChangeTemplate}
+          onStartEdit={props.onStartEdit} onCancelEdit={props.onCancelEdit}
           onSaveMinutes={props.onSaveMinutes} onRequestGen={props.onRequestGen}
         />
       )}
@@ -123,11 +144,18 @@ function MeetingActionsCard({
   );
 }
 
-function SummaryProseCard({ title, text, model, onSeek }: { title: string; text: string; model?: string | null; onSeek: (tMs: number) => void }) {
+function SummaryProseCard({
+  title, text, model, badge, onSeek,
+}: {
+  title: string; text: string; model?: string | null; badge?: string | null; onSeek: (tMs: number) => void;
+}) {
   return (
     <div className="rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)] p-4">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-xs leading-4 font-semibold uppercase tracking-wider text-[var(--text-muted)]">{title}</span>
+        <span className="flex items-center gap-2 text-xs leading-4 font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <span>{title}</span>
+          {badge && <Badge tone="neutral">{badge}</Badge>}
+        </span>
         {model && <span className="text-xs leading-4 text-[var(--text-muted)]">{model}</span>}
       </div>
       <div className="max-w-[72ch]"><MarkdownView text={text} onSeek={onSeek} /></div>
@@ -136,22 +164,28 @@ function SummaryProseCard({ title, text, model, onSeek }: { title: string; text:
 }
 
 function MeetingMinutesBlock({
-  detail, editingMinutes, minutesDraft, onChangeMinutesDraft, onRequestGen, onSeek,
+  detail, editingMinutes, minutesDraft, selectedTemplate, onChangeMinutesDraft, onRequestGen, onSeek,
 }: {
-  detail: MeetingDetail; editingMinutes: boolean; minutesDraft: string;
-  onChangeMinutesDraft: (text: string) => void; onRequestGen: (s: "minutes" | "summary") => void; onSeek: (tMs: number) => void;
+  detail: MeetingDetail; editingMinutes: boolean; minutesDraft: string; selectedTemplate: string;
+  onChangeMinutesDraft: (text: string) => void; onRequestGen: RequestGenFn; onSeek: (tMs: number) => void;
 }) {
   if (!detail.summaries.minutes) {
     return (
       <EmptyState
         icon={<Sparkles className="h-5 w-5" />} title="Ata ainda não gerada"
         description="Atas e ações saem sob demanda para você controlar o custo da IA e esperar a revisão de vozes."
-        action={<Button variant="primary" onClick={() => onRequestGen("minutes")}><Sparkles className="h-4 w-4" /> Gerar ata e ações</Button>}
+        action={
+          <Button variant="primary" onClick={() => onRequestGen("minutes", { template: selectedTemplate })}>
+            <Sparkles className="h-4 w-4" /> Gerar ata e ações
+          </Button>
+        }
       />
     );
   }
   if (!editingMinutes) {
-    return <SummaryProseCard title="Ata da reunião" text={detail.summaries.minutes.text} model={detail.summaries.minutes.model} onSeek={onSeek} />;
+    const tpl = detail.summaries.minutes.template;
+    const badge = tpl && tpl !== "padrao" ? `Modelo: ${minutesTemplateLabel(tpl)}` : null;
+    return <SummaryProseCard title="Ata da reunião" text={detail.summaries.minutes.text} model={detail.summaries.minutes.model} badge={badge} onSeek={onSeek} />;
   }
   return (
     <div className="rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)] p-5">
@@ -167,8 +201,8 @@ function MeetingMinutesBlock({
 }
 
 function MeetingDocBody(props: {
-  detail: MeetingDetail; transcriptCount: number; editingMinutes: boolean; minutesDraft: string;
-  onChangeMinutesDraft: (text: string) => void; onKickQueue: () => void; onRequestGen: (s: "minutes" | "summary") => void;
+  detail: MeetingDetail; transcriptCount: number; editingMinutes: boolean; minutesDraft: string; selectedTemplate: string;
+  onChangeMinutesDraft: (text: string) => void; onKickQueue: () => void; onRequestGen: RequestGenFn;
   onAcceptProposal: (p: ActionProposalItem) => Promise<void>; onIgnoreProposal: (p: ActionProposalItem) => Promise<void>;
   onSetActionStatus: (id: number, status: "aberta" | "feita" | "descartada") => void; onSeek: (tMs: number) => void;
 }) {
@@ -184,6 +218,7 @@ function MeetingDocBody(props: {
       {props.detail.summaries.executive && <SummaryProseCard title="Resumo executivo" text={props.detail.summaries.executive.text} onSeek={props.onSeek} />}
       <MeetingMinutesBlock
         detail={props.detail} editingMinutes={props.editingMinutes} minutesDraft={props.minutesDraft}
+        selectedTemplate={props.selectedTemplate}
         onChangeMinutesDraft={props.onChangeMinutesDraft} onRequestGen={props.onRequestGen} onSeek={props.onSeek}
       />
       <ActionProposalsBanner proposals={props.detail.action_proposals || []} onAccept={props.onAcceptProposal} onIgnore={props.onIgnoreProposal} onSeek={props.onSeek} />
@@ -192,7 +227,7 @@ function MeetingDocBody(props: {
   );
 }
 
-// Painel esquerdo da reunião: ata/resumo em max-w-[72ch], tela gravada e linha do tempo (F6.3, 1F.5, U-215, F6.8)
+// Painel esquerdo da reunião: ata/resumo em max-w-[72ch], tela gravada e linha do tempo (F6.3, 1F.5, U-215, F6.8, F6.10)
 export function MeetingDocPanel(props: {
   meetingId: number; playbackRate: number;
   leftTab: MeetingLeftTab; onTabChange: (tab: MeetingLeftTab) => void;
@@ -200,15 +235,18 @@ export function MeetingDocPanel(props: {
   speakerColors: Map<string, string>;
   editingMinutes: boolean; minutesDraft: string; onStartEdit: () => void; onCancelEdit: () => void;
   onChangeMinutesDraft: (text: string) => void; onSaveMinutes: () => void;
-  onRequestGen: (species: "minutes" | "summary") => void; onKickQueue: () => void;
+  onRequestGen: RequestGenFn; onKickQueue: () => void;
   onAcceptProposal: (p: ActionProposalItem) => Promise<void>; onIgnoreProposal: (p: ActionProposalItem) => Promise<void>;
   onSetActionStatus: (actionId: number, status: "aberta" | "feita" | "descartada") => void; onSeek: (tMs: number) => void;
 }) {
+  const [selectedTemplate, setSelectedTemplate] = useState(props.detail.minutes_template || "padrao");
+  useEffect(() => { setSelectedTemplate(props.detail.minutes_template || "padrao"); }, [props.meetingId, props.detail.minutes_template]);
+
   return (
     <section className="flex h-full min-h-0 flex-col bg-[var(--bg-layer)]">
       <DocTabHeader
         leftTab={props.leftTab} onTabChange={props.onTabChange} detail={props.detail}
-        editingMinutes={props.editingMinutes}
+        editingMinutes={props.editingMinutes} selectedTemplate={selectedTemplate} onChangeTemplate={setSelectedTemplate}
         onStartEdit={props.onStartEdit} onCancelEdit={props.onCancelEdit}
         onSaveMinutes={props.onSaveMinutes} onRequestGen={props.onRequestGen}
       />
@@ -221,7 +259,7 @@ export function MeetingDocPanel(props: {
           {props.leftTab === "doc" && (
             <MeetingDocBody
               detail={props.detail} transcriptCount={props.transcriptCount} editingMinutes={props.editingMinutes}
-              minutesDraft={props.minutesDraft} onChangeMinutesDraft={props.onChangeMinutesDraft}
+              minutesDraft={props.minutesDraft} selectedTemplate={selectedTemplate} onChangeMinutesDraft={props.onChangeMinutesDraft}
               onKickQueue={props.onKickQueue} onRequestGen={props.onRequestGen}
               onAcceptProposal={props.onAcceptProposal} onIgnoreProposal={props.onIgnoreProposal}
               onSetActionStatus={props.onSetActionStatus} onSeek={props.onSeek}

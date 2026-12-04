@@ -31,13 +31,15 @@ export function useMeetingCrudActions(
     } catch (e) { reportError("salvar o título", e, () => void saveTitle(nextTitle)); return false; }
   }, [clearError, detail, flash, meetingId, reloadAll, reportError]);
 
-  const requestGen = useCallback((species: "minutes" | "summary") => run(
+  const requestGen = useCallback((species: "minutes" | "summary", opts?: { template?: string }) => run(
     species === "minutes" ? "gerar a ata" : "gerar o resumo",
     async () => {
       const mode = detail && detail.pending_voices > 0 ? "names" : "now";
-      const res = await api.post<{ outcome: string; refused?: string }>(`/api/meetings/${meetingId}/generate`, { species, mode });
+      const payload: Record<string, unknown> = { species, mode };
+      if (species === "minutes" && opts?.template) payload.template = opts.template;
+      const res = await api.post<{ outcome: string; refused?: string }>(`/api/meetings/${meetingId}/generate`, payload);
       flash(res.refused || `Pedido registrado (${res.outcome})`); reloadAll();
-    }, () => void requestGen(species),
+    }, () => void requestGen(species, opts),
   ), [detail, flash, meetingId, reloadAll, run]);
 
   const reprocess = useCallback(() => run("reprocessar a reunião", async () => {

@@ -97,7 +97,7 @@ def _shown(key: str, value: str | None) -> str:
     """O valor de uma configuração para o log: nunca o de uma chave ou token, nem texto livre (o glossário tem nomes: só o
     tamanho), nem credencial numa URL (o proxy `http://user:senha@host`); longo, cortado (o `rtf_json`). F5.6 L2 (A-46): das
     instruções de um prompt, só o hash."""
-    if key.startswith(prompt_settings.PREFIX):
+    if key.startswith((prompt_settings.PREFIX, "minutes_template.")):
         return prompt_settings.shown(key, value)
     if value is None:
         return "(padrão)"

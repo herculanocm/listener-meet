@@ -139,7 +139,8 @@ async def _minutes_map(runner: LlmJobRunner, ctx: Context, blocks: Sequence[tupl
         mctx = block_meeting_ctx(ctx.meeting_ctx, blocks[i], end_by_id=end_by_id)
         pctx = prompts.minutes.MinutesCtx(mctx, blocks[i], people, (i, len(blocks)),
                                           open_actions=ctx.open_actions, memo=ctx.minutes_memo,
-                                          discarded_actions=ctx.discarded_actions)
+                                          discarded_actions=ctx.discarded_actions,
+                                          template_guidance=ctx.template_guidance)
         msgs = runner.config.build(LlmTask.MINUTES, pctx)
         try:
             called = await runner._call_if_active(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(pctx), strategy=strategy)
@@ -183,7 +184,8 @@ async def run_minutes_hierarchical(runner: LlmJobRunner, ctx: Context, window: i
         await runner.acheckpoint()
     rctx = prompts.minutes.ReduceCtx(ctx.meeting_ctx, [n or "{}" for n in notes], people,
                                      open_actions=ctx.open_actions, memo=ctx.minutes_memo,
-                                     discarded_actions=ctx.discarded_actions)
+                                     discarded_actions=ctx.discarded_actions,
+                                     template_guidance=ctx.template_guidance)
     msgs = runner.config.build(LlmTask.MINUTES, rctx, reduce=True)
     comp, call_id = await runner._call(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(rctx), strategy=strategy)
     return comp, call_id, strategy

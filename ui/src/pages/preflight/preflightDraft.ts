@@ -5,6 +5,7 @@ export interface PreflightDraftState {
   goal: string;
   glossary: string;
   language: string;
+  minutesTemplate: string;
   inRoom: boolean;
   recordScreen: boolean;
   micId: string;
@@ -22,6 +23,7 @@ function emptyDraft(): PreflightDraftState {
     goal: "",
     glossary: "",
     language: "pt-BR",
+    minutesTemplate: "padrao",
     inRoom: false,
     recordScreen: false,
     micId: "follow",

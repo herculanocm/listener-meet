@@ -171,7 +171,7 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
       transcriptCount={p.data.transcript.length} timeline={p.data.timeline} speakerColors={p.data.speakerColors}
       editingMinutes={p.minutes.editing} minutesDraft={p.minutes.draft} onStartEdit={p.minutes.startEdit}
       onCancelEdit={p.minutes.cancelEdit} onChangeMinutesDraft={p.minutes.changeDraft} onSaveMinutes={() => void p.saveMinutes()}
-      onRequestGen={(sp) => void p.crud.requestGen(sp)} onKickQueue={() => void p.kickQueue()} onAcceptProposal={p.inter.acceptProposal}
+      onRequestGen={(sp, opts) => void p.crud.requestGen(sp, opts)} onKickQueue={() => void p.kickQueue()} onAcceptProposal={p.inter.acceptProposal}
       onIgnoreProposal={p.inter.ignoreProposal} onSetActionStatus={(id, st) => void p.inter.setActionStatus(id, st)} onSeek={p.seek}
     />
   );

@@ -64,6 +64,7 @@ def create_session_meeting(rt: ServiceRuntime, payload: dict[str, Any], src: Any
         glossary=str(payload.get("glossary") or "").strip() or None,
         expected_people_json=expected_json,
         language=lang, goal=str(payload.get("goal") or "").strip() or None,
+        minutes_template=str(payload.get("minutes_template") or "").strip() or None,
     )
     raw_calls = payload.get("glossary_call_ids")
     if isinstance(raw_calls, list):

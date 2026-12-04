@@ -181,6 +181,7 @@ def _serialize_meeting_actions(rt: ServiceRuntime, meeting_id: int) -> list[dict
 
 
 def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
+    from ..llm.minutes_templates import template_from_data_json
     from ..pipeline import llm_requests, review
     from . import copilot_api
 
@@ -193,6 +194,7 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
             "id": int(srow["id"]), "kind": kind, "text": rt.store.summaries.display_text(srow),
             "text_llm": srow.get("text_llm") or "", "text_edited": srow.get("text_edited"),
             "provider": srow.get("provider"), "model": srow.get("model"), "created_at": srow.get("created_at"),
+            "template": template_from_data_json(srow.get("data_json")),
         }
         for kind, srow in summaries_map.items()
     }
@@ -210,6 +212,7 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
         "started_at": m.get("started_at"), "ended_at": m.get("ended_at"), "duration_ms": m.get("duration_ms"),
         "platform": m.get("platform"), "status": m.get("status"), "language": meeting_language(rt.store, m),
         "is_in_room": bool(m.get("is_in_room")), "goal": m.get("goal"), "glossary": m.get("glossary"),
+        "minutes_template": str(m.get("minutes_template") or "padrao"),
         "has_screen": bool(m.get("screen_file")) and bool(rt.store.screen.list_chunks(meeting_id)), "participants": people,
         "pending_voices": len(review.pending(rev_items)), "total_voices": len(rev_items),
         "cost_usd": round(cost, 6), "summaries": summaries, "actions": actions,
@@ -229,6 +232,9 @@ def update_meeting(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) ->
         changed = True
     if "goal" in body:
         rt.store.meetings.set_goal(meeting_id, str(body["goal"]))
+        changed = True
+    if "minutes_template" in body:
+        rt.store.meetings.set_minutes_template(meeting_id, str(body.get("minutes_template") or ""))
         changed = True
     if body.get("language") and rt.store.meetings.change_language(meeting_id, str(body["language"])):
         request_reprocess(rt.store, meeting_id)
@@ -307,6 +313,8 @@ def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]
 
     species = str(body.get("species") or "minutes")
     mode = str(body.get("mode") or llm_requests.Mode.NAMES)
+    if species == "minutes" and body.get("template") is not None:
+        rt.store.meetings.set_minutes_template(meeting_id, str(body.get("template") or ""))
     tasks = (JobStep.MINUTES,) if species == "minutes" else (JobStep.EXECUTIVE, JobStep.PRE_SUMMARY)
     res = llm_requests.request(rt.store, meeting_id, tasks, mode, origin="workspace")
     if res.job_id is not None:

@@ -100,9 +100,22 @@ def dispatch_people(rt: ServiceRuntime, method: str, rest: list[str], query: dic
     raise KeyError("rota de pessoas inválida")
 
 
+def dispatch_minutes_templates(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:
+    from . import minutes_templates_api
+
+    if not rest and method == "GET":
+        return minutes_templates_api.list_minutes_templates(rt)
+    if len(rest) == 1 and method == "PUT":
+        return minutes_templates_api.save_minutes_template(rt, rest[0], body)
+    if len(rest) == 2 and rest[1] == "reset" and method == "POST":
+        return minutes_templates_api.reset_minutes_template(rt, rest[0])
+    raise KeyError("rota de modelos de ata inválida")
+
+
 __all__ = [
     "dispatch_meeting_proposals",
     "dispatch_meeting_screen",
+    "dispatch_minutes_templates",
     "dispatch_people",
     "dispatch_review",
     "parse_int",

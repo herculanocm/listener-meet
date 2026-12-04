@@ -1,5 +1,6 @@
 """F5.10 L2 (Dados): as migrações com volta do banco principal (`v9` `chat_messages.trace_json`, `v10` `meetings.goal` +
-tabelas de sugestões preservadas no esquema, `v11` tabelas/colunas de tela preservadas no esquema) até a `v12`. Up, down e
+tabelas de sugestões preservadas no esquema, `v11` tabelas/colunas de tela preservadas no esquema, `v12` `screen_file`, `v13`
+`minutes_template`). Up, down e
 up com os ids intactos; o app v8 abre o banco depois da volta; a volta recusa o que não tem volta e o banco de um app mais
 novo; uma falha no meio desfaz só a versão em que caiu; a linha de comando `--downgrade`; e `meetings.goal` na criação, na
 troca (`set_goal`) e em `revisions`."""
@@ -62,14 +63,15 @@ def _seed(folder: Path) -> tuple[list[tuple[Any, ...]], int]:
         s.chat.add(None, ChatRole.USER, "quantas reuniões?", thread_id=thread)
         answer = s.chat.add(None, ChatRole.ASSISTANT, "Três [R1].", "gemini", "m", [{"alias": "R1", "meeting_id": mid}], 0.001,
                             thread_id=thread, trace=TRACE)
-        assert json.loads(s.chat.get(answer)["trace_json"]) == TRACE and s.schema_version() == MAIN_SCHEMA_VERSION == 12
+        assert json.loads(s.chat.get(answer)["trace_json"]) == TRACE and s.schema_version() == MAIN_SCHEMA_VERSION
     return _messages(folder), thread
 
 
 def test_v9_up_down_up_keeps_the_ids_and_the_v8_app_opens_after_the_down(tmp_path, monkeypatch):
     before, thread = _seed(tmp_path)
-    assert "trace_json" in _columns(tmp_path) and _versions(tmp_path) == (12, 12)
-    assert down.downgrade(tmp_path, 8) == [12, 11, 10, 9]
+    cur = MAIN_SCHEMA_VERSION
+    assert "trace_json" in _columns(tmp_path) and _versions(tmp_path) == (cur, cur)
+    assert down.downgrade(tmp_path, 8) == list(range(cur, 8, -1))
     assert "trace_json" not in _columns(tmp_path) and _versions(tmp_path) == (8, 8) and _messages(tmp_path) == before
     assert down.downgrade(tmp_path, 8) == []                                           # já está lá: nada a fazer
     monkeypatch.setattr(store_core, "MAIN_MIGRATIONS", MAIN_MIGRATIONS[:8])            # o app da v8
@@ -87,14 +89,15 @@ def test_v9_up_down_up_keeps_the_ids_and_the_v8_app_opens_after_the_down(tmp_pat
         rows = again.chat.list_for_thread(thread)
         assert [(m["text"], m["trace_json"]) for m in rows] == [("quantas reuniões?", None), ("Três [R1].", None), ("e agora?", None)]
         assert again.chat.get(again.chat.add(None, ChatRole.ASSISTANT, "ok", thread_id=thread, trace=TRACE))["trace_json"] is not None
-    assert _messages(tmp_path)[:len(before)] == before and _versions(tmp_path) == (12, 12)
+    assert _messages(tmp_path)[:len(before)] == before and _versions(tmp_path) == (cur, cur)
 
 
 def test_the_down_refuses_what_has_no_way_back_and_a_newer_database(tmp_path):
     _seed(tmp_path)
+    cur = MAIN_SCHEMA_VERSION
     with pytest.raises(ValueError, match="a versão 8 não tem volta: o menor destino possível é 8"):
         down.downgrade(tmp_path, 7)
-    assert _versions(tmp_path) == (12, 12) and "trace_json" in _columns(tmp_path)      # nada mudou
+    assert _versions(tmp_path) == (cur, cur) and "trace_json" in _columns(tmp_path)    # nada mudou
     with pytest.raises(FileNotFoundError):
         down.downgrade(tmp_path / "nada", 8)
     with _raw(tmp_path) as c:
@@ -120,7 +123,9 @@ def test_a_failure_in_the_middle_of_the_down_undoes_everything(tmp_path, monkeyp
 def test_the_command_line_down(tmp_path, capsys):
     _seed(tmp_path)
     assert main(["--downgrade", str(tmp_path), "8"]) == 0
-    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == {"downgrade": "ok", "desfeitas": [12, 11, 10, 9]}
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == {
+        "downgrade": "ok", "desfeitas": list(range(MAIN_SCHEMA_VERSION, 8, -1)),
+    }
     assert main(["--downgrade", str(tmp_path), "oito"]) == 1
     assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["downgrade"] == "erro"
     assert _versions(tmp_path) == (8, 8)
@@ -134,7 +139,7 @@ def test_v10_on_a_v9_database_the_way_back_and_up_again(tmp_path, monkeypatch):
     assert "suggestions" not in _tables(tmp_path) and "goal" not in _columns(tmp_path, "meetings")
     monkeypatch.undo()
     with Store(tmp_path) as s:
-        assert s.schema_version() == MAIN_SCHEMA_VERSION == 12
+        assert s.schema_version() == MAIN_SCHEMA_VERSION
         mid = s.create_meeting("Orçamento", None, None, None, goal="fechar o corte")
         s._x("INSERT INTO suggestions(meeting_id, t_ms, mode, status, created_at) VALUES (?, 60000, 'fala', 'ok', '2026-11-08')",
              (mid,))
@@ -142,12 +147,12 @@ def test_v10_on_a_v9_database_the_way_back_and_up_again(tmp_path, monkeypatch):
         s._x("INSERT INTO suggestion_options(suggestion_id, idx, kind, text, evidence) VALUES (?, 0, 'Perguntar', 'e o prazo?', 'ok')",
              (sid,))
     assert {"suggestions", "suggestion_options"} <= _tables(tmp_path) and "goal" in _columns(tmp_path, "meetings")
-    assert down.downgrade(tmp_path, 9) == [12, 11, 10]
+    assert down.downgrade(tmp_path, 9) == list(range(MAIN_SCHEMA_VERSION, 9, -1))
     assert not {"suggestions", "suggestion_options"} & _tables(tmp_path) and "goal" not in _columns(tmp_path, "meetings")
     with _raw(tmp_path) as c:
         assert c.execute("SELECT title FROM meetings").fetchall() == [("Orçamento",)]       # a reunião fica, sem o objetivo
     with Store(tmp_path) as again:
-        assert again.schema_version() == 12 and again.get_meeting(mid)["goal"] is None
+        assert again.schema_version() == MAIN_SCHEMA_VERSION and again.get_meeting(mid)["goal"] is None
         assert again._q("SELECT COUNT(*) FROM suggestions")[0][0] == 0
 
 
@@ -174,14 +179,14 @@ def test_v11_on_a_v10_database_the_screens_and_the_way_back(tmp_path, monkeypatc
         oid = int(old._q("SELECT id FROM suggestion_options")[0][0])
     monkeypatch.undo()
     with Store(tmp_path) as s:
-        assert s.schema_version() == 12 and s._q("SELECT screen FROM suggestion_options WHERE id = ?", (oid,))[0][0] == 0
+        assert s.schema_version() == MAIN_SCHEMA_VERSION and s._q("SELECT screen FROM suggestion_options WHERE id = ?", (oid,))[0][0] == 0
         s._x("INSERT INTO suggestion_screens(suggestion_id, status, source, app, width, height, bytes, covered, thumb, data) "
              "VALUES (?, 'enviada', 'janela', 'janela do Teams', 1600, 900, 219000, 1, ?, ?)", (sid, b"thumb", b"copy"))
         s._x("UPDATE suggestions SET screen_summary = 'slide 1' WHERE id = ?", (sid,))
-    assert down.downgrade(tmp_path, 10) == [12, 11]
+    assert down.downgrade(tmp_path, 10) == list(range(MAIN_SCHEMA_VERSION, 10, -1))
     assert "suggestion_screens" not in _tables(tmp_path) and "screen_summary" not in _columns(tmp_path, "suggestions")
     assert "screen" not in _columns(tmp_path, "suggestion_options")
     with _raw(tmp_path) as c:
         assert c.execute("SELECT COUNT(*) FROM suggestions").fetchone()[0] == 1          # as sugestões ficam
     with Store(tmp_path) as again:
-        assert again.schema_version() == 12 and again._q("SELECT COUNT(*) FROM suggestion_screens")[0][0] == 0
+        assert again.schema_version() == MAIN_SCHEMA_VERSION and again._q("SELECT COUNT(*) FROM suggestion_screens")[0][0] == 0

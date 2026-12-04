@@ -11,6 +11,7 @@ from ..config.defaults import SPECS
 from .router_sub import (
     dispatch_meeting_proposals,
     dispatch_meeting_screen,
+    dispatch_minutes_templates,
     dispatch_people,
     dispatch_review,
     parse_int as _parse_int,
@@ -116,6 +117,7 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         "people": lambda: dispatch_people(rt, method, rest, query, body),
         "queue": lambda: _dispatch_queue(rt, method, rest),
         "learning": lambda: _dispatch_learning(rt, method, rest, body),
+        "minutes-templates": lambda: dispatch_minutes_templates(rt, method, rest, body),
     }
     if handler := routes.get(head):
         return handler()

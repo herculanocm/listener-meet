@@ -4,6 +4,7 @@ import type { LearningState, PromptItem } from "../../api/types";
 import { CorrectedTermsCard, LearningMemoCard } from "../../components/LearningPromptsPanel";
 import { Badge, Button, Card, InlineError } from "../../components/Primitives";
 import { plural } from "../../lib/format";
+import { MinutesTemplatesCard } from "./MinutesTemplatesCard";
 
 function PromptListSidebar({ prompts, selectedPrompt, onSelect }: {
   prompts: PromptItem[]; selectedPrompt: string; onSelect: (p: PromptItem) => void;
@@ -111,6 +112,7 @@ export function PromptsSection(p: PromptsSectionProps) {
             onSave={() => void runAction(() => api.put(`/api/prompts/${active.task}`, { text: p.promptDraft }), "Instruções salvas", "Erro ao salvar prompt")}
           />
           <PromptLearningPanels task={active.task} learning={p.learning} onSyncLearning={p.onSyncLearning} onFlash={p.onFlash} />
+          {active.task === "minutes" && <MinutesTemplatesCard onFlash={p.onFlash} />}
         </div>
       )}
     </div>

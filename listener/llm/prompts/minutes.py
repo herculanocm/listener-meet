@@ -67,6 +67,12 @@ class MinutesCtx:
     open_actions: Sequence[Any] = ()
     memo: str | None = None
     discarded_actions: Sequence[str] = ()
+    template_guidance: str | None = None
+
+
+def _template_block(guidance: str | None) -> str:
+    text = (guidance or "").strip()
+    return f"Modelo de ata escolhido (foco desta reunião):\n{text}" if text else ""
 
 
 def _memo_block(memo: str | None) -> str:
@@ -125,7 +131,8 @@ def build(ctx: MinutesCtx, instructions: str | None = None) -> tuple[Message, ..
     text = system_text(INSTRUCTIONS, CONTRACT, instructions, ctx.meeting.output_language)
     return (system(text, ctx.meeting),
             user(header(ctx.meeting), f"Pessoas conhecidas (person_id) nome — cargo, empresa: {people}", block,
-                 _memo_block(ctx.memo), _discarded_actions_block(ctx.discarded_actions),
+                 _template_block(ctx.template_guidance), _memo_block(ctx.memo),
+                 _discarded_actions_block(ctx.discarded_actions),
                  _screens_block(ctx.screens), _open_actions_block(ctx.open_actions), text_block("Transcrição", ctx.lines)))
 
 
@@ -137,6 +144,7 @@ class ReduceCtx:
     open_actions: Sequence[Any] = ()
     memo: str | None = None
     discarded_actions: Sequence[str] = ()
+    template_guidance: str | None = None
 
 
 def build_reduce(ctx: ReduceCtx, instructions: str | None = None) -> tuple[Message, ...]:
@@ -147,5 +155,6 @@ def build_reduce(ctx: ReduceCtx, instructions: str | None = None) -> tuple[Messa
     text = REDUCE_SYSTEM if mine == INSTRUCTIONS else compose(mine, REDUCE_SYSTEM)
     return (system(text, ctx.meeting),
             user(header(ctx.meeting), f"Pessoas conhecidas: {people}",
-                 _memo_block(ctx.memo), _discarded_actions_block(ctx.discarded_actions),
+                 _template_block(ctx.template_guidance), _memo_block(ctx.memo),
+                 _discarded_actions_block(ctx.discarded_actions),
                  _open_actions_block(ctx.open_actions), notes))

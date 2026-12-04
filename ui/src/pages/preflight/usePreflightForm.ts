@@ -76,6 +76,7 @@ function usePreflightDraftFields() {
   const [goal, setGoalState] = useState(initial.goal);
   const [glossary, setGlossaryState] = useState(initial.glossary);
   const [language, setLanguageState] = useState(initial.language);
+  const [minutesTemplate, setMinutesTemplateState] = useState(initial.minutesTemplate);
   const [inRoom, setInRoomState] = useState(initial.inRoom);
   const [recordScreen, setRecordScreenState] = useState(initial.recordScreen);
   const glossaryRef = useRef(glossary);
@@ -91,12 +92,13 @@ function usePreflightDraftFields() {
     setGlossaryState(next);
   }, []);
   const setLanguage = useCallback((v: string) => { patchPreflightDraft({ language: v }); setLanguageState(v); }, []);
+  const setMinutesTemplate = useCallback((v: string) => { patchPreflightDraft({ minutesTemplate: v }); setMinutesTemplateState(v); }, []);
   const setInRoom = useCallback((v: boolean) => { patchPreflightDraft({ inRoom: v }); setInRoomState(v); }, []);
   const setRecordScreen = useCallback((v: boolean) => { patchPreflightDraft({ recordScreen: v }); setRecordScreenState(v); }, []);
 
   return {
     title, setTitle, participants, setParticipants, goal, setGoal, glossary, setGlossary,
-    language, setLanguage, inRoom, setInRoom, recordScreen, setRecordScreen,
+    language, setLanguage, minutesTemplate, setMinutesTemplate, inRoom, setInRoom, recordScreen, setRecordScreen,
   };
 }
 
@@ -119,7 +121,7 @@ export function usePreflightForm(opts: PreflightFormOpts) {
     startPayload: {
       mic_device_id: opts.micId, source_kind: opts.sourceKind, source_pid: opts.sourcePid,
       source_exe: opts.sourceExe, source_label: opts.sourceLabel, title: f.title, participants: f.participants,
-      goal: f.goal, glossary: f.glossary, language: f.language,
+      goal: f.goal, glossary: f.glossary, language: f.language, minutes_template: f.minutesTemplate,
       expected_people_ids: glossaryState.expectedPeopleIds, glossary_call_ids: glossaryState.glossaryCallIds,
       is_in_room: f.inRoom, screen_monitor: f.recordScreen ? opts.monitorKey : null,
     },

@@ -25,6 +25,16 @@ export interface SummaryDoc {
   provider: string | null;
   model: string | null;
   created_at: string | null;
+  template?: string;
+}
+
+export interface MinutesTemplateItem {
+  id: string;
+  label: string;
+  description: string;
+  guidance: string;
+  default_guidance: string;
+  is_custom: boolean;
 }
 
 export interface ActionItemRow {
@@ -76,6 +86,7 @@ export interface MeetingDetail {
   is_in_room: boolean;
   goal: string | null;
   glossary: string | null;
+  minutes_template?: string;
   has_screen: boolean;
   participants: string[];
   pending_voices: number;

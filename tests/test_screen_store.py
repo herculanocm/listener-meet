@@ -22,7 +22,7 @@ from listener.store import Store, space
 from listener.store import core as store_core
 from listener.store import downgrade as down
 from listener.store.core import MAX_ATTACHED
-from listener.store.schema import MAIN_MIGRATIONS
+from listener.store.schema import MAIN_MIGRATIONS, MAIN_SCHEMA_VERSION
 from listener.store.screen import ScreenDeleted, attach
 from listener.store.screen_file import SCREEN_SCHEMA_VERSION, screen_file_for, screen_schema_for
 
@@ -109,16 +109,16 @@ def test_v12_on_a_v11_database_the_way_back_keeps_the_files_and_the_way_up_relin
         assert old.screen.file_for(mid) is None and old.screen.list_chunks(mid) == []        # a v11 não tem a coluna
     monkeypatch.undo()
     with Store(tmp_path) as s:
-        assert s.schema_version() == 12 and s.get_meeting(mid)["screen_file"] is None
+        assert s.schema_version() == MAIN_SCHEMA_VERSION and s.get_meeting(mid)["screen_file"] is None
         s.screen.ensure_file(mid)
         _chunk(s, mid, 0)
-    assert down.downgrade(tmp_path, 11) == [12]
+    assert down.downgrade(tmp_path, 11) == list(range(MAIN_SCHEMA_VERSION, 11, -1))
     with closing(sqlite3.connect(tmp_path / "listener.db")) as c:
         assert "screen_file" not in {r[1] for r in c.execute("PRAGMA table_info(meetings)")}
         assert c.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == 11
     assert _rows(tmp_path) == [(mid, 0)]                                     # os pedaços ficam na pasta (CP3)
     with Store(tmp_path) as again:
-        assert again.schema_version() == 12 and again.screen.file_for(mid) == FILE
+        assert again.schema_version() == MAIN_SCHEMA_VERSION and again.screen.file_for(mid) == FILE
         assert [c["idx"] for c in again.screen.list_chunks(mid)] == [0]
 
 

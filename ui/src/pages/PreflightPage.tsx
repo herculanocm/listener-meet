@@ -38,11 +38,12 @@ function PreflightContent({
         />
         <ContextAndLiveColumn
           title={form.title} participants={form.participants} goal={form.goal} language={form.language}
+          minutesTemplate={form.minutesTemplate}
           glossary={form.glossary} briefing={form.briefing} glossaryBusy={form.glossaryBusy} glossaryStatus={form.glossaryStatus}
           inRoom={form.inRoom} monitors={dev.devices.monitors} recordScreen={form.recordScreen}
           monitorKey={dev.monitorKey} active={!recording.active}
           onChangeTitle={form.setTitle} onChangeParticipants={form.setParticipants} onChangeGoal={form.setGoal}
-          onChangeLanguage={form.setLanguage} onChangeGlossary={form.setGlossary}
+          onChangeLanguage={form.setLanguage} onChangeMinutesTemplate={form.setMinutesTemplate} onChangeGlossary={form.setGlossary}
           onToggleInRoom={form.setInRoom}
           onToggleScreen={form.setRecordScreen} onSelectMonitor={dev.setMonitorKey}
         />

@@ -1,5 +1,6 @@
 import { Sliders } from "lucide-react";
 import type { DeviceSnapshot, PreMeetingBriefing } from "../../api/types";
+import { MinutesTemplateSelect } from "../../components/MinutesTemplateSelect";
 import { PreMeetingBriefingCard } from "../../components/PreMeetingBriefingCard";
 import { Card, Switch } from "../../components/Primitives";
 import { MonitorPickerCard } from "../MonitorPickerCard";
@@ -40,6 +41,7 @@ function ContextCard(props: {
   participants: string;
   goal: string;
   language: string;
+  minutesTemplate: string;
   glossary: string;
   briefing: PreMeetingBriefing | null;
   glossaryBusy: boolean;
@@ -48,6 +50,7 @@ function ContextCard(props: {
   onChangeParticipants: (v: string) => void;
   onChangeGoal: (v: string) => void;
   onChangeLanguage: (v: string) => void;
+  onChangeMinutesTemplate: (v: string) => void;
   onChangeGlossary: (v: string) => void;
 }) {
   return (
@@ -65,6 +68,15 @@ function ContextCard(props: {
         <label className="block">
           <span className="text-xs leading-4 font-medium text-[var(--text-secondary)]">Meu objetivo nesta reunião</span>
           <input value={props.goal} onChange={(e) => props.onChangeGoal(e.target.value)} placeholder="Opcional: foco ou objetivo desta reunião" className={INPUT_CLS} />
+        </label>
+        <label className="block">
+          <span className="text-xs leading-4 font-medium text-[var(--text-secondary)]">Modelo de ata</span>
+          <MinutesTemplateSelect
+            value={props.minutesTemplate}
+            onChange={props.onChangeMinutesTemplate}
+            testId="preflight-minutes-template"
+            className={INPUT_CLS}
+          />
         </label>
         <LanguageGlossaryRow
           language={props.language}
@@ -122,6 +134,7 @@ export function ContextAndLiveColumn(props: {
   participants: string;
   goal: string;
   language: string;
+  minutesTemplate: string;
   glossary: string;
   briefing: PreMeetingBriefing | null;
   glossaryBusy: boolean;
@@ -135,6 +148,7 @@ export function ContextAndLiveColumn(props: {
   onChangeParticipants: (v: string) => void;
   onChangeGoal: (v: string) => void;
   onChangeLanguage: (v: string) => void;
+  onChangeMinutesTemplate: (v: string) => void;
   onChangeGlossary: (v: string) => void;
   onToggleInRoom: (v: boolean) => void;
   onToggleScreen: (v: boolean) => void;

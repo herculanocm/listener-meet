@@ -41,6 +41,7 @@ class MeetingRow(TypedDict, total=False):
     expected_people_json: str | None   # F3: ids de `people` casados com os participantes esperados
     goal: str | None                   # F6.1: "Meu objetivo nesta reunião" (pré-voo e gravação)
     screen_file: str | None            # F5.27: o arquivo mensal da tela (nulo: reunião sem tela)
+    minutes_template: str | None       # F6.10: modelo de ata escolhido (nulo: "padrao")
 
 
 class PresetRow(TypedDict, total=False):
@@ -116,19 +117,31 @@ class MeetingsRepo:
     # ---------------------------------------------------------------- meetings
     def create_meeting(self, title: str | None, platform: str | None, preset_id: int | None,
                        expected_participants: str | None, is_in_room: bool = False, glossary: str | None = None,
-                       expected_people_json: str | None = None, language: str | None = None, goal: str | None = None) -> int:
+                       expected_people_json: str | None = None, language: str | None = None, goal: str | None = None,
+                       minutes_template: str | None = None) -> int:
         """Cria a reunião já apontando para o arquivo de áudio do mês (criado e migrado aqui, antes do primeiro pedaço).
         F3: `glossary` e `expected_people_json` vêm do warm-up (F3A-11). F5.3 (A-01): `language` é o idioma escolhido no
         warm-up, gravado como código do Whisper; sem ele, fica nulo e o runner usa o padrão. F5.20 (U-156): `goal` é o
-        "Meu objetivo nesta reunião" do warm-up (vazio vira nulo)."""
+        "Meu objetivo nesta reunião" do warm-up (vazio vira nulo). F6.10: `minutes_template` escolhe o modelo de ata."""
+        from ..llm.minutes_templates import normalize_template_id
+
+        tpl = normalize_template_id(minutes_template, allow_none=True)
         started = _now()
         audio_file = audio_file_for(started)
         self.core.attach(audio_file)
+        cols = ["title", "started_at", "platform", "preset_id", "status", "expected_participants", "is_in_room",
+                "audio_file", "glossary", "expected_people_json", "language", "goal"]
+        vals: list[Any] = [title, started, platform, preset_id, MeetingStatus.RECORDING, expected_participants,
+                           int(bool(is_in_room)), audio_file, glossary, expected_people_json,
+                           whisper_code(language) if language else None, (goal or "").strip() or None]
+        if self.core.main_version >= 13:
+            cols.append("minutes_template")
+            vals.append(tpl)
+        marks = ", ".join("?" for _ in cols)
         return self.core.insert(                         # F5.6 (A-34): o id acima do piso, nunca o de uma reunião excluída
-            "INSERT INTO meetings(id, title, started_at, platform, preset_id, status, expected_participants, is_in_room, audio_file, "  # noqa: S608
-            f"glossary, expected_people_json, language, goal) VALUES ({next_id_sql(MEETINGS[0])}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (MEETINGS[1], title, started, platform, preset_id, MeetingStatus.RECORDING, expected_participants, int(bool(is_in_room)),
-             audio_file, glossary, expected_people_json, whisper_code(language) if language else None, (goal or "").strip() or None))
+            f"INSERT INTO meetings(id, {', '.join(cols)}) VALUES ({next_id_sql(MEETINGS[0])}, {marks})",  # noqa: S608
+            (MEETINGS[1], *vals),
+        )
 
     def get_meeting(self, meeting_id: int) -> MeetingRow | None:
         rows = self.core.q("SELECT * FROM meetings WHERE id = ?", (meeting_id,))
@@ -242,6 +255,22 @@ class MeetingsRepo:
         with self.core.transaction():
             self.core.execute("UPDATE meetings SET goal = ? WHERE id = ?", (after, meeting_id))
             self.add_revision("meeting", meeting_id, "goal", before, after, author)
+        return True
+
+    def set_minutes_template(self, meeting_id: int, template_id: str | None, author: str = "usuario") -> bool:
+        """F6.10: modelo de ata da reunião (vazio ou 'padrao' vira nulo), gravado com `revisions`."""
+        from ..llm.minutes_templates import normalize_template_id
+
+        m = self.get_meeting(meeting_id)
+        if m is None:
+            return False
+        after = normalize_template_id(template_id, allow_none=True)
+        before = m.get("minutes_template")
+        if before == after:
+            return False
+        with self.core.transaction():
+            self.core.execute("UPDATE meetings SET minutes_template = ? WHERE id = ?", (after, meeting_id))
+            self.add_revision("meeting", meeting_id, "minutes_template", before, after, author)
         return True
 
     def set_glossary(self, meeting_id: int, glossary: str | None, expected_people_json: str | None) -> None:

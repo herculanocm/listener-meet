@@ -27,7 +27,7 @@ from typing import Any, override
 
 from ..config.defaults import SPECS
 from ..config.language import meeting_language, output_code
-from ..llm import feedback_learn, prompts, redact
+from ..llm import feedback_learn, minutes_templates, prompts, redact
 from ..llm.aio import watched
 from ..log import get_logger
 from ..llm.base import LlmError, LLMProvider, ProviderUnavailableError, RequestTooLargeError, classify_exception
@@ -111,6 +111,9 @@ class Context:
     minutes_memo: str | None = None             # F6.2: memorando de estilo da ata (`minutes.memo`)
     discarded_actions: tuple[str, ...] = ()     # F6.2: anti-padrões de ações descartadas pelo usuário
     title_examples: tuple[tuple[str, str], ...] = ()  # F6.2: exemplos recentes (title_llm, title) editados
+    minutes_template: str = "padrao"            # F6.10: modelo de ata escolhido
+    template_guidance: str = ""                 # F6.10: orientação do modelo resolvido
+    template_version_suffix: str = ""           # F6.10: sufixo `+tpl:<id>` na prompt_version
 
 
 # ---------------------------------------------------------------- enfileirar
@@ -356,9 +359,11 @@ def build_context(store: Store, meeting_id: int, parent_job_id: int) -> Context:
     ranked, _ = cooccurrence.rank_candidates(store, all_cands, anchor_ids, get_id=lambda p: p.id, get_name=lambda p: p.name,
                                            exclude_meeting_id=meeting_id)
     minutes_memo, discarded, title_ex = _learning_signals(store)
+    tpl = minutes_templates.resolve_for_meeting(store, meeting)
     return Context(meeting, ctx, segments, clusters, people, tuple(lines), tuple(identify), by_id, tuple(ranked),
                    {m.id: m.note for m in markers}, tuple(raw_lines),
-                   load_open_actions(store, meeting_id, anchor_ids), minutes_memo, discarded, title_ex)
+                   load_open_actions(store, meeting_id, anchor_ids), minutes_memo, discarded, title_ex,
+                   tpl.id, tpl.guidance, tpl.version_suffix)
 
 
 def estimate_meeting_usd(store: Store, meeting_id: int, steps: Sequence[JobStep] = TASKS_AFTER_MEETING) -> float | None:
@@ -701,7 +706,8 @@ class LlmJobRunner(BaseJobRunner):
                       reasoning=TASK_REASONING[task], timeout_s=240.0 if strong else 120.0, cache_prefix=cache_prefix)
         payload_req = ([{"role": str(m.role), "text": m.text, "audio": [a.label for a in m.audio]} for m in messages]
                        if self.config.store_payloads else None)
-        version, digest = self.config.version(task), (schema_hash(schema) if schema else None)
+        tpl_sfx = self._ctx().template_version_suffix if task == LlmTask.MINUTES and self.ctx is not None else ""
+        version, digest = self.config.version(task) + tpl_sfx, (schema_hash(schema) if schema else None)
         t0 = time.perf_counter()
         try:
             comp = await provider.complete(req)
@@ -836,6 +842,7 @@ class LlmJobRunner(BaseJobRunner):
                 mctx = prompts.minutes.MinutesCtx(
                     ctx.meeting_ctx, ctx.lines, people, open_actions=ctx.open_actions,
                     memo=ctx.minutes_memo, discarded_actions=ctx.discarded_actions,
+                    template_guidance=ctx.template_guidance,
                 )
                 msgs = self.config.build(LlmTask.MINUTES, mctx)
                 comp, call_id = await self._call(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(mctx))
@@ -862,9 +869,11 @@ class LlmJobRunner(BaseJobRunner):
                 data.pop("resolved_actions", None)
         people_names = {pid: str(p["name"]) for pid, p in ctx.people.items()}
         md = render_minutes(data, ctx.by_id, ctx.meeting_ctx.output_language, people_names, ctx.marker_notes)
+        if ctx.minutes_template != minutes_templates.DEFAULT_TEMPLATE_ID:
+            data["_template"] = ctx.minutes_template
         row = SummaryInsert(self.meeting_id, SummaryKind.MINUTES, json.dumps(data, ensure_ascii=False), md, self.config.provider_id,
-                            self.config.model_for(True), self.config.version(LlmTask.MINUTES), self.parent_job_id, call_id,
-                            ctx.meeting_ctx.output_language)
+                            self.config.model_for(True), self.config.version(LlmTask.MINUTES) + ctx.template_version_suffix,
+                            self.parent_job_id, call_id, ctx.meeting_ctx.output_language)
         summary_id = self.store.summaries.insert(row)
         rows: list[ActionInsert] = []
         for a in data.get("actions") or []:
