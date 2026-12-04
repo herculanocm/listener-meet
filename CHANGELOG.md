@@ -3,6 +3,32 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.32.0 (2026-12-03)
+- `F6.9` (`D-162`, `U-226`, `U-227`): capítulos visuais da tela gravada e contexto visual na ata:
+  - Banco e extrator (`listener/store/screen_chapters.py`, `media/screen_chapters.py`, migração `v15` + `_down_v15`):
+    tabela `screen_chapters` (`ON DELETE CASCADE`) + índice `idx_screen_chapters_meeting` + `dictionary.DENIED`;
+    extração em CPU pura por `MAD >= 0,065` em grade `96×54` (amostragem `2 s`, distância `>= 5 s`, teto `40`,
+    miniaturas JPEG `<= 480 px`), pedaços corrompidos pulados sem PII no log e proteção contra corridas de exclusão
+    intra e inter-processo (`meeting_lock` + guarda `SELECT 1 FROM meetings` + conferência de `screen.list_chunks`).
+  - Ata visual (`listener/pipeline/minutes_visual.py`, `llm/jobconfig.py`, `llm/prompts/minutes.py`,
+    `pipeline/llm_steps.py`, `llm_hierarchical.py`, `llm_requests.py`, `summary_gate.py`, `llm_request_state.py`):
+    chaves `llm.minutes_visual` (`True`) e `llm.minutes_max_images` (`8`, `0..16`), `image_capable(STRONG)` em 1 SQL,
+    seleção determinística priorizando marcadores (`±15 s`) e distribuição temporal, execução fora do event loop via
+    `asyncio.to_thread` + `store.close_thread()` (`D-058`), suporte no passe único e no modo hierárquico (`map` com
+    `ImagePart` + `reduce` com `visual_labels`), `payload_req` apenas com `img.describe()` (`CP9`), estimativa de
+    `2.400` tokens/imagem, preservação byte a byte de `minutes/2.2` sem imagens e preservação de `include_screen` em
+    `defer -> _trim -> release`, `_carry_requests` e `_enqueue_or_join`.
+  - Serviço e interface (`listener/service/screen_chapters_api.py`, `meetings_api.py`, `router_sub.py`,
+    `ScreenChaptersStrip.tsx`, `MeetingScreenPanel.tsx`, `MeetingDocPanel.tsx`, `useMeetingActions.ts`): rotas
+    `/api/meetings/{id}/screen/chapters*` (`ETag`, `Cache-Control: no-store`, zero import de `av` em cache), faixa
+    clicável `<nav>` de capítulos na aba **Tela** (`U-226`, `timeoutMs: 120_000`, zero re-render em `timeupdate`),
+    toggle acessível *"Incluir telas (até N)"* na aba **Resumo & Ata** (`U-227`) e fluxo CDP
+    `ui/bench/f69/screen_chapters.flow.mjs`.
+  - Verificação (`0.32.0`): revisão independente (`revisor-etapa`: `pronto para validação`, 0 bloqueios / 0 `corrigir`);
+    `ruff`, `mypy` win/linux (397 arquivos), `tsc`, `vite build` (`3,71 s`), `probe.mjs` (`flows f69`/`f68`, `bench 1f`
+    `25/0`, `contrast 252/252`, `layout 1100`/`700`, `budget 270,83 KB <= 280`) e `pytest --tudo -n 4`
+    (`1.406 passed, 11 skipped` em `66,49 s`).
+
 ## 0.31.0 (2026-12-03)
 - `F6.11` (`D-161`, `U-225`): séries e projetos para reuniões recorrentes:
   - Banco e core (`listener/store/series.py`, `meetings.py`, `actions.py`, `rag.py`, migração `v14` + `_down_v14`):

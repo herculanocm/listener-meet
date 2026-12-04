@@ -189,6 +189,19 @@ as chamadas sem reunião.
   (`<= 20` SQL); `meetings_api.py` dividido com `meetings_list.py` (255 L / 170 L); `meetings.py` no teto exato de 400 L
   (dividir ao mexer); TEMP `_series(serie_id, nome, descricao)` alinhada à visão `series`; `semantic.fingerprint` usando
   `blake2b(digest_size=8)` sem PII.
+- **Capítulos visuais da tela e contexto visual na ata, F6.9 (0.32.0, D-162):** revisão independente (`revisor-etapa`,
+  3 rodadas: `pronto para validação`, 0 bloqueios); corrigidos após a 1ª e 2ª rodadas (`ac92709`): `full_meeting` em
+  `tests/test_store_delete.py` populando `screen_chapters` (`B1`), guarda `SELECT 1 FROM meetings` em
+  `replace_for_meeting` + `meeting_lock` em `delete_meeting` + verificação de `screen.list_chunks` contra corrida
+  inter-processo (`B2`), limpeza de `entries` ao trocar `meetingId` + `timeoutMs: 120_000` + recuperação de erro em
+  `ScreenChaptersStrip.tsx` (`B3`), preservação de `include_screen` em `llm_requests._trim` e comparação efetiva em
+  `_enqueue_or_join` (`B4`), `await asyncio.to_thread(_select_minutes_visual_thread)` com `store.close_thread()` no
+  `finally` contra o `loop-watchdog` de 120 s (`D-058`), `jobconfig.image_capable` em 1 SQL, acessibilidade `<nav>` +
+  `aria-describedby` e divisão de `MeetingDocPanel.tsx`, `ScreenChaptersStrip.tsx` e `useMeetingActions.ts` (`<= 50` L).
+  Aceitos: `_MEETING_LOCKS` em `listener/media/screen_chapters.py` sem eviction (custo desprezível);
+  `ScreenChaptersStrip.tsx` preservando capítulos carregados em falha silenciosa de recarga (`error && entries.length
+  === 0`); `prompts/minutes.py` preservando `minutes/2.2` byte a byte sem imagens; `estimate_visual_count` usando
+  `min(max_images, len(chunks))` antes da primeira extração; `SettingsPage` derivando `llm.minutes_*` de `SPECS`.
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL

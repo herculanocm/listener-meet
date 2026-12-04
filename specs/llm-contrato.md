@@ -96,8 +96,13 @@ famílias antigas, o `budget_tokens`.
   participantes`, linhas `#segment_id [mm:ss] Nome — Cargo: texto` dos segmentos vigentes); a resposta cita `[R1 12:03]`
   e o projeto liga à reunião e à linha enviada mais próxima (≤ 5 s); o histórico volta ao prompt sem apelidos.
 - Imagem: `ImagePart(data, mime, width, height, label)` em `Message.images`; a capacidade `IMAGE_IN` vem da tabela de
-  modelos (preservada nos adaptadores Gemini, OpenAI e Claude). A estimativa conta 2.400 tokens por imagem; o pedido
-  guardado leva o rótulo, nunca os bytes.
+  modelos (preservada nos adaptadores Gemini, OpenAI e Claude), verificada no modelo forte por
+  `jobconfig.image_capable(store, model_class=ModelClass.STRONG)` (1 consulta SQL; padrão `FAST` preservado). Na F6.9,
+  `minutes_visual.select_visual_frames` anexa até `llm.minutes_max_images` (padrão `8`, `0..16`) quadros-chave da tela
+  (`<= 1280 px` JPEG) no passe único e por bloco no `map` hierárquico (com índice textual `visual_labels` no `reduce`),
+  rodando em `asyncio.to_thread` com `store.close_thread()` (`D-058`) e preservando `minutes/2.2` byte a byte sem
+  imagens. A estimativa conta `2.400` tokens por imagem (`IMAGE_TOKENS_EST`); o pedido guardado leva apenas
+  `img.describe()`, nunca os bytes (`CP9`).
 - Embeddings (F5): `embed` passa pela retentativa e pelo timeout do `RetryingProvider`; o índice normaliza sempre (a
   OpenAI não normaliza); documentos com `task=document` em lotes de 64, consulta com `task=query`; `rag_embed` em
   `llm_calls` por lote.

@@ -4,7 +4,7 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-03)
-- Versão 0.31.0, esquema do banco v14. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+- Versão 0.32.0, esquema do banco v15. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -16,16 +16,17 @@ Tamanho-alvo: 12 KB.
   `D-154`, `U-220`, `U-221`, [F6.7-workspace-confiavel.md](features/F6.7-workspace-confiavel.md)), F6.8 (`0.28.0`,
   `D-158`, [F6.8-reproducao-da-tela.md](features/F6.8-reproducao-da-tela.md)), F6.12 (`0.29.0`, `D-159`, `U-222`,
   `U-223`, [F6.12-reidentificacao-retroativa-e-saude-de-vozes.md](features/F6.12-reidentificacao-retroativa-e-saude-de-vozes.md)),
-  F6.10 (`0.30.0`, `D-160`, `U-224`, [F6.10-modelos-de-ata.md](features/F6.10-modelos-de-ata.md)) e F6.11 (`0.31.0`,
-  `D-161`, `U-225`, [F6.11-series-e-projetos.md](features/F6.11-series-e-projetos.md)) implementadas (`CHANGELOG.md`).
-  Em curso no pacote liberado pelo dono (`287ef79`): F6.9 e F6.13.
+  F6.10 (`0.30.0`, `D-160`, `U-224`, [F6.10-modelos-de-ata.md](features/F6.10-modelos-de-ata.md)), F6.11 (`0.31.0`,
+  `D-161`, `U-225`, [F6.11-series-e-projetos.md](features/F6.11-series-e-projetos.md)) e F6.9 (`0.32.0`, `D-162`,
+  `U-226`, `U-227`, [F6.9-capitulos-e-contexto-visual-na-ata.md](features/F6.9-capitulos-e-contexto-visual-na-ata.md))
+  implementadas (`CHANGELOG.md`). Em curso no pacote liberado pelo dono (`287ef79`): F6.13.
   Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na
   `0.27.0` (`D-157`), preservando o esquema SQLite (`CP3`); F7 é futuro.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.2+33991d0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
   `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`). A `origin/main` recebeu
-  tudo até a `0.28.0` (`2d29d24`, `F6.8`, `D-158`); as versões `0.29.0` (`F6.12`), `0.30.0` (`F6.10`) e `0.31.0`
-  (`F6.11`) seguem na `main` local enquanto o pacote F6.9–F6.13 é fechado.
+  tudo até a `0.28.0` (`2d29d24`, `F6.8`, `D-158`); as versões `0.29.0` (`F6.12`), `0.30.0` (`F6.10`), `0.31.0`
+  (`F6.11`) e `0.32.0` (`F6.9`) seguem na `main` local enquanto a F6.13 é fechada.
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
@@ -33,11 +34,11 @@ Tamanho-alvo: 12 KB.
   A spec F5.22 (GPU) e as specs removidas na `D-157` (`F4`, `F5.17`, `F5.20`, `F5.21`) foram apagadas; o git guarda o
   histórico.
 - Na segunda máquina dev (i7-8565U, `memory/maquina.md`), sem modelos, sem chaves, sem Rust/`cargo` e sem PyInstaller:
-  na `0.31.0` (`D-161`), a suíte inteira roda com **0 falhas** (`1.392 passed, 11 skipped` com `-p no:qt`).
+  na `0.32.0` (`D-162`), a suíte inteira roda com **0 falhas** (`1.406 passed, 11 skipped` com `-p no:qt`).
 
 ## Próximos passos
-1. Fechar as fases restantes do pacote liberado pelo dono (`287ef79`): **F6.9** (`0.32.0`, capítulos e contexto visual
-   na ata) → **F6.13** (`0.33.0`, recorte e print para compartilhar).
+1. Fechar a última fase do pacote liberado pelo dono (`287ef79`): **F6.13** (`0.33.0`, recorte de trecho e print da
+   tela para compartilhar).
 2. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), validar e empacotar após OK explícito do dono
    (`CP13`, roteiro em [F6-playbook-windows.md](features/F6-playbook-windows.md)):
    - Recriar/limpar `.venv` com o novo `requirements/windows.txt` (sem `PySide6`, `shiboken6`, `pytest-qt`) e rodar
@@ -53,6 +54,12 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.9 (`0.32.0`, `D-162`, capítulos visuais da tela e contexto visual na ata)**: na máquina alvo (Core Ultra 5 235U
+  com WebView2/Tauri real e provedor de LLM real), abrir a aba **Tela** numa gravação real longa (`~1 h`, `F5.27`),
+  conferir tempo da 1ª extração, reabertura imediata em cache, rolagem horizontal + nitidez das miniaturas `480 px` +
+  salto sincronizado de áudio/vídeo ao clicar em capítulos (`U-226`), e gerar ata real com *"Incluir telas (até N)"*
+  (`U-227`) conferindo aproveitamento dos slides/planilhas nos provedores pagos e controles de `llm.minutes_visual` /
+  `llm.minutes_max_images` em **Configurações -> Inteligência (IA)**.
 - **F6.11 (`0.31.0`, `D-161`, séries e projetos para reuniões recorrentes)**: na casca Tauri/WebView2 real e com
   provedor de LLM real, criar uma série no Pré-voo (conferindo pré-preenchimento apenas dos campos vazios e glossário
   histórico local), gravar/vincular reuniões na série (inclusive pela janela avulsa), conferir o filtro por série em
