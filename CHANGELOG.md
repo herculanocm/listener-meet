@@ -3,6 +3,29 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.33.0 (2026-12-03)
+- `F6.13` (`D-163`, `U-228`): recorte de trecho e print da tela para compartilhar (zero migração de esquema):
+  - Core (`listener/media/clip.py`): `extract_screen_frame` (`PNG`/`JPEG` via `extract_frame_bytes`, inclusive `mpeg4`
+    legado), `clip_audio_plan` preservando pausas internas, `format_clip_quote` (citação U-029 em texto e HTML escapado
+    + disponibilidade de tela sem importar `av`), `export_clip_bytes` (`500 ms..10 min`, WAV em memória via `blocks` +
+    `gain_for`, MP3 e MP4 com tela ou só legendas `mov_text` em `TemporaryDirectory` limpo em `finally`, `CP9`),
+    `clip_filename` preservando carimbo `-<t0>-<t1>` e zero PII no log.
+  - Serviço (`listener/service/clip_api.py`, `router_sub.py`, `router.py`, `server.py`): rotas
+    `GET /api/meetings/{id}/screen/frame`, `GET /api/meetings/{id}/clip/quote` e
+    `POST /api/meetings/{id}/clip/export` com validação estrita (`bool`/`float`/`inf`/formato vazio -> HTTP 400),
+    `Cache-Control: no-store`, `Content-Disposition: attachment` e `Access-Control-Expose-Headers`.
+  - Interface (`ui/src/lib/clipboard.ts`, `ShareClipModal.tsx`, `MeetingScreenPanel.tsx`, `MeetingDocPanel.tsx`,
+    `TranscriptPanel.tsx`, `MeetingDetailContent.tsx`): botão rápido **"Copiar print"** na aba **Tela**
+    (`ClipboardItem` PNG com fallback automático para download, `AbortController` e `onRetry`) e modal **"Compartilhar
+    trecho"** aberto pelo menu de contexto ou hover delegado da transcrição (`bench 1f` preservado em `25/0` commits)
+    com prévia citada, miniatura da tela, **Ouvir trecho**, **Copiar texto**, **Copiar print**, **Exportar MP3/MP4**
+    (sem timeout curto em `POST`, `F6.4`), `useDialogA11y` (`Tab`/`Shift+Tab`/`Esc` abortando ações em voo) e fluxo CDP
+    `ui/bench/f613/share_clip.flow.mjs`.
+  - Verificação (`0.33.0`): revisão independente em 2 rodadas (`revisor-etapa`: `pronto para validação`, 0 bloqueios /
+    0 `corrigir`); `ruff`, `mypy` win/linux (`401` arquivos), `tsc`, `vite build` (`3,72 s`), matriz `probe.mjs`
+    (`budget 270,86 KB <= 280`, `contrast 252/252`, `events`, `layout 1100`/`700`/`640`, `bench 1e/1f/1i/1j/1k`,
+    `flows f66` a `f613`) e `pytest --tudo -n 4` (`1.412 passed, 11 skipped` em `64,99 s`).
+
 ## 0.32.0 (2026-12-03)
 - `F6.9` (`D-162`, `U-226`, `U-227`): capítulos visuais da tela gravada e contexto visual na ata:
   - Banco e extrator (`listener/store/screen_chapters.py`, `media/screen_chapters.py`, migração `v15` + `_down_v15`):

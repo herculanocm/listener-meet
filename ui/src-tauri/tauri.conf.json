@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "listener-meet",
-  "version": "0.32.0",
+  "version": "0.33.0",
   "identifier": "com.listenermeet.app",
   "build": {
     "beforeDevCommand": "npm run dev",

@@ -202,6 +202,18 @@ as chamadas sem reunião.
   `ScreenChaptersStrip.tsx` preservando capítulos carregados em falha silenciosa de recarga (`error && entries.length
   === 0`); `prompts/minutes.py` preservando `minutes/2.2` byte a byte sem imagens; `estimate_visual_count` usando
   `min(max_images, len(chunks))` antes da primeira extração; `SettingsPage` derivando `llm.minutes_*` de `SPECS`.
+- **Recorte de trecho e print da tela para compartilhar, F6.13 (0.33.0, D-163):** revisão independente (`revisor-etapa`,
+  2 rodadas: `pronto para validação`, 0 bloqueios / 0 `corrigir`); corrigidos após a 1ª rodada (`961e0f1`):
+  `AbortController` + cancelamento em desmontagem/troca de `meetingId` em `ShareClipModal.tsx` (`useShareClipActions` +
+  `aliveRef`/`genRef` em `useClipAudioPreview`, `B1`) e `MeetingScreenPanel.tsx` (`useCopyScreenFrame`, `B2`), inputs
+  string controlados `startText`/`endText` sem vazar `NaN` (`B3`), bloqueio de cópia durante `loading` + `canExportMp4`
+  no intervalo carregado + limpeza de `actionError` (`B4`), extração de `useTranscriptHoverBar` (`<= 50` L, `C1`),
+  preservação do carimbo `-<t0>-<t1>` e `.strip()` em `clip_filename` (`C2`), `formatActionError` + `onRetry` (`C3`),
+  validação estrita de inteiros (`float("inf")` -> `TypeError`) e `fmt=""` (`ValueError`, `C5`) e testes/sonda de
+  `hover`, `Tab`/`Shift+Tab`, cancelamento em voo e MP4 com pausa (`C4`). Aceitos: `_wav_clip_bytes` usando
+  `blocks(clipped, Chunks)` + `gain_for` em vez de `mix_meeting_audio` (pula pausas como MP3/MP4); `server.py` em 399 L
+  (dividir ao mexer); rotas de leitura `extract_screen_frame`/`format_clip_quote`/`export_clip_bytes` sem `meeting_lock`
+  (sem escrita no SQLite; exclusão concorrente devolve 404 ou mídia sem corromper).
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL

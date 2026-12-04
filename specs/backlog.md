@@ -4,7 +4,7 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-03)
-- Versão 0.32.0, esquema do banco v15. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+- Versão 0.33.0, esquema do banco v15. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -17,16 +17,18 @@ Tamanho-alvo: 12 KB.
   `D-158`, [F6.8-reproducao-da-tela.md](features/F6.8-reproducao-da-tela.md)), F6.12 (`0.29.0`, `D-159`, `U-222`,
   `U-223`, [F6.12-reidentificacao-retroativa-e-saude-de-vozes.md](features/F6.12-reidentificacao-retroativa-e-saude-de-vozes.md)),
   F6.10 (`0.30.0`, `D-160`, `U-224`, [F6.10-modelos-de-ata.md](features/F6.10-modelos-de-ata.md)), F6.11 (`0.31.0`,
-  `D-161`, `U-225`, [F6.11-series-e-projetos.md](features/F6.11-series-e-projetos.md)) e F6.9 (`0.32.0`, `D-162`,
+  `D-161`, `U-225`, [F6.11-series-e-projetos.md](features/F6.11-series-e-projetos.md)), F6.9 (`0.32.0`, `D-162`,
   `U-226`, `U-227`, [F6.9-capitulos-e-contexto-visual-na-ata.md](features/F6.9-capitulos-e-contexto-visual-na-ata.md))
-  implementadas (`CHANGELOG.md`). Em curso no pacote liberado pelo dono (`287ef79`): F6.13.
+  e F6.13 (`0.33.0`, `D-163`, `U-228`,
+  [F6.13-recorte-e-print-para-compartilhar.md](features/F6.13-recorte-e-print-para-compartilhar.md)) implementadas
+  (`CHANGELOG.md`), encerrando integralmente o pacote de 5 entregas liberado pelo dono (`287ef79`).
   Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na
   `0.27.0` (`D-157`), preservando o esquema SQLite (`CP3`); F7 é futuro.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.2+33991d0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
   `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`). A `origin/main` recebeu
-  tudo até a `0.28.0` (`2d29d24`, `F6.8`, `D-158`); as versões `0.29.0` (`F6.12`), `0.30.0` (`F6.10`), `0.31.0`
-  (`F6.11`) e `0.32.0` (`F6.9`) seguem na `main` local enquanto a F6.13 é fechada.
+  tudo até a `0.28.0` (`2d29d24`, `F6.8`, `D-158`); as versões `0.29.0` (`F6.12`) a `0.33.0` (`F6.13`) estão
+  commitadas na `main` local aguardando OK do dono para `git push`.
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
@@ -34,12 +36,10 @@ Tamanho-alvo: 12 KB.
   A spec F5.22 (GPU) e as specs removidas na `D-157` (`F4`, `F5.17`, `F5.20`, `F5.21`) foram apagadas; o git guarda o
   histórico.
 - Na segunda máquina dev (i7-8565U, `memory/maquina.md`), sem modelos, sem chaves, sem Rust/`cargo` e sem PyInstaller:
-  na `0.32.0` (`D-162`), a suíte inteira roda com **0 falhas** (`1.406 passed, 11 skipped` com `-p no:qt`).
+  na `0.33.0` (`D-163`), a suíte inteira roda com **0 falhas** (`1.412 passed, 11 skipped` com `-p no:qt`).
 
 ## Próximos passos
-1. Fechar a última fase do pacote liberado pelo dono (`287ef79`): **F6.13** (`0.33.0`, recorte de trecho e print da
-   tela para compartilhar).
-2. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), validar e empacotar após OK explícito do dono
+1. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), validar e empacotar após OK explícito do dono
    (`CP13`, roteiro em [F6-playbook-windows.md](features/F6-playbook-windows.md)):
    - Recriar/limpar `.venv` com o novo `requirements/windows.txt` (sem `PySide6`, `shiboken6`, `pytest-qt`) e rodar
      `pytest -q --tudo -n 4 --dist loadgroup` + `cargo test` (em `ui/src-tauri/`).
@@ -48,12 +48,18 @@ Tamanho-alvo: 12 KB.
    - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
      `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
      subida isolada sem `.venv`.
-3. **Próxima fase (`specs/roadmap.md`)**: `F7` (Linux e macOS — adaptadores em `listener/platform/linux/` e `macos/` e
+2. **Próxima fase (`specs/roadmap.md`)**: `F7` (Linux e macOS — adaptadores em `listener/platform/linux/` e `macos/` e
    empacotamento por sistema, `CP15`), após validar no uso real os itens pendentes em "Verificar no Windows" abaixo.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.13 (`0.33.0`, `D-163`, recorte de trecho e print da tela para compartilhar)**: na casca Tauri/WebView2 real
+  (Windows 11), abrir uma reunião com tela gravada, clicar **"Copiar print"** na aba **Tela** e no modal
+  **"Compartilhar trecho"** e colar (`Ctrl+V`) no Teams/Word/Paint para confirmar `ClipboardItem({"image/png"})` sem
+  cair no fallback; exportar MP3/MP4 de uma reunião com título acentuado conferindo o nome UTF-8 no diálogo de
+  download do WebView2; testar print em gravação `mpeg4` legada e tempo/RAM de recorte MP4 longo (`~10 min`) na máquina
+  alvo (Core Ultra 5 235U).
 - **F6.9 (`0.32.0`, `D-162`, capítulos visuais da tela e contexto visual na ata)**: na máquina alvo (Core Ultra 5 235U
   com WebView2/Tauri real e provedor de LLM real), abrir a aba **Tela** numa gravação real longa (`~1 h`, `F5.27`),
   conferir tempo da 1ª extração, reabertura imediata em cache, rolagem horizontal + nitidez das miniaturas `480 px` +
@@ -281,9 +287,8 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 **Tamanho do código**
 - Acima de 400 linhas, dividir ao mexer: `capture/recorder.py`, `pipeline/llm_steps.py`, `store/rag.py`,
   `store/core.py`, `platform/win32/platform.py` (612), `tests/test_runner.py` (579), `tests/test_store.py` (837). Perto
-  do limite: `rag/agent.py`, `rag/sandbox.py`, `service/server.py` (398), `service/runtime.py` (396),
-  `store/segments.py` (396), `service/meetings_api.py` (390), `ui/scripts/probe.mjs` (395),
-  `tests/test_win32_devices.py`.
+  do limite: `rag/agent.py`, `rag/sandbox.py`, `service/server.py` (399), `service/runtime.py` (396),
+  `store/segments.py` (396), `store/meetings.py` (400), `ui/scripts/probe.mjs` (395), `tests/test_win32_devices.py`.
 
 **Stack**
 - CP17: subir o piso e o teto do `requires-python` quando o WhisperX e o torch aceitarem o Python 3.14.
