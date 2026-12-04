@@ -3,6 +3,29 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.31.0 (2026-12-03)
+- `F6.11` (`D-161`, `U-225`): séries e projetos para reuniões recorrentes:
+  - Banco e core (`listener/store/series.py`, `meetings.py`, `actions.py`, `rag.py`, migração `v14` + `_down_v14`):
+    tabela `series`, `meetings.series_id ON DELETE SET NULL` e índice `idx_meetings_series`; `SeriesRepo` com
+    unicidade case-insensitive PT-BR (`casefold()`), privacidade no log e invalidação do índice vetorial ao trocar ou
+    excluir série; briefing, glossário local sem chamada paga de LLM, reconciliação de ações e coocorrência de pessoas
+    priorizando reuniões da mesma série.
+  - RAG e sandbox SQL (`listener/rag/filters.py`, `search.py`, `semantic.py`, `dictionary.py`, `agent.py`, `trace.py`):
+    filtro `series_id` na busca híbrida (`FTS5` + vetores) e no agente **Perguntar à base**, visão `series`, colunas
+    `reunioes.serie_id`/`serie`, `fingerprint` via `blake2b(8)` sem PII e replay de **Ver dados** preservando
+    `trace.filtros`.
+  - Serviço (`listener/service/series_api.py`, `meetings_list.py`, `meetings_api.py`, `copilot_api.py`,
+    `search_queue_api.py`, `recording_setup.py`): CRUD `/api/series*` (HTTP `409` em duplicata e SSE `series.changed` +
+    `meetings.changed`), extração de `meetings_list.py` mantendo `GET /api/meetings` em 9 SQL (`<= 20`) para 200
+    reuniões, filtros `?series_id=` em reuniões/ações/busca/perguntas e `series_id` no início de gravação/briefing.
+  - Interface (`ui/`): seletor + criação inline de série (`SeriesSelect`) no Pré-voo (pré-preenchendo só campos vazios)
+    e no cabeçalho da reunião (inclusive janela avulsa `StandaloneMeeting`), filtros por série em **Reuniões**,
+    **Ações** e **Perguntar à base** (`AskFiltersBar`, `AskSqlTrace`, `AskThreadsSidebar`, reduzindo `AskBasePage` para
+    314 L); fluxo CDP `ui/bench/f611/series.flow.mjs`.
+  - Verificação (`0.31.0`): revisão independente em 2 rodadas (`revisor-etapa`: `pronto para validação`, 0 bloqueios);
+    `ruff`, `mypy` win/linux (390 arquivos), `tsc`, `vite build` (`3,08 s`), `probe.mjs` (`flows f611`/`1e`/`1g`/`f610`,
+    `bench 1e`/`1i`/`1k`, `budget 270,83 KB <= 280`) e `pytest --tudo -n 4` (`1.392 passed, 11 skipped` em `65,74 s`).
+
 ## 0.30.0 (2026-12-03)
 - `F6.10` (`D-160`, `U-224`): modelos de ata por tipo de reunião:
   - Core e banco (`listener/llm/minutes_templates.py`, `prompts/minutes.py`, `pipeline/llm_steps.py`,

@@ -178,6 +178,18 @@ as chamadas sem reunião.
   `TemplateEditorBody` (`<= 50` L). Aceitos: `BUILTIN_MINUTES_TEMPLATES` estático em `MinutesTemplateSelect.tsx` (zero
   fetch extra em Pré-voo e Reunião); `meetings_api.py` em `398` L (dividir na próxima feature).
 
+- **Séries e Projetos, F6.11 (0.31.0, D-161):** revisão independente (`revisor-etapa`, 2ª rodada: `pronto para
+  validação`, 0 bloqueios); corrigidos após a 1ª rodada (`33ee114`): retorno local sem chamada paga à LLM em
+  `glossary_task.py:request_glossary` quando apenas `series_id` é informado (`B1` + ajuste R2) e rótulo de origem em
+  `usePreflightBriefing.ts`; replay de `"Ver dados"` respeitando `trace.filtros` (`C1`); extração de
+  `AskThreadsSidebar.tsx` e `AskSqlTrace.tsx` baixando `AskBasePage.tsx` para 314 L (`<= 360` L, `C2`); suporte a
+  `series` + SSE em `StandaloneMeeting.tsx` e `useMeetingData.ts` (`C3`); derivação de `effectiveSeriesId` sem
+  `useEffect` contra série excluída (`C4`); normalização estrita de `minutes_template` e rejeição de `bool` em
+  `_ask_filters` (`C5`). Aceitos: `MeetingsRepo.overview` com `LEFT JOIN series` mantendo `GET /api/meetings` em 9 SQL
+  (`<= 20` SQL); `meetings_api.py` dividido com `meetings_list.py` (255 L / 170 L); `meetings.py` no teto exato de 400 L
+  (dividir ao mexer); TEMP `_series(serie_id, nome, descricao)` alinhada à visão `series`; `semantic.fingerprint` usando
+  `blake2b(digest_size=8)` sem PII.
+
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL
 curto na thread da interface; as listas de apps de reunião em `platform.py` e `activity.py`; riscos sem chamador
