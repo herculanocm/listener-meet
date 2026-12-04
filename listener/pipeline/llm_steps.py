@@ -31,7 +31,7 @@ from ..llm import feedback_learn, minutes_templates, prompts, redact
 from ..llm.aio import watched
 from ..log import get_logger
 from ..llm.base import LlmError, LLMProvider, ProviderUnavailableError, RequestTooLargeError, classify_exception
-from ..llm.costs import Price, cost_usd, estimate_cost, estimate_tokens, fmt_usd, price_for
+from ..llm.costs import IMAGE_TOKENS_EST, Price, cost_usd, estimate_cost, estimate_tokens, fmt_usd, price_for
 from ..llm.evidence import check_identify, first_time_ms, valid_segment_ids
 from ..llm.jobconfig import LlmJobConfig
 from ..llm.models_table import model_info
@@ -39,7 +39,7 @@ from ..llm.prompts.common import Line, Marker, MeetingCtx, Person, render_lines
 from ..llm.registry import build_provider
 from ..llm.render import render_minutes
 from ..llm.schema import schema_hash
-from ..llm.types import TASK_CLASS, TASK_REASONING, Completion, LlmTask, Message, ModelClass, Request
+from ..llm.types import TASK_CLASS, TASK_REASONING, Capability, Completion, LlmTask, Message, ModelClass, Request
 from ..model import ClusterStatus, EventType, JobKind, JobStatus, JobStep, LlmCallStatus, SummaryKind, step_task
 from ..store import Store
 from ..store.actions import ActionInsert
@@ -47,7 +47,7 @@ from ..store.jobs import JobRow
 from ..store.llm_calls import LlmCallInsert
 from ..store.segments import ClusterRow, SegmentRow, role_of
 from ..store.summaries import SummaryInsert
-from . import cooccurrence, summary_gate
+from . import cooccurrence, minutes_visual, summary_gate
 from .action_reconcile import OpenActionRef, load_open_actions, validate_resolved_actions
 from .identify_audio import build_pending_audio_parts
 from .jobbase import BaseJobRunner, Clock, JobCancelledError, Sleep
@@ -118,7 +118,8 @@ class Context:
 
 # ---------------------------------------------------------------- enfileirar
 def enqueue_llm_job(store: Store, meeting_id: int, tasks: Sequence[JobStep | str], parent_job_id: int | None = None,
-                    *, auto: bool = False, requested: bool = False, mode: str | None = None) -> int | None:
+                    *, auto: bool = False, requested: bool = False, mode: str | None = None,
+                    include_screen: bool | None = None) -> int | None:
     """Job `llm` com a lista de tarefas; só com provedor ativo com chave (comportamento 6). `parent_job_id` nulo = o vigente.
     F5.6 (Aceite 1): ata, executivo e pré-resumo só com `requested`, que só `llm_requests` passa, e o `mode` do pedido."""
     names = [str(t) for t in tasks]
@@ -133,6 +134,8 @@ def enqueue_llm_job(store: Store, meeting_id: int, tasks: Sequence[JobStep | str
         log.info("reunião %s: sem job de pipeline concluído; nenhum job llm criado", meeting_id)
         return None
     params: dict[str, Any] = {"tasks": names, "parent_job_id": int(parent), "auto": bool(auto)} | ({"mode": mode} if mode else {})
+    if include_screen is not None:
+        params["include_screen"] = bool(include_screen)
     job_id = store.jobs.enqueue_if_meeting(meeting_id, JobKind.LLM, params)           # F5.6 (R-05): excluída, None
     log.info("reunião %s: job llm %s (%s)", meeting_id, f"{job_id} enfileirado" if job_id else "não criado: excluída", ", ".join(names))
     return job_id
@@ -240,7 +243,8 @@ def tasks_of(job: JobRow) -> list[JobStep]:
 
 
 # ---------------------------------------------------------------- utilidades puras (testáveis sem banco)
-def estimate_steps(tokens: int, steps: Iterable[JobStep], price_of: Callable[[bool], Price | None]) -> dict[JobStep, float | None]:
+def estimate_steps(tokens: int, steps: Iterable[JobStep], price_of: Callable[[bool], Price | None],
+                   *, minutes_images: int = 0) -> dict[JobStep, float | None]:
     """Custo estimado de cada tarefa pelos tokens da transcrição (R-5; `price_of(forte)` dá o preço do modelo da classe):
     a conta do job antes de rodar e a da pergunta da troca de idioma (F5.3 A-05). None = sem preço cadastrado."""
     out: dict[JobStep, float | None] = {}
@@ -249,7 +253,8 @@ def estimate_steps(tokens: int, steps: Iterable[JobStep], price_of: Callable[[bo
         strong = TASK_CLASS[STEP_TASK[step]] == ModelClass.STRONG
         if step == JobStep.REVISE:
             out_tokens = int(tokens * 0.9)
-        out[step] = estimate_cost(int(tokens * factor) + fixed, out_tokens, price_of(strong))
+        extra = max(0, int(minutes_images)) * IMAGE_TOKENS_EST if step == JobStep.MINUTES else 0
+        out[step] = estimate_cost(int(tokens * factor) + fixed + extra, out_tokens, price_of(strong))
     return out
 
 
@@ -376,7 +381,9 @@ def estimate_meeting_usd(store: Store, meeting_id: int, steps: Sequence[JobStep]
         return None
     tokens = estimate_tokens(render_lines(build_context(store, meeting_id, parent).lines))
     prices = store.providers.list_prices(cfg.provider_kind or None)
-    per_task = estimate_steps(tokens, steps, lambda strong: price_for(prices, cfg.provider_kind, cfg.model_for(strong)))
+    img_n = minutes_visual.estimate_visual_count(store, meeting_id, cfg) if JobStep.MINUTES in steps else 0
+    per_task = estimate_steps(tokens, steps, lambda strong: price_for(prices, cfg.provider_kind, cfg.model_for(strong)),
+                              minutes_images=img_n)
     if any(est is None for est in per_task.values()):
         return None
     return round(sum(est or 0.0 for est in per_task.values()), 4)
@@ -652,7 +659,11 @@ class LlmJobRunner(BaseJobRunner):
         def price_of(strong: bool) -> Price | None:
             return self._price(self.config.model_for(strong))
 
-        per_task = estimate_steps(tokens, self.tasks, price_of)
+        raw_inc = job_params(self.job).get("include_screen")
+        inc_ov = raw_inc if isinstance(raw_inc, bool) else None
+        img_n = (minutes_visual.estimate_visual_count(self.store, self.meeting_id, self.config, include_override=inc_ov)
+                 if JobStep.MINUTES in self.tasks else 0)
+        per_task = estimate_steps(tokens, self.tasks, price_of, minutes_images=img_n)
         total = sum(est or 0.0 for est in per_task.values())
         # O alerta é da reunião: o que ela já gastou fora deste job (glossário, chat) entra na conta
         # (as chamadas das tentativas anteriores deste job já estão na estimativa, por isso saem do gasto)
@@ -661,7 +672,7 @@ class LlmJobRunner(BaseJobRunner):
             remote = await self._count_tokens_remote(text)
             if remote:
                 tokens = remote
-                per_task = estimate_steps(tokens, self.tasks, price_of)
+                per_task = estimate_steps(tokens, self.tasks, price_of, minutes_images=img_n)
                 total = sum(est or 0.0 for est in per_task.values())
         self._transcript_token_count = tokens
         self.estimated_usd = round(total, 4)
@@ -705,7 +716,8 @@ class LlmJobRunner(BaseJobRunner):
         model = self.config.model_for(strong)
         req = Request(task, model, messages, schema, temperature=0.2, max_output_tokens=MAX_OUTPUT.get(task, 4096),
                       reasoning=TASK_REASONING[task], timeout_s=240.0 if strong else 120.0, cache_prefix=cache_prefix)
-        payload_req = ([{"role": str(m.role), "text": m.text, "audio": [a.label for a in m.audio]} for m in messages]
+        payload_req = ([{"role": str(m.role), "text": m.text, "audio": [a.label for a in m.audio],
+                         **({"images": [img.describe() for img in m.images]} if m.images else {})} for m in messages]
                        if self.config.store_payloads else None)
         tpl_sfx = self._ctx().template_version_suffix if task == LlmTask.MINUTES and self.ctx is not None else ""
         version, digest = self.config.version(task) + tpl_sfx, (schema_hash(schema) if schema else None)
@@ -831,31 +843,49 @@ class LlmJobRunner(BaseJobRunner):
         self.store.add_event(self.meeting_id, None, EventType.JOB_STEP,
                              {"job_id": self.job_id, "step": "identify_done", "pending": len(by_label), "suggested": suggested})
 
+    def _select_minutes_visual(self) -> tuple[minutes_visual.VisualFrame, ...]:
+        raw_inc = job_params(self.job).get("include_screen")
+        override = raw_inc if isinstance(raw_inc, bool) else None
+        enabled, max_images = minutes_visual.should_include_screen(self.store, self.config, include_override=override)
+        if not enabled or (self._provider is not None and Capability.IMAGE_IN not in self._provider.capabilities):
+            return ()
+        return minutes_visual.select_visual_frames(self.store, self.meeting_id, max_images)
+
+    def _select_minutes_visual_thread(self) -> tuple[minutes_visual.VisualFrame, ...]:
+        """Executa a extração visual em thread separada e fecha a conexão SQLite da thread do pool (D-058)."""
+        try:
+            return self._select_minutes_visual()
+        finally:
+            self.store.close_thread()
+
     async def _task_minutes(self) -> None:
         ctx = self._ctx()
         people = tuple(ctx.candidates)
         window = self._window(strong=True)
         budget = int(WINDOW_SHARE * window) - MAX_OUTPUT[LlmTask.MINUTES]
-        direct = estimate_tokens(render_lines(ctx.lines)) <= budget
+        visual_frames = await asyncio.to_thread(self._select_minutes_visual_thread)
+        direct = (estimate_tokens(render_lines(ctx.lines)) + len(visual_frames) * IMAGE_TOKENS_EST) <= budget
         strategy = "direct"
         if direct:
             try:
                 mctx = prompts.minutes.MinutesCtx(
                     ctx.meeting_ctx, ctx.lines, people, open_actions=ctx.open_actions,
                     memo=ctx.minutes_memo, discarded_actions=ctx.discarded_actions,
-                    template_guidance=ctx.template_guidance,
+                    template_guidance=ctx.template_guidance, images=tuple(f.image for f in visual_frames),
                 )
                 msgs = self.config.build(LlmTask.MINUTES, mctx)
                 comp, call_id = await self._call(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(mctx))
             except RequestTooLargeError:
                 direct = False
         if not direct:
-            comp, call_id, strategy = await self._minutes_hierarchical(window)
+            comp, call_id, strategy = await self._minutes_hierarchical(window, visual_frames)
         self._store_minutes(dict(comp.data or {}), call_id, strategy)
 
-    async def _minutes_hierarchical(self, window: int) -> tuple[Completion, int, str]:
+    async def _minutes_hierarchical(self, window: int,
+                                    visual_frames: Sequence[minutes_visual.VisualFrame] = ()) -> tuple[Completion, int, str]:
         """Mapa paralelo por bloco com sobreposição e marcadores filtrados, artefato por bloco e redução (F5.28)."""
-        return await run_minutes_hierarchical(self, self._ctx(), window, BLOCK_SHARE, MAX_OUTPUT[LlmTask.MINUTES])
+        return await run_minutes_hierarchical(self, self._ctx(), window, BLOCK_SHARE, MAX_OUTPUT[LlmTask.MINUTES],
+                                              visual_frames=visual_frames)
 
     def _store_minutes(self, data: dict[str, Any], call_id: int, strategy: str) -> None:
         ctx = self._ctx()

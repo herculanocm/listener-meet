@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Self
 from ..config import prompts as prompt_settings
 from . import prompts
 from .models_table import DEFAULT_MODELS
-from .types import LlmTask, Message, ProviderKind
+from .types import LlmTask, Message, ModelClass, ProviderKind
 
 if TYPE_CHECKING:
     from ..store import Store
@@ -111,6 +111,17 @@ class LlmJobConfig:
     def model_for(self, strong: bool) -> str:
         return (self.strong_model or self.fast_model) if strong else (self.fast_model or self.strong_model)
 
+    def supports_image(self, *, strong: bool = True) -> bool:
+        """F6.9: verifica `Capability.IMAGE_IN` na tabela do projeto para o modelo forte (ata) ou rápido."""
+        from .models_table import PROVIDER_CAPABILITIES, model_info
+        from .types import Capability
+
+        if not self.ready or self.provider_kind not in ProviderKind.__members__.values():
+            return False
+        model = self.model_for(strong)
+        return (Capability.IMAGE_IN in model_info(self.provider_kind, model).capabilities
+                and Capability.IMAGE_IN in PROVIDER_CAPABILITIES[ProviderKind(self.provider_kind)])
+
     def prompt(self, task: LlmTask) -> str | None:
         """As instruções do usuário para a tarefa, ou None (as do app)."""
         text = self.prompts.get(str(task), "")
@@ -138,20 +149,26 @@ def _frozen(text: str | None) -> bool:
     return isinstance(data, dict) and "prompts" in data
 
 
-def image_capable(store: Store) -> bool:
-    """F5.21 (A-12): o provedor ativo com chave cujo modelo rápido recebe imagem, só pela tabela do projeto: o cache de
-    `list_models()` em `providers.models_json` guarda as capacidades do dia em que o dono listou os modelos, antes da imagem."""
+def image_capable(store: Store, *, model_class: ModelClass = ModelClass.FAST) -> bool:
+    """F5.21 / F6.9: provedor ativo com chave cujo modelo (`FAST` por padrão ou `STRONG` para ata) recebe imagem, pela
+    tabela do projeto (sem ler `settings` nem o cache antigo em `providers.models_json`)."""
     from .models_table import PROVIDER_CAPABILITIES, model_info
     from .types import Capability
 
     row = store.providers.active_with_key("llm")
     if row is None:
         return False
-    cfg = LlmJobConfig.from_store(store, str(row["id"]))
-    if not cfg.ready:
+    kind = str(row.get("kind") or "")
+    if kind not in ProviderKind.__members__.values():
         return False
-    return (Capability.IMAGE_IN in model_info(cfg.provider_kind, cfg.fast_model).capabilities
-            and Capability.IMAGE_IN in PROVIDER_CAPABILITIES[ProviderKind(cfg.provider_kind)])
+    defaults = DEFAULT_MODELS.get(ProviderKind(kind), ("", ""))
+    fast = str(row.get("fast_model") or defaults[0])
+    strong = str(row.get("strong_model") or defaults[1] or fast)
+    model = (strong or fast) if model_class == ModelClass.STRONG else (fast or strong)
+    if not model:
+        return False
+    return (Capability.IMAGE_IN in model_info(kind, model).capabilities
+            and Capability.IMAGE_IN in PROVIDER_CAPABILITIES[ProviderKind(kind)])
 
 
 def audio_capable(store: Store) -> bool:

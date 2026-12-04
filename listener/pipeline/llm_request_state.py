@@ -24,7 +24,7 @@ from ..llm.costs import estimate_tokens, price_for
 from ..llm.jobconfig import LlmJobConfig
 from ..model import EventType, JobKind, JobStatus, JobStep, SummaryKind
 from ..store.jobs import ACTIVE
-from . import summary_gate
+from . import minutes_visual, summary_gate
 from .llm_steps import REQUEST_ONLY, TASK_ORDER, TASKS_AFTER_MEETING, auto_tasks_for, estimate_steps, job_params, tasks_of
 from .reprocess import REPLACES, target_language
 from .summary_gate import Asked, Ledger
@@ -297,7 +297,9 @@ def estimate(store: Store, meeting_id: int, tasks: Iterable[JobStep | str], *, n
     usd: float | None = None
     if cfg.ready and steps:
         prices = store.providers.list_prices(cfg.provider_kind or None)
-        per = estimate_steps(tokens, [*core, *steps], lambda strong: price_for(prices, cfg.provider_kind, cfg.model_for(strong)))
+        img_n = minutes_visual.estimate_visual_count(store, meeting_id, cfg) if JobStep.MINUTES in steps else 0
+        per = estimate_steps(tokens, [*core, *steps], lambda strong: price_for(prices, cfg.provider_kind, cfg.model_for(strong)),
+                             minutes_images=img_n)
         usd = None if any(v is None for v in per.values()) else round(sum(v or 0.0 for v in per.values()), 4)
     return Estimate(usd, tokens, by_duration, tuple(str(s) for s in steps), tuple(str(c) for c in core))
 

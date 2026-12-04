@@ -26,7 +26,7 @@ def dispatch_meeting_proposals(rt: ServiceRuntime, method: str, mid: int, rest: 
 
 
 def dispatch_meeting_screen(rt: ServiceRuntime, method: str, mid: int, rest: list[str]) -> Any:
-    from . import media_stream, meetings_api
+    from . import media_stream, meetings_api, screen_chapters_api
 
     if not rest and method == "DELETE":
         return meetings_api.delete_meeting_screen(rt, mid)
@@ -34,6 +34,10 @@ def dispatch_meeting_screen(rt: ServiceRuntime, method: str, mid: int, rest: lis
         return media_stream.list_meeting_screen_chunks(rt, mid)
     if len(rest) == 2 and rest[0] == "chunks" and method == "GET":
         return media_stream.stream_meeting_screen_chunk(rt, mid, parse_int(rest[1]))
+    if rest == ["chapters"] and method == "GET":
+        return screen_chapters_api.list_meeting_screen_chapters(rt, mid)
+    if len(rest) == 3 and rest[0] == "chapters" and rest[2] == "thumb" and method == "GET":
+        return screen_chapters_api.get_meeting_screen_chapter_thumb(rt, mid, parse_int(rest[1]))
     raise KeyError("sub-rota de tela desconhecida")
 
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type React from "react";
 import { CheckSquare, Edit3, Monitor, Play, RefreshCw, Save, Sparkles, X } from "lucide-react";
 import type { ActionItemRow, ActionProposalItem, MeetingDetail, TimelineData } from "../../api/types";
@@ -10,16 +10,57 @@ import { formatShortDate, formatStamp } from "../../lib/format";
 import { MeetingScreenPanel } from "./MeetingScreenPanel";
 
 export type MeetingLeftTab = "doc" | "screen" | "timeline";
-export type RequestGenFn = (species: "minutes" | "summary", opts?: { template?: string }) => void;
+export type RequestGenFn = (species: "minutes" | "summary", opts?: { template?: string; include_screen?: boolean }) => void;
+
+interface VisualMinutesProps {
+  hasScreen: boolean;
+  includeScreen: boolean;
+  canVisual: boolean;
+  maxImages: number;
+  visualReason: string;
+  onChangeIncludeScreen: (v: boolean) => void;
+}
+
+function MinutesVisualToggle({
+  checked, disabled, maxImages, reason, onChange,
+}: {
+  checked: boolean; disabled: boolean; maxImages: number; reason: string; onChange: (v: boolean) => void;
+}) {
+  const hintId = useId();
+  const label = maxImages > 0 ? `Incluir telas (até ${maxImages})` : "Incluir telas gravadas";
+  return (
+    <label
+      title={reason}
+      className={`inline-flex h-7 items-center gap-1.5 rounded-[4px] border border-[var(--border)] px-2 text-xs leading-4 whitespace-nowrap ${
+        disabled ? "cursor-not-allowed opacity-60 text-[var(--text-muted)]" : "cursor-pointer text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+      }`}
+    >
+      <input
+        type="checkbox"
+        data-testid="minutes-include-screen"
+        checked={checked && !disabled}
+        disabled={disabled}
+        aria-describedby={disabled ? hintId : undefined}
+        onChange={(e) => onChange(e.target.checked)}
+        className="h-3.5 w-3.5 accent-[var(--accent)]"
+      />
+      <span>{label}</span>
+      {disabled && <span id={hintId} className="sr-only">{reason}</span>}
+    </label>
+  );
+}
 
 function MinutesControls({
-  hasMinutes, hasExecutive, editingMinutes, selectedTemplate, onChangeTemplate,
+  hasMinutes, hasExecutive, editingMinutes, selectedTemplate, onChangeTemplate, visual,
   onStartEdit, onCancelEdit, onSaveMinutes, onRequestGen,
 }: {
   hasMinutes: boolean; hasExecutive: boolean; editingMinutes: boolean;
-  selectedTemplate: string; onChangeTemplate: (v: string) => void;
+  selectedTemplate: string; onChangeTemplate: (v: string) => void; visual: VisualMinutesProps;
   onStartEdit: () => void; onCancelEdit: () => void; onSaveMinutes: () => void; onRequestGen: RequestGenFn;
 }) {
+  const genOpts = visual.hasScreen
+    ? { template: selectedTemplate, include_screen: visual.canVisual ? visual.includeScreen : false }
+    : { template: selectedTemplate };
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {!editingMinutes && (
@@ -30,6 +71,12 @@ function MinutesControls({
           className="h-7 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-2 text-xs text-[var(--text)]"
         />
       )}
+      {!editingMinutes && visual.hasScreen && (
+        <MinutesVisualToggle
+          checked={visual.includeScreen} disabled={!visual.canVisual}
+          maxImages={visual.maxImages} reason={visual.visualReason} onChange={visual.onChangeIncludeScreen}
+        />
+      )}
       {hasMinutes ? (
         editingMinutes ? (
           <>
@@ -38,14 +85,14 @@ function MinutesControls({
           </>
         ) : (
           <>
-            <Button size="sm" variant="ghost" data-testid="minutes-regenerate-btn" onClick={() => onRequestGen("minutes", { template: selectedTemplate })}>
+            <Button size="sm" variant="ghost" data-testid="minutes-regenerate-btn" onClick={() => onRequestGen("minutes", genOpts)}>
               <RefreshCw className="h-3.5 w-3.5" /> Gerar de novo
             </Button>
             <Button size="sm" variant="ghost" onClick={onStartEdit}><Edit3 className="h-3.5 w-3.5" /> Editar</Button>
           </>
         )
       ) : (
-        <Button size="sm" variant="primary" data-testid="minutes-generate-btn" onClick={() => onRequestGen("minutes", { template: selectedTemplate })}>
+        <Button size="sm" variant="primary" data-testid="minutes-generate-btn" onClick={() => onRequestGen("minutes", genOpts)}>
           <Sparkles className="h-3.5 w-3.5" /> Gerar ata e ações
         </Button>
       )}
@@ -57,6 +104,7 @@ function MinutesControls({
 function DocTabHeader(props: {
   leftTab: MeetingLeftTab; onTabChange: (tab: MeetingLeftTab) => void;
   detail: MeetingDetail; editingMinutes: boolean; selectedTemplate: string; onChangeTemplate: (v: string) => void;
+  visual: VisualMinutesProps;
   onStartEdit: () => void; onCancelEdit: () => void; onSaveMinutes: () => void; onRequestGen: RequestGenFn;
 }) {
   const tabs: { id: MeetingLeftTab; label: string; testId?: string; icon?: React.ReactNode }[] = [
@@ -85,6 +133,7 @@ function DocTabHeader(props: {
         <MinutesControls
           hasMinutes={Boolean(props.detail.summaries.minutes)} hasExecutive={Boolean(props.detail.summaries.executive)}
           editingMinutes={props.editingMinutes} selectedTemplate={props.selectedTemplate} onChangeTemplate={props.onChangeTemplate}
+          visual={props.visual}
           onStartEdit={props.onStartEdit} onCancelEdit={props.onCancelEdit}
           onSaveMinutes={props.onSaveMinutes} onRequestGen={props.onRequestGen}
         />
@@ -164,9 +213,10 @@ function SummaryProseCard({
 }
 
 function MeetingMinutesBlock({
-  detail, editingMinutes, minutesDraft, selectedTemplate, onChangeMinutesDraft, onRequestGen, onSeek,
+  detail, editingMinutes, minutesDraft, minutesGenOpts, onChangeMinutesDraft, onRequestGen, onSeek,
 }: {
-  detail: MeetingDetail; editingMinutes: boolean; minutesDraft: string; selectedTemplate: string;
+  detail: MeetingDetail; editingMinutes: boolean; minutesDraft: string;
+  minutesGenOpts: { template: string; include_screen?: boolean };
   onChangeMinutesDraft: (text: string) => void; onRequestGen: RequestGenFn; onSeek: (tMs: number) => void;
 }) {
   if (!detail.summaries.minutes) {
@@ -175,7 +225,7 @@ function MeetingMinutesBlock({
         icon={<Sparkles className="h-5 w-5" />} title="Ata ainda não gerada"
         description="Atas e ações saem sob demanda para você controlar o custo da IA e esperar a revisão de vozes."
         action={
-          <Button variant="primary" onClick={() => onRequestGen("minutes", { template: selectedTemplate })}>
+          <Button variant="primary" onClick={() => onRequestGen("minutes", minutesGenOpts)}>
             <Sparkles className="h-4 w-4" /> Gerar ata e ações
           </Button>
         }
@@ -201,7 +251,8 @@ function MeetingMinutesBlock({
 }
 
 function MeetingDocBody(props: {
-  detail: MeetingDetail; transcriptCount: number; editingMinutes: boolean; minutesDraft: string; selectedTemplate: string;
+  detail: MeetingDetail; transcriptCount: number; editingMinutes: boolean; minutesDraft: string;
+  minutesGenOpts: { template: string; include_screen?: boolean };
   onChangeMinutesDraft: (text: string) => void; onKickQueue: () => void; onRequestGen: RequestGenFn;
   onAcceptProposal: (p: ActionProposalItem) => Promise<void>; onIgnoreProposal: (p: ActionProposalItem) => Promise<void>;
   onSetActionStatus: (id: number, status: "aberta" | "feita" | "descartada") => void; onSeek: (tMs: number) => void;
@@ -218,7 +269,7 @@ function MeetingDocBody(props: {
       {props.detail.summaries.executive && <SummaryProseCard title="Resumo executivo" text={props.detail.summaries.executive.text} onSeek={props.onSeek} />}
       <MeetingMinutesBlock
         detail={props.detail} editingMinutes={props.editingMinutes} minutesDraft={props.minutesDraft}
-        selectedTemplate={props.selectedTemplate}
+        minutesGenOpts={props.minutesGenOpts}
         onChangeMinutesDraft={props.onChangeMinutesDraft} onRequestGen={props.onRequestGen} onSeek={props.onSeek}
       />
       <ActionProposalsBanner proposals={props.detail.action_proposals || []} onAccept={props.onAcceptProposal} onIgnore={props.onIgnoreProposal} onSeek={props.onSeek} />
@@ -227,7 +278,31 @@ function MeetingDocBody(props: {
   );
 }
 
-// Painel esquerdo da reunião: ata/resumo em max-w-[72ch], tela gravada e linha do tempo (F6.3, 1F.5, U-215, F6.8, F6.10)
+function useMinutesVisualState(meetingId: number, detail: MeetingDetail) {
+  const [selectedTemplate, setSelectedTemplate] = useState(detail.minutes_template || "padrao");
+  const maxImages = detail.minutes_max_images ?? 8;
+  const canVisual = Boolean(detail.strong_image_capable) && maxImages > 0;
+  const defaultOn = Boolean(detail.minutes_visual_default ?? true) && canVisual;
+  const [includeScreen, setIncludeScreen] = useState(defaultOn);
+  useEffect(() => { setSelectedTemplate(detail.minutes_template || "padrao"); }, [meetingId, detail.minutes_template]);
+  useEffect(() => { setIncludeScreen(defaultOn); }, [meetingId, defaultOn]);
+
+  const visualReason = !detail.strong_image_capable
+    ? "O modelo forte ativo não suporta entrada de imagem"
+    : maxImages <= 0
+      ? "Limite de quadros está em 0 nas Configurações"
+      : `Incluir até ${maxImages} quadros-chave da tela gravada na geração da ata`;
+  const visual: VisualMinutesProps = {
+    hasScreen: detail.has_screen, includeScreen, canVisual, maxImages, visualReason,
+    onChangeIncludeScreen: setIncludeScreen,
+  };
+  const minutesGenOpts = detail.has_screen
+    ? { template: selectedTemplate, include_screen: canVisual ? includeScreen : false }
+    : { template: selectedTemplate };
+  return { selectedTemplate, setSelectedTemplate, visual, minutesGenOpts };
+}
+
+// Painel esquerdo da reunião: ata/resumo em max-w-[72ch], tela gravada e linha do tempo (F6.3, 1F.5, U-215, F6.8, F6.9, F6.10)
 export function MeetingDocPanel(props: {
   meetingId: number; playbackRate: number;
   leftTab: MeetingLeftTab; onTabChange: (tab: MeetingLeftTab) => void;
@@ -239,14 +314,14 @@ export function MeetingDocPanel(props: {
   onAcceptProposal: (p: ActionProposalItem) => Promise<void>; onIgnoreProposal: (p: ActionProposalItem) => Promise<void>;
   onSetActionStatus: (actionId: number, status: "aberta" | "feita" | "descartada") => void; onSeek: (tMs: number) => void;
 }) {
-  const [selectedTemplate, setSelectedTemplate] = useState(props.detail.minutes_template || "padrao");
-  useEffect(() => { setSelectedTemplate(props.detail.minutes_template || "padrao"); }, [props.meetingId, props.detail.minutes_template]);
+  const { selectedTemplate, setSelectedTemplate, visual, minutesGenOpts } = useMinutesVisualState(props.meetingId, props.detail);
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-[var(--bg-layer)]">
       <DocTabHeader
         leftTab={props.leftTab} onTabChange={props.onTabChange} detail={props.detail}
         editingMinutes={props.editingMinutes} selectedTemplate={selectedTemplate} onChangeTemplate={setSelectedTemplate}
+        visual={visual}
         onStartEdit={props.onStartEdit} onCancelEdit={props.onCancelEdit}
         onSaveMinutes={props.onSaveMinutes} onRequestGen={props.onRequestGen}
       />
@@ -259,7 +334,7 @@ export function MeetingDocPanel(props: {
           {props.leftTab === "doc" && (
             <MeetingDocBody
               detail={props.detail} transcriptCount={props.transcriptCount} editingMinutes={props.editingMinutes}
-              minutesDraft={props.minutesDraft} selectedTemplate={selectedTemplate} onChangeMinutesDraft={props.onChangeMinutesDraft}
+              minutesDraft={props.minutesDraft} minutesGenOpts={minutesGenOpts} onChangeMinutesDraft={props.onChangeMinutesDraft}
               onKickQueue={props.onKickQueue} onRequestGen={props.onRequestGen}
               onAcceptProposal={props.onAcceptProposal} onIgnoreProposal={props.onIgnoreProposal}
               onSetActionStatus={props.onSetActionStatus} onSeek={props.onSeek}

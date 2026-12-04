@@ -38,6 +38,7 @@ class Deferral:
     tasks: tuple[str, ...]
     pending: int                  # vozes pendentes agora
     request_ids: tuple[int, ...] = ()
+    include_screen: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +50,7 @@ class Asked:
     origin: str
     after_job_id: int | None
     created_at: str = ""
+    include_screen: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,8 +78,10 @@ def pending_voices(store: Store, meeting_id: int) -> int:
 
 def _asked(e: Mapping[str, Any], data: Mapping[str, Any]) -> Asked:
     after = data.get("after_job_id")
+    raw_inc = data.get("include_screen")
+    inc = raw_inc if isinstance(raw_inc, bool) else None
     return Asked(int(e["id"]), tuple(str(t) for t in data.get("tasks") or ()), str(data.get("mode") or ""), str(data.get("origin") or ""),
-                 int(after) if isinstance(after, int) else None, str(e.get("created_at") or ""))
+                 int(after) if isinstance(after, int) else None, str(e.get("created_at") or ""), inc)
 
 
 def ledger(store: Store, meeting_id: int) -> Ledger:
@@ -102,11 +106,15 @@ def ledger(store: Store, meeting_id: int) -> Ledger:
     return Ledger(tuple(asked), deferrals, released, frozenset(chained))
 
 
-def record(store: Store, meeting_id: int, parent_job_id: int, tasks: Iterable[str], pending: int, request_id: int) -> None:
+def record(store: Store, meeting_id: int, parent_job_id: int, tasks: Iterable[str], pending: int, request_id: int,
+           *, include_screen: bool | None = None) -> None:
     """O pedido "quando todos tiverem nome" espera as vozes (A-11): o adiamento leva a marca e o `request_id`."""
     names = [str(t) for t in tasks]
-    store.add_event(meeting_id, None, EventType.LLM_DEFERRED, {"parent_job_id": parent_job_id, "tasks": names, "pending": pending,
-                                                              "requested": True, "request_id": request_id})
+    payload: dict[str, Any] = {"parent_job_id": parent_job_id, "tasks": names, "pending": pending,
+                               "requested": True, "request_id": request_id}
+    if include_screen is not None:
+        payload["include_screen"] = include_screen
+    store.add_event(meeting_id, None, EventType.LLM_DEFERRED, payload)
     log.info("reunião %s: pedido %s adiado até a identificação de %d voz(es) (job pai %s; tarefas %s)", meeting_id, request_id,
              pending, parent_job_id, ", ".join(names))
 
@@ -120,7 +128,8 @@ def deferred(store: Store, meeting_id: int, led: Ledger | None = None) -> Deferr
     if not opened:
         return None
     tasks = tuple(dict.fromkeys(str(t) for _rid, d in opened for t in d.get("tasks") or ()))
-    return Deferral(parent, tasks, pending_voices(store, meeting_id), tuple(rid for rid, _d in opened))
+    inc = next((d["include_screen"] for _rid, d in reversed(opened) if isinstance(d.get("include_screen"), bool)), None)
+    return Deferral(parent, tasks, pending_voices(store, meeting_id), tuple(rid for rid, _d in opened), inc)
 
 
 # ---------------------------------------------------------------- nomes depois da ata (A-15)

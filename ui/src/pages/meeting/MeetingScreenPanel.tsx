@@ -5,6 +5,7 @@ import type { ScreenChunkMeta } from "../../api/types";
 import { Button, EmptyState, InlineError, Skeleton } from "../../components/Primitives";
 import { formatStamp } from "../../lib/format";
 import { playerTimeStore, type PlayerTimeStore } from "./playerTimeStore";
+import { ScreenChaptersStrip } from "./ScreenChaptersStrip";
 import { findAdjacentChunks, findScreenChunk, useFullscreen, useScreenChunks, useScreenVideoSync } from "./useScreenPlayback";
 
 export { findAdjacentChunks, findScreenChunk };
@@ -138,6 +139,7 @@ export function MeetingScreenPanel({ meetingId, playbackRate, onSeek, timeStore 
           decodeError={decodeError} onSeek={onSeek} onRetry={() => { setDecodeError(false); bumpUrlNonce(); }}
         />
       </div>
+      <ScreenChaptersStrip meetingId={meetingId} urlNonce={urlNonce} timeStore={timeStore} onSeek={onSeek} />
     </div>
   );
 }

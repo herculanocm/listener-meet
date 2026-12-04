@@ -10,6 +10,43 @@ export interface ActionErrorState {
 
 export type ReportActionError = (action: string, err: unknown, retry?: () => void) => void;
 
+function buildGeneratePayload(
+  species: "minutes" | "summary", detail: MeetingDetail | null, opts?: { template?: string; include_screen?: boolean },
+): Record<string, unknown> {
+  const mode = detail && detail.pending_voices > 0 ? "names" : "now";
+  const payload: Record<string, unknown> = { species, mode };
+  if (species === "minutes" && opts?.template) payload.template = opts.template;
+  if (species === "minutes" && typeof opts?.include_screen === "boolean") payload.include_screen = opts.include_screen;
+  return payload;
+}
+
+function useMeetingDangerActions(
+  meetingId: number, detail: MeetingDetail | null, reloadAll: () => void,
+  flash: (msg: string) => void, onDeleted: () => void,
+  run: (label: string, fn: () => Promise<void>, retry: () => void) => Promise<void>,
+) {
+  const reprocess = useCallback(() => run("reprocessar a reunião", async () => {
+    const res = await api.post<{ message: string }>(`/api/meetings/${meetingId}/reprocess`);
+    flash(res.message || "Reprocessamento enfileirado");
+  }, () => void reprocess()), [flash, meetingId, run]);
+
+  const deleteScreen = useCallback(() => run("apagar a gravação de tela", async () => {
+    await api.del(`/api/meetings/${meetingId}/screen`);
+    flash("Gravação de tela removida"); reloadAll();
+  }, () => void deleteScreen()), [flash, meetingId, reloadAll, run]);
+
+  const runDelete = useCallback(() => run("excluir a reunião", async () => {
+    await api.del(`/api/meetings/${meetingId}`); onDeleted();
+  }, () => void runDelete()), [meetingId, onDeleted, run]);
+
+  const deleteMeeting = useCallback(async () => {
+    if (!detail || !window.confirm(`Excluir permanentemente “${detail.title}”? Perfis de voz serão mantidos.`)) return;
+    await runDelete();
+  }, [detail, runDelete]);
+
+  return { reprocess, deleteScreen, deleteMeeting };
+}
+
 // Ações de edição e ciclo de vida da reunião com reporte de erro U-220 (F6.7)
 export function useMeetingCrudActions(
   meetingId: number, detail: MeetingDetail | null, reloadAll: () => void,
@@ -37,37 +74,17 @@ export function useMeetingCrudActions(
     reloadAll();
   }, () => void saveSeries(nextSeriesId)), [flash, meetingId, reloadAll, run]);
 
-  const requestGen = useCallback((species: "minutes" | "summary", opts?: { template?: string }) => run(
+  const requestGen = useCallback((species: "minutes" | "summary", opts?: { template?: string; include_screen?: boolean }) => run(
     species === "minutes" ? "gerar a ata" : "gerar o resumo",
     async () => {
-      const mode = detail && detail.pending_voices > 0 ? "names" : "now";
-      const payload: Record<string, unknown> = { species, mode };
-      if (species === "minutes" && opts?.template) payload.template = opts.template;
+      const payload = buildGeneratePayload(species, detail, opts);
       const res = await api.post<{ outcome: string; refused?: string }>(`/api/meetings/${meetingId}/generate`, payload);
       flash(res.refused || `Pedido registrado (${res.outcome})`); reloadAll();
     }, () => void requestGen(species, opts),
   ), [detail, flash, meetingId, reloadAll, run]);
 
-  const reprocess = useCallback(() => run("reprocessar a reunião", async () => {
-    const res = await api.post<{ message: string }>(`/api/meetings/${meetingId}/reprocess`);
-    flash(res.message || "Reprocessamento enfileirado");
-  }, () => void reprocess()), [flash, meetingId, run]);
-
-  const deleteScreen = useCallback(() => run("apagar a gravação de tela", async () => {
-    await api.del(`/api/meetings/${meetingId}/screen`);
-    flash("Gravação de tela removida"); reloadAll();
-  }, () => void deleteScreen()), [flash, meetingId, reloadAll, run]);
-
-  const runDelete = useCallback(() => run("excluir a reunião", async () => {
-    await api.del(`/api/meetings/${meetingId}`); onDeleted();
-  }, () => void runDelete()), [meetingId, onDeleted, run]);
-
-  const deleteMeeting = useCallback(async () => {
-    if (!detail || !window.confirm(`Excluir permanentemente “${detail.title}”? Perfis de voz serão mantidos.`)) return;
-    await runDelete();
-  }, [detail, runDelete]);
-
-  return { saveTitle, saveSeries, requestGen, reprocess, deleteScreen, deleteMeeting };
+  const danger = useMeetingDangerActions(meetingId, detail, reloadAll, flash, onDeleted, run);
+  return { saveTitle, saveSeries, requestGen, ...danger };
 }
 
 // Ações de interação da reunião: tarefas, propostas, chat e marcadores (F6.7)

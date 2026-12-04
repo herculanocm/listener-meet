@@ -25,6 +25,7 @@ from .profiles import ProfilesRepo
 from .providers import ProvidersRepo
 from .rag import RagRepo
 from .screen import ScreenRepo
+from .screen_chapters import ScreenChaptersRepo
 from .segments import SegmentsRepo
 from .series import SeriesRepo
 from .settings import SettingsRepo
@@ -55,6 +56,7 @@ class Store:
         self.llm_calls = LlmCallsRepo(self.core)
         self.chat = ChatRepo(self.core)
         self.screen = ScreenRepo(self.core)                 # F5.27: a tela gravada, nos arquivos mensais da tela
+        self.screen_chapters = ScreenChaptersRepo(self.core)  # F6.9: capítulos visuais da tela gravada
         self.rag = RagRepo(self.core)
         self.series = SeriesRepo(self.core)                 # F6.11: séries/projetos para reuniões recorrentes
         if role == StoreRole.APP:

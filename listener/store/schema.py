@@ -12,7 +12,8 @@ e `chat_messages` reconstruída com `meeting_id` nulo (chat global), `thread_id`
 `suggestions`, `suggestion_options` e `meetings.goal`, também com volta; v11 = a tela das sugestões (F5.21), com volta;
 v12 = `meetings.screen_file` (F5.27: o arquivo mensal da tela, `store/screen_file.py`), com volta;
 v13 = `meetings.minutes_template` (F6.10: modelo de ata por tipo de reunião), com volta;
-v14 = `series` e `meetings.series_id` (F6.11: séries/projetos para reuniões recorrentes), com volta.
+v14 = `series` e `meetings.series_id` (F6.11: séries/projetos para reuniões recorrentes), com volta;
+v15 = `screen_chapters` (F6.9: capítulos visuais da tela gravada), com volta.
 Cada arquivo de áudio (`listener-audio.db` legado ou `listener-audio-AAAA-MM.db`): v1 = tabela; v2 = datas com fuso.
 Cada migração é uma lista de statements (não um script), executada inteira num `BEGIN IMMEDIATE` junto com a linha de
 versão e o `PRAGMA user_version`; `{s}` é o nome do schema anexado. Migrações em Python ficam em `core.py`.
@@ -252,6 +253,16 @@ MAIN_V14: tuple[str, ...] = (
 MAIN_V14_COLUMNS: tuple[tuple[str, str, str], ...] = (("meetings", "series_id", "INTEGER REFERENCES series(id) ON DELETE SET NULL"),)
 MAIN_V14_INDEXES: tuple[str, ...] = ("CREATE INDEX IF NOT EXISTS idx_meetings_series ON meetings(series_id)",)
 
+# F6.9 (v15): `screen_chapters`, miniaturas JPEG de capítulos visuais da tela gravada (`ON DELETE CASCADE`). A volta é `MAIN_DOWNS[15]`.
+MAIN_V15: tuple[str, ...] = (
+    ("CREATE TABLE IF NOT EXISTS screen_chapters ("
+     "  id INTEGER PRIMARY KEY AUTOINCREMENT, meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,"
+     "  idx INTEGER NOT NULL, t_ms INTEGER NOT NULL, chunk_idx INTEGER NOT NULL,"
+     "  width INTEGER NOT NULL, height INTEGER NOT NULL, diff_score REAL NOT NULL,"
+     "  jpeg BLOB NOT NULL, created_at TEXT NOT NULL, UNIQUE (meeting_id, idx))"),
+    "CREATE INDEX IF NOT EXISTS idx_screen_chapters_meeting ON screen_chapters(meeting_id, t_ms)",
+)
+
 FTS5_MISSING = ("o SQLite deste Python não tem FTS5 ({error}); a busca da F5 precisa dele: use o Python 3.12 do python.org "
                 "(Windows) ou um sqlite3 com FTS5 (Linux e macOS)")
 
@@ -313,6 +324,7 @@ MAIN_MIGRATIONS: list[Migration] = [
     (12, None),       # F5.27: `meetings.screen_file` (MAIN_V12_COLUMNS) e a religação aos arquivos da tela; a volta em `downgrade.py`
     (13, None),       # F6.10: `meetings.minutes_template` (MAIN_V13_COLUMNS); a volta em `downgrade.py`
     (14, MAIN_V14),   # F6.11: `series` e `meetings.series_id` (MAIN_V14_COLUMNS, MAIN_V14_INDEXES); a volta em `downgrade.py`
+    (15, MAIN_V15),   # F6.9: `screen_chapters` e `idx_screen_chapters_meeting`; a volta em `downgrade.py`
 ]
 AUDIO_MIGRATIONS: list[Migration] = [
     (1, AUDIO_V1),

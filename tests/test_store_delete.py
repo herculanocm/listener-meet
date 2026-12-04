@@ -19,6 +19,7 @@ from listener.store import Store, space
 from listener.store.actions import ActionInsert
 from listener.store.core import schema_for
 from listener.store.llm_calls import LlmCallInsert
+from listener.store.screen_chapters import ScreenChapterInsert
 from listener.store.segments import ClusterInsert, SegmentInsert
 from listener.store.summaries import SummaryInsert
 from tests.test_rag_index import _pipeline_job, _ready
@@ -99,6 +100,7 @@ def full_meeting(store: Store, title: str = "Comitê") -> dict[str, Any]:
     store.chat.add(None, ChatRole.ASSISTANT, "Apertado [R1 00:04].", citations=[{"alias": "R1", "meeting_id": mid, "t_ms": 4000}],
                    thread_id=thread)
     suggestion, option = _insert_legacy_live_rows(store, mid, call)
+    store.screen_chapters.replace_for_meeting(mid, [ScreenChapterInsert(0, 0, 0, 320, 180, 1.0, b"\xff\xd8\xff\xd9")])
     _ready(store)
     index.sync_text(store, mid)
     index.fill_vectors(store, mid, provider=FakeProvider())

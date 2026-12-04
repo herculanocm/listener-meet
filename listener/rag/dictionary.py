@@ -155,6 +155,7 @@ DENIED: dict[str, str] = {
     "sqlite_sequence": "interna do SQLite",
     "suggestions": "sugestões ao vivo (o que a IA propôs dizer)", "suggestion_options": "as opções e avaliações das sugestões",
     "suggestion_screens": "as telas mandadas com as sugestões",                                                        # F5.21
+    "screen_chapters": "miniaturas de capítulos visuais da tela gravada (F6.9)",
 }
 FTS_INTERNAL = frozenset({"rag_fts_data", "rag_fts_idx", "rag_fts_docsize", "rag_fts_config"})
 HEADER = ("Visões da base do usuário, só leitura (as únicas tabelas que existem). Junte as visões com JOIN … ON (USING e "

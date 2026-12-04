@@ -29,7 +29,10 @@ def _serialize_meeting_actions(rt: ServiceRuntime, meeting_id: int) -> list[dict
 
 
 def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
+    from ..config.defaults import SPECS
+    from ..llm.jobconfig import image_capable
     from ..llm.minutes_templates import template_from_data_json
+    from ..llm.types import ModelClass
     from ..pipeline import llm_requests, review
     from . import copilot_api
 
@@ -65,7 +68,11 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
         "is_in_room": bool(m.get("is_in_room")), "goal": m.get("goal"), "glossary": m.get("glossary"),
         "minutes_template": str(m.get("minutes_template") or "padrao"),
         "series_id": sid, "series_name": str(srow["name"]) if srow else None,
-        "has_screen": bool(m.get("screen_file")) and bool(rt.store.screen.list_chunks(meeting_id)), "participants": people,
+        "has_screen": bool(m.get("screen_file")) and bool(rt.store.screen.list_chunks(meeting_id)),
+        "strong_image_capable": image_capable(rt.store, model_class=ModelClass.STRONG),
+        "minutes_visual_default": bool(rt.store.get(SPECS["llm.minutes_visual"])),
+        "minutes_max_images": int(rt.store.get(SPECS["llm.minutes_max_images"])),
+        "participants": people,
         "pending_voices": len(review.pending(rev_items)), "total_voices": len(rev_items),
         "cost_usd": round(cost, 6), "summaries": summaries, "actions": actions,
         "action_proposals": action_proposals, "markers": markers, "request_states": req_states,
@@ -103,17 +110,24 @@ def update_meeting(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) ->
 
 
 def delete_meeting(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
+    from ..media.screen_chapters import meeting_lock
+
     if rt.store.get_meeting(meeting_id) is None:
         raise KeyError(f"reunião {meeting_id} não encontrada")
-    rt.store.delete_meeting(meeting_id)
+    with meeting_lock(rt.store, meeting_id):
+        rt.store.delete_meeting(meeting_id)
     rt.bus.publish("meetings.changed", {"deleted_id": meeting_id})
     return {"deleted": True, "id": meeting_id}
 
 
 def delete_meeting_screen(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
+    from ..media.screen_chapters import meeting_lock
+
     if rt.store.get_meeting(meeting_id) is None:
         raise KeyError(f"reunião {meeting_id} não encontrada")
-    res = rt.store.screen.delete_for_meeting(meeting_id)
+    with meeting_lock(rt.store, meeting_id):
+        res = rt.store.screen.delete_for_meeting(meeting_id)
+        rt.store.screen_chapters.delete_for_meeting(meeting_id)
     rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return {"deleted": True, "chunks": res.chunks, "bytes": res.data_bytes}
 
@@ -170,10 +184,14 @@ def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]
 
     species = str(body.get("species") or "minutes")
     mode = str(body.get("mode") or llm_requests.Mode.NAMES)
+    raw_inc = body.get("include_screen")
+    if raw_inc is not None and not isinstance(raw_inc, bool):
+        raise TypeError("include_screen deve ser booleano")
     if species == "minutes" and body.get("template") is not None:
         rt.store.meetings.set_minutes_template(meeting_id, str(body.get("template") or ""))
     tasks = (JobStep.MINUTES,) if species == "minutes" else (JobStep.EXECUTIVE, JobStep.PRE_SUMMARY)
-    res = llm_requests.request(rt.store, meeting_id, tasks, mode, origin="workspace")
+    res = llm_requests.request(rt.store, meeting_id, tasks, mode, origin="workspace",
+                               include_screen=raw_inc if species == "minutes" else None)
     if res.job_id is not None:
         rt.launch_worker(light=True)
     if not res.refused:

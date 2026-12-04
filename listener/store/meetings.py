@@ -17,7 +17,7 @@ log = get_logger("store.meetings")
 # F5.6 (A-32): o que a cascata da reunião leva (contadas para o log da exclusão, A-46); `job_artifacts` e `rag_vectors` vão
 # pela cascata das filhas e o `rag_fts` pelo gatilho
 CASCADE_TABLES = ("processing_jobs", "clusters", "segments", "summaries", "action_items", "captions", "markers", "events",
-                  "rag_chunks", "chat_messages", "suggestions")         # F5.20: as opções vão pela cascata das sugestões
+                  "rag_chunks", "chat_messages", "suggestions", "screen_chapters")  # F5.20/F6.9: filhas via cascata
 # A-33: as revisões das entidades da reunião (as de `voice_profile` e `person` ficam)
 REVISION_ENTITIES = (("cluster", "clusters"), ("summary", "summaries"), ("action_item", "action_items"))
 

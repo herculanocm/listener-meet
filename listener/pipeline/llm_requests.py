@@ -73,7 +73,7 @@ class RequestResult:
 
 # ---------------------------------------------------------------- pedir
 def request(store: Store, meeting_id: int, tasks: Iterable[JobStep | str], mode: Mode | str, origin: str,
-            after_job_id: int | None = None) -> RequestResult:
+            after_job_id: int | None = None, *, include_screen: bool | None = None) -> RequestResult:
     """Registra o pedido (A-11) e o aplica já quando a transcrição está pronta; senão o prende ao processamento."""
     asked = {str(t) for t in tasks}
     wanted = tuple(str(t) for t in TASK_ORDER if t in REQUEST_ONLY and str(t) in asked)
@@ -87,8 +87,10 @@ def request(store: Store, meeting_id: int, tasks: Iterable[JobStep | str], mode:
             refused = NO_SPEECH                                          # o job sairia em erro, sem chamada (R3-02)
         if refused:
             return RequestResult(None, refused=refused)
-        rid = store.add_event(meeting_id, None, EventType.LLM_REQUESTED, {"tasks": list(wanted), "mode": str(how), "origin": origin,
-                                                                          "after_job_id": bound})
+        ev_data: dict[str, Any] = {"tasks": list(wanted), "mode": str(how), "origin": origin, "after_job_id": bound}
+        if include_screen is not None:
+            ev_data["include_screen"] = bool(include_screen)
+        rid = store.add_event(meeting_id, None, EventType.LLM_REQUESTED, ev_data)
         log.info("reunião %s: pedido %s da LLM (%s; modo %s; %s): %s", meeting_id, rid, ", ".join(wanted), how, origin,
                  f"já, sobre o job {bound}" if now else f"preso ao job {bound}" if bound else "o próximo processamento")
         if not now or bound is None:
@@ -96,7 +98,7 @@ def request(store: Store, meeting_id: int, tasks: Iterable[JobStep | str], mode:
         if unchained(store, meeting_id, bound):                         # A-12 (R-02, R-05): o núcleo entra antes da ata
             after_pipeline(store, meeting_id, bound, str((store.jobs.get(bound) or {}).get("kind") or JobKind.MEETING))
             return _settled(store, meeting_id, rid)
-        job_id, waiting = _apply(store, meeting_id, bound, [Asked(rid, wanted, str(how), origin, bound)], origin)
+        job_id, waiting = _apply(store, meeting_id, bound, [Asked(rid, wanted, str(how), origin, bound, "", include_screen)], origin)
     return RequestResult(rid, job_id, waiting, outcome=Outcome.WAITING if waiting else Outcome.QUEUED if job_id else Outcome.NO_KEY)
 
 
@@ -169,9 +171,12 @@ def _carry_requests(store: Store, meeting_id: int, parent: int) -> set[JobStep]:
             continue
         if store.jobs.request_cancel(int(job["id"])) != JobStatus.CANCELLED:
             continue
-        store.add_event(meeting_id, None, EventType.LLM_REQUESTED, {
+        ev_carry: dict[str, Any] = {
             "tasks": [str(t) for t in TASK_ORDER if t in tasks & REQUEST_ONLY], "mode": str(params.get("mode") or Mode.NOW),
-            "origin": "pedido refeito sobre a transcrição nova", "after_job_id": parent})
+            "origin": "pedido refeito sobre a transcrição nova", "after_job_id": parent}
+        if isinstance(params.get("include_screen"), bool):
+            ev_carry["include_screen"] = params["include_screen"]
+        store.add_event(meeting_id, None, EventType.LLM_REQUESTED, ev_carry)
         core |= tasks - REQUEST_ONLY - {JobStep.TEST}
     return core
 
@@ -182,7 +187,8 @@ def _consume(store: Store, meeting_id: int, parent: int) -> None:
     asks = [a for a in led.asked if not led.consumed(a.request_id) and _here(a, parent, jobs, led)]
     when = {a.request_id: a.created_at for a in led.asked}
     asks += [Asked(rid, tuple(str(t) for t in d.get("tasks") or ()), str(Mode.NAMES), "adiado antes do reprocessamento", None,
-                   when.get(rid, "")) for rid, d in led.open() if int(d.get("parent_job_id") or 0) != parent]
+                   when.get(rid, ""), d["include_screen"] if isinstance(d.get("include_screen"), bool) else None)
+             for rid, d in led.open() if int(d.get("parent_job_id") or 0) != parent]
     if not asks:
         return
     if not store.segments.count_segments(meeting_id, parent, with_text=True):
@@ -231,14 +237,15 @@ def _apply(store: Store, meeting_id: int, parent: int, asks: Sequence[Asked], re
     pending = summary_gate.pending_voices(store, meeting_id)
     waiting = [a for a in asks if _waits(meeting_id, a, pending, concluded)]
     for a in waiting:
-        summary_gate.record(store, meeting_id, parent, a.tasks, pending, a.request_id)
+        summary_gate.record(store, meeting_id, parent, a.tasks, pending, a.request_id, include_screen=a.include_screen)
     held = {a.request_id for a in waiting}
     now = [a for a in asks if a.request_id not in held]
     if not now:
         return None, bool(waiting)
     tasks = resolve(store, meeting_id, [t for a in now for t in a.tasks])
     mode = Mode.NOW if any(a.mode == Mode.NOW for a in now) else Mode.NAMES
-    job_id = _enqueue_or_join(store, meeting_id, tasks, parent, mode)
+    inc = next((a.include_screen for a in reversed(now) if a.include_screen is not None), None)
+    job_id = _enqueue_or_join(store, meeting_id, tasks, parent, mode, include_screen=inc)
     if job_id is None:
         log.info("reunião %s: %d pedido(s) sem job agora (sem provedor de LLM com chave); seguem pedidos", meeting_id, len(now))
         return None, bool(waiting)
@@ -263,7 +270,8 @@ def _trim(store: Store, meeting_id: int, parent: int, tasks: set[str], job_id: i
             continue
         rest = [t for t in kept if t not in tasks]
         if rest:
-            summary_gate.record(store, meeting_id, parent, rest, int(d.get("pending") or 0), rid)
+            inc = d["include_screen"] if isinstance(d.get("include_screen"), bool) else None
+            summary_gate.record(store, meeting_id, parent, rest, int(d.get("pending") or 0), rid, include_screen=inc)
         else:
             _released(store, meeting_id, parent, rid, kept, job_id, "atendido por outro pedido")
 
@@ -285,7 +293,7 @@ def release(store: Store, meeting_id: int, reason: str, *, force: bool = False) 
                      heavy[0]["id"])
             return None
         tasks = resolve(store, meeting_id, d.tasks)
-        job_id = _enqueue_or_join(store, meeting_id, tasks, d.parent_job_id, Mode.NAMES)
+        job_id = _enqueue_or_join(store, meeting_id, tasks, d.parent_job_id, Mode.NAMES, include_screen=d.include_screen)
         if job_id is None:
             log.info("reunião %s: o pedido adiado não saiu (%s): sem provedor de LLM com chave; segue adiado", meeting_id, reason)
             return None
@@ -296,21 +304,33 @@ def release(store: Store, meeting_id: int, reason: str, *, force: bool = False) 
     return job_id
 
 
-def _enqueue_or_join(store: Store, meeting_id: int, tasks: Sequence[JobStep], parent: int, mode: Mode) -> int | None:
+def _effective_visual(store: Store, val: Any) -> bool:
+    from ..config.defaults import SPECS
+
+    return val if isinstance(val, bool) else bool(store.get(SPECS["llm.minutes_visual"]))
+
+
+def _enqueue_or_join(store: Store, meeting_id: int, tasks: Sequence[JobStep], parent: int, mode: Mode,
+                     *, include_screen: bool | None = None) -> int | None:
     """A-10: um job `llm` da reunião, do mesmo job pai, que ainda vai fazer estas tarefas (pendente, ou rodando sem ter
     gravado nenhuma delas, R-08) atende o pedido; senão um job novo, atrás dele na fila, com `auto=False` (A-09) e o modo."""
     want = {str(t) for t in tasks}
     if not want:
         return None
+    want_visual = _effective_visual(store, include_screen) if str(JobStep.MINUTES) in want else None
     for job in active_llm(store, meeting_id):
-        if int(job_params(job).get("parent_job_id") or 0) != parent or not want <= {str(t) for t in tasks_of(job)}:
+        params = job_params(job)
+        if int(params.get("parent_job_id") or 0) != parent or not want <= {str(t) for t in tasks_of(job)}:
+            continue
+        if want_visual is not None and _effective_visual(store, params.get("include_screen")) != want_visual:
             continue
         if str(job["status"]) != JobStatus.PENDING and any(0 in store.jobs.artifact_indexes(int(job["id"]), t) for t in want):
             continue                                     # R-08: já passou de alguma delas; o pedido entra atrás dele
         log.info("reunião %s: o pedido (%s) fica com o job llm %s, que ainda o faz (A-10)", meeting_id, ", ".join(sorted(want)),
                  job["id"])
         return int(job["id"])
-    return enqueue_llm_job(store, meeting_id, [t for t in TASK_ORDER if str(t) in want], parent, requested=True, mode=str(mode))
+    return enqueue_llm_job(store, meeting_id, [t for t in TASK_ORDER if str(t) in want], parent, requested=True, mode=str(mode),
+                           include_screen=include_screen)
 
 
 # ---------------------------------------------------------------- avisos (A-06: o controlador só pergunta)

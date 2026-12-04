@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ..types import Message
+from ..types import ImagePart, Message, Role
 from .common import VOICE_LABELS, Line, MeetingCtx, Person, compose, header, ids_schema, own, stamp, system, system_text, text_block, user
 
 PROMPT_VERSION = "2.2"                  # D-071: em pt-BR; 2.2: memo de estilo e ações descartadas (F6.2)
@@ -68,6 +68,23 @@ class MinutesCtx:
     memo: str | None = None
     discarded_actions: Sequence[str] = ()
     template_guidance: str | None = None
+    images: tuple[ImagePart, ...] = ()
+
+
+def _visual_block(images: Sequence[ImagePart]) -> str:
+    if not images:
+        return ""
+    labels = ", ".join(img.label for img in images)
+    return (f"Quadros-chave da tela gravada anexados ({len(images)}): {labels}. "
+            "Use o conteúdo visível nos quadros (slides, números, tabelas, código) apenas como contexto complementar "
+            "à transcrição; toda decisão, ação e destaque continua exigindo segment_ids da transcrição.")
+
+
+def _visual_labels_block(labels: Sequence[str]) -> str:
+    clean = [lb.strip() for lb in labels if lb and lb.strip()]
+    if not clean:
+        return ""
+    return f"Quadros-chave da tela considerados nos blocos anteriores: {', '.join(clean)}."
 
 
 def _template_block(guidance: str | None) -> str:
@@ -129,11 +146,14 @@ def build(ctx: MinutesCtx, instructions: str | None = None) -> tuple[Message, ..
     block = (f"Este é o bloco {ctx.block[0] + 1} de {ctx.block[1]} da reunião; escreva as notas só deste bloco."
              if ctx.block else "")
     text = system_text(INSTRUCTIONS, CONTRACT, instructions, ctx.meeting.output_language)
-    return (system(text, ctx.meeting),
-            user(header(ctx.meeting), f"Pessoas conhecidas (person_id) nome — cargo, empresa: {people}", block,
-                 _template_block(ctx.template_guidance), _memo_block(ctx.memo),
-                 _discarded_actions_block(ctx.discarded_actions),
-                 _screens_block(ctx.screens), _open_actions_block(ctx.open_actions), text_block("Transcrição", ctx.lines)))
+    usr = user(header(ctx.meeting), f"Pessoas conhecidas (person_id) nome — cargo, empresa: {people}", block,
+               _template_block(ctx.template_guidance), _memo_block(ctx.memo),
+               _discarded_actions_block(ctx.discarded_actions),
+               _screens_block(ctx.screens), _visual_block(ctx.images), _open_actions_block(ctx.open_actions),
+               text_block("Transcrição", ctx.lines))
+    if ctx.images:
+        usr = Message(Role.USER, usr.text, images=tuple(ctx.images))
+    return (system(text, ctx.meeting), usr)
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +165,7 @@ class ReduceCtx:
     memo: str | None = None
     discarded_actions: Sequence[str] = ()
     template_guidance: str | None = None
+    visual_labels: Sequence[str] = ()
 
 
 def build_reduce(ctx: ReduceCtx, instructions: str | None = None) -> tuple[Message, ...]:
@@ -156,5 +177,5 @@ def build_reduce(ctx: ReduceCtx, instructions: str | None = None) -> tuple[Messa
     return (system(text, ctx.meeting),
             user(header(ctx.meeting), f"Pessoas conhecidas: {people}",
                  _template_block(ctx.template_guidance), _memo_block(ctx.memo),
-                 _discarded_actions_block(ctx.discarded_actions),
+                 _discarded_actions_block(ctx.discarded_actions), _visual_labels_block(ctx.visual_labels),
                  _open_actions_block(ctx.open_actions), notes))

@@ -15,6 +15,7 @@ from ..llm.costs import estimate_tokens
 from ..llm.prompts.common import Line, MeetingCtx, Person, render_lines
 from ..llm.types import AudioPart, Completion, LlmTask
 from ..model import JobStep
+from .minutes_visual import VisualFrame, frames_for_block
 
 if TYPE_CHECKING:
     from .llm_steps import Context, LlmJobRunner
@@ -129,7 +130,7 @@ async def run_identify_blocks(runner: LlmJobRunner, ctx: Context, blocks: Sequen
 
 async def _minutes_map(runner: LlmJobRunner, ctx: Context, blocks: Sequence[tuple[Line, ...]], pending: Sequence[int],
                        people: tuple[Person, ...], end_by_id: Mapping[int, int], strategy: str,
-                       notes: list[str | None]) -> list[Exception]:
+                       notes: list[str | None], visual_frames: Sequence[VisualFrame] = ()) -> list[Exception]:
     """Roda em paralelo os blocos faltantes da ata hierárquica, gravando o artefato `i + 1` ao fim de cada bloco."""
     errors: list[Exception] = []
 
@@ -137,10 +138,11 @@ async def _minutes_map(runner: LlmJobRunner, ctx: Context, blocks: Sequence[tupl
         if runner.store.jobs.cancel_requested(runner.job_id):
             return
         mctx = block_meeting_ctx(ctx.meeting_ctx, blocks[i], end_by_id=end_by_id)
+        block_imgs = frames_for_block(visual_frames, blocks[i], end_by_id)
         pctx = prompts.minutes.MinutesCtx(mctx, blocks[i], people, (i, len(blocks)),
                                           open_actions=ctx.open_actions, memo=ctx.minutes_memo,
                                           discarded_actions=ctx.discarded_actions,
-                                          template_guidance=ctx.template_guidance)
+                                          template_guidance=ctx.template_guidance, images=block_imgs)
         msgs = runner.config.build(LlmTask.MINUTES, pctx)
         try:
             called = await runner._call_if_active(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(pctx), strategy=strategy)
@@ -160,7 +162,7 @@ async def _minutes_map(runner: LlmJobRunner, ctx: Context, blocks: Sequence[tupl
 
 
 async def run_minutes_hierarchical(runner: LlmJobRunner, ctx: Context, window: int, block_share: float,
-                                   max_output: int) -> tuple[Completion, int, str]:
+                                   max_output: int, *, visual_frames: Sequence[VisualFrame] = ()) -> tuple[Completion, int, str]:
     """Mapa paralelo com sobreposição de 6 falas, marcadores filtrados por bloco, retomada por artefato `i + 1` e redução."""
     people = tuple(ctx.candidates)
     blocks = split_blocks(ctx.lines, max(500, int(block_share * window) - max_output), overlap=MINUTES_OVERLAP)
@@ -176,7 +178,7 @@ async def run_minutes_hierarchical(runner: LlmJobRunner, ctx: Context, window: i
             pending.append(i)
     if pending:
         await runner.acheckpoint()                                   # F5.18 R-01: fora do TaskGroup
-        errors = await _minutes_map(runner, ctx, blocks, pending, people, end_by_id, strategy, notes)
+        errors = await _minutes_map(runner, ctx, blocks, pending, people, end_by_id, strategy, notes, visual_frames)
         await runner.acheckpoint()                                   # F5.18 R-01: cancelamento fecha como cancelado
         if errors:
             raise errors[0]
@@ -185,7 +187,8 @@ async def run_minutes_hierarchical(runner: LlmJobRunner, ctx: Context, window: i
     rctx = prompts.minutes.ReduceCtx(ctx.meeting_ctx, [n or "{}" for n in notes], people,
                                      open_actions=ctx.open_actions, memo=ctx.minutes_memo,
                                      discarded_actions=ctx.discarded_actions,
-                                     template_guidance=ctx.template_guidance)
+                                     template_guidance=ctx.template_guidance,
+                                     visual_labels=tuple(f.image.label for f in visual_frames))
     msgs = runner.config.build(LlmTask.MINUTES, rctx, reduce=True)
     comp, call_id = await runner._call(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(rctx), strategy=strategy)
     return comp, call_id, strategy

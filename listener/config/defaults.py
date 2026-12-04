@@ -174,6 +174,8 @@ SPECS: dict[str, SettingSpec] = {s.key: s for s in (
     SettingSpec("llm.cost_alert_usd", 2.0, _NOW, "Alerta de custo por reunião (US$)", float, low=0.0, high=1000.0, phase="F3"),
     SettingSpec("llm.max_parallel", 2, _NOW, "Chamadas simultâneas à LLM", int, low=1, high=8, phase="F3"),
     SettingSpec("llm.audio_second_opinion", False, _NOW, "Segunda opinião por áudio na identidade (envia voz)", _bool, phase="F3"),
+    SettingSpec("llm.minutes_visual", True, _NOW, "Incluir quadros-chave da tela ao gerar a ata", _bool, phase="F6.9"),
+    SettingSpec("llm.minutes_max_images", 8, _NOW, "Máximo de quadros da tela por ata (0 a 16)", int, low=0, high=16, phase="F6.9"),
     SettingSpec("llm.glossary_enabled", True, _NOW, "Glossário pela LLM no warm-up", _bool, phase="F3"),
     SettingSpec("llm.store_payloads", True, _NOW, "Guardar pedido e resposta de cada chamada (comprimidos)", _bool, phase="F3"),
     SettingSpec("llm.proxy_url", "", _NOW, "Proxy HTTP(S) (vazio = o do sistema)", _text, phase="F3"),

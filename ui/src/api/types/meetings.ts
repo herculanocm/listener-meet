@@ -94,6 +94,9 @@ export interface MeetingDetail {
   series_id?: number | null;
   series_name?: string | null;
   has_screen: boolean;
+  strong_image_capable?: boolean;
+  minutes_visual_default?: boolean;
+  minutes_max_images?: number;
   participants: string[];
   pending_voices: number;
   total_voices: number;
@@ -270,4 +273,19 @@ export interface ScreenChunkMeta {
 export interface ScreenChunksResponse {
   meeting_id: number;
   chunks: ScreenChunkMeta[];
+}
+
+export interface ScreenChapterItem {
+  id: number;
+  idx: number;
+  t_ms: number;
+  chunk_idx: number;
+  width: number;
+  height: number;
+  diff_score: number;
+}
+
+export interface ScreenChaptersResponse {
+  meeting_id: number;
+  chapters: ScreenChapterItem[];
 }
