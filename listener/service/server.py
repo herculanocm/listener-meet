@@ -153,6 +153,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
+            self.send_header("Access-Control-Expose-Headers", "Content-Disposition")
             if preflight:
                 # F6.3 (0A.5): evita preflight OPTIONS repetido por 2 horas no WebView2
                 self.send_header("Access-Control-Max-Age", "7200")

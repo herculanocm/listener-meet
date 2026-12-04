@@ -5,12 +5,13 @@ import { EnrollRangeModal } from "../../components/EnrollRangeModal";
 import { InlineReviewPanel } from "../../components/InlineReviewPanel";
 import { PlayerDock } from "../../components/PlayerDock";
 import { InlineError, SplitPane } from "../../components/Primitives";
+import { ShareClipModal } from "../../components/ShareClipModal";
 import { formatActionError } from "../../lib/actionError";
 import { MeetingChatTab, MeetingMarkersTab, MeetingStateView, RightTabHeader } from "./MeetingAuxTabs";
 import { MeetingDocPanel, type MeetingLeftTab } from "./MeetingDocPanel";
 import { MeetingHeader } from "./MeetingHeader";
 import { playerTimeStore } from "./playerTimeStore";
-import { type EnrollDraft, TranscriptPanel } from "./TranscriptPanel";
+import { type ClipDraft, type EnrollDraft, TranscriptPanel } from "./TranscriptPanel";
 import {
   type ActionErrorState, type ReportActionError,
   useMeetingCrudActions, useMeetingInteractionActions,
@@ -79,7 +80,7 @@ function MeetingRightPane(props: {
   data: ReturnType<typeof useMeetingData>; chatBusy: boolean;
   onTabChange: (tab: "transcript" | "chat" | "markers") => void; onToggleMode: () => void;
   onSendChat: (q: string) => Promise<boolean>; onAddMarker: (tMs: number, note: string) => Promise<boolean>;
-  onSeek: (ms: number) => void; onEnroll: (draft: EnrollDraft) => void;
+  onSeek: (ms: number) => void; onEnroll: (draft: EnrollDraft) => void; onShareClip: (draft: ClipDraft) => void;
 }) {
   return (
     <aside className="flex h-full min-h-0 flex-col bg-[var(--bg-app)]">
@@ -90,9 +91,9 @@ function MeetingRightPane(props: {
       />
       {props.rightTab === "transcript" && (
         <TranscriptPanel
-          transcript={props.data.transcript} speakerColors={props.data.speakerColors}
+          transcript={props.data.transcript} speakerColors={props.data.speakerColors} durationMs={props.data.detail?.duration_ms}
           loading={props.data.transcriptLoading} error={props.data.transcriptError}
-          onRetry={props.data.reloadTranscript} onSeek={props.onSeek} onEnroll={props.onEnroll}
+          onRetry={props.data.reloadTranscript} onSeek={props.onSeek} onEnroll={props.onEnroll} onShareClip={props.onShareClip}
         />
       )}
       {props.rightTab === "chat" && (
@@ -122,11 +123,11 @@ function useFlashToast(meetingId: number) {
 }
 
 function MeetingLoadedModals({
-  meetingId, detail, people, reviewOpen, reviewItems, enrollDraft, onReload, onCloseReview, onCloseEnroll, onFlash,
+  meetingId, detail, people, reviewOpen, reviewItems, enrollDraft, clipDraft, onReload, onCloseReview, onCloseEnroll, onCloseClip, onFlash,
 }: {
   meetingId: number; detail: MeetingDetail; people: PersonItem[]; reviewOpen: boolean;
-  reviewItems: ReturnType<typeof useMeetingData>["reviewItems"]; enrollDraft: EnrollDraft | null;
-  onReload: () => void; onCloseReview: () => void; onCloseEnroll: () => void; onFlash: (m: string) => void;
+  reviewItems: ReturnType<typeof useMeetingData>["reviewItems"]; enrollDraft: EnrollDraft | null; clipDraft: ClipDraft | null;
+  onReload: () => void; onCloseReview: () => void; onCloseEnroll: () => void; onCloseClip: () => void; onFlash: (m: string) => void;
 }) {
   return (
     <>
@@ -136,6 +137,12 @@ function MeetingLoadedModals({
           people={people} fixedMeeting={{ id: meetingId, title: detail.title, duration_ms: detail.duration_ms }}
           initialStartSec={enrollDraft.startSec} initialEndSec={enrollDraft.endSec} initialChannel={enrollDraft.channel}
           onClose={onCloseEnroll} onEnqueued={(msg) => { onCloseEnroll(); onFlash(msg); }}
+        />
+      )}
+      {clipDraft && (
+        <ShareClipModal
+          meetingId={meetingId} detail={detail} initialStartSec={clipDraft.startSec} initialEndSec={clipDraft.endSec}
+          onClose={onCloseClip} onFlash={onFlash}
         />
       )}
     </>
@@ -153,43 +160,44 @@ interface MeetingLoadedShellProps {
   saveMinutes: () => Promise<void>; kickQueue: () => Promise<void>;
 }
 
-function useMeetingLeftTab(meetingId: number, hasScreen: boolean) {
+function useMeetingShellState(meetingId: number, hasScreen: boolean) {
   const [leftTab, setLeftTab] = useState<MeetingLeftTab>("doc");
-  useEffect(() => { setLeftTab("doc"); }, [meetingId]);
+  const [rightTab, setRightTab] = useState<"transcript" | "chat" | "markers">("transcript");
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [enrollDraft, setEnrollDraft] = useState<EnrollDraft | null>(null);
+  const [clipDraft, setClipDraft] = useState<ClipDraft | null>(null);
+  useEffect(() => { setLeftTab("doc"); setEnrollDraft(null); setClipDraft(null); }, [meetingId]);
   useEffect(() => { if (!hasScreen) setLeftTab((cur) => (cur === "screen" ? "doc" : cur)); }, [hasScreen]);
-  return [leftTab, setLeftTab] as const;
+  return { leftTab, setLeftTab, rightTab, setRightTab, reviewOpen, setReviewOpen, enrollDraft, setEnrollDraft, clipDraft, setClipDraft };
 }
 
 function MeetingLoadedShell(p: MeetingLoadedShellProps) {
   const detail = p.data.detail!;
-  const [leftTab, setLeftTab] = useMeetingLeftTab(p.meetingId, detail.has_screen);
-  const [rightTab, setRightTab] = useState<"transcript" | "chat" | "markers">("transcript");
-  const [reviewOpen, setReviewOpen] = useState(false);
-  const [enrollDraft, setEnrollDraft] = useState<EnrollDraft | null>(null);
+  const st = useMeetingShellState(p.meetingId, detail.has_screen);
   const leftPane = (
     <MeetingDocPanel
-      meetingId={p.meetingId} playbackRate={p.playbackRate} leftTab={leftTab} onTabChange={setLeftTab} detail={detail}
+      meetingId={p.meetingId} playbackRate={p.playbackRate} leftTab={st.leftTab} onTabChange={st.setLeftTab} detail={detail}
       transcriptCount={p.data.transcript.length} timeline={p.data.timeline} speakerColors={p.data.speakerColors}
       editingMinutes={p.minutes.editing} minutesDraft={p.minutes.draft} onStartEdit={p.minutes.startEdit}
       onCancelEdit={p.minutes.cancelEdit} onChangeMinutesDraft={p.minutes.changeDraft} onSaveMinutes={() => void p.saveMinutes()}
       onRequestGen={(sp, opts) => void p.crud.requestGen(sp, opts)} onKickQueue={() => void p.kickQueue()} onAcceptProposal={p.inter.acceptProposal}
-      onIgnoreProposal={p.inter.ignoreProposal} onSetActionStatus={(id, st) => void p.inter.setActionStatus(id, st)} onSeek={p.seek}
+      onIgnoreProposal={p.inter.ignoreProposal} onSetActionStatus={(id, s) => void p.inter.setActionStatus(id, s)} onSeek={p.seek} onFlash={p.flash}
     />
   );
   const rightPane = (
     <MeetingRightPane
-      rightTab={rightTab} transcriptMode={p.transcriptMode} data={p.data} chatBusy={p.inter.chatBusy}
-      onTabChange={setRightTab} onToggleMode={p.onToggleTranscriptMode} onSendChat={p.inter.sendChat}
-      onAddMarker={p.inter.addMarker} onSeek={p.seek} onEnroll={setEnrollDraft}
+      rightTab={st.rightTab} transcriptMode={p.transcriptMode} data={p.data} chatBusy={p.inter.chatBusy}
+      onTabChange={st.setRightTab} onToggleMode={p.onToggleTranscriptMode} onSendChat={p.inter.sendChat}
+      onAddMarker={p.inter.addMarker} onSeek={p.seek} onEnroll={st.setEnrollDraft} onShareClip={st.setClipDraft}
     />
   );
   return (
     <div ref={p.onRootEl} className="flex h-full min-w-0 flex-col overflow-hidden">
       <MeetingHeader
-        meetingId={p.meetingId} detail={detail} series={p.series} isCompact={p.isCompact} reviewOpen={reviewOpen} toast={p.toast}
-        onBack={p.onBack} onToggleReview={() => setReviewOpen((v) => !v)} onOpenReview={() => setReviewOpen(true)}
+        meetingId={p.meetingId} detail={detail} series={p.series} isCompact={p.isCompact} reviewOpen={st.reviewOpen} toast={p.toast}
+        onBack={p.onBack} onToggleReview={() => st.setReviewOpen((v) => !v)} onOpenReview={() => st.setReviewOpen(true)}
         onFlash={p.flash} onSaveTitle={p.crud.saveTitle} onSaveSeries={(sid) => void p.crud.saveSeries(sid)}
-        onOpenEnroll={(startSec) => setEnrollDraft({ startSec, endSec: startSec + 5, channel: "R" })}
+        onOpenEnroll={(startSec) => st.setEnrollDraft({ startSec, endSec: startSec + 5, channel: "R" })}
         onReprocess={() => void p.crud.reprocess()} onDeleteScreen={() => void p.crud.deleteScreen()} onDeleteMeeting={() => void p.crud.deleteMeeting()}
       />
       {p.actionError && (
@@ -198,14 +206,15 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
         </div>
       )}
       <MeetingLoadedModals
-        meetingId={p.meetingId} detail={detail} people={p.people} reviewOpen={reviewOpen} reviewItems={p.data.reviewItems}
-        enrollDraft={enrollDraft} onReload={p.data.reloadAfterMutation} onCloseReview={() => setReviewOpen(false)}
-        onCloseEnroll={() => setEnrollDraft(null)} onFlash={p.flash}
+        meetingId={p.meetingId} detail={detail} people={p.people} reviewOpen={st.reviewOpen} reviewItems={p.data.reviewItems}
+        enrollDraft={st.enrollDraft} clipDraft={st.clipDraft} onReload={p.data.reloadAfterMutation}
+        onCloseReview={() => st.setReviewOpen(false)} onCloseEnroll={() => st.setEnrollDraft(null)}
+        onCloseClip={() => st.setClipDraft(null)} onFlash={p.flash}
       />
       <MeetingWorkspaceBody isCompact={p.isCompact} splitRatio={p.data.splitRatio} onSplitChange={p.data.onSplitChange} leftPane={leftPane} rightPane={rightPane} />
       <PlayerDock
         meetingId={p.meetingId} durationMs={detail.duration_ms || 0} seekToMs={p.seekTarget.ms} seekNonce={p.seekTarget.nonce}
-        playbackRate={p.playbackRate} onChangeRate={p.onChangeRate} shortcutsEnabled={!reviewOpen && !p.minutes.editing && !enrollDraft}
+        playbackRate={p.playbackRate} onChangeRate={p.onChangeRate} shortcutsEnabled={!st.reviewOpen && !p.minutes.editing && !st.enrollDraft && !st.clipDraft}
       />
     </div>
   );

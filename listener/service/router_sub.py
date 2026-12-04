@@ -25,8 +25,9 @@ def dispatch_meeting_proposals(rt: ServiceRuntime, method: str, mid: int, rest: 
     raise KeyError("sub-rota de propostas desconhecida")
 
 
-def dispatch_meeting_screen(rt: ServiceRuntime, method: str, mid: int, rest: list[str]) -> Any:
-    from . import media_stream, meetings_api, screen_chapters_api
+def dispatch_meeting_screen(rt: ServiceRuntime, method: str, mid: int, rest: list[str],
+                            query: dict[str, str] | None = None) -> Any:
+    from . import clip_api, media_stream, meetings_api, screen_chapters_api
 
     if not rest and method == "DELETE":
         return meetings_api.delete_meeting_screen(rt, mid)
@@ -38,7 +39,20 @@ def dispatch_meeting_screen(rt: ServiceRuntime, method: str, mid: int, rest: lis
         return screen_chapters_api.list_meeting_screen_chapters(rt, mid)
     if len(rest) == 3 and rest[0] == "chapters" and rest[2] == "thumb" and method == "GET":
         return screen_chapters_api.get_meeting_screen_chapter_thumb(rt, mid, parse_int(rest[1]))
+    if rest == ["frame"] and method == "GET":
+        return clip_api.get_meeting_screen_frame(rt, mid, query or {})
     raise KeyError("sub-rota de tela desconhecida")
+
+
+def dispatch_meeting_clip(rt: ServiceRuntime, method: str, mid: int, rest: list[str],
+                          query: dict[str, str], body: dict[str, Any]) -> Any:
+    from . import clip_api
+
+    if rest == ["quote"] and method == "GET":
+        return clip_api.get_meeting_clip_quote(rt, mid, query)
+    if rest == ["export"] and method == "POST":
+        return clip_api.post_meeting_clip_export(rt, mid, body)
+    raise KeyError("sub-rota de recorte desconhecida")
 
 
 def dispatch_review(rt: ServiceRuntime, method: str, mid: int, rest: list[str], body: dict[str, Any]) -> Any:
@@ -131,6 +145,7 @@ def dispatch_series(rt: ServiceRuntime, method: str, rest: list[str], body: dict
 
 
 __all__ = [
+    "dispatch_meeting_clip",
     "dispatch_meeting_proposals",
     "dispatch_meeting_screen",
     "dispatch_minutes_templates",

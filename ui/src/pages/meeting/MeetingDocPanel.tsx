@@ -313,6 +313,7 @@ export function MeetingDocPanel(props: {
   onRequestGen: RequestGenFn; onKickQueue: () => void;
   onAcceptProposal: (p: ActionProposalItem) => Promise<void>; onIgnoreProposal: (p: ActionProposalItem) => Promise<void>;
   onSetActionStatus: (actionId: number, status: "aberta" | "feita" | "descartada") => void; onSeek: (tMs: number) => void;
+  onFlash?: (msg: string) => void;
 }) {
   const { selectedTemplate, setSelectedTemplate, visual, minutesGenOpts } = useMinutesVisualState(props.meetingId, props.detail);
 
@@ -327,7 +328,7 @@ export function MeetingDocPanel(props: {
       />
       {props.leftTab === "screen" ? (
         <div className="flex min-h-0 flex-1 flex-col">
-          <MeetingScreenPanel meetingId={props.meetingId} playbackRate={props.playbackRate} onSeek={props.onSeek} />
+          <MeetingScreenPanel meetingId={props.meetingId} playbackRate={props.playbackRate} onSeek={props.onSeek} onFlash={props.onFlash} />
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">

@@ -9,6 +9,7 @@ from weakref import WeakKeyDictionary
 
 from ..config.defaults import SPECS
 from .router_sub import (
+    dispatch_meeting_clip,
     dispatch_meeting_proposals,
     dispatch_meeting_screen,
     dispatch_minutes_templates,
@@ -221,7 +222,9 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
     if sub == "waveform" and method == "GET":
         return media_stream.get_meeting_waveform(rt, mid, query)
     if sub == "screen":
-        return dispatch_meeting_screen(rt, method, mid, rest[2:])
+        return dispatch_meeting_screen(rt, method, mid, rest[2:], query)
+    if sub == "clip":
+        return dispatch_meeting_clip(rt, method, mid, rest[2:], query, body)
     if sub == "review":
         return dispatch_review(rt, method, mid, rest[2:], body)
     if sub == "proposals":

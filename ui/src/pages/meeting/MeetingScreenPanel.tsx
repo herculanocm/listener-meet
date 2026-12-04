@@ -1,8 +1,10 @@
 import type React from "react";
-import { useRef } from "react";
-import { AlertTriangle, Maximize2, Minimize2, MonitorOff, RotateCw, SkipBack, SkipForward } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertTriangle, Camera, Maximize2, Minimize2, MonitorOff, RotateCw, SkipBack, SkipForward } from "lucide-react";
 import type { ScreenChunkMeta } from "../../api/types";
 import { Button, EmptyState, InlineError, Skeleton } from "../../components/Primitives";
+import { formatActionError } from "../../lib/actionError";
+import { copyImageBlob, fetchAuthBlob } from "../../lib/clipboard";
 import { formatStamp } from "../../lib/format";
 import { playerTimeStore, type PlayerTimeStore } from "./playerTimeStore";
 import { ScreenChaptersStrip } from "./ScreenChaptersStrip";
@@ -14,14 +16,15 @@ export interface MeetingScreenPanelProps {
   meetingId: number;
   playbackRate: number;
   onSeek: (tMs: number) => void;
+  onFlash?: (msg: string) => void;
   timeStore?: PlayerTimeStore;
 }
 
 function ScreenHeader({
-  activeChunk, activeIndex, totalChunks, isFullscreen, onToggleFullscreen,
+  activeChunk, activeIndex, totalChunks, isFullscreen, copyingFrame, onCopyFrame, onToggleFullscreen,
 }: {
   activeChunk: ScreenChunkMeta | null; activeIndex: number; totalChunks: number;
-  isFullscreen: boolean; onToggleFullscreen: () => void;
+  isFullscreen: boolean; copyingFrame: boolean; onCopyFrame: () => void; onToggleFullscreen: () => void;
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-xs leading-4 text-[var(--text-secondary)]">
@@ -36,10 +39,16 @@ function ScreenHeader({
           </>
         ) : <span>Tela desligada · {totalChunks} {totalChunks === 1 ? "trecho" : "trechos"}</span>}
       </div>
-      <Button size="sm" variant="secondary" data-testid="screen-fullscreen-btn" onClick={onToggleFullscreen}>
-        {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-        {isFullscreen ? "Sair da tela cheia" : "Tela cheia"}
-      </Button>
+      <div className="flex items-center gap-1.5">
+        <Button size="sm" variant="secondary" data-testid="screen-copy-frame" disabled={!activeChunk || copyingFrame} onClick={onCopyFrame}>
+          <Camera className="h-3.5 w-3.5" />
+          {copyingFrame ? "Copiando…" : "Copiar print"}
+        </Button>
+        <Button size="sm" variant="secondary" data-testid="screen-fullscreen-btn" onClick={onToggleFullscreen}>
+          {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          {isFullscreen ? "Sair da tela cheia" : "Tela cheia"}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -103,14 +112,48 @@ function ScreenOverlay({
   );
 }
 
-// Reprodutor de tela sincronizado com o PlayerDock via playerTimeStore (F6.8)
-export function MeetingScreenPanel({ meetingId, playbackRate, onSeek, timeStore = playerTimeStore }: MeetingScreenPanelProps) {
+function useCopyScreenFrame(
+  meetingId: number, activeChunk: ScreenChunkMeta | null, timeStore: PlayerTimeStore, onFlash?: (msg: string) => void,
+) {
+  const [copying, setCopying] = useState(false);
+  const [copyError, setCopyError] = useState("");
+  const acRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setCopyError("");
+    return () => { acRef.current?.abort(); };
+  }, [meetingId]);
+  const copyFrame = async () => {
+    if (!activeChunk || copying) return;
+    acRef.current?.abort();
+    const ac = new AbortController();
+    acRef.current = ac;
+    setCopying(true); setCopyError("");
+    const cur = Math.round(timeStore.get().currentMs);
+    const maxT = Math.max(activeChunk.t_start_ms, activeChunk.t_end_ms - 1);
+    const tMs = Math.max(activeChunk.t_start_ms, Math.min(cur, maxT));
+    try {
+      const { blob, filename } = await fetchAuthBlob(`/api/meetings/${meetingId}/screen/frame?t_ms=${tMs}&format=png`, { signal: ac.signal });
+      if (ac.signal.aborted) return;
+      const res = await copyImageBlob(blob, filename || `print-${meetingId}-${Math.floor(tMs / 1000)}s.png`);
+      if (!ac.signal.aborted) onFlash?.(res === "copied" ? "Print copiado para a área de transferência" : "Print salvo como PNG");
+    } catch (err) {
+      if (!ac.signal.aborted && !((err instanceof Error || err instanceof DOMException) && err.name === "AbortError")) {
+        setCopyError(formatActionError("copiar o print da tela", err));
+      }
+    } finally { if (acRef.current === ac) setCopying(false); }
+  };
+  return { copying, copyError, copyFrame };
+}
+
+// Reprodutor de tela sincronizado com o PlayerDock via playerTimeStore (F6.8, F6.13)
+export function MeetingScreenPanel({ meetingId, playbackRate, onSeek, onFlash, timeStore = playerTimeStore }: MeetingScreenPanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const { chunks, loading, error, urlNonce, reload, bumpUrlNonce } = useScreenChunks(meetingId);
   const { isFullscreen, toggle } = useFullscreen(containerRef);
   const { view, decodeError, setDecodeError, onVideoRef, onLoadedMetadata, onError } = useScreenVideoSync(
     meetingId, chunks, playbackRate, urlNonce, timeStore,
   );
+  const { copying, copyError, copyFrame } = useCopyScreenFrame(meetingId, view.activeChunk, timeStore, onFlash);
 
   if (loading && chunks.length === 0) return <div className="p-4"><Skeleton lines={6} /></div>;
   if (error && chunks.length === 0) return <div className="p-4"><InlineError message={error} onRetry={reload} /></div>;
@@ -125,9 +168,10 @@ export function MeetingScreenPanel({ meetingId, playbackRate, onSeek, timeStore 
   return (
     <div ref={containerRef} className="flex h-full min-h-0 flex-1 flex-col bg-[var(--bg-layer)]">
       <ScreenHeader
-        activeChunk={view.activeChunk} activeIndex={view.activeIndex}
-        totalChunks={chunks.length} isFullscreen={isFullscreen} onToggleFullscreen={toggle}
+        activeChunk={view.activeChunk} activeIndex={view.activeIndex} totalChunks={chunks.length}
+        isFullscreen={isFullscreen} copyingFrame={copying} onCopyFrame={() => void copyFrame()} onToggleFullscreen={toggle}
       />
+      {copyError && <div className="border-b border-[var(--border)] px-3 py-2"><InlineError message={copyError} onRetry={() => void copyFrame()} /></div>}
       <div className="relative flex min-h-48 flex-1 items-center justify-center overflow-hidden bg-[var(--bg-app)]">
         <video
           ref={onVideoRef} muted playsInline preload="metadata" data-testid="screen-video"
