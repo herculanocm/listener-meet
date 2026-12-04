@@ -1,122 +1,191 @@
 # listener-meet
 
-Gravador de reuniões para Windows, de código aberto (MIT). Grava Teams, Meet, Zoom ou qualquer app, sem bot na
-chamada e sem ligar nada na plataforma. Identifica quem fala por perfil de voz, transcreve na sua máquina e gera a ata
-com a LLM que você escolher (Gemini, Claude ou GPT). Tudo fica num banco SQLite no seu computador.
+Gravador de reuniões desktop para Windows, de código aberto (MIT), construído em **Python 3.12 + SQLite** no core e
+**Tauri v2 + React** no Workspace. Grava Teams, Meet, Zoom ou qualquer app sem bot na chamada e sem ligar nada na
+plataforma. Identifica quem fala por perfil de voz, transcreve na sua própria máquina (só CPU, sem GPU), captura a tela
+opcionalmente e gera atas com evidência usando a LLM que você escolher (**Gemini**, **Claude** ou **GPT**). Tudo fica
+num banco SQLite local no seu computador.
 
-![A ata de uma reunião de exemplo: cada decisão leva ao minuto da fala que a sustenta](docs/tela-ata.png)
+![Workspace do listener-meet v0.33: ata por modelo técnico com citações clicáveis, série vinculada, opção Incluir telas, ações, transcrição por falante e player com forma de onda](docs/tela-ata.png)
+
+## Novidades da versão 0.33.0
+
+- **Workspace moderno (Tauri v2 + React):** temas claro e escuro, Split View redimensionável, paleta de comandos
+  (`Ctrl+K`), revisão de vozes inline, abertura de reuniões em janela avulsa e ilha flutuante fora da captura de tela.
+- **Reprodução da tela gravada e capítulos visuais:** assista à tela sincronizada ao áudio na aba **Tela** (com **Tela
+  cheia**), navegue por capítulos automáticos de troca de slide extraídos em CPU pura e inclua opcionalmente até 8
+  quadros-chave na geração da ata (**Incluir telas**).
+- **Recorte de trecho e print rápido para compartilhar:** copie o print exato da tela em 1 clique na aba **Tela**
+  (**Copiar print**) ou abra **Compartilhar / recortar trecho…** na transcrição para copiar o trecho citado com
+  timestamps, copiar o print, ouvir a prévia ou exportar recortes **MP3** e **MP4** de até 10 minutos.
+- **Modelos de ata por tipo de reunião:** cinco modelos embutidos e editáveis (*Padrão*, *1:1*, *Alinhamento técnico*,
+  *Cliente / Comercial* e *Entrevista*) no Pré-voo, na aba *Resumo & Ata* e em *Configurações -> Prompts*.
+- **Séries e projetos recorrentes:** agrupe reuniões recorrentes para pré-preencher participantes, glossário histórico
+  local e modelo de ata no Pré-voo, e filtre *Reuniões*, *Ações* e *Perguntar à base* por série.
+- **Re-identificação retroativa e saúde de vozes:** reaplique perfis confirmados em reuniões antigas sem re-rodar o
+  pyannote, confirme sugestões em lote e detecte amostras de voz suspeitas com invalidação não-destrutiva.
+- **Áudio resiliente e troca de fone sem corte:** reconexão automática se o microfone ou fone desconectar durante a
+  gravação e seleção de saída de áudio direto no player.
+
+## Tour pela interface
+
+### Reprodução da tela e capítulos visuais
+
+A aba **Tela** sincroniza o vídeo gravado (`libx264` em CPU pura) com o player e a transcrição, extrai miniaturas nos
+momentos de troca de slide e traz o botão **Copiar print** direto no cabeçalho:
+
+![Aba Tela do listener-meet com reprodutor sincronizado, botão Copiar print, Tela cheia e faixa horizontal de capítulos visuais clicáveis](docs/tela-capitulos.png)
+
+### Compartilhar e recortar trecho
+
+Pelo menu de contexto ou ao passar o mouse sobre qualquer fala da transcrição, o modal **Compartilhar trecho** permite
+ajustar início e fim, ouvir a prévia, copiar o texto formatado com citação, copiar o print da tela ou baixar um recorte
+**MP3** ou **MP4**:
+
+![Modal Compartilhar trecho exibindo citação formatada, print da tela no instante do trecho e botões para ouvir, copiar texto, copiar print e exportar MP3 ou MP4](docs/tela-recorte.png)
+
+### Perguntar à base e Séries (modo escuro)
+
+Combine consultas SQL somente leitura com busca híbrida (palavras + vetores locais) sobre todo o histórico, filtrando
+por **Série** ou pessoa, com links diretos para o minuto exato de cada reunião e inspeção dos dados consultados (**Ver
+dados**):
+
+![Tela Perguntar à base em modo escuro filtrada por série, com resposta estruturada, chips clicáveis para o minuto exato da reunião e botão Ver dados](docs/tela-perguntar.png)
+
+### Pessoas & Vozes — perfis, saúde de amostras e reaplicação retroativa
+
+Cada pessoa ganha um perfil de voz que melhora a cada confirmação. O painel sinaliza automaticamente amostras
+discrepantes (**amostra suspeita**) e permite reaplicar novos perfis em reuniões antigas com **Reaplicar vozes**:
+
+![Tela Pessoas & Vozes exibindo perfis com contagem de amostras, botão Reaplicar vozes e alerta de amostra suspeita](docs/tela-pessoas.png)
 
 ## O que ele faz
-- **Dois canais.** O seu microfone e o áudio do app da reunião são gravados separados. Se você entra numa chamada e
-  esquece de gravar, o app avisa.
-- **Quem falou.** A diarização é do pyannote, e cada pessoa ganha um perfil de voz que melhora a cada confirmação: você
-  confirma uma vez e, nas próximas reuniões, ele reconhece a voz.
-- **Transcrição local.** Whisper (faster-whisper) só com CPU, sem placa de vídeo, processando em segundo plano ao fim da
-  reunião.
-- **Ata com evidência.** Decisões, ações (com dono e prazo) e destaques. Cada item aponta o trecho e o minuto da fala
-  que o sustenta, e o item sem citação válida fica marcado como sem evidência.
-- **Perguntar às reuniões.** Perguntas sobre todas as reuniões, respondidas com links para a reunião e o minuto. A
-  busca é por palavra e por sentido (a busca local, depois de baixada, não custa nada nem precisa de rede).
-- **LLM que você escolhe.** Gemini, Claude ou GPT: trocar é configuração. Os prompts, os esquemas da ata e a validação
-  das respostas são do projeto, não do provedor.
+
+- **Dois canais + tela opcional.** Seu microfone e o áudio do app da reunião são gravados separados no mesmo relógio;
+  a tela do monitor escolhido pode ser gravada junto a 1 fps (~33 MB/h). Se você entra numa chamada e esquece de gravar,
+  o app avisa.
+- **Identificação por voz local.** Diarização com pyannote em CPU pura, revisão guiada inline com atalhos de teclado,
+  re-identificação retroativa em reuniões antigas e diagnóstico de saúde das amostras.
+- **Transcrição local.** Whisper (`faster-whisper` `int8`) só com CPU, sem placa de vídeo, processando na fila em
+  segundo plano ao fim da reunião (pausando automaticamente se outra gravação começar).
+- **Atas com evidência e modelos.** Decisões, ações (com dono, prazo e reconciliação entre reuniões) e resumos por
+  modelo editável. Cada item aponta o minuto exato da fala que o sustenta e pode usar quadros da tela gravada.
+- **Séries e Perguntar à base.** Organize reuniões recorrentes com briefing e glossário histórico local, e faça
+  perguntas em linguagem natural sobre todo o histórico com busca híbrida (FTS5 + embeddings locais) e citações
+  clicáveis.
+- **Exportação completa e recortes.** Exporte reuniões inteiras em `.md`, `.docx`, `.mp3` e `.mp4` (com tela e legendas
+  `mov_text`), ou compartilhe trechos curtos e prints direto da interface.
+- **LLM trocável.** Gemini, Claude ou GPT: trocar é configuração. Prompts, esquemas de validação e controle de custo são
+  do projeto, não do provedor.
 
 ## Apoie o listener-meet
+
 O listener-meet é gratuito, de código aberto e feito por uma pessoa só. Se ele te poupa tempo, um gesto simbólico ajuda
 a manter tudo funcionando e a trazer novidades:
 
 - **Pix:** R$ 0,99, ou o valor que você quiser, para a chave `herculanocm@outlook.com`.
 - **PayPal:** US$ 0,20 para `herculanocm@outlook.com`, pelo "Enviar dinheiro" do PayPal.
 
-O app traz o mesmo convite em "Apoiar o projeto…", na bandeja; em "Apoie o projeto", no Sobre; e em "Apoiar o
-listener-meet", no rodapé do Histórico. Uma estrela no repositório e indicar o projeto a quem vive em reunião também
-ajudam. Obrigado de verdade!
+O app traz o mesmo convite em **Configurações -> Armazenamento & Sobre**. Uma estrela no repositório e indicar o projeto
+a quem vive em reunião também ajudam. Obrigado de verdade!
 
 ## Seus dados
-- Áudio, transcrições, perfis de voz e configurações ficam no SQLite do app, numa pasta que você escolhe. O áudio fica
-  em FLAC, num arquivo por mês.
-- Por padrão, só o texto da reunião vai para a LLM escolhida; o áudio só sai se você ligar a opção.
-- Nada é apagado sozinho: só você apaga.
+
+- Áudio (FLAC por mês), tela gravada opcional (pedaços MP4 no SQLite), transcrições, capítulos, perfis de voz e
+  configurações ficam no SQLite local, numa pasta que você escolhe.
+- Por padrão, só o texto da reunião vai para a LLM escolhida; quadros-chave da tela só são enviados quando a opção
+  **Incluir telas** está ativa, e áudio bruto só sai se você habilitar explicitamente.
+- Nada é apagado sozinho: só você apaga (inclusive é possível apagar só a tela de uma reunião mantendo áudio e ata).
+- As respostas de mídia e prints do serviço local usam `Cache-Control: no-store`, e arquivos temporários de recorte são
+  removidos imediatamente após a exportação.
 - As chaves de API ficam no banco, em texto aberto: mantenha a pasta do banco fora do OneDrive e do git.
 - Grave só com o consentimento de quem participa da reunião.
 
 ## O que você precisa
-- Windows 11, onde o app é desenvolvido e testado. Linux e macOS estão no plano (F7).
-- Python 3.12 e uma CPU comum (sem necessidade de GPU dedicada).
-- O token gratuito do Hugging Face, para o pyannote identificar quem fala, e a chave da LLM, para a ata. O assistente
-  da primeira abertura mostra onde conseguir os dois.
+
+- Windows 11, onde o app é desenvolvido e testado. Linux e macOS estão no plano (`F7`).
+- Python 3.12, Node.js (para compilar a interface React em `ui/`) e uma CPU comum (sem necessidade de GPU dedicada).
+- O token gratuito do Hugging Face (para o pyannote identificar quem fala) e a chave da LLM (para atas e perguntas). O
+  assistente da primeira abertura guia onde configurar ambos.
 
 ## Rodar (Windows)
 
 ```powershell
-# venv Python 3.12 no checkout, com a stack travada do Windows (versões provadas nesta máquina; D-050)
+# venv Python 3.12 no checkout, com a stack travada do Windows (versões provadas na máquina alvo; D-050)
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements\windows.txt
 .venv\Scripts\python.exe -m pip install -e . --no-deps
-# compilar a interface uma vez (ou usar a casca Tauri em ui/src-tauri/) e abrir pelo navegador local:
-cd ui && npm install && npm run build && cd ..
+# compilar o Workspace React uma vez (ou usar a casca Tauri em ui/src-tauri/) e abrir pelo navegador local:
+cd ui; npm install; npm run build; cd ..
 .venv\Scripts\python.exe -m listener --service --open-browser
 ```
 
-Sem a stack de ML (só captura, fila e LLM): `pip install -e .[dev,win32,llm]`; a busca local e o .docx (F5.1) pedem
-também `[local,docx]` (o lock já traz os dois), e a busca local se baixa em Configurações › Busca (135 MB). Para
-atualizar o lock, o comando está no cabeçalho de `requirements/windows.txt` (ele usa o próprio lock como restrição:
-versão nova só entra de propósito).
+Sem a stack de ML (só captura, fila e LLM): `pip install -e ".[dev,win32,llm]"`; a busca local e o `.docx` pedem também
+`[local,docx]` (o lock do Windows já traz os dois), e o modelo de busca local pode ser preparado em **Configurações ->
+Busca & Banco**. Para atualizar o lock, o comando está no cabeçalho de `requirements/windows.txt`.
 
-Na primeira vez abre o assistente (seus dados, pasta do banco, chaves e teste do microfone). Depois: ícone na bandeja,
-`Ctrl+Alt+Shift+R` abre o "Antes de gravar" e `Ctrl+Alt+Shift+H` o Histórico (busca, ações abertas e perguntas sobre
-todas as reuniões; a reunião aberta tem a linha do tempo por falante e salva .docx). Gravar mostra o widget flutuante
-(pausar, marcador com nota, mudo global, parar, cancelar). O log fica no arquivo escolhido na primeira abertura, com o
-nível editável nas Configurações. Para o desenvolvimento: `--selftest` (grava alguns segundos sem interface) e
-`--check <pasta do banco>` (relatório de continuidade de cada gravação, tela, índice da busca e identidade).
+### Atalhos e utilitários
+
+- `Ctrl+K`: paleta de comandos global (buscar reuniões, abrir telas, trocar tema, iniciar gravação).
+- `Ctrl+Alt+Shift+R`: abrir Pré-voo / iniciar gravação · `Ctrl+Alt+Shift+H`: abrir Workspace/Histórico.
+- `Ctrl+Alt+Shift+P` (pausar/retomar) · `Ctrl+Alt+Shift+M` (marcador com nota) · `Ctrl+Alt+Shift+U` (mudo) ·
+  `Ctrl+Alt+Shift+S` (parar). Todos são editáveis em **Configurações -> Atalhos**.
+- Durante a gravação, a ilha flutuante permanece fora da captura de tela e permite trocar microfone/saída sem parar.
+- Diagnóstico pelo terminal: `python -m listener --selftest` (grava alguns segundos sem interface) e `python -m listener
+  --check <pasta do banco>` (relatório de continuidade das gravações, tela, índice de busca e identidade).
 
 ## Gerar o executável e o zip (Windows)
-O pacote integrado sai numa pasta (`--onedir`), montado por `scripts/build_exe.py` + `scripts/build_tauri.py` (D-069,
-D-127): a casca nativa Tauri v2 (`listener-meet.exe`, com o Workspace em React/Vite embutido via `custom-protocol`) e o
-sidecar do core Python (`listener-meet-core.exe`, PyInstaller `--onedir --windowed`), em vez de um arquivo único que se
-descompactaria a cada abertura.
 
-Com dois cliques em `gerar-exe.bat`, na raiz, saem os dois passos abaixo (as ferramentas pelo lock e o build com
-`--zip`) e a janela fica aberta com o resultado; pelo terminal, ele volta direto.
+O pacote integrado sai numa pasta (`--onedir`), montado por `scripts/build_exe.py` + `scripts/build_tauri.py` (`D-069`,
+`D-127`): a casca nativa Tauri v2 (`listener-meet.exe`, com o Workspace React/Vite embutido via `custom-protocol`) e o
+sidecar do core Python (`listener-meet-core.exe`, PyInstaller `--onedir --windowed`), sem descompactação lenta a cada
+abertura.
+
+Com dois cliques em `gerar-exe.bat`, na raiz, saem os dois passos abaixo (ferramentas pelo lock e build com `--zip`):
 
 ```powershell
 # uma vez (o gerar-exe.bat pula o pip install automaticamente quando as ferramentas do lock ja estao no venv):
 .venv\Scripts\python.exe -m pip install -r requirements\build-windows.txt
-# compila frontend Vite + casca Tauri v2 e sidecar PyInstaller em paralelo (reaproveita cache incremental; --clean para
-# reconstrucao limpa; --low-priority para rodar abaixo do normal; com --zip, recusa mudanca sem commit):
+# compila frontend Vite + casca Tauri v2 e sidecar PyInstaller em paralelo (--clean para reconstrucao limpa;
+# --low-priority para rodar abaixo do normal; com --zip, recusa mudanca sem commit):
 .venv\Scripts\python.exe scripts\build_exe.py --zip
 ```
 
 - O app fica em `build\exe\dist\listener-meet\listener-meet.exe` (ao lado de `listener-meet-core.exe` e `_internal\`).
-  Sem o `--zip`, o build sai só com a pasta.
-- Para compartilhar, use o `build\exe\listener-meet-<versão>-win64.zip`, com a pasta inteira (~350 MB): o `.exe`
-  sozinho não roda.
+- Para compartilhar, use o `build\exe\listener-meet-<versão>-win64.zip` com a pasta inteira (~350 MB): o `.exe` sozinho
+  não roda.
 - Feche o app antes: com ele ou um worker aberto, o build recusa e a pasta antiga fica intacta.
-- A versão vem de `listener/__init__.py`, e o commit do build aparece no Sobre (D-081).
+- A versão vem de `listener/__init__.py` (`0.33.0`), e o commit do build aparece em **Configurações -> Armazenamento &
+  Sobre** (`D-081`).
 
 ## Como contribuir
-Este repositório segue **Spec-Driven Development**: nenhum código existe sem uma spec aprovada pelo dono. Comece por
-uma issue com o problema ou a ideia; a mudança vira uma spec em `specs/features/` (o modelo está em `specs/README.md`)
-e o código vem depois da aprovação.
 
-- Pessoas e LLMs: comecem por [AGENTS.md](AGENTS.md) (regras, comandos, mapa do código e o que ler).
-- O que o sistema é: [ARCHITECTURE.md](ARCHITECTURE.md).
-- O que não se negocia: [specs/01-clausulas.md](specs/01-clausulas.md) (as cláusulas do projeto).
-- O estado e o que fazer agora: [specs/backlog.md](specs/backlog.md).
-- O que cada versão entregou: [CHANGELOG.md](CHANGELOG.md).
+Este repositório segue **Spec-Driven Development**: nenhum código existe sem uma spec aprovada pelo dono. Comece por
+uma issue com o problema ou a ideia; a mudança vira uma spec em `specs/features/` (modelo em `specs/README.md`) e o
+código vem depois da aprovação.
+
+- Pessoas e LLMs: comecem por [AGENTS.md](AGENTS.md) (regras, comandos, mapa do código e ordem de leitura).
+- Arquitetura do sistema: [ARCHITECTURE.md](ARCHITECTURE.md).
+- O que não se negocia: [specs/01-clausulas.md](specs/01-clausulas.md) (cláusulas do projeto).
+- Estado atual e pendências: [specs/backlog.md](specs/backlog.md).
+- Histórico detalhado de versões: [CHANGELOG.md](CHANGELOG.md).
 
 Frentes abertas para quem quiser ajudar:
-- **Linux e macOS** (F7): o que depende do sistema operacional fica em `listener/platform/<os>/`.
-- **Tradução da interface**: hoje os textos são fixos em português.
-- **Testes de verdade** em outras máquinas, microfones e apps de reunião.
-- **Outros provedores** de LLM e de busca por sentido: a camada em `listener/llm/` é agnóstica.
+- **Linux e macOS (`F7`):** tudo que depende do sistema operacional fica isolado em `listener/platform/<os>/`.
+- **Tradução da interface:** hoje os textos da UI são fixos em português.
+- **Testes de verdade** em outras máquinas, headsets, monitores HiDPI e apps de reunião.
+- **Outros provedores** de LLM e embeddings: a camada em `listener/llm/` é agnóstica.
 
-Testes (qualquer sistema, com a plataforma simulada): `python -m pytest -q` roda a parte rápida e `python -m pytest -q
---tudo` a suíte inteira (antes de commitar); lint e tipos: `ruff check .` e `mypy`. No Linux, a captura
-precisa da `libportaudio2`.
+Verificações (qualquer sistema, com fakes `LISTENER_PIPELINE=fake` e `LISTENER_LLM=fake`):
+- Testes rápidos: `python -m pytest -q` · suíte inteira: `python -m pytest -q --tudo -n 4 --dist loadgroup`.
+- Lint e tipos: `ruff check .` · `mypy listener tests` · `mypy --platform linux listener tests`.
+- Interface (`ui/`): `npm run typecheck` · `npm run build` · `npm run probe` (sondas de layout, contraste, budget e
+  fluxos CDP). No Linux, a captura precisa da `libportaudio2`.
 
 ## Licença
+
 O código deste repositório é MIT ([LICENSE](LICENSE)).
 
-Atenção ao distribuir o executável: o pacote gerado leva bibliotecas de terceiros, cada uma com a própria licença.
-Em especial, o FFmpeg que vem com o PyAV traz o `libx264`, que é GPL: quem redistribui o `.exe` ou o zip precisa
-cumprir também essa licença.
+Atenção ao distribuir o executável: o pacote gerado leva bibliotecas de terceiros, cada uma com a própria licença. Em
+especial, o FFmpeg que vem com o PyAV traz o `libx264`, que é GPL: quem redistribui o `.exe` ou o zip precisa cumprir
+também essa licença.
