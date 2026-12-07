@@ -102,7 +102,12 @@ def is_file_writable(path: Path) -> bool:
         return False
 
 
-def build_tools_satisfied(req_file: Path) -> bool:
+def _version_matches(actual: str, expected: str) -> bool:
+    """Aceita sufixo local `+cpu` quando o lock não fixa sufixo (ex.: `torch==2.8.0` vs `2.8.0+cpu`)."""
+    return actual == expected or ("+" not in expected and actual.split("+", 1)[0] == expected)
+
+
+def build_tools_satisfied(req_file: Path, *, check_pkg: str | None = None) -> bool:
     """True quando todas as distribuições pinadas (`pkg==ver`) em `req_file` já estão instaladas no venv."""
     if not req_file.is_file():
         return False
@@ -113,19 +118,61 @@ def build_tools_satisfied(req_file: Path) -> bool:
             continue
         pkg, expected = (part.strip() for part in line.split("==", 1))
         try:
-            if metadata.version(pkg) != expected:
+            if not _version_matches(metadata.version(pkg), expected):
                 return False
         except metadata.PackageNotFoundError:
             return False
         checked += 1
+    if check_pkg is not None:
+        try:
+            metadata.version(check_pkg)
+        except metadata.PackageNotFoundError:
+            return False
     return checked > 0
+
+
+def ui_deps_satisfied(ui_dir: Path) -> bool:
+    """True quando `ui/node_modules` existe e satisfaz as dependências não-opcionais de `ui/package-lock.json`."""
+    nm = ui_dir / "node_modules"
+    hidden_lock = nm / ".package-lock.json"
+    if not nm.is_dir() or not (nm / ".bin").is_dir() or not hidden_lock.is_file():
+        return False
+    src_lock = ui_dir / "package-lock.json"
+    if not src_lock.is_file():
+        return True
+    try:
+        wanted = json.loads(src_lock.read_text(encoding="utf-8")).get("packages")
+        installed = json.loads(hidden_lock.read_text(encoding="utf-8")).get("packages")
+    except (OSError, ValueError):
+        return False
+    if not isinstance(wanted, dict) or not isinstance(installed, dict):
+        return False
+    for path, meta in wanted.items():
+        if not path or not isinstance(meta, dict) or meta.get("optional"):
+            continue
+        cur = installed.get(path)
+        if not isinstance(cur, dict) or cur.get("version") != meta.get("version"):
+            return False
+    return True
+
+
+def check_tauri_prereqs(root: Path) -> str | None:
+    """Valida `ui/node_modules`, `npm` e `cargo` antes de iniciar o PyInstaller; devolve motivo ou None."""
+    if not (root / "ui" / "node_modules").is_dir():
+        return "build_tauri: ui/node_modules ausente (rode `cd ui && npm ci` ou `gerar-exe.bat`)"
+    for finder in (find_npm, find_cargo):
+        try:
+            finder()
+        except FileNotFoundError as e:
+            return str(e)
+    return None
 
 
 def build_tauri_shell(root: Path, out: Path) -> tuple[Path, float]:
     """Compila frontend Vite (`ui/`) e casca Tauri release (`--features custom-protocol`); retorna `(exe, segundos)`."""
     t0 = time.perf_counter()
-    if not (root / "ui" / "node_modules").is_dir():
-        raise FileNotFoundError("build_tauri: ui/node_modules ausente (rode `cd ui && npm install` antes)")
+    if err := check_tauri_prereqs(root):
+        raise FileNotFoundError(err)
     npm = find_npm()
     cargo = find_cargo()
     subprocess.run([npm, "run", "build"], cwd=str(root / "ui"), check=True)  # noqa: S603

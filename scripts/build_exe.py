@@ -327,6 +327,7 @@ def build(version: str, dist: Path = DIST, out: Path = OUT, run: Callable[[list[
         old = move_aside(dist)
     except (InterruptedBuildError, OSError) as e:
         return refuse(str(e) if isinstance(e, InterruptedBuildError) else REFUSAL)
+    default_ui = build_ui is None
     if build_ui is None:
         from scripts.build_tauri import build_tauri_shell as build_ui
     stage_core = out / "work" / "pyinstaller-dist" / CORE_NAME
@@ -334,17 +335,25 @@ def build(version: str, dist: Path = DIST, out: Path = OUT, run: Callable[[list[
     t0 = time.perf_counter()
     code, ok, failed, pyi_s, tauri_s = 1, False, [], 0.0, 0.0
     try:
-        prepared = prepare(version, stamp, clean) if clean else prepare(version, stamp)
-        failed = prepared.failed
-        need_clean = clean or bool(getattr(prepared, "clean_needed", False))
-        cmd = pyinstaller_command(prepared.launcher, prepared.icon, prepared.version_file, prepared.dists,
-                                  prepared.stamp_file, distpath=stage_core.parent, clean=need_clean)
-        code, pyi_s, tauri_exe, tauri_s = _run_parallel(run, cmd, build_ui, out)
-        if code == 0 and (stage_core / CORE_EXE).is_file() and tauri_exe is not None and tauri_exe.is_file():
-            shutil.copy2(tauri_exe, stage_core / EXE)
-            dist.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(stage_core), str(dist))
-        ok = code == 0 and (dist / EXE).is_file() and (dist / CORE_EXE).is_file()
+        prereq_err: str | None = None
+        if default_ui:
+            from scripts.build_tauri import check_tauri_prereqs
+
+            prereq_err = check_tauri_prereqs(ROOT)
+        if prereq_err is not None:
+            code = refuse(prereq_err)
+        else:
+            prepared = prepare(version, stamp, clean) if clean else prepare(version, stamp)
+            failed = prepared.failed
+            need_clean = clean or bool(getattr(prepared, "clean_needed", False))
+            cmd = pyinstaller_command(prepared.launcher, prepared.icon, prepared.version_file, prepared.dists,
+                                      prepared.stamp_file, distpath=stage_core.parent, clean=need_clean)
+            code, pyi_s, tauri_exe, tauri_s = _run_parallel(run, cmd, build_ui, out)
+            if code == 0 and (stage_core / CORE_EXE).is_file() and tauri_exe is not None and tauri_exe.is_file():
+                shutil.copy2(tauri_exe, stage_core / EXE)
+                dist.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(stage_core), str(dist))
+            ok = code == 0 and (dist / EXE).is_file() and (dist / CORE_EXE).is_file()
     finally:
         shutil.rmtree(stage_core, ignore_errors=True)
         if warning := settle(dist, old, ok):

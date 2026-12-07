@@ -423,3 +423,42 @@ def test_make_zip_stores_already_compressed_extensions(tmp_path):
         by_name = {info.filename: info.compress_type for info in zf.infolist()}
     assert by_name["listener-meet/logo.png"] == zipfile.ZIP_STORED
     assert by_name["listener-meet/listener-meet.exe"] == zipfile.ZIP_DEFLATED
+
+
+def test_ui_deps_satisfied_and_version_matches_cpu_suffix(tmp_path):
+    assert build_tauri._version_matches("2.8.0+cpu", "2.8.0") is True
+    assert build_tauri._version_matches("2.8.0", "2.8.0") is True
+    assert build_tauri._version_matches("2.8.1+cpu", "2.8.0") is False
+    assert build_tauri._version_matches("2.8.0", "2.8.0+cpu") is False
+
+    ui = tmp_path / "ui"
+    ui.mkdir()
+    lock = {
+        "packages": {
+            "": {"version": "0.33.1"},
+            "node_modules/react": {"version": "19.1.0"},
+            "node_modules/linux-only": {"version": "1.0.0", "optional": True},
+        },
+    }
+    (ui / "package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    assert build_tauri.ui_deps_satisfied(ui) is False
+
+    (ui / "node_modules" / ".bin").mkdir(parents=True)
+    installed = {"packages": {"node_modules/react": {"version": "19.1.0"}}}
+    (ui / "node_modules" / ".package-lock.json").write_text(json.dumps(installed), encoding="utf-8")
+    assert build_tauri.ui_deps_satisfied(ui) is True
+
+    lock["packages"]["node_modules/react"]["version"] = "19.2.0"
+    (ui / "package-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    assert build_tauri.ui_deps_satisfied(ui) is False
+
+
+def test_build_refuses_early_when_tauri_prereqs_are_missing(tmp_path, monkeypatch, capsys):
+    """Falta de ui/node_modules, npm ou cargo recusa antes de prepare/PyInstaller e devolve a pasta antiga."""
+    dist = _folder(tmp_path / "dist" / "listener-meet", "antigo")
+    monkeypatch.setattr(build_exe, "ROOT", tmp_path)
+    monkeypatch.setattr(build_exe, "prepare", lambda *_: pytest.fail("não devia rodar prepare"))
+    assert build_exe.build("0.33.1", dist=dist, out=tmp_path, run=lambda _: pytest.fail("não devia rodar PyInstaller")) == 2
+    assert "ui/node_modules" in capsys.readouterr().err
+    assert (dist / "listener-meet.exe").read_text(encoding="utf-8") == "antigo"
+    assert (ROOT / "gerar-exe.bat").read_bytes().isascii()
