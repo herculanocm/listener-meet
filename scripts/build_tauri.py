@@ -179,7 +179,7 @@ def build_tauri_shell(root: Path, out: Path) -> tuple[Path, float]:
     default_target = root / "ui" / "src-tauri" / "target"
     custom_target = not is_file_writable(default_target / "release" / TAURI_BIN)
     target_dir = (out / "tauri-target") if custom_target else default_target
-    cmd = [cargo, "build", "--release", "--features", "custom-protocol"]
+    cmd = [cargo, "build", "--release", "--locked", "--features", "custom-protocol"]
     if custom_target:
         cmd.extend(["--target-dir", str(target_dir)])
     subprocess.run(cmd, cwd=str(root / "ui" / "src-tauri"), env=msvc_env(), check=True)  # noqa: S603

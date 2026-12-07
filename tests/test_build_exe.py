@@ -462,3 +462,24 @@ def test_build_refuses_early_when_tauri_prereqs_are_missing(tmp_path, monkeypatc
     assert "ui/node_modules" in capsys.readouterr().err
     assert (dist / "listener-meet.exe").read_text(encoding="utf-8") == "antigo"
     assert (ROOT / "gerar-exe.bat").read_bytes().isascii()
+
+
+def test_build_tauri_shell_passes_locked_to_cargo(tmp_path, monkeypatch):
+    """`cargo build` usa `--locked` para não sujar `ui/src-tauri/Cargo.lock` durante o empacotamento."""
+    (tmp_path / "ui" / "node_modules").mkdir(parents=True)
+    tauri_bin = tmp_path / "ui" / "src-tauri" / "target" / "release" / build_tauri.TAURI_BIN
+    seen: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kw: Any) -> Any:
+        seen.append(list(cmd))
+        if cmd[0] == "cargo":
+            tauri_bin.parent.mkdir(parents=True, exist_ok=True)
+            tauri_bin.write_bytes(b"MZ")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(build_tauri, "find_npm", lambda: "npm")
+    monkeypatch.setattr(build_tauri, "find_cargo", lambda: "cargo")
+    monkeypatch.setattr(build_tauri.subprocess, "run", fake_run)
+    exe, _secs = build_tauri.build_tauri_shell(tmp_path, tmp_path / "out")
+    assert exe == tauri_bin
+    assert seen == [["npm", "run", "build"], ["cargo", "build", "--release", "--locked", "--features", "custom-protocol"]]
