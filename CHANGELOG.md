@@ -3,6 +3,20 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.33.1 (2026-12-07)
+- Fila paralela durante gravação (`D-164`, ajusta `D-036` após remoção do ao vivo na `D-157`):
+  - `pipeline.pause_on_record` passa a ter padrão `False` (`defaults.py` e `JobConfig`), permitindo que reuniões já
+    gravadas sigam processando (worker pesado e vetores locais `e5-small`) em paralelo enquanto outra gravação está em
+    curso, mantendo a opção editável em **Configurações -> Processamento**.
+  - A lease `pipeline.paused_until` segue sempre gravada durante gravações (`queue_ops.write_lease`), e o worker pesado
+    cai para prioridade de CPU `IDLE` já na largada (`_start_heartbeat` / `_follow_lease`, `yields_cpu_on_record`) mesmo
+    rodando em paralelo, protegendo captura e chamada.
+  - Corrige `queue_ops.launch_worker` (só retém o worker pesado gravando quando `pipeline.pause_on_record` está ligado),
+    `settings_api` (aplicar/resetar a opção durante gravação renova a lease ou lança os workers pendentes na hora) e
+    `JobRunner.respects_lease` (leitura ao vivo da configuração no worker).
+  - Verificação (`0.33.1`): `ruff` 0, `mypy` win/linux 0 (`401` arquivos) e `pytest -p no:qt -q --tudo -n 2`
+    (`1.414 passed, 11 skipped`).
+
 ## 0.33.0 (2026-12-03)
 - `F6.13` (`D-163`, `U-228`): recorte de trecho e print da tela para compartilhar (zero migração de esquema):
   - Core (`listener/media/clip.py`): `extract_screen_frame` (`PNG`/`JPEG` via `extract_frame_bytes`, inclusive `mpeg4`
