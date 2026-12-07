@@ -4,7 +4,7 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-07)
-- Versão 0.33.3, esquema do banco v15. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+- Versão 0.33.4, esquema do banco v15. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -27,8 +27,8 @@ Tamanho-alvo: 12 KB.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.2+33991d0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
   `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`). A `origin/main` recebeu
-  tudo até a `0.33.3` (`D-164`, fila paralela em prioridade `IDLE`, bootstrap completo em `gerar-exe.bat`, atualização
-  automática após confirmar vozes e atribuição/reidentificação direta na transcrição).
+  tudo até a `0.33.4` (`D-164`, fila paralela em prioridade `IDLE`, bootstrap completo em `gerar-exe.bat` com
+  `--locked` no Cargo, atualização automática após confirmar vozes e atribuição/reidentificação direta na transcrição).
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
 - Sem CI (D-090): os testes rodam na máquina, antes de cada commit.
@@ -36,7 +36,7 @@ Tamanho-alvo: 12 KB.
   A spec F5.22 (GPU) e as specs removidas na `D-157` (`F4`, `F5.17`, `F5.20`, `F5.21`) foram apagadas; o git guarda o
   histórico.
 - Na segunda máquina dev (i7-8565U, `memory/maquina.md`), sem modelos, sem chaves, sem Rust/`cargo` e sem PyInstaller:
-  na `0.33.3`, a suíte inteira roda com **0 falhas** (`1.417 passed, 11 skipped` com `-p no:qt`).
+  na `0.33.4`, a suíte inteira roda com **0 falhas** (`1.418 passed, 11 skipped` com `-p no:qt`).
 
 ## Próximos passos
 1. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), validar e empacotar após OK explícito do dono

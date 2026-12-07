@@ -3,6 +3,9 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.33.4 (2026-12-07)
+- Empacotamento (`D-156`, `995001b`): passa `--locked` ao `cargo build` em `scripts/build_tauri.py` para não reescrever `ui/src-tauri/Cargo.lock` durante o build (evitando árvore `dirty` e conflito em `git pull`), com teste em `tests/test_build_exe.py` (`29 passed`).
+
 ## 0.33.3 (2026-12-07)
 - Atribuição e reidentificação direta de vozes na exibição de transcrição (`CP12`, `8251c9c`):
   - Backend (`listener/pipeline/review.py`, `listener/service/meetings_api.py`): expõe `cluster_id` em `TranscriptRow` e em `GET /api/meetings/{id}/transcript`.
