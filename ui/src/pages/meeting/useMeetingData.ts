@@ -10,7 +10,7 @@ import type {
 } from "../../api/types";
 import { pushErrorToast } from "../../lib/actionError";
 import { speakerColorsByOrder } from "../../lib/format";
-import { useResource } from "../../lib/useResource";
+import { evictResourceCache, invalidate, useResource } from "../../lib/useResource";
 
 const DEFAULT_SPLIT = 0.58;
 const MIN_SPLIT = 0.35;
@@ -96,13 +96,19 @@ function createSseCoalescer(
   return { schedule, dispose: () => { if (timer !== null) window.clearTimeout(timer); } };
 }
 
+interface SseSyncState {
+  suppressMeetingUntil: number;
+  suppressPeopleUntil: number;
+  lastSseAt: number;
+}
+
 function useMeetingSseSync(
   meetingId: number,
   reloadAll: () => void,
   reloadSpeakers: () => void,
   onDeleted: () => void,
   applyRemoteSplit: (raw: unknown) => void,
-  syncRef: React.RefObject<{ suppressUntil: number; lastSseAt: number }>,
+  syncRef: React.RefObject<SseSyncState>,
 ): void {
   useEffect(() => {
     let alive = true;
@@ -115,13 +121,17 @@ function useMeetingSseSync(
       if (name === "meetings.changed") {
         if (data.deleted_id != null) { if (Number(data.deleted_id) === meetingId) onDeleted(); return; }
         if (data.meeting_id == null || Number(data.meeting_id) === meetingId) {
-          if (Number(data.meeting_id) === meetingId && Date.now() <= syncRef.current.suppressUntil) {
-            syncRef.current.suppressUntil = 0;
+          if (Number(data.meeting_id) === meetingId && Date.now() <= syncRef.current.suppressMeetingUntil) {
+            syncRef.current.suppressMeetingUntil = 0;
             return;
           }
           coal.schedule("all");
         }
       } else if (name === "people.changed") {
+        if (Date.now() <= syncRef.current.suppressPeopleUntil) {
+          syncRef.current.suppressPeopleUntil = 0;
+          return;
+        }
         coal.schedule("speakers");
       } else if (name === "series.changed") {
         coal.schedule("all");
@@ -164,6 +174,8 @@ function useMeetingResources(meetingId: number, transcriptMode: "revised" | "ori
 }
 
 function useMeetingReloads(
+  meetingId: number,
+  transcriptMode: "revised" | "original",
   res: ReturnType<typeof useMeetingResources>,
   clearChat: () => void,
 ) {
@@ -173,15 +185,18 @@ function useMeetingReloads(
   const rTimeline = timelineRes.reload;
   const rReview = reviewRes.reload;
   const rChat = chatRes.reload;
+  const otherMode = transcriptMode === "revised" ? "original" : "revised";
 
   const reloadAll = useCallback(() => {
     clearChat();
+    evictResourceCache(`meeting:${meetingId}:transcript:${otherMode}`);
     rDetail(); rTranscript(); rTimeline(); rReview(); rChat();
-  }, [clearChat, rChat, rDetail, rReview, rTimeline, rTranscript]);
+  }, [clearChat, meetingId, otherMode, rChat, rDetail, rReview, rTimeline, rTranscript]);
 
   const reloadSpeakers = useCallback(() => {
+    evictResourceCache(`meeting:${meetingId}:transcript:${otherMode}`);
     rDetail(); rTranscript(); rReview(); rTimeline();
-  }, [rDetail, rReview, rTimeline, rTranscript]);
+  }, [meetingId, otherMode, rDetail, rReview, rTimeline, rTranscript]);
 
   return { reloadAll, reloadSpeakers, reloadTranscript: rTranscript };
 }
@@ -195,12 +210,21 @@ export function useMeetingData(meetingId: number, transcriptMode: "revised" | "o
   const res = useMeetingResources(meetingId, transcriptMode);
   const { splitRatio, onSplitChange, applyRemoteSplit } = useSplitPreference();
   const clearChat = useCallback(() => setChatOverride(null), []);
-  const { reloadAll, reloadSpeakers, reloadTranscript } = useMeetingReloads(res, clearChat);
-  const syncRef = useRef({ suppressUntil: 0, lastSseAt: 0 });
-  const reloadAfterMutation = useCallback(() => {
+  const { reloadAll, reloadSpeakers, reloadTranscript } = useMeetingReloads(meetingId, transcriptMode, res, clearChat);
+  const syncRef = useRef<SseSyncState>({ suppressMeetingUntil: 0, suppressPeopleUntil: 0, lastSseAt: 0 });
+  const reloadAfterMutation = useCallback((startedAt?: number) => {
     const now = Date.now();
-    if (now - syncRef.current.lastSseAt < 400) return;
-    syncRef.current.suppressUntil = now + 450;
+    if (startedAt != null && syncRef.current.lastSseAt >= startedAt) return;
+    syncRef.current.suppressMeetingUntil = now + 450;
+    reloadAll();
+  }, [reloadAll]);
+  const reloadAfterReview = useCallback(() => {
+    const now = Date.now();
+    invalidate("meetings");
+    invalidate("people");
+    invalidate("actions");
+    syncRef.current.suppressMeetingUntil = now + 450;
+    syncRef.current.suppressPeopleUntil = now + 450;
     reloadAll();
   }, [reloadAll]);
   const markDeleted = useCallback(() => setDeletedByEvent(true), []);
@@ -229,5 +253,6 @@ export function useMeetingData(meetingId: number, transcriptMode: "revised" | "o
     onSplitChange,
     reloadAll,
     reloadAfterMutation,
+    reloadAfterReview,
   };
 }

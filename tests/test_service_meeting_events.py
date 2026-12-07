@@ -99,7 +99,9 @@ def test_review_operations_publish_meetings_changed_and_people_changed_on_new_pe
         _drain(q)
 
         review_people_api.confirm_voice(rt, mid, {"cluster_id": c1, "person_id": p_ana})
-        assert ("meetings.changed", {"meeting_id": mid, "person_id": p_ana}) in _drain(q)
+        evs_c1 = _drain(q)
+        assert ("meetings.changed", {"meeting_id": mid, "person_id": p_ana}) in evs_c1
+        assert ("people.changed", {"person_id": p_ana}) in evs_c1
 
         res_new = review_people_api.confirm_voice(rt, mid, {"cluster_id": c2, "mode": "new", "name": "Carlos", "role": "Dev"})
         new_pid = int(res_new["person_id"])
@@ -108,15 +110,63 @@ def test_review_operations_publish_meetings_changed_and_people_changed_on_new_pe
         assert ("people.changed", {"person_id": new_pid}) in evs_new
 
         review_people_api.merge_voice(rt, mid, {"cluster_id": c3, "into_cluster_id": c1})
-        assert ("meetings.changed", {"meeting_id": mid}) in _drain(q)
+        evs_merge = _drain(q)
+        assert ("meetings.changed", {"meeting_id": mid}) in evs_merge
+        assert ("people.changed", {"meeting_id": mid}) in evs_merge
 
         review_people_api.ignore_voice(rt, mid, {"cluster_id": c4})
-        assert ("meetings.changed", {"meeting_id": mid}) in _drain(q)
+        evs_ign = _drain(q)
+        assert ("meetings.changed", {"meeting_id": mid}) in evs_ign
+        assert ("people.changed", {"meeting_id": mid}) in evs_ign
+        # Última voz pendente resolvida: status promove automaticamente para `revisada`
+        assert str((store.get_meeting(mid) or {})["status"]) == str(MeetingStatus.REVIEWED)
 
         review_people_api.finish_review(rt, mid)
         assert ("meetings.changed", {"meeting_id": mid}) in _drain(q)
     finally:
         rt.bus.unsubscribe(q)
+        rt.shutdown()
+
+
+def test_confirming_all_voices_updates_transcript_merged_segments_status_and_export(tmp_path: Path) -> None:
+    """Confirmar vozes (incluindo alvo com cluster mesclado) atualiza transcrição, lista, exportação e status `revisada`."""
+    store = Store(tmp_path / "db")
+    rt = ServiceRuntime(store, FakePlatform(tmp_path / "plat"))
+    try:
+        mid, p_ana, _aid, jid, c1, c2, c3, c4 = _seed_meeting_with_voices(store)
+        store.segments.insert_segments([
+            SegmentInsert(mid, jid, "R", 0, 3000, "Fala da voz 1", "pyannote", "final", "SPK_0", c1),
+            SegmentInsert(mid, jid, "R", 3500, 6000, "Fala da voz 2", "pyannote", "final", "SPK_1", c2),
+            SegmentInsert(mid, jid, "R", 6500, 9000, "Fala mesclada na voz 2", "pyannote", "final", "SPK_2", c3),
+            SegmentInsert(mid, jid, "R", 9500, 12000, "Ruído ignorado", "pyannote", "final", "SPK_3", c4),
+        ])
+        # Mescla c3 -> c2 ANTES de confirmar c2, e depois confirma c2 como nova pessoa "Bruno"
+        review_people_api.merge_voice(rt, mid, {"cluster_id": c3, "into_cluster_id": c2})
+        review_people_api.confirm_voice(rt, mid, {"cluster_id": c1, "person_id": p_ana})
+        res_bruno = review_people_api.confirm_voice(rt, mid, {"cluster_id": c2, "mode": "new", "name": "Bruno", "role": "CTO"})
+        bruno_id = int(res_bruno["person_id"])
+        assert str((store.get_meeting(mid) or {})["status"]) == str(MeetingStatus.PROCESSED)  # c4 ainda pendente
+
+        # Resolve última voz pendente (c4) -> promove automaticamente para `revisada` e indexa sem atraso
+        review_people_api.ignore_voice(rt, mid, {"cluster_id": c4})
+        detail = meetings_api.get_meeting_detail(rt, mid)
+        assert detail["pending_voices"] == 0 and detail["status"] == str(MeetingStatus.REVIEWED)
+
+        listed = meetings_api.list_meetings(rt, {})["meetings"][0]
+        assert listed["pending_voices"] == 0 and listed["status"] == str(MeetingStatus.REVIEWED)
+
+        rows = meetings_api.get_transcript(rt, mid, {})["rows"]
+        assert [r["name"] for r in rows[:3]] == ["Ana", "Bruno", "Bruno"]
+        # Segmento do cluster mesclado (c3) também ganhou person_id e role_at_time no SQLite
+        segs = store.segments.list_segments_light(mid, jid)
+        seg_c3 = next(s for s in segs if s["cluster_id"] == c3)
+        assert seg_c3["person_id"] == bruno_id and seg_c3["role_at_time"] == "CTO"
+        assert mid in store.people.meetings_of(bruno_id)
+
+        opts = rt.exports.options(mid)
+        assert opts["blocking_voices"] == 0
+        assert store.jobs.active(kinds=("index",), due_only=True)
+    finally:
         rt.shutdown()
 
 

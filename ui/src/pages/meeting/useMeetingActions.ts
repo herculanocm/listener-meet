@@ -21,7 +21,7 @@ function buildGeneratePayload(
 }
 
 function useMeetingDangerActions(
-  meetingId: number, detail: MeetingDetail | null, reloadAll: () => void,
+  meetingId: number, detail: MeetingDetail | null, reloadAll: (startedAt?: number) => void,
   flash: (msg: string) => void, onDeleted: () => void,
   run: (label: string, fn: () => Promise<void>, retry: () => void) => Promise<void>,
 ) {
@@ -31,8 +31,9 @@ function useMeetingDangerActions(
   }, () => void reprocess()), [flash, meetingId, run]);
 
   const deleteScreen = useCallback(() => run("apagar a gravação de tela", async () => {
+    const startedAt = Date.now();
     await api.del(`/api/meetings/${meetingId}/screen`);
-    flash("Gravação de tela removida"); reloadAll();
+    flash("Gravação de tela removida"); reloadAll(startedAt);
   }, () => void deleteScreen()), [flash, meetingId, reloadAll, run]);
 
   const runDelete = useCallback(() => run("excluir a reunião", async () => {
@@ -49,7 +50,7 @@ function useMeetingDangerActions(
 
 // Ações de edição e ciclo de vida da reunião com reporte de erro U-220 (F6.7)
 export function useMeetingCrudActions(
-  meetingId: number, detail: MeetingDetail | null, reloadAll: () => void,
+  meetingId: number, detail: MeetingDetail | null, reloadAll: (startedAt?: number) => void,
   flash: (msg: string) => void, onDeleted: () => void,
   reportError: ReportActionError, clearError: () => void,
 ) {
@@ -63,23 +64,26 @@ export function useMeetingCrudActions(
     if (!detail || nextTitle === detail.title) return true;
     clearError();
     try {
+      const startedAt = Date.now();
       await api.patch(`/api/meetings/${meetingId}`, { title: nextTitle });
-      flash("Título salvo"); reloadAll(); return true;
+      flash("Título salvo"); reloadAll(startedAt); return true;
     } catch (e) { reportError("salvar o título", e, () => void saveTitle(nextTitle)); return false; }
   }, [clearError, detail, flash, meetingId, reloadAll, reportError]);
 
   const saveSeries = useCallback((nextSeriesId: number | null) => run("atualizar a série da reunião", async () => {
+    const startedAt = Date.now();
     await api.patch(`/api/meetings/${meetingId}`, { series_id: nextSeriesId });
     flash(nextSeriesId != null ? "Série atualizada" : "Série removida");
-    reloadAll();
+    reloadAll(startedAt);
   }, () => void saveSeries(nextSeriesId)), [flash, meetingId, reloadAll, run]);
 
   const requestGen = useCallback((species: "minutes" | "summary", opts?: { template?: string; include_screen?: boolean }) => run(
     species === "minutes" ? "gerar a ata" : "gerar o resumo",
     async () => {
+      const startedAt = Date.now();
       const payload = buildGeneratePayload(species, detail, opts);
       const res = await api.post<{ outcome: string; refused?: string }>(`/api/meetings/${meetingId}/generate`, payload);
-      flash(res.refused || `Pedido registrado (${res.outcome})`); reloadAll();
+      flash(res.refused || `Pedido registrado (${res.outcome})`); reloadAll(startedAt);
     }, () => void requestGen(species, opts),
   ), [detail, flash, meetingId, reloadAll, run]);
 
@@ -89,7 +93,7 @@ export function useMeetingCrudActions(
 
 // Ações de interação da reunião: tarefas, propostas, chat e marcadores (F6.7)
 export function useMeetingInteractionActions(
-  meetingId: number, reloadAll: () => void, flash: (msg: string) => void,
+  meetingId: number, reloadAll: (startedAt?: number) => void, flash: (msg: string) => void,
   setChatOverride: (msgs: ChatMessageRow[] | null) => void,
   reportError: ReportActionError, clearError: () => void,
 ) {
@@ -97,19 +101,21 @@ export function useMeetingInteractionActions(
 
   const setActionStatus = useCallback(async (id: number, status: "aberta" | "feita" | "descartada") => {
     clearError();
-    try { await api.patch(`/api/actions/${id}`, { status }); reloadAll(); }
+    try { const startedAt = Date.now(); await api.patch(`/api/actions/${id}`, { status }); reloadAll(startedAt); }
     catch (e) { reportError("atualizar a ação", e, () => void setActionStatus(id, status)); }
   }, [clearError, reloadAll, reportError]);
 
   const acceptProposal = useCallback(async (p: ActionProposalItem) => {
+    const startedAt = Date.now();
     await api.post(`/api/meetings/${meetingId}/proposals/${p.action_id}/accept`, { status: p.status });
     flash(p.status === "descartada" ? "Ação anterior marcada como descartada" : "Ação anterior marcada como feita");
-    reloadAll();
+    reloadAll(startedAt);
   }, [flash, meetingId, reloadAll]);
 
   const ignoreProposal = useCallback(async (p: ActionProposalItem) => {
+    const startedAt = Date.now();
     await api.post(`/api/meetings/${meetingId}/proposals/${p.action_id}/ignore`, {});
-    flash("Sugestão de reconciliação ignorada"); reloadAll();
+    flash("Sugestão de reconciliação ignorada"); reloadAll(startedAt);
   }, [flash, meetingId, reloadAll]);
 
   const sendChat = useCallback(async (question: string): Promise<boolean> => {
@@ -126,8 +132,9 @@ export function useMeetingInteractionActions(
   const addMarker = useCallback(async (tMs: number, note: string): Promise<boolean> => {
     clearError();
     try {
+      const startedAt = Date.now();
       await api.post(`/api/meetings/${meetingId}/markers`, { t_ms: tMs, note });
-      reloadAll(); flash(`Marcador salvo em [${formatStamp(tMs)}]`); return true;
+      reloadAll(startedAt); flash(`Marcador salvo em [${formatStamp(tMs)}]`); return true;
     } catch (e) { reportError("salvar o marcador", e, () => void addMarker(tMs, note)); return false; }
   }, [clearError, flash, meetingId, reloadAll, reportError]);
 

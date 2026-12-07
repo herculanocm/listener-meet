@@ -22,6 +22,12 @@ export function clearResourceCache(): void {
   resourceCache.clear();
 }
 
+export function evictResourceCache(prefix: string): void {
+  for (const k of [...resourceCache.keys()]) {
+    if (k.startsWith(prefix)) resourceCache.delete(k);
+  }
+}
+
 export interface ResourceState<T> {
   data: T | undefined;
   error: Error | null;

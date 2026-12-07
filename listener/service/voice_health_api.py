@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..pipeline import voice_health, voice_reid
+from ..pipeline import review, voice_health, voice_reid
 from .review_people_api import _release_deferred
 from .runtime import ServiceRuntime
 
@@ -56,7 +56,8 @@ def post_retroactive_confirm(rt: ServiceRuntime, body: dict[str, Any]) -> dict[s
     learn = bool(body.get("learn", False))
     res = voice_reid.apply_retroactive_confirmations(rt.store, pairs, learn=learn)
     for mid in res["affected_meetings"]:
-        rt.enqueue_index(mid, "review")
+        done_all = review.auto_finish_if_complete(rt.store, mid)
+        rt.enqueue_index(mid, "review", now=done_all)
         _release_deferred(rt, mid, origin="re-identificação retroativa")
         rt.bus.publish("meetings.changed", {"meeting_id": mid})
     if res["confirmed"] > 0:

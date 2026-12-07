@@ -127,7 +127,7 @@ function MeetingLoadedModals({
 }: {
   meetingId: number; detail: MeetingDetail; people: PersonItem[]; reviewOpen: boolean;
   reviewItems: ReturnType<typeof useMeetingData>["reviewItems"]; enrollDraft: EnrollDraft | null; clipDraft: ClipDraft | null;
-  onReload: () => void; onCloseReview: () => void; onCloseEnroll: () => void; onCloseClip: () => void; onFlash: (m: string) => void;
+  onReload: (startedAt?: number) => void; onCloseReview: () => void; onCloseEnroll: () => void; onCloseClip: () => void; onFlash: (m: string) => void;
 }) {
   return (
     <>
@@ -207,7 +207,7 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
       )}
       <MeetingLoadedModals
         meetingId={p.meetingId} detail={detail} people={p.people} reviewOpen={st.reviewOpen} reviewItems={p.data.reviewItems}
-        enrollDraft={st.enrollDraft} clipDraft={st.clipDraft} onReload={p.data.reloadAfterMutation}
+        enrollDraft={st.enrollDraft} clipDraft={st.clipDraft} onReload={p.data.reloadAfterReview}
         onCloseReview={() => st.setReviewOpen(false)} onCloseEnroll={() => st.setEnrollDraft(null)}
         onCloseClip={() => st.setClipDraft(null)} onFlash={p.flash}
       />
@@ -221,14 +221,15 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
 }
 
 function useMeetingMinutesAndQueue(
-  meetingId: number, minutes: ReturnType<typeof useMinutesEditor>, reloadAfterMutation: () => void,
+  meetingId: number, minutes: ReturnType<typeof useMinutesEditor>, reloadAfterMutation: (startedAt?: number) => void,
   flash: (msg: string) => void, reportError: ReportActionError, clearError: () => void,
 ) {
   const saveMinutes = useCallback(async () => {
     clearError();
     try {
+      const startedAt = Date.now();
       await api.put(`/api/meetings/${meetingId}/summaries/minutes`, { text: minutes.draft });
-      minutes.markSaved(); flash("Ata atualizada"); reloadAfterMutation();
+      minutes.markSaved(); flash("Ata atualizada"); reloadAfterMutation(startedAt);
     } catch (e) { reportError("salvar a ata", e, () => void saveMinutes()); }
   }, [clearError, flash, meetingId, minutes, reloadAfterMutation, reportError]);
 

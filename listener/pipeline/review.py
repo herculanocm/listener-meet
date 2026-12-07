@@ -310,7 +310,9 @@ def confirm(store: Store, cluster_id: int, person_id: int | None = None, author:
     with store.transaction():
         changed = _unlearn(store, c, str(pid), author) if previous is not None and previous != pid else set()   # correção (R2-09)
         store.segments.update_cluster(cluster_id, status=ClusterStatus.CONFIRMED, person_id=pid, decision_source=str(source))
-        store.segments.set_segments_person(mid, cluster_id, pid, str(person.get("role") or "") or None)
+        role_val = str(person.get("role") or "") or None
+        store.segments.set_segments_person(mid, cluster_id, pid, role_val)
+        _propagate_to_merged(store, mid, jid, cluster_id, pid, role_val)
         if c["centroid"].size and c.get("model") and previous != pid:              # a nota só vai ao evento e ao log (item 5)
             store.profiles.confirm(pid, str(c["model"]), c["centroid"], mid, segment_id=first_seg,
                                    platform=meeting.get("platform"), cluster_id=cluster_id, ref_cos=ref_cos, max_refs=max_refs)
@@ -415,6 +417,38 @@ def merge(store: Store, cluster_id: int, into_cluster_id: int, author: str = "us
     refresh_suggestions(store, mid, jid, changed)                                  # F5.28: fora de BEGIN IMMEDIATE
     log.info("voz %s mesclada na voz %s da reunião %s (%s)", c["cluster"], target["cluster"], mid,
              f"confirmada como pessoa {pid}" if pid is not None else "o alvo ainda não tem pessoa")
+
+
+def _propagate_to_merged(store: Store, meeting_id: int, job_id: int, root_id: int, person_id: int, role: str | None) -> None:
+    """Propaga pessoa e cargo para clusters já mesclados em `root_id` (inclusive em cadeia) na mesma transação."""
+    rows = store.segments.list_clusters(meeting_id, job_id)
+    by_id = {int(r["id"]): r for r in rows}
+    for r in rows:
+        cid = int(r["id"])
+        if cid == root_id or r.get("merged_into") is None:
+            continue
+        seen = {cid}
+        cur = r.get("merged_into")
+        while cur is not None and int(cur) in by_id and int(cur) not in seen:
+            if int(cur) == root_id:
+                store.segments.update_cluster(cid, status=ClusterStatus.CONFIRMED, person_id=person_id)
+                store.segments.set_segments_person(meeting_id, cid, person_id, role)
+                break
+            seen.add(int(cur))
+            cur = by_id[int(cur)].get("merged_into")
+
+
+def auto_finish_if_complete(store: Store, meeting_id: int) -> bool:
+    """Promove reunião `processada` para `revisada` assim que a última voz pendente é resolvida."""
+    m = store.get_meeting(meeting_id)
+    if m is None or str(m.get("status") or "") != str(MeetingStatus.PROCESSED):
+        return False
+    if pending(review_items(store, meeting_id)):
+        return False
+    store.meetings.set_status(meeting_id, MeetingStatus.REVIEWED)
+    store.add_event(meeting_id, None, EventType.PROFILE_CONFIRM, {"review": "concluída", "auto": True})
+    log.info("revisão da reunião %s concluída automaticamente (0 vozes pendentes)", meeting_id)
+    return True
 
 
 def finish(store: Store, meeting_id: int) -> None:

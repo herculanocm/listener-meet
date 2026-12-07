@@ -92,6 +92,14 @@ function useExportState(meetingId: number, onFlash: (msg: string) => void) {
     loadOptions();
     let unsub: (() => void) | null = null;
     void subscribeEvents((name, data) => {
+      if (name === "meetings.changed") {
+        if (data.deleted_id == null && (data.meeting_id == null || Number(data.meeting_id) === meetingId)) loadOptions();
+        return;
+      }
+      if (name === "people.changed" || name === "resync") {
+        loadOptions();
+        return;
+      }
       if (name !== "export.progress") return;
       const ev = data as unknown as ExportProgressState;
       if (ev.meeting_id !== meetingId) return;

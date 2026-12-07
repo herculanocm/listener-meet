@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, X } from "lucide-react";
 import type { PersonItem, ReviewVoiceItem } from "../api/types";
 import { plural } from "../lib/format";
@@ -48,7 +48,7 @@ interface InlineReviewPanelProps {
   meetingId: number;
   items: ReviewVoiceItem[];
   people: PersonItem[];
-  onUpdated: () => void;
+  onUpdated: (startedAt?: number) => void;
   onClose: () => void;
 }
 
@@ -85,13 +85,21 @@ function useReviewPanelState(meetingId: number, items: ReviewVoiceItem[], people
   const [mergeTargetId, setMergeTargetId] = useState("");
   const [editForm, setEditForm] = useState<EditPersonForm>({ name: "", role: "", company: "" });
 
+  const advanceAfterActionRef = useRef(false);
   const current = items[selectedIdx] || items[0] || null;
   const pendingCount = items.filter((i) => i.pending).length;
   const mergeCandidates = current ? items.filter((i) => i.cluster_id !== current.cluster_id && i.merged_into == null) : [];
 
   useEffect(() => { const idx = items.findIndex((i) => i.pending); if (idx >= 0) setSelectedIdx(idx); }, [meetingId]);
   useEffect(() => { if (items.length > 0 && selectedIdx >= items.length) setSelectedIdx(Math.max(0, items.length - 1)); }, [items.length, selectedIdx]);
+  useEffect(() => {
+    if (!advanceAfterActionRef.current) return;
+    advanceAfterActionRef.current = false;
+    const nextPending = items.findIndex((i) => i.pending);
+    if (nextPending >= 0) setSelectedIdx(nextPending);
+  }, [items]);
 
+  const markAdvance = useCallback(() => { advanceAfterActionRef.current = true; }, []);
   const resetPanels = useCallback(() => { setSubPanel(null); setPickerQuery(""); setNewName(""); setNewRole(""); }, []);
   const openPanel = useCallback((panel: Exclude<ReviewSubPanel, null>) => {
     setSubPanel(panel);
@@ -101,13 +109,13 @@ function useReviewPanelState(meetingId: number, items: ReviewVoiceItem[], people
   return {
     selectedIdx, setSelectedIdx, subPanel, setSubPanel, pickerQuery, setPickerQuery,
     newName, setNewName, newRole, setNewRole, mergeTargetId, setMergeTargetId,
-    editForm, setEditForm, current, pendingCount, mergeCandidates, resetPanels, openPanel,
+    editForm, setEditForm, current, pendingCount, mergeCandidates, resetPanels, openPanel, markAdvance,
   };
 }
 
 export function InlineReviewPanel({ meetingId, items, people, onUpdated, onClose }: InlineReviewPanelProps) {
   const st = useReviewPanelState(meetingId, items, people);
-  const actions = useReviewActions(meetingId, st.current, st.editForm, onUpdated, onClose, st.resetPanels);
+  const actions = useReviewActions(meetingId, st.current, st.editForm, onUpdated, onClose, st.resetPanels, st.markAdvance);
 
   useReviewShortcutListener(true, (e) => dispatchReviewShortcut(e, {
     current: st.current, mergeCount: st.mergeCandidates.length, subPanel: st.subPanel, busy: actions.busy,

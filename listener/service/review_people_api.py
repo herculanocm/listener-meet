@@ -65,6 +65,20 @@ def get_review_sample_wav(rt: ServiceRuntime, meeting_id: int, cluster_id: int) 
     return pcm_to_wav_bytes(samples, sr)
 
 
+def _after_review_mutation(rt: ServiceRuntime, meeting_id: int, *, person_id: int | None = None,
+                           force_finish: bool = False) -> None:
+    """Atualiza status, índice, atas adiadas e eventos SSE (`meetings.changed` + `people.changed`) após decisão de voz."""
+    done_all = force_finish or review.auto_finish_if_complete(rt.store, meeting_id)
+    rt.enqueue_index(meeting_id, "review", now=done_all)
+    _release_deferred(rt, meeting_id, force=force_finish)
+    meeting_ev: dict[str, Any] = {"meeting_id": meeting_id}
+    if person_id is not None:
+        meeting_ev["person_id"] = person_id
+    rt.bus.publish("meetings.changed", meeting_ev)
+    people_ev: dict[str, Any] = {"person_id": person_id} if person_id is not None else {"meeting_id": meeting_id}
+    rt.bus.publish("people.changed", people_ev)
+
+
 def confirm_voice(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> dict[str, Any]:
     cluster_id = int(body["cluster_id"])
     mode = str(body.get("mode") or "confirm")
@@ -75,35 +89,25 @@ def confirm_voice(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> 
     else:
         raw_pid = body.get("person_id")
         pid = review.confirm(rt.store, cluster_id, int(raw_pid) if raw_pid is not None else None)
-    rt.enqueue_index(meeting_id, "review")
-    _release_deferred(rt, meeting_id)
-    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id, "person_id": pid})
-    if mode == "new":
-        rt.bus.publish("people.changed", {"person_id": pid})
+    _after_review_mutation(rt, meeting_id, person_id=pid)
     return {"person_id": pid, "review": get_meeting_review(rt, meeting_id)}
 
 
 def merge_voice(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> dict[str, Any]:
     review.merge(rt.store, int(body["cluster_id"]), int(body["into_cluster_id"]))
-    rt.enqueue_index(meeting_id, "review")
-    _release_deferred(rt, meeting_id)
-    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
+    _after_review_mutation(rt, meeting_id)
     return get_meeting_review(rt, meeting_id)
 
 
 def ignore_voice(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> dict[str, Any]:
     review.ignore(rt.store, int(body["cluster_id"]))
-    rt.enqueue_index(meeting_id, "review")
-    _release_deferred(rt, meeting_id)
-    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
+    _after_review_mutation(rt, meeting_id)
     return get_meeting_review(rt, meeting_id)
 
 
 def finish_review(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
     review.finish(rt.store, meeting_id)
-    rt.enqueue_index(meeting_id, "review", now=True)
-    _release_deferred(rt, meeting_id, force=True)
-    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
+    _after_review_mutation(rt, meeting_id, force_finish=True)
     return get_meeting_review(rt, meeting_id)
 
 
