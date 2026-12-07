@@ -3,6 +3,12 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.33.3 (2026-12-07)
+- Atribuição e reidentificação direta de vozes na exibição de transcrição (`CP12`, `8251c9c`):
+  - Backend (`listener/pipeline/review.py`, `listener/service/meetings_api.py`): expõe `cluster_id` em `TranscriptRow` e em `GET /api/meetings/{id}/transcript`.
+  - Interface (`ui/src/pages/meeting/TranscriptPanel.tsx`, `MeetingDetailContent.tsx`, `ui/src/components/InlineReviewPanel.tsx`): clique no nome da voz, botão de hover (**Atribuir nome** / **Alterar voz**, atualizado via `ref` sem re-render) e menu de botão direito abrem o `InlineReviewPanel` já focado no cluster da fala (seguindo `merged_into`) e com o seletor de pessoa aberto quando a voz está sem nome; renomeia no menu de contexto para **Cadastrar amostra deste trecho**.
+  - Verificação (`0.33.3`): `ruff` 0, `mypy` win/linux 0, `tsc` 0, `vite build` (`4,89 s`), `probe.mjs bench 1f` (`25/0` commits), `flows f67` (`ok: true`, `events_sync` `1 GET/aba`), `flows f613` (`ok: true`) e `pytest` direcionado (`18 passed`).
+
 ## 0.33.2 (2026-12-07)
 - Sincronização e atualização automática pós-confirmação de vozes (`F6.7`, `F6.12`) e bootstrap completo no `gerar-exe.bat` (`D-156`):
   - Backend (`listener/pipeline/review.py`, `listener/service/review_people_api.py`, `voice_health_api.py`):
