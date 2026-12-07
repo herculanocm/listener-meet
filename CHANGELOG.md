@@ -3,6 +3,19 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.33.2 (2026-12-07)
+- Sincronização e atualização automática pós-confirmação de vozes (`F6.7`, `F6.12`) e bootstrap completo no `gerar-exe.bat` (`D-156`):
+  - Backend (`listener/pipeline/review.py`, `listener/service/review_people_api.py`, `voice_health_api.py`):
+    - `_propagate_to_merged` propaga `person_id` e `role_at_time` para segmentos de clusters já mesclados no alvo ao confirmar.
+    - `auto_finish_if_complete` promove reuniões `processada` para `revisada` automaticamente ao zerar `pending_voices`, enfileira o índice FTS5/vetores sem atraso (`now=True`), libera atas/resumos adiados e publica `meetings.changed` + `people.changed` em todas as ações de revisão (confirmar pessoa existente ou nova, mesclar, ignorar).
+  - Interface (`ui/src/pages/meeting/useMeetingData.ts`, `useMeetingActions.ts`, `MeetingDetailContent.tsx`, `useResource.ts`, `InlineReviewPanel.tsx`, `useReviewActions.ts`, `MeetingExportMenu.tsx`):
+    - Elimina a corrida de supressão entre confirmações em sequência (`reloadAfterReview` sempre recarrega a reunião, limpa o cache do outro modo de transcrição via `evictResourceCache` e invalida `meetings`, `people` e `actions`; `reloadAfterMutation` usa `startedAt` para evitar eco sem descartar mutações rápidas).
+    - `InlineReviewPanel` avança automaticamente para a próxima voz pendente após cada decisão; `MeetingExportMenu` assina `meetings.changed`/`people.changed` para atualizar `blocking_voices` em tempo real.
+  - Empacotamento (`gerar-exe.bat`, `scripts/build_tauri.py`, `scripts/build_exe.py`):
+    - `gerar-exe.bat` cria `.venv`, instala dependências Python (`windows.txt`, pacote editável, `build-windows.txt`) e front (`npm ci` em `ui\`) automaticamente quando ausentes ou fora do lock, pulando quando já instaladas.
+    - `check_tauri_prereqs` valida `ui/node_modules`, `npm` e `cargo` antes de iniciar o PyInstaller.
+  - Verificação (`0.33.2`): `ruff` 0, `mypy` win/linux 0, `tsc` 0, `vite build` 0 (`5,42 s`), `probe.mjs flows f67` (`ok: true`, `events_sync` `1 GET/aba`) e `pytest -p no:qt -q --tudo -n 2` (`1.417 passed, 11 skipped`).
+
 ## 0.33.1 (2026-12-07)
 - Fila paralela durante gravação (`D-164`, ajusta `D-036` após remoção do ao vivo na `D-157`):
   - `pipeline.pause_on_record` passa a ter padrão `False` (`defaults.py` e `JobConfig`), permitindo que reuniões já
