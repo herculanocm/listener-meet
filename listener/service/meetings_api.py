@@ -143,7 +143,8 @@ def get_transcript(rt: ServiceRuntime, meeting_id: int, params: dict[str, str]) 
         "has_revised": has_revised,
         "rows": [{
             "segment_id": r.segment_id, "channel": r.channel, "t_start_ms": r.t_start_ms, "t_end_ms": r.t_end_ms,
-            "stamp": r.stamp, "name": r.name, "role": r.role, "person_id": r.person_id, "text": r.shown_text,
+            "stamp": r.stamp, "name": r.name, "role": r.role, "person_id": r.person_id, "cluster_id": r.cluster_id,
+            "text": r.shown_text,
             "text_original": r.text, "text_llm": r.text_llm, "play_from_ms": r.play_from_ms,
         } for r in rows],
     }

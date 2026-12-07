@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AudioLines, Play, Search, Share2 } from "lucide-react";
+import { AudioLines, Play, Search, Share2, UserCheck } from "lucide-react";
 import type { TranscriptRow } from "../../api/types";
 import { InlineError, Skeleton } from "../../components/Primitives";
 import { playerTimeStore, type PlayerTimeStore, useActiveSegmentId, useIsSegmentActive } from "./playerTimeStore";
@@ -44,11 +44,17 @@ const ROW_VISIBILITY_STYLE: React.CSSProperties = {
   contain: "layout style",
 };
 
+function canIdentifyRow(row: TranscriptRow, reviewableClusterIds?: ReadonlySet<number>): boolean {
+  if (row.cluster_id == null) return false;
+  return reviewableClusterIds ? reviewableClusterIds.has(row.cluster_id) : row.channel !== "L";
+}
+
 const TranscriptRowView = React.memo(function TranscriptRowView({
-  row, color, active, virtualIndex, focusable = true,
+  row, color, active, virtualIndex, focusable = true, identifiable = false,
 }: {
-  row: TranscriptRow; color: string; active: boolean; virtualIndex?: number; focusable?: boolean;
+  row: TranscriptRow; color: string; active: boolean; virtualIndex?: number; focusable?: boolean; identifiable?: boolean;
 }) {
+  const unnamed = row.person_id == null;
   return (
     <div
       role="button" tabIndex={focusable ? 0 : -1} data-segment-id={row.segment_id} data-active={active ? "true" : "false"}
@@ -59,7 +65,17 @@ const TranscriptRowView = React.memo(function TranscriptRowView({
     >
       <div className="flex items-center gap-1.5">
         <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
-        <span className="shrink-0 text-xs leading-4 font-semibold text-[var(--text)]">{row.name}</span>
+        <span
+          data-speaker-action={identifiable ? "true" : undefined}
+          title={identifiable ? (unnamed ? "Clique para atribuir nome a esta voz" : "Clique para alterar ou reidentificar esta voz") : undefined}
+          className={`shrink-0 text-xs leading-4 font-semibold ${
+            identifiable
+              ? `${unnamed ? "text-[var(--warning)]" : "text-[var(--text)]"} hover:underline hover:text-[var(--accent)]`
+              : "text-[var(--text)]"
+          }`}
+        >
+          {row.name}
+        </span>
         {row.role && <span className="min-w-0 truncate text-xs leading-4 text-[var(--text-muted)]">· {row.role}</span>}
         <span className="ml-auto shrink-0 font-mono text-xs leading-4 text-[var(--text-muted)] tabular-nums">{row.stamp}</span>
       </div>
@@ -88,27 +104,37 @@ function useContextDismiss(onClose: () => void): void {
 }
 
 function TranscriptContextMenu({
-  menu, durationMs, onClose, onSeek, onEnroll, onShareClip,
+  menu, durationMs, identifiable, onClose, onSeek, onEnroll, onShareClip, onIdentifyVoice,
 }: {
-  menu: ContextMenuState; durationMs?: number | null; onClose: () => void; onSeek: (tMs: number) => void;
+  menu: ContextMenuState; durationMs?: number | null; identifiable: boolean; onClose: () => void; onSeek: (tMs: number) => void;
   onEnroll: (draft: EnrollDraft) => void; onShareClip?: (draft: ClipDraft) => void;
+  onIdentifyVoice?: (clusterId: number, openPicker: boolean) => void;
 }) {
   useContextDismiss(onClose);
-  const left = Math.min(menu.x, Math.max(8, window.innerWidth - 236));
-  const top = Math.min(menu.y, Math.max(8, window.innerHeight - 136));
+  const left = Math.min(menu.x, Math.max(8, window.innerWidth - 248));
+  const top = Math.min(menu.y, Math.max(8, window.innerHeight - 172));
   const itemCls = "flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-xs leading-4 text-[var(--text)] hover:bg-[var(--bg-hover)] cursor-pointer";
+  const unnamed = menu.row.person_id == null;
   return (
     <div
       role="menu" onMouseDown={(e) => e.stopPropagation()} style={{ left, top }}
-      className="fixed z-40 w-56 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-md)]"
+      className="fixed z-40 w-60 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-md)]"
     >
+      {onIdentifyVoice && identifiable && menu.row.cluster_id != null && (
+        <button
+          type="button" role="menuitem" data-testid="transcript-identify-voice"
+          onClick={() => { onIdentifyVoice(menu.row.cluster_id!, unnamed); onClose(); }} className={itemCls}
+        >
+          <UserCheck className="h-3.5 w-3.5" /> {unnamed ? "Atribuir nome a esta voz…" : "Alterar ou reidentificar voz…"}
+        </button>
+      )}
       {onShareClip && (
         <button type="button" role="menuitem" data-testid="transcript-share-clip" onClick={() => { onShareClip(buildClipDraft(menu.row, durationMs)); onClose(); }} className={itemCls}>
           <Share2 className="h-3.5 w-3.5" /> Compartilhar / recortar trecho…
         </button>
       )}
       <button type="button" role="menuitem" onClick={() => { onEnroll(buildEnrollDraft(menu.row)); onClose(); }} className={itemCls}>
-        <AudioLines className="h-3.5 w-3.5" /> Cadastrar voz deste trecho
+        <AudioLines className="h-3.5 w-3.5" /> Cadastrar amostra deste trecho
       </button>
       <button type="button" role="menuitem" onClick={() => { onSeek(menu.row.play_from_ms); onClose(); }} className={itemCls}>
         <Play className="h-3.5 w-3.5" /> Tocar a partir de [{menu.row.stamp}]
@@ -150,49 +176,69 @@ function findRowFromTarget(target: EventTarget | null, byId: Map<number, Transcr
 
 function useTranscriptHoverBar(
   byId: Map<number, TranscriptRow>, durationMs: number | null | undefined,
-  onEnroll: (draft: EnrollDraft) => void, onShareClip?: (draft: ClipDraft) => void,
+  reviewableClusterIds: ReadonlySet<number> | undefined,
+  onShareClip?: (draft: ClipDraft) => void,
+  onIdentifyVoice?: (clusterId: number, openPicker: boolean) => void,
 ) {
   const hoveredIdRef = useRef<number | null>(null);
   const hoverBarRef = useRef<HTMLDivElement | null>(null);
+  const identifyBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const onMouseOver = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const rowEl = (e.target as HTMLElement).closest<HTMLElement>("[data-segment-id]");
     const bar = hoverBarRef.current;
     if (!rowEl || !bar) return;
-    hoveredIdRef.current = Number(rowEl.dataset.segmentId);
+    const id = Number(rowEl.dataset.segmentId);
+    hoveredIdRef.current = id;
+    const row = byId.get(id);
+    const idBtn = identifyBtnRef.current;
+    if (idBtn && row) {
+      const showId = Boolean(onIdentifyVoice && canIdentifyRow(row, reviewableClusterIds));
+      idBtn.style.display = showId ? "inline-flex" : "none";
+      if (showId) idBtn.textContent = row.person_id == null ? "Atribuir nome" : "Alterar voz";
+    }
     bar.style.top = `${rowEl.offsetTop + 4}px`;
     bar.style.display = "inline-flex";
-  }, []);
+  }, [byId, onIdentifyVoice, reviewableClusterIds]);
   const onMouseLeave = useCallback(() => {
     hoveredIdRef.current = null;
     if (hoverBarRef.current) hoverBarRef.current.style.display = "none";
   }, []);
-  const triggerHoverEnroll = useCallback((e: React.MouseEvent) => {
+  const triggerHoverIdentify = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     const row = hoveredIdRef.current != null ? byId.get(hoveredIdRef.current) : undefined;
-    if (row) onEnroll(buildEnrollDraft(row));
-  }, [byId, onEnroll]);
+    if (row && onIdentifyVoice && row.cluster_id != null && canIdentifyRow(row, reviewableClusterIds)) {
+      onIdentifyVoice(row.cluster_id, row.person_id == null);
+    }
+  }, [byId, onIdentifyVoice, reviewableClusterIds]);
   const triggerHoverShare = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
     const row = hoveredIdRef.current != null ? byId.get(hoveredIdRef.current) : undefined;
     if (row && onShareClip) onShareClip(buildClipDraft(row, durationMs));
   }, [byId, durationMs, onShareClip]);
 
-  return { hoverBarRef, onMouseOver, onMouseLeave, triggerHoverEnroll, triggerHoverShare };
+  return { hoverBarRef, identifyBtnRef, onMouseOver, onMouseLeave, triggerHoverIdentify, triggerHoverShare };
 }
 
 function useTranscriptDelegation(
-  rows: TranscriptRow[], durationMs: number | null | undefined, onSeek: (tMs: number) => void,
-  onEnroll: (draft: EnrollDraft) => void, onShareClip?: (draft: ClipDraft) => void,
+  rows: TranscriptRow[], durationMs: number | null | undefined,
+  reviewableClusterIds: ReadonlySet<number> | undefined,
+  onSeek: (tMs: number) => void, onShareClip?: (draft: ClipDraft) => void,
+  onIdentifyVoice?: (clusterId: number, openPicker: boolean) => void,
 ) {
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null);
   const byId = useMemo(() => new Map(rows.map((r) => [r.segment_id, r])), [rows]);
-  const hover = useTranscriptHoverBar(byId, durationMs, onEnroll, onShareClip);
+  const hover = useTranscriptHoverBar(byId, durationMs, reviewableClusterIds, onShareClip, onIdentifyVoice);
 
   const onClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const row = findRowFromTarget(e.target, byId);
-    if (row) onSeek(row.play_from_ms);
-  }, [byId, onSeek]);
+    if (!row) return;
+    if (onIdentifyVoice && (e.target as HTMLElement | null)?.closest("[data-speaker-action]") && row.cluster_id != null && canIdentifyRow(row, reviewableClusterIds)) {
+      onIdentifyVoice(row.cluster_id, row.person_id == null);
+      return;
+    }
+    onSeek(row.play_from_ms);
+  }, [byId, onIdentifyVoice, onSeek, reviewableClusterIds]);
   const onKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "Enter") return;
     const row = findRowFromTarget(e.target, byId);
@@ -215,35 +261,43 @@ function buildIndexById(rows: readonly TranscriptRow[]): Map<number, number> {
 }
 
 function TranscriptHoverBar({
-  barRef, showShare, onEnroll, onShare,
+  barRef, identifyBtnRef, showShare, showIdentify, onIdentify, onShare,
 }: {
-  barRef: React.RefObject<HTMLDivElement | null>; showShare: boolean;
-  onEnroll: (e: React.MouseEvent) => void; onShare: (e: React.MouseEvent) => void;
+  barRef: React.RefObject<HTMLDivElement | null>; identifyBtnRef: React.RefObject<HTMLButtonElement | null>;
+  showShare: boolean; showIdentify: boolean;
+  onIdentify: (e: React.MouseEvent) => void; onShare: (e: React.MouseEvent) => void;
 }) {
   const cls = "rounded-[4px] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-xs leading-4 font-medium text-[var(--accent)] shadow-[var(--shadow-sm)] hover:bg-[var(--accent-soft)] cursor-pointer";
   return (
     <div ref={barRef} style={{ display: "none" }} className="absolute right-14 z-10 items-center gap-1">
+      {showIdentify && (
+        <button
+          ref={identifyBtnRef} type="button" data-testid="transcript-hover-identify" onClick={onIdentify}
+          title="Atribuir nome ou reidentificar esta voz na reunião" className={cls}
+        >
+          Atribuir nome
+        </button>
+      )}
       {showShare && (
         <button type="button" data-testid="transcript-hover-share" onClick={onShare} title="Compartilhar ou recortar este trecho" className={cls}>
           Compartilhar
         </button>
       )}
-      <button type="button" onClick={onEnroll} title="Cadastrar voz deste trecho livre" className={cls}>
-        Cadastrar voz
-      </button>
     </div>
   );
 }
 
 // Lista de transcrição virtualizada sem biblioteca externa, com hover único e delegação (F6.3, F6.7 F, F6.13, CP14)
 export const TranscriptList = React.memo(function TranscriptList({
-  rows, speakerColors, durationMs, timeStore = playerTimeStore, onSeek, onEnroll, onShareClip,
+  rows, speakerColors, durationMs, reviewableClusterIds, timeStore = playerTimeStore, onSeek, onEnroll, onShareClip, onIdentifyVoice,
 }: {
-  rows: TranscriptRow[]; speakerColors: Map<string, string>; durationMs?: number | null; timeStore?: PlayerTimeStore;
-  onSeek: (tMs: number) => void; onEnroll: (draft: EnrollDraft) => void; onShareClip?: (draft: ClipDraft) => void;
+  rows: TranscriptRow[]; speakerColors: Map<string, string>; durationMs?: number | null;
+  reviewableClusterIds?: ReadonlySet<number>; timeStore?: PlayerTimeStore;
+  onSeek: (tMs: number) => void; onEnroll: (draft: EnrollDraft) => void;
+  onShareClip?: (draft: ClipDraft) => void; onIdentifyVoice?: (clusterId: number, openPicker: boolean) => void;
 }) {
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
-  const del = useTranscriptDelegation(rows, durationMs, onSeek, onEnroll, onShareClip);
+  const del = useTranscriptDelegation(rows, durationMs, reviewableClusterIds, onSeek, onShareClip, onIdentifyVoice);
   const activeSegmentId = useActiveSegmentId(timeStore);
   const virt = useVirtualRows(rows, listEl);
   const indexById = useMemo(() => buildIndexById(rows), [rows]);
@@ -267,6 +321,7 @@ export const TranscriptList = React.memo(function TranscriptList({
         <TranscriptRowView
           key={row.segment_id} row={row} color={speakerColors.get(row.name) ?? "var(--speaker-0)"}
           active={row.segment_id === activeSegmentId} virtualIndex={virt.virtualized ? virt.start + offset : undefined}
+          identifiable={Boolean(onIdentifyVoice && canIdentifyRow(row, reviewableClusterIds))}
         />
       ))}
       {extraActive && (
@@ -274,11 +329,16 @@ export const TranscriptList = React.memo(function TranscriptList({
           <TranscriptRowView row={extraActive} color={speakerColors.get(extraActive.name) ?? "var(--speaker-0)"} active focusable={false} />
         </div>
       )}
-      <TranscriptHoverBar barRef={del.hoverBarRef} showShare={Boolean(onShareClip)} onEnroll={del.triggerHoverEnroll} onShare={del.triggerHoverShare} />
+      <TranscriptHoverBar
+        barRef={del.hoverBarRef} identifyBtnRef={del.identifyBtnRef}
+        showShare={Boolean(onShareClip)} showIdentify={Boolean(onIdentifyVoice)}
+        onIdentify={del.triggerHoverIdentify} onShare={del.triggerHoverShare}
+      />
       {del.ctxMenu && (
         <TranscriptContextMenu
-          menu={del.ctxMenu} durationMs={durationMs} onClose={del.closeContext}
-          onSeek={onSeek} onEnroll={onEnroll} onShareClip={onShareClip}
+          menu={del.ctxMenu} durationMs={durationMs}
+          identifiable={Boolean(onIdentifyVoice && canIdentifyRow(del.ctxMenu.row, reviewableClusterIds))}
+          onClose={del.closeContext} onSeek={onSeek} onEnroll={onEnroll} onShareClip={onShareClip} onIdentifyVoice={onIdentifyVoice}
         />
       )}
     </div>
@@ -288,8 +348,10 @@ export const TranscriptList = React.memo(function TranscriptList({
 // Painel completo da aba Transcrição com filtro, skeleton e erro (F6.3, 1F.1, 1F.3, 1F.5, F6.13)
 export function TranscriptPanel(props: {
   transcript: TranscriptRow[]; speakerColors: Map<string, string>; durationMs?: number | null;
+  reviewableClusterIds?: ReadonlySet<number>;
   loading: boolean; error: Error | null; onRetry: () => void; onSeek: (tMs: number) => void;
-  onEnroll: (draft: EnrollDraft) => void; onShareClip?: (draft: ClipDraft) => void; timeStore?: PlayerTimeStore;
+  onEnroll: (draft: EnrollDraft) => void; onShareClip?: (draft: ClipDraft) => void;
+  onIdentifyVoice?: (clusterId: number, openPicker: boolean) => void; timeStore?: PlayerTimeStore;
 }) {
   const [trQuery, setTrQuery] = useState("");
   const [speakerFilter, setSpeakerFilter] = useState("");
@@ -311,8 +373,9 @@ export function TranscriptPanel(props: {
         ) : (
           <TranscriptList
             rows={filtered} speakerColors={props.speakerColors} durationMs={props.durationMs}
+            reviewableClusterIds={props.reviewableClusterIds}
             timeStore={props.timeStore ?? playerTimeStore} onSeek={props.onSeek}
-            onEnroll={props.onEnroll} onShareClip={props.onShareClip}
+            onEnroll={props.onEnroll} onShareClip={props.onShareClip} onIdentifyVoice={props.onIdentifyVoice}
           />
         )}
       </div>

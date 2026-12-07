@@ -115,6 +115,7 @@ class TranscriptRow:
     text_llm: str | None = None      # F3 item 8: transcrição revisada, quando existe
     prefer_llm: bool = True          # P4: a leitura mostra a revisada por padrão, com alternância
     person_id: int | None = None     # F5: a pessoa resolvida (segmento, cluster ou mescla); None = voz sem nome
+    cluster_id: int | None = None    # F6: cluster de voz da fala para atribuir/reidentificar direto pela transcrição
 
     @property
     def stamp(self) -> str:
@@ -202,8 +203,9 @@ def _row(s: Mapping[str, Any], people: dict[int, dict[str, Any]], clusters: dict
     if (word := s.get("first_word_ms")) is not None:
         with suppress(ValueError, TypeError):
             first = int(word)
+    cid = int(s["cluster_id"]) if s.get("cluster_id") is not None else None
     return TranscriptRow(int(s["id"]), str(s.get("channel") or ""), int(s["t_start_ms"]), int(s["t_end_ms"]), name, role,
-                         str(s.get("text") or ""), max(0, first - PLAY_LEAD_MS), s.get("text_llm") or None, prefer_llm, pid)
+                         str(s.get("text") or ""), max(0, first - PLAY_LEAD_MS), s.get("text_llm") or None, prefer_llm, pid, cid)
 
 
 def reading(store: Store, meeting_id: int, speakers: bool = True) -> Reading:

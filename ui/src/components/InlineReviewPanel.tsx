@@ -48,6 +48,9 @@ interface InlineReviewPanelProps {
   meetingId: number;
   items: ReviewVoiceItem[];
   people: PersonItem[];
+  focusClusterId?: number | null;
+  focusOpenPicker?: boolean;
+  focusNonce?: number;
   onUpdated: (startedAt?: number) => void;
   onClose: () => void;
 }
@@ -75,8 +78,24 @@ function ReviewHeader({ pendingCount, busy, onFinish, onClose }: {
   );
 }
 
+function resolveReviewFocusIndex(items: ReviewVoiceItem[], clusterId: number): number {
+  const byId = new Map(items.map((it, idx) => [it.cluster_id, { it, idx }]));
+  let cur = byId.get(clusterId);
+  const seen = new Set<number>();
+  while (cur && cur.it.merged_into != null && !seen.has(cur.it.cluster_id)) {
+    seen.add(cur.it.cluster_id);
+    const next = byId.get(cur.it.merged_into);
+    if (!next) break;
+    cur = next;
+  }
+  return cur ? cur.idx : -1;
+}
+
 // Painel inline de revisão de vozes por reunião (F6.3, 1G, U-207, U-213, U-214)
-function useReviewPanelState(meetingId: number, items: ReviewVoiceItem[], people: PersonItem[]) {
+function useReviewPanelState(
+  meetingId: number, items: ReviewVoiceItem[], people: PersonItem[],
+  focusClusterId?: number | null, focusOpenPicker?: boolean, focusNonce?: number,
+) {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [subPanel, setSubPanel] = useState<ReviewSubPanel>(null);
   const [pickerQuery, setPickerQuery] = useState("");
@@ -86,11 +105,25 @@ function useReviewPanelState(meetingId: number, items: ReviewVoiceItem[], people
   const [editForm, setEditForm] = useState<EditPersonForm>({ name: "", role: "", company: "" });
 
   const advanceAfterActionRef = useRef(false);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   const current = items[selectedIdx] || items[0] || null;
   const pendingCount = items.filter((i) => i.pending).length;
   const mergeCandidates = current ? items.filter((i) => i.cluster_id !== current.cluster_id && i.merged_into == null) : [];
 
-  useEffect(() => { const idx = items.findIndex((i) => i.pending); if (idx >= 0) setSelectedIdx(idx); }, [meetingId]);
+  useEffect(() => {
+    if (focusClusterId != null) return;
+    const idx = itemsRef.current.findIndex((i) => i.pending);
+    if (idx >= 0) setSelectedIdx(idx);
+  }, [meetingId, focusClusterId]);
+  useEffect(() => {
+    if (focusClusterId == null) return;
+    const idx = resolveReviewFocusIndex(itemsRef.current, focusClusterId);
+    if (idx < 0) return;
+    setSelectedIdx(idx);
+    setPickerQuery("");
+    setSubPanel(focusOpenPicker ? "picker" : null);
+  }, [focusClusterId, focusOpenPicker, focusNonce]);
   useEffect(() => { if (items.length > 0 && selectedIdx >= items.length) setSelectedIdx(Math.max(0, items.length - 1)); }, [items.length, selectedIdx]);
   useEffect(() => {
     if (!advanceAfterActionRef.current) return;
@@ -113,8 +146,10 @@ function useReviewPanelState(meetingId: number, items: ReviewVoiceItem[], people
   };
 }
 
-export function InlineReviewPanel({ meetingId, items, people, onUpdated, onClose }: InlineReviewPanelProps) {
-  const st = useReviewPanelState(meetingId, items, people);
+export function InlineReviewPanel({
+  meetingId, items, people, focusClusterId, focusOpenPicker, focusNonce, onUpdated, onClose,
+}: InlineReviewPanelProps) {
+  const st = useReviewPanelState(meetingId, items, people, focusClusterId, focusOpenPicker, focusNonce);
   const actions = useReviewActions(meetingId, st.current, st.editForm, onUpdated, onClose, st.resetPanels, st.markAdvance);
 
   useReviewShortcutListener(true, (e) => dispatchReviewShortcut(e, {

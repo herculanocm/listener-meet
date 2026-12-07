@@ -157,6 +157,7 @@ def test_confirming_all_voices_updates_transcript_merged_segments_status_and_exp
 
         rows = meetings_api.get_transcript(rt, mid, {})["rows"]
         assert [r["name"] for r in rows[:3]] == ["Ana", "Bruno", "Bruno"]
+        assert [r["cluster_id"] for r in rows[:4]] == [c1, c2, c3, c4]
         # Segmento do cluster mesclado (c3) também ganhou person_id e role_at_time no SQLite
         segs = store.segments.list_segments_light(mid, jid)
         seg_c3 = next(s for s in segs if s["cluster_id"] == c3)

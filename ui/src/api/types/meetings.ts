@@ -117,6 +117,7 @@ export interface TranscriptRow {
   name: string;
   role: string;
   person_id: number | null;
+  cluster_id?: number | null;
   text: string;
   text_original: string;
   text_llm: string | null;
