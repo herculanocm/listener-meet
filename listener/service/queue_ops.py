@@ -26,8 +26,7 @@ _TERMINAL_STATUSES = frozenset({str(JobStatus.DONE), str(JobStatus.ERROR), str(J
 
 
 def write_lease(rt: ServiceRuntime) -> None:
-    if not rt.store.get(SPECS["pipeline.pause_on_record"]):
-        return
+    """Sinaliza gravação em curso (renovada a cada 60 s): guia prioridade ociosa do worker pesado e pausa se habilitada."""
     until = (datetime.now().astimezone() + timedelta(seconds=LEASE_S)).isoformat(timespec="milliseconds")
     with suppress(Exception):
         rt.store.set_setting("pipeline.paused_until", until)
@@ -69,7 +68,8 @@ def enqueue_leftovers(rt: ServiceRuntime) -> int:
 def launch_worker(rt: ServiceRuntime, *, light: bool = False, force: bool = False) -> bool:
     kinds = LIGHT_JOB_KINDS if light else HEAVY_JOB_KINDS
     active = rt.store.jobs.active(kinds=kinds, due_only=True)
-    if not active or rt.store.get(SPECS["pipeline.paused_manual"]) or (not light and rt.state != AppState.IDLE):
+    pause_heavy = not light and rt.state != AppState.IDLE and bool(rt.store.get(SPECS["pipeline.pause_on_record"]))
+    if not active or rt.store.get(SPECS["pipeline.paused_manual"]) or pause_heavy:
         return False
     if rt.store.jobs.held_fresh(kinds=kinds):
         return False

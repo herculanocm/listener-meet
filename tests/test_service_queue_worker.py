@@ -79,6 +79,52 @@ def test_cancel_recording_relaunches_pending_heavy_worker(store: Store, tmp_path
         rt.shutdown()
 
 
+def test_default_pause_on_record_is_false_and_launches_heavy_worker_during_recording(store: Store, tmp_path: Path) -> None:
+    """Por padrão (`pipeline.pause_on_record = False`), gravar uma nova reunião escreve a lease (para prioridade IDLE)
+    mas permite lançar o worker pesado para processar gravações anteriores em paralelo."""
+    store.upsert_me("Ana")
+    old_mid = store.create_meeting("Anterior", "teams", None, None)
+    store.finish_meeting(old_mid, 2000, MeetingStatus.RECORDED)
+    store.jobs.enqueue(old_mid)
+    plat = FakePlatform(tmp_path / "plat")
+    rt = ServiceRuntime(store, plat)
+    try:
+        rt.start_recording({"source_kind": "system"})
+        assert rt.state == AppState.RECORDING
+        assert store.get_setting("pipeline.paused_until") != ""
+        assert rt.launch_worker(light=False) is True
+        assert len(plat.spawned) == 1
+        argv, _env = plat.spawned[0]
+        assert "--worker" in argv and "--light" not in argv
+    finally:
+        rt.shutdown()
+
+
+def test_pause_on_record_true_blocks_heavy_worker_and_toggling_off_launches_immediately(store: Store, tmp_path: Path) -> None:
+    """Com `pipeline.pause_on_record = True`, o worker pesado fica retido durante gravação; desligar a opção em
+    Configurações durante a gravação aplica na hora e lança o worker pendente."""
+    from listener.service import settings_api
+
+    store.upsert_me("Ana")
+    store.set_setting("pipeline.pause_on_record", True)
+    old_mid = store.create_meeting("Anterior", "teams", None, None)
+    store.finish_meeting(old_mid, 2000, MeetingStatus.RECORDED)
+    store.jobs.enqueue(old_mid)
+    plat = FakePlatform(tmp_path / "plat")
+    rt = ServiceRuntime(store, plat)
+    try:
+        rt.start_recording({"source_kind": "system"})
+        assert rt.launch_worker(light=False) is False
+        assert plat.spawned == []
+
+        settings_api.update_settings(rt, {"settings": {"pipeline.pause_on_record": "False"}})
+        assert len(plat.spawned) == 1
+        argv, _env = plat.spawned[0]
+        assert "--worker" in argv and "--light" not in argv
+    finally:
+        rt.shutdown()
+
+
 def test_start_background_enqueues_leftovers_and_kicks_worker(store: Store, tmp_path: Path) -> None:
     store.upsert_me("Ana")
     mid = store.create_meeting("Sobra", "teams", None, None)

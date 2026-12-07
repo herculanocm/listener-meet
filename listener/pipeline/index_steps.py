@@ -16,9 +16,9 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
 from typing import Any, override
 
+from ..config.defaults import SPECS
 from ..llm.base import LLMProvider
 from ..log import get_logger
 from ..model import EventType, JobStatus, JobStep, SummaryKind
@@ -155,14 +155,10 @@ class IndexJobRunner(BaseJobRunner):
             raise JobCancelledError
 
     def _recording(self) -> bool:
-        """A lease da gravação está de pé (A-06): o `index` não a espera (F5A-19), mas o local adia os vetores por ela."""
-        until = self.store.get_setting("pipeline.paused_until")
-        if not until:
+        """Com `pipeline.pause_on_record` ligado e lease de pé (A-06), o local adia vetores; desligado, segue em paralelo."""
+        if not self.store.get(SPECS["pipeline.pause_on_record"]):
             return False
-        try:
-            return datetime.fromisoformat(until) > self.now()
-        except ValueError:
-            return False
+        return self._lease_active()
 
     def _enter(self, step: JobStep) -> None:
         """`_begin_step` sem o evento `job_step` (ver o docstring do módulo)."""

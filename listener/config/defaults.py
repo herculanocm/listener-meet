@@ -154,7 +154,7 @@ SPECS: dict[str, SettingSpec] = {s.key: s for s in (
     SettingSpec("pipeline.torch_threads", _default_threads(), _NOW, "Threads de CPU do processamento", int, low=1, high=64, phase="F2",
                 advanced=True),
     SettingSpec("pipeline.auto_start", True, _NOW, "Processar sozinho ao parar a gravação", _bool, phase="F2"),
-    SettingSpec("pipeline.pause_on_record", True, _NOW, "Pausar a fila enquanto grava", _bool, phase="F2"),
+    SettingSpec("pipeline.pause_on_record", False, _NOW, "Pausar a fila enquanto grava", _bool, phase="F2"),
     SettingSpec("pipeline.diar_window_s", 1200, _NOW, "Janela da separação de vozes (s)", int, low=300, high=7200, phase="F2",
                 advanced=True),
     SettingSpec("pipeline.whisper_window_s", 600, _NOW, "Janela da transcrição (s)", int, low=60, high=1800, phase="F2",

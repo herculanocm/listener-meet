@@ -13,6 +13,7 @@ from ..llm import prompts as llm_prompts
 from ..llm.aio import run_async
 from ..llm.registry import build_provider
 from ..llm.types import LlmTask
+from ..model import AppState
 from ..store.providers import LOCAL_ID
 from .runtime import ServiceRuntime
 
@@ -115,6 +116,8 @@ def update_settings(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
         rt.hotkeys.reload()
     if any(str(k).startswith("detect.") for k in values):
         rt.calls.reload()
+    if "pipeline.pause_on_record" in values:
+        _apply_pause_on_record(rt)
     if "hf_token" in body:
         tok = str(body["hf_token"] or "").strip()
         rt.store.upsert_provider(HF_PROVIDER_ID, "huggingface", api_key=tok or None)
@@ -135,8 +138,21 @@ def reset_settings(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
         rt.hotkeys.reload()
     if any(k.startswith("detect.") for k in targets):
         rt.calls.reload()
+    if "pipeline.pause_on_record" in targets:
+        _apply_pause_on_record(rt)
     rt.bus.publish("settings.changed", {"keys": targets})
     return get_settings_bundle(rt)
+
+
+def _apply_pause_on_record(rt: ServiceRuntime) -> None:
+    """Aplica `pipeline.pause_on_record` na hora durante gravação: solta workers ao desligar ou renova a lease ao ligar."""
+    if rt.state == AppState.IDLE:
+        return
+    if rt.store.get(SPECS["pipeline.pause_on_record"]):
+        rt._write_lease()
+    else:
+        rt.launch_worker(light=False, force=True)
+        rt.launch_worker(light=True, force=True)
 
 
 # ---------------------------------------------------------------- provedores (CP2 / CP10)

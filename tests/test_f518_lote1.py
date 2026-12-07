@@ -68,7 +68,8 @@ def test_lease_written_inside_the_window_pauses_the_job_and_resumes_without_redo
             store.set_setting("pipeline.paused_until", "")
 
     deps = FakeDeps(SCRIPT, during=during)
-    _, status = _run(store, deps, now=lambda: T0, sleep=sleep, wait_poll_s=0.1, lease_poll_s=0.0)
+    cfg_pause = JobConfig(**{**CFG.to_dict(), "pause_on_record": True})
+    _, status = _run(store, deps, config=cfg_pause, now=lambda: T0, sleep=sleep, wait_poll_s=0.1, lease_poll_s=0.0)
     assert status == JobStatus.DONE and written == [0]
     assert seen == [("pausado", "waiting")] * 3                           # 3 x 0,1 s em pausa, dentro da janela
     assert [c[0] for c in deps.tones.calls] == [0, 1]                     # a janela 0 não foi refeita
@@ -121,10 +122,11 @@ def test_in_window_checkpoint_throttles_the_lease_but_not_the_cancel(platform, s
         return real_cancel(jid)
 
     monkeypatch.setattr(store.jobs, "cancel_requested", cancel_spy)
-    runner = JobRunner(store, FakeDeps(SCRIPT), job, config=CFG, heartbeat_thread=False)       # o throttle padrão, 2 s
+    cfg_pause = JobConfig(**{**CFG.to_dict(), "pause_on_record": True})
+    runner = JobRunner(store, FakeDeps(SCRIPT), job, config=cfg_pause, heartbeat_thread=False)  # o throttle padrão, 2 s
     assert runner.in_window_checkpoint() == 0.0 and runner.in_window_checkpoint() == 0.0
     assert reads.count("pipeline.paused_until") == 1 and cancels == [job_id, job_id]
-    eager = JobRunner(store, FakeDeps(SCRIPT), job, config=CFG, heartbeat_thread=False, lease_poll_s=0.0)
+    eager = JobRunner(store, FakeDeps(SCRIPT), job, config=cfg_pause, heartbeat_thread=False, lease_poll_s=0.0)
     reads.clear()
     assert eager.in_window_checkpoint() == 0.0 and eager.in_window_checkpoint() == 0.0
     assert reads.count("pipeline.paused_until") == 2 and runner.checkpoint() == 0.0
@@ -243,9 +245,11 @@ def test_heartbeat_thread_follows_the_lease_with_the_process_priority(platform, 
     assert len(store.core._conns) == 1                                     # a conexão da thread do heartbeat foi fechada
 
 
-def test_light_runner_and_runner_without_the_hook_never_touch_the_priority(platform, store):
-    """Sem `set_priority` (plataforma sem o controle) nada é chamado; o runner que ignora a lease (`pause_on_record` desligado,
-    como o leve) também não, mesmo com a lease escrita."""
+def test_heavy_runner_yields_priority_without_pausing_and_light_runner_never_touches_priority(platform, store):
+    """Com `pause_on_record` desligado (padrão), o pesado não pausa na lease, mas cai para prioridade ociosa (IDLE)
+    já na largada e restaura ao concluir; o runner leve (`IndexJobRunner` / `LlmJobRunner`) nunca toca a prioridade."""
+    from listener.pipeline.index_steps import IndexJobRunner
+
     store.upsert_me("Eu")
     mid = _record(platform, store)
     store.jobs.enqueue(mid)
@@ -258,8 +262,20 @@ def test_light_runner_and_runner_without_the_hook_never_touch_the_priority(platf
     store.set_setting("pipeline.paused_until", LEASE)
     cfg = JobConfig(**{**CFG.to_dict(), "pause_on_record": False})
     _, status = _run(store, FakeDeps(SCRIPT), config=cfg, now=lambda: T0, heartbeat_thread=True, heartbeat_s=0.01,
-                     set_priority=set_priority, sleep=lambda s: pytest.fail("ignora a lease"))
-    assert status == JobStatus.DONE and calls == []
+                     set_priority=set_priority, sleep=lambda s: pytest.fail("não devia pausar"))
+    assert status == JobStatus.DONE and calls == [True, False]
+
+    light_calls: list[bool] = []
+
+    def set_light_priority(idle: bool) -> bool:
+        light_calls.append(idle)
+        return True
+
+    idx_job = store.jobs.claim(pid=2, kinds=("index",))
+    assert idx_job is not None
+    light_runner = IndexJobRunner(store, idx_job, now=lambda: T0, heartbeat_thread=False, set_priority=set_light_priority)
+    light_runner._follow_lease()
+    assert light_calls == []
 
 
 def test_platform_hooks_carry_the_priority_hook_and_the_fallbacks(monkeypatch, tmp_path):

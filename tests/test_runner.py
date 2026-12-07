@@ -165,8 +165,9 @@ def test_runner_waits_for_recording_lease_and_manual_pause(platform, store):
         seen.append((row["status"], row["step"]))
         clock["now"] += timedelta(seconds=seconds)
 
+    cfg_pause = JobConfig(**{**CFG.to_dict(), "pause_on_record": True})
     store.set_setting("pipeline.paused_until", (T0 + timedelta(minutes=10)).isoformat(timespec="milliseconds"))
-    _, status = _run(store, FakeDeps(SCRIPT), now=lambda: clock["now"], sleep=sleep, wait_poll_s=300.0)
+    _, status = _run(store, FakeDeps(SCRIPT), config=cfg_pause, now=lambda: clock["now"], sleep=sleep, wait_poll_s=300.0)
     assert status == JobStatus.DONE
     assert seen and all(s == ("pausado", "waiting") for s in seen) and len(seen) == 2          # 10 min em passos de 5
     assert clock["now"] >= T0 + timedelta(minutes=10) and store.jobs.get(job_id)["status"] == "concluído"
@@ -182,12 +183,25 @@ def test_runner_waits_for_recording_lease_and_manual_pause(platform, store):
 
     _, status = _run(store, FakeDeps(SCRIPT), now=lambda: clock["now"], sleep=release)
     assert status == JobStatus.DONE and len(polls) == 2
-    # com `pause_on_record` desligado a lease é ignorada
+    # padrão (`pause_on_record` desligado): a lease não pausa o processamento de outra reunião
     job3 = store.jobs.enqueue(mid)
     store.set_setting("pipeline.paused_until", (clock["now"] + timedelta(minutes=10)).isoformat(timespec="milliseconds"))
-    cfg = JobConfig(**{**CFG.to_dict(), "pause_on_record": False})
-    _, status = _run(store, FakeDeps(SCRIPT), config=cfg, now=lambda: clock["now"], sleep=lambda s: pytest.fail("não devia esperar"))
+    _, status = _run(store, FakeDeps(SCRIPT), config=CFG, now=lambda: clock["now"], sleep=lambda s: pytest.fail("não devia esperar"))
     assert status == JobStatus.DONE and store.jobs.get(job3)["status"] == "concluído" and job2 != job3
+    # sem config explícita (caminho real do worker): desligar `pause_on_record` retoma o job pausado na hora
+    job4 = store.jobs.enqueue(mid)
+    store.set_setting("pipeline.pause_on_record", True)
+    store.set_setting("pipeline.paused_until", (clock["now"] + timedelta(minutes=10)).isoformat(timespec="milliseconds"))
+    live_polls: list[int] = []
+
+    def disable_live(seconds: float) -> None:
+        live_polls.append(1)
+        store.set_setting("pipeline.pause_on_record", False)
+
+    claimed4 = store.jobs.claim(pid=1, config_json=json.dumps({**CFG.to_dict(), "pause_on_record": True}))
+    assert claimed4 is not None and int(claimed4["id"]) == job4
+    runner4 = JobRunner(store, FakeDeps(SCRIPT), claimed4, now=lambda: clock["now"], sleep=disable_live, heartbeat_thread=False)
+    assert runner4.run() == JobStatus.DONE and live_polls == [1]
 
 
 def test_reprocess_transports_decisions_and_failure_keeps_old_results(platform, store):

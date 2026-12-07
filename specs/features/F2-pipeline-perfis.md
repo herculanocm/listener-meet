@@ -13,8 +13,10 @@ de voz persistentes, que cada confirmação reforça.
 - Parar enfileira um job `meeting` (`pipeline.auto_start`) e o app lança o worker pesado (`--worker`): solto, sem
   janela, em prioridade baixa, fora da gravação e sem outro vivo. Ele sai após 60 s ocioso e sobrevive ao app.
 - Heartbeat a cada 15 s; vencido há mais de 60 s, o job volta a `pendente`; esgotadas 3 tentativas, vira `erro`.
-- Gravando, a fila pausa por lease: `pipeline.paused_until` = agora + 10 min, renovada a cada 60 s
-  (`pipeline.pause_on_record`); vencida, o job segue. Pausa manual: `pipeline.paused_manual`.
+- Gravando, o serviço grava a lease `pipeline.paused_until` = agora + 10 min, renovada a cada 60 s: por padrão
+  (`pipeline.pause_on_record = False`, D-164), o processamento de gravações anteriores segue em paralelo em prioridade
+  ociosa (`IDLE`); com `pipeline.pause_on_record = True`, a fila pausa pela lease até ela vencer ou a gravação parar.
+  Pausa manual: `pipeline.paused_manual`.
 - Ordem: diarizar R com os embeddings, casar perfis (a revisão já abre), transcrever R, transcrever L, segmentos.
   A reunião vira `processada` e, concluída a revisão, `revisada`.
 - Diarização: pyannote community-1 em CPU, em janelas de `pipeline.diar_window_s` (1200) com 30 s de sobreposição,

@@ -105,7 +105,8 @@ def test_index_job_with_the_local_defers_vectors_while_recording_and_the_sweep_c
 
     mid = _long_meeting(store, 4)
     until = (datetime.now().astimezone() + timedelta(minutes=10)).isoformat(timespec="milliseconds")
-    store.set_setting("pipeline.paused_until", until)                         # a lease da gravação (pause_on_record ou ao vivo)
+    store.set_setting("pipeline.pause_on_record", True)
+    store.set_setting("pipeline.paused_until", until)                         # a lease da gravação com pause_on_record ligado
     status, info = _index_job(store, mid)
     assert status == JobStatus.DONE and store.rag.count_chunks(mid) == 5 and info["vectors"] == 0     # trechos e FTS na hora
     assert info["deferred"] is True and info["note"] == "vetores adiados: gravando (5 trechos)" and local.f.sessions == []
@@ -116,6 +117,12 @@ def test_index_job_with_the_local_defers_vectors_while_recording_and_the_sweep_c
     assert job is not None and IndexJobRunner(store, job, heartbeat_thread=False).run() == JobStatus.DONE
     info = json.loads(store.jobs.get(int(job["id"]))["timings_json"])["index"]
     assert (info["vectors"], info["deferred"], info["note"]) == (5, False, "") and store.jobs.deferred_index_meetings() == []
+    # com `pause_on_record` desligado (padrão), o local segue em paralelo mesmo com a lease escrita
+    parallel = _long_meeting(store, 2, "Paralela")
+    store.set_setting("pipeline.pause_on_record", False)
+    store.set_setting("pipeline.paused_until", until)
+    p_status, p_info = _index_job(store, parallel)
+    assert p_status == JobStatus.DONE and p_info["vectors"] == 3 and p_info["deferred"] is False
     # um pago com a lease não adia (não disputa a CPU)
     from listener.llm.fake import FakeProvider
 
@@ -213,6 +220,7 @@ def test_the_index_requeues_itself_when_the_recording_stops_before_it_concludes(
     from datetime import datetime, timedelta
 
     mid = _long_meeting(store, 4)
+    store.set_setting("pipeline.pause_on_record", True)
     store.set_setting("pipeline.paused_until", (datetime.now().astimezone() + timedelta(minutes=10)).isoformat(timespec="milliseconds"))
     job_id = index.enqueue_index(store, mid, "edit")
     job = store.jobs.claim(pid=8, kinds=("index",))

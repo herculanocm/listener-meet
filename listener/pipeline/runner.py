@@ -23,6 +23,7 @@ from typing import Any, override
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from ..config.defaults import SPECS
 from ..config.language import meeting_language, whisper_code
 from ..log import get_logger
 from ..model import Attribution, ClusterStatus, EventType, JobKind, JobStatus, JobStep, MeetingStatus, SegmentSource
@@ -102,6 +103,7 @@ class JobRunner(BaseJobRunner):
         super().__init__(store, job, now=now, sleep=sleep, heartbeat_s=heartbeat_s, heartbeat_thread=heartbeat_thread,
                          wait_poll_s=wait_poll_s, memory_rss=memory_rss, set_priority=set_priority, lease_poll_s=lease_poll_s)
         self.deps = deps
+        self._explicit_config = config is not None
         self.config = config or JobConfig.from_json(job.get("config_json"))
         self.me: dict[str, Any] | None = None
         self.language: str | None = None                 # código do Whisper deste job (A-01)
@@ -111,7 +113,14 @@ class JobRunner(BaseJobRunner):
     @property
     @override
     def respects_lease(self) -> bool:
-        return self.config.pause_on_record
+        if self._explicit_config:
+            return self.config.pause_on_record
+        return bool(self.store.get(SPECS["pipeline.pause_on_record"]))
+
+    @property
+    @override
+    def yields_cpu_on_record(self) -> bool:
+        return True
 
     @override
     def _timings_dict(self) -> dict[str, Any]:

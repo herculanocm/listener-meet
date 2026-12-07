@@ -91,8 +91,13 @@ class BaseJobRunner:
     # ---------------------------------------------------------------- pontos de extensão
     @property
     def respects_lease(self) -> bool:
-        """True = espera a gravação terminar (`pipeline.paused_until`); o job `llm` ignora a lease (F3A-13)."""
+        """True = pausa o job enquanto a gravação está em curso (`pipeline.paused_until`); o job `llm` ignora (F3A-13)."""
         return True
+
+    @property
+    def yields_cpu_on_record(self) -> bool:
+        """True = cai para prioridade ociosa (IDLE) enquanto há gravação em curso (F5.18, PF-02), mesmo sem pausar."""
+        return False
 
     def _execute(self) -> JobStatus:
         raise NotImplementedError
@@ -143,6 +148,7 @@ class BaseJobRunner:
     # ---------------------------------------------------------------- heartbeat, pausa, cancelamento
     def _start_heartbeat(self) -> None:
         self.store.jobs.heartbeat(self.job_id)                      # antes de carregar qualquer modelo
+        self._follow_lease()                                        # aplica prioridade ociosa já na largada se houver gravação
         if self.heartbeat_thread:
             self._thread = threading.Thread(target=self._heartbeat_loop, name=f"heartbeat-{self.job_id}", daemon=True)
             self._thread.start()
@@ -159,12 +165,12 @@ class BaseJobRunner:
             self.store.close_thread()
 
     def _follow_lease(self) -> None:
-        """F5.18 (PF-02), na thread do heartbeat: enquanto a lease da gravação (ou a pausa manual) segura o job, o processo cai à
-        classe ociosa, inclusive na cauda da janela sem gancho (VBx e reconstrução); caída a lease, volta a abaixo do normal. Só o
-        pesado (`respects_lease`) e nunca dentro de transação (esta thread não abre nenhuma)."""
-        if self.set_priority is None or not self.respects_lease:
+        """F5.18 (PF-02), na thread do heartbeat: durante uma gravação em curso (mesmo em paralelo, sem pausar) ou pausa manual,
+        o worker pesado cai à classe ociosa (IDLE) para não disputar CPU com a chamada/captura; fora dela, volta a abaixo do
+        normal. Nunca dentro de transação (esta thread não abre nenhuma)."""
+        if self.set_priority is None or not (self.yields_cpu_on_record or self.respects_lease):
             return
-        idle = self._paused()
+        idle = self._paused() or (self.yields_cpu_on_record and self._lease_active())
         if idle != self._idle:
             applied = self.set_priority(idle)                # levantou: o estado fica e a batida seguinte tenta de novo (R-03)
             self._idle = idle
@@ -259,11 +265,7 @@ class BaseJobRunner:
             log.info("job %s aguardando (gravação em curso ou pausa manual)", self.job_id)
         return True
 
-    def _paused(self) -> bool:
-        if self.store.get(SPECS["pipeline.paused_manual"]):
-            return True
-        if not self.respects_lease:
-            return False
+    def _lease_active(self) -> bool:
         until = self.store.get_setting("pipeline.paused_until")
         if not until:
             return False
@@ -271,6 +273,13 @@ class BaseJobRunner:
             return datetime.fromisoformat(until) > self.now()
         except ValueError:
             return False
+
+    def _paused(self) -> bool:
+        if self.store.get(SPECS["pipeline.paused_manual"]):
+            return True
+        if not self.respects_lease:
+            return False
+        return self._lease_active()
 
     # ---------------------------------------------------------------- progresso e tempos
     def _begin_step(self, step: JobStep, share: float = 1.0) -> None:

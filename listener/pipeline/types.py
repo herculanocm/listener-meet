@@ -114,7 +114,7 @@ class JobConfig:
     torch_threads: int = 4
     diar_window_s: int = 1200             # R2-15: 3 emendas por hora; a janela corrente termina em ~16 min a 0,8x
     whisper_window_s: int = 600
-    pause_on_record: bool = True
+    pause_on_record: bool = False
     embedding_batch: int = EMBEDDING_BATCH   # F5.18 (PF-03): trechos por lote dos embeddings da diarização
     silence_rms: float = 0.004
     echo_gate: bool = True                # F5.18 (PF-07): zerar no L os blocos que são o eco do R (fora da sala presencial)
