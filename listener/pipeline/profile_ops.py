@@ -67,6 +67,10 @@ def merge_people(store: Store, keep_id: int, drop_id: int, author: str = "usuari
             _replace_expected_person(store, mid, drop_id, keep_id)
         for pid in touched:
             store.profiles.refresh(pid, ref_cos, max_refs)
+        keep_nick = str(keep.get("nickname") or "").strip()
+        drop_nick = str(drop.get("nickname") or "").strip()
+        if store.core.main_version >= 16 and not keep_nick and drop_nick:
+            store._x("UPDATE people SET nickname = ? WHERE id = ?", (drop_nick, keep_id))
         store.people.remember_max_id()
         store.add_revision("person", keep_id, "merge", drop_id, keep_id, author)
         store._x("DELETE FROM voice_profiles WHERE person_id = ?", (drop_id,))
@@ -89,7 +93,7 @@ def _load_owned_samples(store: Store, person_id: int, ids: list[int]) -> list[di
 
 
 def _resolve_split_dest(store: Store, person_id: int, new_name: str, target_person_id: int | None,
-                        email: str, role: str, company: str) -> tuple[int, str | None]:
+                        email: str, role: str, company: str, nickname: str = "") -> tuple[int, str | None]:
     if target_person_id is not None:
         dest_id = int(target_person_id)
         if dest_id == person_id:
@@ -101,12 +105,14 @@ def _resolve_split_dest(store: Store, person_id: int, new_name: str, target_pers
     clean = new_name.strip()
     if not clean:
         raise ValueError("informe o nome da nova pessoa")
-    dest_id = store.people.create_person(clean, email=email.strip(), role=role.strip(), company=company.strip())
+    dest_id = store.people.create_person(clean, email=email.strip(), role=role.strip(), company=company.strip(),
+                                         nickname=nickname.strip())
     return dest_id, role.strip() or None
 
 
 def split_profile(store: Store, person_id: int, sample_ids: list[int], new_name: str, *, target_person_id: int | None = None,
-                  email: str = "", role: str = "", company: str = "", author: str = "usuario") -> tuple[int, list[int]]:
+                  email: str = "", role: str = "", company: str = "", nickname: str = "",
+                  author: str = "usuario") -> tuple[int, list[int]]:
     """Separa amostras selecionadas (`voice_embeddings.id`) de `person_id` para uma nova pessoa ou `target_person_id`,
     atualiza clusters e segmentos ligados aos `cluster_id`s movidos, refaz `refresh()` em ambos os perfis e invalida o cache.
     Devolve `(dest_person_id, affected_meeting_ids)`."""
@@ -121,7 +127,7 @@ def split_profile(store: Store, person_id: int, sample_ids: list[int], new_name:
         if store.people.get_person(person_id) is None:
             raise ValueError(f"pessoa {person_id} não existe")
         rows = _load_owned_samples(store, person_id, ids)
-        dest_id, dest_role = _resolve_split_dest(store, person_id, new_name, target_person_id, email, role, company)
+        dest_id, dest_role = _resolve_split_dest(store, person_id, new_name, target_person_id, email, role, company, nickname)
         by_src: dict[tuple[int, str, int], list[int]] = defaultdict(list)
         for r in rows:
             by_src[(int(r["profile_id"]), str(r["model"]), int(r["dim"]))].append(int(r["id"]))

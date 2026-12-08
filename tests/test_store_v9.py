@@ -190,3 +190,47 @@ def test_v11_on_a_v10_database_the_screens_and_the_way_back(tmp_path, monkeypatc
         assert c.execute("SELECT COUNT(*) FROM suggestions").fetchone()[0] == 1          # as sugestões ficam
     with Store(tmp_path) as again:
         assert again.schema_version() == MAIN_SCHEMA_VERSION and again._q("SELECT COUNT(*) FROM suggestion_screens")[0][0] == 0
+
+
+def test_v16_nickname_migration_crud_merge_and_downgrade(tmp_path, monkeypatch):
+    """F6.14: migração v15->v16 idempotente, CRUD/upsert_me de `nickname`, herança em `merge_people` e downgrade v16->v15."""
+    from listener.pipeline import profile_ops
+
+    monkeypatch.setattr(store_core, "MAIN_MIGRATIONS", MAIN_MIGRATIONS[:15])
+    monkeypatch.setattr(store_core, "MAIN_SCHEMA_VERSION", 15)
+    with Store(tmp_path) as old:
+        assert old.schema_version() == 15
+        legacy_id = old.people.create_person("Ana Silva", role="CFO")
+    assert "nickname" not in _columns(tmp_path, "people")
+    monkeypatch.undo()
+    with Store(tmp_path) as s:
+        assert s.schema_version() == MAIN_SCHEMA_VERSION >= 16 and "nickname" in _columns(tmp_path, "people")
+        assert s.people.get_person(legacy_id)["nickname"] is None
+        with s.connection() as conn:
+            store_core._add_columns(conn, "main", (("people", "nickname", "TEXT"),))       # idempotente
+        me_id = s.upsert_me("Eduardo Costa", role="CTO", nickname="  Dudu  ")
+        assert s.get_me()["nickname"] == "Dudu"
+        s.upsert_me("Eduardo Costa", role="CEO")                                           # None preserva apelido
+        assert s.get_me()["nickname"] == "Dudu" and s.get_me()["id"] == me_id
+        s.upsert_me("Eduardo Costa", role="CEO", nickname="   ")                           # vazio limpa para NULL
+        assert s.get_me()["nickname"] is None
+        p_keep = s.people.create_person("João Souza")
+        p_drop = s.people.create_person("João S.", nickname=" Jota ")
+        assert s.people.get_person(p_drop)["nickname"] == "Jota"
+        s.people.update_person(p_drop, "João S.", role="PM")                               # None preserva
+        assert s.people.get_person(p_drop)["nickname"] == "Jota"
+        profile_ops.merge_people(s, p_keep, p_drop)                                        # CP3: herda apelido de drop
+        assert s.people.get_person(p_keep)["nickname"] == "Jota"
+        p_other = s.people.create_person("João Outro", nickname="Outro")
+        profile_ops.merge_people(s, p_keep, p_other)                                       # keep já tem: preserva "Jota"
+        assert s.people.get_person(p_keep)["nickname"] == "Jota"
+        s.people.update_person(p_keep, "João Souza", nickname="")                          # "" limpa para NULL
+        assert s.people.get_person(p_keep)["nickname"] is None
+    assert down.downgrade(tmp_path, 15) == list(range(MAIN_SCHEMA_VERSION, 15, -1))
+    assert "nickname" not in _columns(tmp_path, "people")
+    with _raw(tmp_path) as c:
+        names = {r[0] for r in c.execute("SELECT name FROM people")}
+        assert {"Ana Silva", "Eduardo Costa", "João Souza"} <= names
+    with Store(tmp_path) as again:
+        assert again.schema_version() == MAIN_SCHEMA_VERSION and "nickname" in _columns(tmp_path, "people")
+        assert again.people.get_person(legacy_id)["name"] == "Ana Silva" and again.people.get_person(legacy_id)["nickname"] is None

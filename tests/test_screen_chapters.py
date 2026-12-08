@@ -69,7 +69,7 @@ def test_v15_migration_downgrade_reupgrade_and_meeting_cascade(tmp_path: Path) -
         s.delete_meeting(mid)
         assert not s.screen_chapters.has_chapters(mid)
 
-    assert down.downgrade(db_dir, 14) == [15]
+    assert down.downgrade(db_dir, 14) == list(range(MAIN_SCHEMA_VERSION, 14, -1))
     with sqlite3.connect(db_dir / "listener.db") as conn:
         tables = {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert "screen_chapters" not in tables

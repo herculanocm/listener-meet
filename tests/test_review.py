@@ -236,3 +236,149 @@ def test_short_display_names_uses_first_name_and_disambiguates_duplicates():
     }
     # Nomes completos idênticos em pessoas distintas terminam sem laço infinito
     assert voices.short_display_names({1: "Ana Silva", 2: "Ana Silva"}) == {1: "Ana Silva", 2: "Ana Silva"}
+
+
+def test_short_display_names_cleans_tags_and_handles_particles():
+    from listener.pipeline import voices
+
+    # Separadores (-, meia-risca, travessão, /, |, parênteses), hífen colado preservado e fallbacks sem string vazia
+    assert voices.short_display_names({
+        1: "Jean-Luc Picard - Frota",
+        2: "Ana Silva (Acme)",
+        3: "Bruno Costa | Externo",
+        4: "Carla Dias/Jurídico",
+        5: "Diego Lima — Financeiro",
+        6: "Elena Rocha \u2013 Operações",
+        7: "(Convidado)",
+        8: "---",
+    }) == {
+        1: "Jean-Luc", 2: "Ana", 3: "Bruno", 4: "Carla",
+        5: "Diego", 6: "Elena", 7: "Convidado", 8: "---",
+    }
+    # Partículas estrangeiras e na posição 0 ("Van Gogh", "De la Cruz") não cortam na partícula
+    assert voices.short_display_names({
+        1: "Van Gogh",
+        2: "De la Cruz Silva",
+        3: "Ludwig van der Beethoven",
+        4: "Ludwig von Mises",
+        5: "Maria del Carmen",
+        6: "Maria di Angelo",
+    }) == {
+        1: "Van Gogh",
+        2: "De la Cruz",
+        3: "Ludwig van der Beethoven",
+        4: "Ludwig von Mises",
+        5: "Maria del Carmen",
+        6: "Maria di Angelo",
+    }
+
+
+def test_short_display_names_nicknames_and_metadata_disambiguation():
+    from listener.pipeline import voices
+    from listener.pipeline.voices import SpeakerMeta
+
+    # Apelido com precedência; colisão entre apelido e primeiro nome expande quem não usa apelido
+    assert voices.short_display_names({
+        1: SpeakerMeta("Leonardo Costa", nickname="Léo"),
+        2: SpeakerMeta("Léo Oliveira"),
+        3: SpeakerMeta("Eduardo Silva", nickname="Dudu"),
+    }) == {1: "Léo", 2: "Léo Oliveira", 3: "Dudu"}
+
+    # Apelido duplicado com cargo distinto usa cargo; sem metadado distintivo usa sobrenome de name (pulando já contido)
+    assert voices.short_display_names({
+        1: SpeakerMeta("João Silva", nickname="Jota", role="CFO"),
+        2: SpeakerMeta("José Costa", nickname="Jota", role="CTO"),
+    }) == {1: "Jota (CFO)", 2: "Jota (CTO)"}
+    assert voices.short_display_names({
+        1: SpeakerMeta("Ana Paula Silva", nickname="Paula", role="Dev"),
+        2: SpeakerMeta("Maria Paula Costa", nickname="Paula", role="Dev"),
+        3: SpeakerMeta("Paula Silva", role="PM"),
+    }) == {1: "Paula Silva (Dev)", 2: "Paula Costa", 3: "Paula Silva (PM)"}
+
+    # Desempate role -> company -> tag; grupo 3+ combina num único parêntese " · "; não polui quando todos têm mesmo cargo
+    assert voices.short_display_names({
+        1: SpeakerMeta("Ana Silva", role="CFO", company="Acme"),
+        2: SpeakerMeta("Ana Silva", role="CFO", company="Beta"),
+        3: SpeakerMeta("Ana Silva", role="CTO", company="Acme"),
+    }) == {1: "Ana Silva (CFO · Acme)", 2: "Ana Silva (CFO · Beta)", 3: "Ana Silva (CTO)"}
+    assert voices.short_display_names({
+        1: SpeakerMeta("Bruno Lima (SP)", role="Dev", company="Acme"),
+        2: SpeakerMeta("Bruno Lima (RJ)", role="Dev", company="Acme"),
+    }) == {1: "Bruno Lima (SP)", 2: "Bruno Lima (RJ)"}
+    assert voices.short_display_names({
+        1: SpeakerMeta("Carlos Dias", role="Dev"),
+        2: SpeakerMeta("Carlos Dias", role="Dev"),
+    }) == {1: "Carlos Dias", 2: "Carlos Dias"}
+
+
+def test_short_display_names_atomic_tags_partial_roles_and_particle_nicknames():
+    from listener.pipeline import voices
+    from listener.pipeline.voices import SpeakerMeta
+
+    # Tags atômicas em `quals`: não duplicam `(TI · SP · TI · SP)` na volta seguinte do laço
+    assert voices.short_display_names({
+        1: "Ana Silva (TI) - SP",
+        2: "Ana Silva (TI · SP)",
+        3: "Ana Silva (RH)",
+    }) == {1: "Ana Silva (TI · SP)", 2: "Ana Silva (TI · SP)", 3: "Ana Silva (RH)"}
+
+    # 3 pessoas com apelido igual e cargos parcialmente distintos: desempata cargo e depois sobrenome só nos empatados
+    assert voices.short_display_names({
+        1: SpeakerMeta("Roberto Silva", nickname="Beto", role="Dev"),
+        2: SpeakerMeta("Alberto Costa", nickname="Beto", role="Dev"),
+        3: SpeakerMeta("Carlos Mendes", nickname="Beto", role="PM"),
+    }) == {1: "Beto Silva (Dev)", 2: "Beto Costa (Dev)", 3: "Beto (PM)"}
+
+    # Apelido contendo a palavra significativa de unidade com partícula ("da Silva") não repete "João Silva da Silva"
+    assert voices.short_display_names({
+        1: SpeakerMeta("João da Silva", nickname="João Silva"),
+        2: SpeakerMeta("João Costa", nickname="João Silva"),
+    }) == {1: "João Silva", 2: "João Silva Costa"}
+
+
+def test_meeting_display_names_and_role_in_display_name():
+    from listener.pipeline import voices
+
+    people = {
+        1: {"id": 1, "name": "Ana Silva", "nickname": "", "role": "CFO", "company": "Acme"},
+        2: {"id": 2, "name": "Ana Silva", "nickname": None, "role": "CFO", "company": "Acme"},
+        3: {"id": 3, "name": "Eduardo Costa", "nickname": "Dudu", "role": "PM", "company": "Acme"},
+    }
+    assert voices.meeting_display_names(people, [1, 2, 3], roles_at_time={2: "CTO"}) == {
+        1: "Ana Silva (CFO)",
+        2: "Ana Silva (CTO)",
+        3: "Dudu",
+    }
+    assert voices.role_in_display_name("Ana Silva (CFO)", "CFO") is True
+    assert voices.role_in_display_name("Ana Silva (Direção)", "direcao") is True
+    assert voices.role_in_display_name("Ana Silva (CFO · Acme)", "cfo") is True
+    assert voices.role_in_display_name("Ana Silva (Tech Lead · Web)", "Tech Lead · Web") is True
+    assert voices.role_in_display_name("(CFO)", "CFO") is False
+    assert voices.role_in_display_name("Ana Silva (Acme)", "CFO") is False
+    assert voices.role_in_display_name("Ana Silva", "CFO") is False
+    assert voices.role_in_display_name("Ana Silva (CFO)", "") is False
+
+
+def test_nickname_privacy_and_revisions_in_review_person(platform, store, caplog):
+    from pathlib import Path
+
+    from listener.pipeline import review_person
+    from tests import log_privacy
+
+    canary = "ApelidoCanarioSigiloso99"
+    assert log_privacy.leaks(Path("listener/pipeline/review_person.py")) == []
+    assert log_privacy.leaks(Path("listener/pipeline/profile_ops.py")) == []
+    mid, items = _processed(platform, store)
+    with caplog.at_level(logging.INFO, logger="listener.pipeline.review"):
+        pid = review_person.create_person(store, items[0].cluster_id, "Ana Souza", "CFO", nickname=canary)
+        assert store.people.get_person(pid)["nickname"] == canary
+        reindex = review_person.edit_person(store, pid, mid, "Ana Souza", "CFO", nickname="OutroCanario77")
+        assert reindex == [] and store.people.get_person(pid)["nickname"] == "OutroCanario77"
+        assert review_person.edit_person(store, pid, mid, "Ana Souza", "CFO") == []
+        assert store.people.get_person(pid)["nickname"] == "OutroCanario77"                # None preserva apelido
+        assert review_person.edit_person(store, pid, mid, "Ana Souza", "CFO", nickname="") == []
+        assert store.people.get_person(pid)["nickname"] is None
+    assert canary not in caplog.text and "OutroCanario77" not in caplog.text
+    revs = store._q("SELECT before, after FROM revisions WHERE entity = 'person' AND entity_id = ? AND field = 'nickname' ORDER BY id",
+                    (pid,))
+    assert [tuple(r) for r in revs] == [(canary, "OutroCanario77"), ("OutroCanario77", None)]

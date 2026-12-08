@@ -30,7 +30,7 @@ F521_MODULES = tuple(ROOT / p for p in ("listener/platform/screen_types.py", "li
 F521_FORBIDDEN = F520_FORBIDDEN | frozenset({"screen_summary", "jpeg", "thumb", "image", "frame", "pixels", "copy", "titles", "service"})
 F510_ALLOWED_CALLS = frozenset({"len", "type"})
 # o título (e o mapa pid -> título), o caminho, o nome da entrada do registro e o nome do aparelho
-FORBIDDEN = frozenset({"title", "titles", "by_pid", "path", "paths", "name", "names", "device_name", "friendly"})
+FORBIDDEN = frozenset({"title", "titles", "by_pid", "path", "paths", "name", "names", "nickname", "device_name", "friendly"})
 LOGGERS = frozenset({"log", "logger", "logging"})
 
 

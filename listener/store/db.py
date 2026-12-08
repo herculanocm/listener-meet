@@ -178,8 +178,8 @@ class Store:
     def get_me(self) -> PersonRow | None:
         return self.people.get_me()
 
-    def upsert_me(self, name: str, email: str = "", role: str = "", company: str = "") -> int:
-        return self.people.upsert_me(name, email, role, company)
+    def upsert_me(self, name: str, email: str = "", role: str = "", company: str = "", nickname: str | None = None) -> int:
+        return self.people.upsert_me(name, email, role, company, nickname)
 
     # ---------------------------------------------------------------- reuniões
     def create_meeting(self, title: str | None, platform: str | None, preset_id: int | None,

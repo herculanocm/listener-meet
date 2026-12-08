@@ -1,23 +1,14 @@
-"""Núcleo do Store (F1.2 M-01, M-02, M-18, M-19; F2): caminhos, uma conexão SQLite por thread, arquivos de áudio mensais
-anexados sob demanda, migrações atômicas por arquivo, `transaction()`, papéis (app, worker, só leitura) e utilidades.
-
-Papéis (`StoreRole`): APP abre o main em escrita, migra e faz VACUUM de legado; WORKER (F2) abre o main em escrita sem
-migrar (recusa se a versão for diferente da do código) e anexa o áudio com `mode=ro` e `mmap_size` de 256 MB; READONLY
-abre tudo com `mode=ro` (`--check`). F5.18 (PF-26): nos dois papéis em escrita, o main tem `cache_size` de 32 MB e
-`mmap_size` de 256 MB (M-09); o READONLY fica nos padrões do SQLite.
-
-Arquivos: `listener.db` (main) e um `listener-audio-AAAA-MM.db` por mês de `meetings.started_at` (D-039); o
-`listener-audio.db` da F1 continua sendo lido pelas reuniões antigas e nunca é apagado nem renomeado (CP3).
-Cada arquivo de áudio tem `schema_migrations` e `audio_chunks` próprios, páginas de 32 KB e WAL; os novos (F5.6), `auto_vacuum` incremental.
-F5.27: os arquivos mensais da tela (`listener-screen-AAAA-MM.db`) entram na mesma fila de anexos por conexão (`store/screen.py`).
-"""
+"""Núcleo do Store (F1.2 M-01, M-02, M-18, M-19; F2): caminhos, conexão SQLite por thread, arquivos mensais anexados sob
+demanda (áudio e tela, F5.27), migrações delegadas a `store/migrations.py`, `transaction()` e papéis (`StoreRole`: APP
+migra e escreve; WORKER escreve main sem migrar e lê áudio em mmap; READONLY abre tudo em `mode=ro`). F5.18 (PF-26):
+main com `cache_size` 32 MB e `mmap_size` 256 MB. O `listener-audio.db` legado nunca é apagado nem renomeado (CP3)."""
 from __future__ import annotations
 
 import dataclasses
 import sqlite3
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import date, datetime
 from enum import Enum
@@ -28,13 +19,14 @@ import numpy as np
 
 from ..log import get_logger
 from ..model import StoreRole
+from . import migrations as _mig
 from .attached import AttachedFiles
-from .schema import (AUDIO_DATE_COLUMNS, AUDIO_MIGRATIONS, AUDIO_NEW_FILE, AUDIO_PAGE_SIZE, AUDIO_SCHEMA_VERSION, CHAT_V8_INDEXES,
-                     CHAT_V8_TABLE, FTS5_MISSING, MAIN_DATE_COLUMNS, MAIN_MIGRATIONS, MAIN_SCHEMA_VERSION, MAIN_V4_COLUMNS,
-                     MAIN_V5_COLUMNS, MAIN_V6_COLUMNS, MAIN_V6_INDEXES, MAIN_V7_COLUMNS, MAIN_V7_INDEXES, MAIN_V8_RAG, MAIN_V9_COLUMNS,
-                     MAIN_V10_COLUMNS, MAIN_V11_COLUMNS, MAIN_V12_COLUMNS, MAIN_V13_COLUMNS, MAIN_V14_COLUMNS, MAIN_V14_INDEXES,
-                     RAG_TABLES, RAG_TRIGGERS, fts5_error)
-from .screen_file import relink_meetings, screen_files
+from .migrations import AUDIO_PY_MIGRATIONS, MAIN_PY_MIGRATIONS, PyMigration, _add_columns  # noqa: F401
+from .schema import (  # noqa: F401
+    AUDIO_MIGRATIONS, AUDIO_PAGE_SIZE, AUDIO_SCHEMA_VERSION, MAIN_MIGRATIONS, MAIN_SCHEMA_VERSION,
+    MAIN_V6_COLUMNS, MAIN_V7_COLUMNS, fts5_error,
+)
+from .screen_file import screen_files
 
 log = get_logger("store")
 
@@ -52,8 +44,6 @@ AUDIO_MMAP_BYTES = 256 * 1024 * 1024   # worker da F2: horas de FLAC lidas por m
 # 200 vetores por id -22 %, FTS onipresente -13 %); o SQLite só gasta o que o arquivo ocupa (o main é pequeno)
 MAIN_CACHE_KIB = 32768
 MAIN_MMAP_BYTES = 256 * 1024 * 1024
-
-type PyMigration = Callable[["Core", sqlite3.Connection, str], None]
 
 
 def _now() -> str:
@@ -110,188 +100,6 @@ def schema_for(file_name: str) -> str:
     if not stem.replace("_", "").isdigit():
         raise ValueError(f"nome de arquivo de áudio inesperado: {file_name}")
     return f"audio_{stem}"
-
-
-def _rewrite_dates(conn: sqlite3.Connection, schema: str, columns: dict[str, tuple[str, ...]]) -> None:
-    for table, cols in columns.items():
-        for col in cols:
-            rows = conn.execute(f"SELECT rowid, {col} FROM {schema}.{table} WHERE {col} IS NOT NULL").fetchall()  # noqa: S608
-            for rowid, value in rows:
-                new = with_offset(value)
-                if new != value:
-                    conn.execute(f"UPDATE {schema}.{table} SET {col} = ? WHERE rowid = ?", (new, rowid))  # noqa: S608
-
-
-def _main_v2_dates(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    _rewrite_dates(conn, schema, MAIN_DATE_COLUMNS)
-
-
-def _audio_v2_dates(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    _rewrite_dates(conn, schema, AUDIO_DATE_COLUMNS)
-
-
-def _main_v3_audio_file(core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """`meetings.audio_file` (idempotente: só cria a coluna se faltar). Reuniões anteriores à v3 apontam para o arquivo
-    legado, se ele existir; sem ele, ficam sem áudio (CP3: nada se apaga; se o arquivo voltar, ele é achado pelo nome)."""
-    cols = {r[1] for r in conn.execute(f"PRAGMA {schema}.table_info(meetings)")}
-    if "audio_file" not in cols:
-        conn.execute(f"ALTER TABLE {schema}.meetings ADD COLUMN audio_file TEXT")
-    if (core.base_dir / LEGACY_AUDIO_FILE).exists():
-        conn.execute(f"UPDATE {schema}.meetings SET audio_file = ? WHERE audio_file IS NULL", (LEGACY_AUDIO_FILE,))  # noqa: S608
-    else:
-        n = conn.execute(f"SELECT COUNT(*) FROM {schema}.meetings WHERE audio_file IS NULL").fetchone()[0]  # noqa: S608
-        if n:
-            log.warning("%d reunião(ões) anteriores sem o arquivo de áudio legado %s na pasta", n, LEGACY_AUDIO_FILE)
-
-
-def _add_columns(conn: sqlite3.Connection, schema: str, columns: tuple[tuple[str, str, str], ...]) -> None:
-    """`ALTER TABLE ADD COLUMN` só se a coluna faltar (o ALTER não é idempotente)."""
-    for table, column, type_ in columns:
-        cols = {r[1] for r in conn.execute(f"PRAGMA {schema}.table_info({table})")}
-        if column not in cols:
-            conn.execute(f"ALTER TABLE {schema}.{table} ADD COLUMN {column} {type_}")
-
-
-def _main_v4_pipeline(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """Colunas da F2 em tabelas que já existem; as tabelas novas e os índices vêm de `MAIN_V4` na mesma transação."""
-    _add_columns(conn, schema, MAIN_V4_COLUMNS)
-
-
-def _main_v5_review_columns(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """`voice_profiles.calib_n` (desde a F5.15, as notas do limiar refeito das amostras) e `voice_embeddings.cluster_id` (invalidação
-    por voz)."""
-    _add_columns(conn, schema, MAIN_V5_COLUMNS)
-
-
-def _main_v6_llm(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """F3: colunas da camada de LLM em tabelas existentes, índice sobre `summaries.job_id`, sementes de `llm_prices` e as
-    linhas dos três provedores (Gemini ativo por padrão para texto e embeddings quando nenhum está, CP14)."""
-    from ..llm.costs import PRICE_SEEDS
-
-    _add_columns(conn, schema, MAIN_V6_COLUMNS)
-    for sql in MAIN_V6_INDEXES:
-        conn.execute(sql.format(s=schema))
-    now = _now()
-    conn.executemany(f"INSERT OR IGNORE INTO {schema}.llm_prices(provider, model, input_usd_m, output_usd_m, cached_usd_m, audio_usd_m, "  # noqa: S608
-                     "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                     [(p.provider, p.model, p.input_usd_m, p.output_usd_m, p.cached_usd_m, p.audio_usd_m, now) for p in PRICE_SEEDS])
-    for pid in ("gemini", "openai", "anthropic"):
-        conn.execute(f"INSERT OR IGNORE INTO {schema}.providers(id, kind, updated_at) VALUES (?, ?, ?)", (pid, pid, now))  # noqa: S608
-    for col in ("is_active_llm", "is_active_embed"):
-        active = conn.execute(f"SELECT COUNT(*) FROM {schema}.providers WHERE {col} = 1").fetchone()[0]  # noqa: S608
-        if not active:
-            conn.execute(f"UPDATE {schema}.providers SET {col} = 1 WHERE id = 'gemini'")  # noqa: S608
-
-
-def _main_v7_live(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """F4: colunas das legendas ao vivo (`captions`) e das caixas do warm-up no preset; o índice vem depois do ALTER."""
-    _add_columns(conn, schema, MAIN_V7_COLUMNS)
-    for sql in MAIN_V7_INDEXES:
-        conn.execute(sql.format(s=schema))
-
-
-def _free_name(conn: sqlite3.Connection, schema: str, base: str) -> str:
-    """`rag_chunks_v1`, ou `rag_chunks_v1_2`... se o nome já existir (uma guarda anterior)."""
-    name, n = f"{base}_v1", 1
-    while conn.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE name = ?", (name,)).fetchone():  # noqa: S608
-        n += 1
-        name = f"{base}_v1_{n}"
-    return name
-
-
-def _main_v8_rag(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """F5: base consultável, numa transação só (F5A-21). Sem FTS5, falha antes de tocar em qualquer tabela (é requisito).
-    `rag_chunks` e `rag_vectors` da v1 (nunca escritas) são recriadas; com linhas, viram `*_v1` em vez de sumir (CP3), sem os
-    índices e gatilhos (os nomes ficam livres para as novas). `rag_fts` é derivado de `rag_chunks` e nasce de novo. A
-    `chat_messages` é reconstruída com os mesmos ids (nada referencia a tabela: seguro com a FK ligada); a mensagem órfã (a
-    reunião sumiu com a FK desligada, por uma ferramenta de fora) fica com a reunião nula e o texto intacto (CP3), em vez
-    de derrubar a migração pela FK (R5-01)."""
-    error = fts5_error()
-    if error is not None:
-        raise RuntimeError(FTS5_MISSING.format(error=error))
-    for trigger in RAG_TRIGGERS:
-        conn.execute(f"DROP TRIGGER IF EXISTS {schema}.{trigger}")
-    conn.execute(f"DROP TABLE IF EXISTS {schema}.rag_fts")
-    for table in RAG_TABLES:
-        if not Core._has_table(conn, schema, table):
-            continue
-        rows = conn.execute(f"SELECT COUNT(*) FROM {schema}.{table}").fetchone()[0]  # noqa: S608
-        if not rows:
-            conn.execute(f"DROP TABLE {schema}.{table}")
-            continue
-        target = _free_name(conn, schema, table)
-        indexes = [r[0] for r in conn.execute(f"SELECT name FROM {schema}.sqlite_master WHERE type = 'index' AND tbl_name = ? "  # noqa: S608
-                                              "AND sql IS NOT NULL", (table,))]
-        for index in indexes:
-            conn.execute(f"DROP INDEX {schema}.{index}")
-        conn.execute(f"ALTER TABLE {schema}.{table} RENAME TO {target}")
-        log.warning("%s tinha %d linha(s): guardada como %s (CP3)", table, rows, target)
-    for sql in MAIN_V8_RAG:
-        conn.execute(sql)
-    old_cols = [r[1] for r in conn.execute(f"PRAGMA {schema}.table_info(chat_messages)")]
-    conn.execute(f"DROP TABLE IF EXISTS {schema}.chat_messages_v8")
-    conn.execute(CHAT_V8_TABLE)
-    new_cols = {r[1] for r in conn.execute(f"PRAGMA {schema}.table_info(chat_messages_v8)")}
-    common = [c for c in old_cols if c in new_cols]
-    if common:
-        parents = {"meeting_id": "meetings", "thread_id": "chat_threads"}           # a FK das duas: órfã vira nula
-        for col, parent in parents.items():
-            if col in common:
-                orphans = conn.execute(f"SELECT COUNT(*) FROM {schema}.chat_messages o WHERE o.{col} IS NOT NULL AND NOT EXISTS "  # noqa: S608
-                                       f"(SELECT 1 FROM {schema}.{parent} p WHERE p.id = o.{col})").fetchone()[0]
-                if orphans:
-                    log.warning("chat_messages: %d mensagem(ns) com %s apontando para linha que não existe; ficam com %s nulo (CP3)",
-                                orphans, col, col)
-        picks = ", ".join(f"(SELECT p.id FROM {schema}.{parents[c]} p WHERE p.id = o.{c})" if c in parents else f"o.{c}"  # noqa: S608
-                          for c in common)
-        conn.execute(f"INSERT INTO {schema}.chat_messages_v8({', '.join(common)}) SELECT {picks} "  # noqa: S608
-                     f"FROM {schema}.chat_messages o")
-    conn.execute(f"DROP TABLE IF EXISTS {schema}.chat_messages")
-    conn.execute(f"ALTER TABLE {schema}.chat_messages_v8 RENAME TO chat_messages")
-    for sql in CHAT_V8_INDEXES:
-        conn.execute(sql)
-
-
-def _main_v9_trace(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """F5.10: `chat_messages.trace_json`, os passos de "Perguntar à base" (a volta é `store/downgrade.py`)."""
-    _add_columns(conn, schema, MAIN_V9_COLUMNS)
-
-
-def _main_v10_suggest(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """F5.20: `meetings.goal`, o objetivo da reunião que as sugestões ao vivo leem; as duas tabelas vêm de `MAIN_V10` na mesma
-    transação (a volta é `store/downgrade.py`)."""
-    _add_columns(conn, schema, MAIN_V10_COLUMNS)
-
-
-def _main_v11_screen(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """F5.21: `suggestions.screen_summary` e `suggestion_options.screen`; `suggestion_screens` vem de `MAIN_V11` na mesma
-    transação (a volta é `store/downgrade.py`)."""
-    _add_columns(conn, schema, MAIN_V11_COLUMNS)
-
-
-def _main_v12_screen_file(core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """F5.27: `meetings.screen_file` e a religação aos arquivos da tela da pasta (a volta é `store/downgrade.py`)."""
-    _add_columns(conn, schema, MAIN_V12_COLUMNS)
-    relink_meetings(conn, schema, core.base_dir)
-
-
-def _main_v13_minutes_template(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """F6.10: `meetings.minutes_template`, modelo de ata por tipo de reunião (a volta é `store/downgrade.py`)."""
-    _add_columns(conn, schema, MAIN_V13_COLUMNS)
-
-
-def _main_v14_series(_core: Core, conn: sqlite3.Connection, schema: str) -> None:
-    """F6.11: `meetings.series_id` + índice (`series` vem de `MAIN_V14` na mesma transação; volta em `store/downgrade.py`)."""
-    _add_columns(conn, schema, MAIN_V14_COLUMNS)
-    for sql in MAIN_V14_INDEXES:
-        conn.execute(sql)
-
-
-MAIN_PY_MIGRATIONS: dict[int, PyMigration] = {2: _main_v2_dates, 3: _main_v3_audio_file, 4: _main_v4_pipeline,
-                                              5: _main_v5_review_columns, 6: _main_v6_llm, 7: _main_v7_live, 8: _main_v8_rag,
-                                              9: _main_v9_trace, 10: _main_v10_suggest, 11: _main_v11_screen,
-                                              12: _main_v12_screen_file, 13: _main_v13_minutes_template, 14: _main_v14_series}
-AUDIO_PY_MIGRATIONS: dict[int, PyMigration] = {2: _audio_v2_dates}
 
 
 class _Local(threading.local):
@@ -489,80 +297,14 @@ class Core:
             return False
         return True
 
-    # ---------------------------------------------------------------- migrações
-    @staticmethod
-    def _has_table(c: sqlite3.Connection, schema: str, table: str) -> bool:
-        return bool(c.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE type = 'table' AND name = ?",  # noqa: S608
-                              (table,)).fetchone())
-
-    @staticmethod
-    def _version(c: sqlite3.Connection, schema: str) -> int:
-        row = c.execute(f"SELECT MAX(version) FROM {schema}.schema_migrations").fetchone()  # noqa: S608
-        return int(row[0] or 0)
-
-    def _apply(self, c: sqlite3.Connection, schema: str, version: int, statements: tuple[str, ...] | None,
-               py: PyMigration | None) -> None:
-        """Uma migração inteira (SQL, Python, linha de versão e `user_version`) num único `BEGIN IMMEDIATE`."""
-        with self.transaction():
-            for sql in statements or ():
-                c.execute(sql.format(s=schema))
-            if py is not None:
-                py(self, c, schema)
-            c.execute(f"INSERT OR IGNORE INTO {schema}.schema_migrations(version, applied_at) VALUES (?, ?)",  # noqa: S608
-                      (version, _now()))
-            c.execute(f"PRAGMA {schema}.user_version = {int(version)}")
-        log.info("%s migrado para a versão %d", schema, version)
-
-    def _migrate_main(self, c: sqlite3.Connection) -> None:
-        c.execute("CREATE TABLE IF NOT EXISTS main.schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-        current = self._version(c, "main")
-        if current > MAIN_SCHEMA_VERSION:
-            raise RuntimeError(f"o banco está na versão {current} e este app conhece até a {MAIN_SCHEMA_VERSION}: atualize o app")
-        for version, statements in MAIN_MIGRATIONS:
-            if version > current:
-                self._apply(c, "main", version, statements, MAIN_PY_MIGRATIONS.get(version))
-
-    def _prepare_audio(self, c: sqlite3.Connection, schema: str, path: Path, new_file: bool) -> None:
-        """Migra (ou só verifica, fora do papel APP) um arquivo de áudio recém-anexado; erro claro se estiver errado."""
-        if self.role != StoreRole.APP:
-            self._check_audio(c, schema, path)
-            return
-        for sql in AUDIO_NEW_FILE if new_file else ():                  # antes da primeira tabela (F5.6: o auto_vacuum)
-            c.execute(sql.format(s=schema))
-        c.execute(f"CREATE TABLE IF NOT EXISTS {schema}.schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-        current = self._version(c, schema)
-        if current > AUDIO_SCHEMA_VERSION:
-            raise RuntimeError(f"{path.name} está na versão {current} e este app conhece até a {AUDIO_SCHEMA_VERSION}: atualize o app")
-        for version, statements in AUDIO_MIGRATIONS:
-            if version > current:
-                self._apply(c, schema, version, statements, AUDIO_PY_MIGRATIONS.get(version))
-        c.execute(f"PRAGMA {schema}.journal_mode = WAL")
-        self._check_audio(c, schema, path)
-        self._maybe_vacuum(c, schema, path)
-
-    @staticmethod
-    def _check_audio(c: sqlite3.Connection, schema: str, path: Path) -> None:
-        try:
-            c.execute(f"SELECT 1 FROM {schema}.audio_chunks LIMIT 0")  # noqa: S608
-        except sqlite3.OperationalError as e:
-            raise RuntimeError(f"arquivo de áudio {path.name} sem a tabela audio_chunks ({e}); restaure o arquivo "
-                               "certo ou mova este de lugar antes de gravar") from e
-
-    def _maybe_vacuum(self, c: sqlite3.Connection, schema: str, path: Path) -> None:
-        """Arquivo legado com páginas de 4 KB: `VACUUM` para 32 KB enquanto é pequeno; grande fica como está."""
-        page = int(c.execute(f"PRAGMA {schema}.page_size").fetchone()[0])
-        if page == AUDIO_PAGE_SIZE:
-            return
-        if path.stat().st_size > VACUUM_MAX_BYTES:
-            log.info("%s mantém page_size %d (arquivo grande demais para VACUUM)", path.name, page)
-            return
-        try:
-            c.execute(f"PRAGMA {schema}.journal_mode = DELETE")      # em WAL o page_size não muda
-            c.execute(f"PRAGMA {schema}.page_size = {AUDIO_PAGE_SIZE}")
-            c.execute(f"VACUUM {schema}")
-        finally:
-            c.execute(f"PRAGMA {schema}.journal_mode = WAL")
-        log.info("%s: page_size %d -> %d (VACUUM)", path.name, page, AUDIO_PAGE_SIZE)
+    # ---------------------------------------------------------------- migrações (delegadas a `store/migrations.py`)
+    _has_table = staticmethod(_mig.has_table)
+    _version = staticmethod(_mig.version)
+    _apply = _mig.apply
+    _migrate_main = _mig.migrate_main
+    _prepare_audio = _mig.prepare_audio
+    _check_audio = staticmethod(_mig.check_audio)
+    _maybe_vacuum = staticmethod(_mig.maybe_vacuum)
 
     # ---------------------------------------------------------------- arquivos de áudio
     def current_audio_file(self) -> str:

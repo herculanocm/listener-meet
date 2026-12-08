@@ -13,10 +13,12 @@ e `chat_messages` reconstruída com `meeting_id` nulo (chat global), `thread_id`
 v12 = `meetings.screen_file` (F5.27: o arquivo mensal da tela, `store/screen_file.py`), com volta;
 v13 = `meetings.minutes_template` (F6.10: modelo de ata por tipo de reunião), com volta;
 v14 = `series` e `meetings.series_id` (F6.11: séries/projetos para reuniões recorrentes), com volta;
-v15 = `screen_chapters` (F6.9: capítulos visuais da tela gravada), com volta.
+v15 = `screen_chapters` (F6.9: capítulos visuais da tela gravada), com volta;
+v16 = `people.nickname` (F6.14: apelido/nome preferido opcional da pessoa), com volta.
 Cada arquivo de áudio (`listener-audio.db` legado ou `listener-audio-AAAA-MM.db`): v1 = tabela; v2 = datas com fuso.
 Cada migração é uma lista de statements (não um script), executada inteira num `BEGIN IMMEDIATE` junto com a linha de
-versão e o `PRAGMA user_version`; `{s}` é o nome do schema anexado. Migrações em Python ficam em `core.py`.
+versão e o `PRAGMA user_version`; `{s}` é o nome do schema anexado. Migrações em Python ficam em `migrations.py`
+(reexportadas em `core.py`).
 """
 from __future__ import annotations
 
@@ -263,6 +265,9 @@ MAIN_V15: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_screen_chapters_meeting ON screen_chapters(meeting_id, t_ms)",
 )
 
+# F6.14 (v16): `people.nickname` (apelido/nome preferido opcional na exibição da reunião), por `_add_columns`. A volta é `MAIN_DOWNS[16]`.
+MAIN_V16_COLUMNS: tuple[tuple[str, str, str], ...] = (("people", "nickname", "TEXT"),)
+
 FTS5_MISSING = ("o SQLite deste Python não tem FTS5 ({error}); a busca da F5 precisa dele: use o Python 3.12 do python.org "
                 "(Windows) ou um sqlite3 com FTS5 (Linux e macOS)")
 
@@ -325,6 +330,7 @@ MAIN_MIGRATIONS: list[Migration] = [
     (13, None),       # F6.10: `meetings.minutes_template` (MAIN_V13_COLUMNS); a volta em `downgrade.py`
     (14, MAIN_V14),   # F6.11: `series` e `meetings.series_id` (MAIN_V14_COLUMNS, MAIN_V14_INDEXES); a volta em `downgrade.py`
     (15, MAIN_V15),   # F6.9: `screen_chapters` e `idx_screen_chapters_meeting`; a volta em `downgrade.py`
+    (16, None),       # F6.14: `people.nickname` (MAIN_V16_COLUMNS); a volta em `downgrade.py`
 ]
 AUDIO_MIGRATIONS: list[Migration] = [
     (1, AUDIO_V1),

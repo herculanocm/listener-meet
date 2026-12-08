@@ -33,6 +33,7 @@ class PersonRow(TypedDict, total=False):
     role: str | None
     company: str | None
     notes: str | None
+    nickname: str | None
     is_me: int
     created_at: str
     updated_at: str
@@ -141,32 +142,72 @@ class PeopleRepo:
         rows = self.core.q("SELECT * FROM people WHERE name = ? COLLATE NOCASE ORDER BY id", (name.strip(),))
         return [cast(PersonRow, dict(r)) for r in rows]
 
-    def create_person(self, name: str, email: str = "", role: str = "", company: str = "", notes: str = "") -> int:
+    def create_person(self, name: str, email: str = "", role: str = "", company: str = "", notes: str = "",
+                      nickname: str = "") -> int:
         now = _now()
         with self.core.transaction():
             pid = self._next_id()
-            self.core.insert("INSERT INTO people(id, name, email, role, company, notes, is_me, created_at, updated_at) "
-                             "VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)", (pid, name.strip(), email, role, company, notes, now, now))
+            if self.core.main_version >= 16:
+                self.core.insert(
+                    "INSERT INTO people(id, name, email, role, company, notes, nickname, is_me, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+                    (pid, name.strip(), email, role, company, notes, nickname.strip() or None, now, now),
+                )
+            else:
+                self.core.insert(
+                    "INSERT INTO people(id, name, email, role, company, notes, is_me, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)",
+                    (pid, name.strip(), email, role, company, notes, now, now),
+                )
         return pid
 
-    def update_person(self, person_id: int, name: str, email: str = "", role: str = "", company: str = "") -> None:
-        self.core.execute("UPDATE people SET name = ?, email = ?, role = ?, company = ?, updated_at = ? WHERE id = ?",
-                          (name.strip(), email, role, company, _now(), person_id))
+    def update_person(self, person_id: int, name: str, email: str = "", role: str = "", company: str = "",
+                      nickname: str | None = None) -> None:
+        if nickname is not None and self.core.main_version >= 16:
+            self.core.execute(
+                "UPDATE people SET name = ?, email = ?, role = ?, company = ?, nickname = ?, updated_at = ? WHERE id = ?",
+                (name.strip(), email, role, company, nickname.strip() or None, _now(), person_id),
+            )
+        else:
+            self.core.execute(
+                "UPDATE people SET name = ?, email = ?, role = ?, company = ?, updated_at = ? WHERE id = ?",
+                (name.strip(), email, role, company, _now(), person_id),
+            )
 
     def get_me(self) -> PersonRow | None:
         rows = self.core.q("SELECT * FROM people WHERE is_me = 1 ORDER BY id LIMIT 1")
         return cast(PersonRow, dict(rows[0])) if rows else None
 
-    def upsert_me(self, name: str, email: str = "", role: str = "", company: str = "") -> int:
+    def upsert_me(self, name: str, email: str = "", role: str = "", company: str = "", nickname: str | None = None) -> int:
         me = self.get_me()
+        now = _now()
         if me:
-            self.core.execute("UPDATE people SET name = ?, email = ?, role = ?, company = ?, updated_at = ? WHERE id = ?",
-                              (name, email, role, company, _now(), me["id"]))
+            if nickname is not None and self.core.main_version >= 16:
+                self.core.execute(
+                    "UPDATE people SET name = ?, email = ?, role = ?, company = ?, nickname = ?, updated_at = ? WHERE id = ?",
+                    (name, email, role, company, nickname.strip() or None, now, me["id"]),
+                )
+            else:
+                self.core.execute(
+                    "UPDATE people SET name = ?, email = ?, role = ?, company = ?, updated_at = ? WHERE id = ?",
+                    (name, email, role, company, now, me["id"]),
+                )
             return int(me["id"])
         with self.core.transaction():
             pid = self._next_id()
-            self.core.insert("INSERT INTO people(id, name, email, role, company, is_me, created_at, updated_at) "
-                             "VALUES (?, ?, ?, ?, ?, 1, ?, ?)", (pid, name, email, role, company, _now(), _now()))
+            if self.core.main_version >= 16:
+                nick = nickname.strip() or None if nickname is not None else None
+                self.core.insert(
+                    "INSERT INTO people(id, name, email, role, company, nickname, is_me, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                    (pid, name, email, role, company, nick, now, now),
+                )
+            else:
+                self.core.insert(
+                    "INSERT INTO people(id, name, email, role, company, is_me, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+                    (pid, name, email, role, company, now, now),
+                )
         return pid
 
     def meetings_of(self, person_id: int) -> list[int]:
