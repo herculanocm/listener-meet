@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import queue
 import threading
 import time
@@ -307,6 +308,106 @@ def test_transcript_display_name_first_name_and_homonym_disambiguation(svc: tupl
         ("Ana Beatriz Costa", "Ana Beatriz"),
         ("Voz 3", "Voz 3"),
     ]
+
+
+def test_people_and_review_confirm_new_support_nickname_without_log_leaks(
+    svc: tuple[ServiceServer, ServiceRuntime, Store], caplog: pytest.LogCaptureFixture,
+) -> None:
+    """F6.14: `POST/PATCH/GET /api/people` e `review/confirm` (`mode="new"`) suportam `nickname` sem vazar no log."""
+    server, _rt, store = svc
+    caplog.set_level(logging.DEBUG, logger="listener")
+    code, created = _req(server, "POST", "/api/people", {"name": "Juliana Moura", "role": "PM", "nickname": "JuSecreta"})
+    assert code == 200 and created["person"]["nickname"] == "JuSecreta"
+    pid = int(created["id"])
+
+    code, listed = _req(server, "GET", "/api/people")
+    assert code == 200 and next(p for p in listed["people"] if p["id"] == pid)["nickname"] == "JuSecreta"
+
+    # Omitir `nickname` no PATCH preserva o apelido existente
+    code, kept = _req(server, "PATCH", f"/api/people/{pid}", {"role": "Head"})
+    assert code == 200 and kept["person"]["role"] == "Head" and kept["person"]["nickname"] == "JuSecreta"
+
+    # String vazia e `null` limpam o apelido (nunca grava "None")
+    code, cleared = _req(server, "PATCH", f"/api/people/{pid}", {"nickname": ""})
+    assert code == 200 and not cleared["person"].get("nickname")
+    assert _req(server, "PATCH", f"/api/people/{pid}", {"nickname": "JujuSecreta"})[0] == 200
+    code, nulled = _req(server, "PATCH", f"/api/people/{pid}", {"nickname": None})
+    assert code == 200 and not nulled["person"].get("nickname")
+    code, listed2 = _req(server, "GET", "/api/people")
+    assert code == 200 and next(p for p in listed2["people"] if p["id"] == pid)["nickname"] == ""
+
+    mid, cid, _ = _seed_meeting(store)
+    code, conf = _req(server, "POST", f"/api/meetings/{mid}/review/confirm", {
+        "cluster_id": cid, "mode": "new", "name": "Carlos Eduardo", "role": "Eng",
+        "company": "Acme", "email": "carlos@ex.com", "nickname": "CaduSecreto",
+    })
+    assert code == 200
+    new_pid = int(conf["person_id"])
+    code, listed3 = _req(server, "GET", "/api/people")
+    carlos = next(p for p in listed3["people"] if p["id"] == new_pid)
+    assert code == 200 and carlos["nickname"] == "CaduSecreto" and carlos["company"] == "Acme" and carlos["email"] == "carlos@ex.com"
+
+    logs = "\n".join(r.getMessage() for r in caplog.records)
+    assert all(secret not in logs for secret in ("JuSecreta", "JujuSecreta", "CaduSecreto"))
+
+
+def _seed_homonym_meeting(store: Store) -> tuple[int, int, int, int]:
+    me_id = store.upsert_me("Eduardo Souza", role="Diretor")
+    store.people.update_person(me_id, "Eduardo Souza", role="Diretor", nickname="Dudu")
+    ana1, ana2 = store.people.create_person("Ana Silva"), store.people.create_person("Ana Silva", role="CTO")
+    mid = store.create_meeting("Revisão", "ms-teams.exe", None, None, language="pt-BR")
+    store.finish_meeting(mid, 5000, MeetingStatus.PROCESSED)
+    jid, vec = store.jobs.enqueue(mid), np.ones(8, dtype=np.float32)
+    cids = store.segments.insert_clusters([
+        ClusterInsert(mid, jid, "R", "SPEAKER_00", 1000, vec, "fake-emb", ClusterStatus.CONFIRMED, ana1, 0.9, 0.2),
+        ClusterInsert(mid, jid, "R", "SPEAKER_01", 800, vec, "fake-emb", ClusterStatus.CONFIRMED, ana2, 0.9, 0.2),
+        ClusterInsert(mid, jid, "R", "SPEAKER_02", 600, vec, "fake-emb", ClusterStatus.UNNAMED, None, None, None),
+    ])
+    pya, fin = str(Attribution.PYANNOTE), str(SegmentSource.FINAL)
+    store.segments.insert_segments([
+        SegmentInsert(mid, jid, "L", 0, 500, "Oi.", str(Attribution.CHANNEL), fin, None, None, me_id, "Diretor"),
+        SegmentInsert(mid, jid, "R", 600, 1100, "Fala 1.", pya, fin, "SPEAKER_00", cids["SPEAKER_00"], ana1),
+        SegmentInsert(mid, jid, "R", 1200, 1700, "Fala 2.", pya, fin, "SPEAKER_00", cids["SPEAKER_00"], ana1, "CFO"),
+        SegmentInsert(mid, jid, "R", 1800, 2300, "Fala 3.", pya, fin, "SPEAKER_01", cids["SPEAKER_01"], ana2, "CTO"),
+        SegmentInsert(mid, jid, "R", 2400, 2900, "Sem perfil.", pya, fin, "SPEAKER_02", cids["SPEAKER_02"], None),
+    ])
+    sid = store.summaries.insert(SummaryInsert(
+        mid, SummaryKind.MINUTES, "{}", "## Ata", "gemini", "gemini-fake", "minutes/1.0", jid, None, "pt-BR",
+    ))
+    store.actions.insert_many([
+        ActionInsert(mid, sid, "Ação 1", "Eduardo", me_id, None, 100, None, jid, ActionStatus.OPEN),
+        ActionInsert(mid, sid, "Ação 2", "Ana Silva", ana1, None, 700, None, jid, ActionStatus.OPEN),
+        ActionInsert(mid, sid, "Ação 3", "Consultor Externo", None, None, 1900, None, jid, ActionStatus.OPEN),
+    ])
+    return mid, me_id, ana1, ana2
+
+
+def test_timeline_separates_homonyms_by_person_id_and_detail_actions_use_short_owner(
+    svc: tuple[ServiceServer, ServiceRuntime, Store],
+) -> None:
+    """F6.14: `timeline` separa homônimos por `person_id` com `display_name`; detalhe usa `owner_display_name` e
+    `/api/actions` mantém o nome completo."""
+    server, _rt, store = svc
+    mid, me_id, ana1, ana2 = _seed_homonym_meeting(store)
+    code, tl = _req(server, "GET", f"/api/meetings/{mid}/timeline")
+    assert code == 200 and [(l["person_id"], l["label"], l["display_name"], l["role"], len(l["bars"])) for l in tl["lanes"]] == [
+        (me_id, "Eduardo Souza", "Dudu", "Diretor", 1),
+        (ana1, "Ana Silva", "Ana Silva (CFO)", "CFO", 2),
+        (ana2, "Ana Silva", "Ana Silva (CTO)", "CTO", 1),
+        (None, "Voz 3", "Voz 3", "", 1),
+    ]
+    code, tr = _req(server, "GET", f"/api/meetings/{mid}/transcript")
+    assert code == 200 and [r["display_name"] for r in tr["rows"]] == [
+        "Dudu", "Ana Silva (CFO)", "Ana Silva (CFO)", "Ana Silva (CTO)", "Voz 3",
+    ]
+    code, detail = _req(server, "GET", f"/api/meetings/{mid}")
+    assert code == 200 and [(a["owner"], a["owner_display_name"]) for a in detail["actions"]] == [
+        ("Eduardo Souza", "Dudu"), ("Ana Silva", "Ana Silva (CFO)"), ("Consultor Externo", "Consultor Externo"),
+    ]
+    code, acts = _req(server, "GET", "/api/actions")
+    assert code == 200 and {a["text"]: a["owner"] for a in acts["actions"]} == {
+        "Ação 1": "Eduardo Souza", "Ação 2": "Ana Silva", "Ação 3": "Consultor Externo",
+    }
 
 
 def test_service_modules_never_import_qt_torch_or_top_level_sdks() -> None:

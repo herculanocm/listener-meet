@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..pipeline import review
+from ..pipeline import review, voices
 from ..pipeline.reprocess import active_jobs
 from .audio_source import audio_path_missing
 from .cues import Speech
@@ -56,8 +56,17 @@ def missing_audio(store: Store, meeting_id: int) -> str | None:
 
 
 def speeches_for(store: Store, meeting_id: int, prefer_llm: bool) -> list[Speech]:
-    """Falas na ordem da transcrição com índice de cor estável (dono `me` no 0)."""
+    """Falas na ordem da transcrição com nome curto/apelido e índice de cor estável (dono `me` no 0)."""
     rows = review.transcript_rows(store, meeting_id, prefer_llm)
+    people = {int(p["id"]): dict(p) for p in store.people.list_people()}
+    roles_at_time: dict[int, str] = {}
+    pids: list[int] = []
+    for row in rows:
+        if row.person_id is not None:
+            pids.append(row.person_id)
+            if row.role and row.person_id not in roles_at_time:
+                roles_at_time[row.person_id] = row.role
+    short_names = voices.meeting_display_names(people, dict.fromkeys(pids), roles_at_time=roles_at_time)
     me = store.get_me()
     me_id = int(me["id"]) if me else None
     colors: dict[tuple[str, int | None], int] = {}
@@ -73,7 +82,9 @@ def speeches_for(store: Store, meeting_id: int, prefer_llm: bool) -> list[Speech
         if key not in colors:
             colors[key] = next_idx % SPEAKER_PALETTE_SIZE
             next_idx += 1
-        out.append(Speech(row.t_start_ms, row.t_end_ms, row.name, row.role, text, colors[key]))
+        display_name = short_names.get(row.person_id, row.name) if row.person_id is not None else row.name
+        role = "" if voices.role_in_display_name(display_name, row.role) else row.role
+        out.append(Speech(row.t_start_ms, row.t_end_ms, display_name, role, text, colors[key]))
     return out
 
 

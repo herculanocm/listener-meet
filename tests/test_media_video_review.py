@@ -10,20 +10,19 @@ import pytest
 from listener.media import audio as ma
 from listener.media import cues as mc
 from listener.media import guards
-from listener.media.pil_frames import PilFrameRenderer
 from listener.media.text import ass_text
 from listener.media.video import write_video
 from listener.model import ClusterStatus
 from listener.pipeline import review
 from listener.store.segments import ClusterInsert, SegmentInsert
-from tests.test_media_export import _audio_meeting, _speech_meeting
 from tests.test_rag_index import _pipeline_job
 
 
 def _voices_meeting(store: Any) -> tuple[int, dict[str, int]]:
     """A reunião de 12 s com cinco vozes: Ana confirmada, A sem nome que fala, B a confirmar que não fala, C sem nome mesclada
     na Ana e D sem nome que só fala pela E, mesclada nela."""
-    mid = _audio_meeting(store)
+    mid = store.create_meeting("Orçamento 2027", None, None, None)
+    store.finish_meeting(mid, 12_000)
     job = _pipeline_job(store, mid)
     ana = store.people.create_person("Ana", role="CFO")
     ids = store.segments.insert_clusters([
@@ -91,11 +90,55 @@ def test_the_text_of_a_sample_escapes_the_backslash_and_puts_one_line_per_speake
     assert ass_text(["Ana: a\\b {ok}", "Bia: oi"]) == "Ana: a" + chr(0x2216) + "b {ok}\\NBia: oi"
 
 
+def test_speeches_for_uses_short_names_nicknames_and_deduplicates_role(store: Any) -> None:
+    """F6.14: `speeches_for` aplica nomes curtos/apelidos, mantém cores por pessoa e não repete cargo já usado no desempate."""
+    mid = store.create_meeting("Alinhamento", None, None, None)
+    store.finish_meeting(mid, 8_000)
+    job = _pipeline_job(store, mid)
+    me_id = store.upsert_me("Eduardo Souza", role="Diretor")
+    store.people.update_person(me_id, "Eduardo Souza", role="Diretor", nickname="Dudu")
+    joao = store.people.create_person("João Carlos Pereira", role="PM")
+    ana_cfo = store.people.create_person("Ana Silva", role="CFO")
+    ana_cto = store.people.create_person("Ana Silva", role="CTO")
+    ids = store.segments.insert_clusters([
+        ClusterInsert(mid, job, "R", "SPK_0", 1400, None, None, ClusterStatus.CONFIRMED, person_id=joao),
+        ClusterInsert(mid, job, "R", "SPK_1", 1400, None, None, ClusterStatus.CONFIRMED, person_id=ana_cfo),
+        ClusterInsert(mid, job, "R", "SPK_2", 1400, None, None, ClusterStatus.CONFIRMED, person_id=ana_cto),
+        ClusterInsert(mid, job, "R", "SPK_3", 1400, None, None, ClusterStatus.UNNAMED),
+    ])
+    store.segments.insert_segments([
+        SegmentInsert(mid, job, "L", 0, 1500, "Começando.", "channel", "final", person_id=me_id, role_at_time="Diretor"),
+        SegmentInsert(mid, job, "R", 1600, 3000, "Tudo certo.", "pyannote", "final", "SPK_0", ids["SPK_0"], joao),
+        SegmentInsert(mid, job, "R", 3100, 4500, "Orçamento ok.", "pyannote", "final", "SPK_1", ids["SPK_1"], ana_cfo),
+        SegmentInsert(mid, job, "R", 4600, 6000, "Arquitetura ok.", "pyannote", "final", "SPK_2", ids["SPK_2"], ana_cto),
+        SegmentInsert(mid, job, "R", 6100, 7500, "Dúvida rápida.", "pyannote", "final", "SPK_3", ids["SPK_3"]),
+    ])
+    speeches = guards.speeches_for(store, mid, True)
+    assert [(s.name, s.role) for s in speeches] == [
+        ("Dudu", "Diretor"),
+        ("João", "PM"),
+        ("Ana Silva (CFO)", ""),
+        ("Ana Silva (CTO)", ""),
+        ("Voz 4", ""),
+    ]
+    assert speeches[0].color == 0 and speeches[2].color != speeches[3].color
+    cues = mc.build_cues(speeches, [], 8_000)
+    assert [mc.caption_line(c) for c in cues] == [
+        "Dudu — Diretor: Começando.",
+        "João — PM: Tudo certo.",
+        "Ana Silva (CFO): Orçamento ok.",
+        "Ana Silva (CTO): Arquitetura ok.",
+        "Voz 4: Dúvida rápida.",
+    ]
+
+
 # ---------------------------------------------------------------- o MP4 com a faixa (Aceite)
 def _write_and_read(store: Any, mid: int, cues: list[Any], out: Any) -> tuple[list[str], list[int], list[tuple[int, int, str]]]:
     """Grava o MP4 com a faixa (numa thread, como o exportador) e relê: os tipos das faixas, os quadros (ms) e as amostras de
     texto com conteúdo (começo e duração em ms, texto)."""
     import av
+
+    from listener.media.pil_frames import PilFrameRenderer
 
     plan = ma.plan_audio(store, mid)
     assert plan is not None
@@ -136,6 +179,9 @@ def _assert_track(cues: list[Any], frames: list[int], read: list[tuple[int, int,
 
 def test_the_mp4_has_video_audio_and_text_and_the_text_has_the_cue_times_of_the_picture(store, tmp_path):
     pytest.importorskip("av")
+    pytest.importorskip("PIL")
+    from tests.test_media_export import _speech_meeting
+
     mid = _speech_meeting(store)
     plan = ma.plan_audio(store, mid)
     assert plan is not None
@@ -150,6 +196,9 @@ def test_a_longer_mp4_keeps_the_text_times_across_blocks_gaps_repeats_and_simult
     """34 s de áudio (quatro blocos de 10 s): uma legenda em cada bloco, uma cruzando os 10 s, duas iguais coladas, falas
     ao mesmo tempo e um silêncio de mais de 10 s."""
     pytest.importorskip("av")
+    pytest.importorskip("PIL")
+    from tests.test_media_export import _audio_meeting
+
     mid = _audio_meeting(store, seconds=34, pause=None)
     cues = [mc.Cue(500, 2000, "Ana", "CFO", "Começando."), mc.Cue(9200, 11300, "Bia", "", "Cruzando os dez segundos."),
             mc.Cue(11300, 12500, "Bia", "", "Sim."), mc.Cue(12500, 13700, "Bia", "", "Sim."),

@@ -85,7 +85,13 @@ def confirm_voice(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> 
     if mode == "llm":
         pid = review.accept_llm(rt.store, cluster_id)
     elif mode == "new":
-        pid = review.new_person(rt.store, cluster_id, str(body.get("name") or ""), role=str(body.get("role") or ""))
+        from ..pipeline import review_person
+
+        pid = review_person.create_person(
+            rt.store, cluster_id, str(body.get("name") or ""), role=str(body.get("role") or ""),
+            company=str(body.get("company") or ""), email=str(body.get("email") or ""),
+            nickname=str(body.get("nickname") or "").strip(),
+        )
     else:
         raw_pid = body.get("person_id")
         pid = review.confirm(rt.store, cluster_id, int(raw_pid) if raw_pid is not None else None)
@@ -130,6 +136,7 @@ def list_people(rt: ServiceRuntime) -> dict[str, Any]:
         out.append({
             "id": pid,
             "name": str(p.get("name") or ""),
+            "nickname": str(p.get("nickname") or ""),
             "email": str(p.get("email") or ""),
             "role": str(p.get("role") or ""),
             "company": str(p.get("company") or ""),
@@ -178,6 +185,7 @@ def create_person(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
         role=str(body.get("role") or "").strip(),
         company=str(body.get("company") or "").strip(),
         notes=str(body.get("notes") or "").strip(),
+        nickname=str(body.get("nickname") or "").strip(),
     )
     # F6.3 (Contrato 5): toda operação de pessoa emite `people.changed`.
     rt.bus.publish("people.changed", {"person_id": pid})
@@ -191,12 +199,14 @@ def update_person(rt: ServiceRuntime, person_id: int, body: dict[str, Any]) -> d
     name = str(body.get("name") or person.get("name") or "").strip()
     if not name:
         raise ValueError("o nome não pode ficar vazio")
+    nick_arg: str | None = str(body.get("nickname") or "").strip() if "nickname" in body else None
     rt.store.people.update_person(
         person_id,
         name,
         email=str(body.get("email", person.get("email") or "")).strip(),
         role=str(body.get("role", person.get("role") or "")).strip(),
         company=str(body.get("company", person.get("company") or "")).strip(),
+        nickname=nick_arg,
     )
     # F6.3 (Contrato 5): toda operação de pessoa emite `people.changed`.
     rt.bus.publish("people.changed", {"person_id": person_id})

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Iterable
 from datetime import date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..config.language import meeting_language
 from ..model import ActionStatus, JobStep
@@ -14,16 +15,61 @@ from .meetings_list import PERIOD_DAYS, _USER_CLUSTER, list_meetings, period_dat
 from .runtime import ServiceRuntime
 from .series_api import parse_optional_series_id
 
+if TYPE_CHECKING:
+    from ..pipeline.review import Reading
+
 __all__ = ["PERIOD_DAYS", "_USER_CLUSTER", "list_meetings", "period_dates"]
 
 
-def _serialize_meeting_actions(rt: ServiceRuntime, meeting_id: int) -> list[dict[str, Any]]:
-    people_by_id = {int(p["id"]): str(p["name"]) for p in rt.store.people.list_people()}
+def _meeting_short_names(rt: ServiceRuntime, rows: Iterable[Any], extra_pids: Iterable[int] = ()) -> dict[int, str]:
+    from ..pipeline import voices
+
+    people = {int(p["id"]): dict(p) for p in rt.store.people.list_people()}
+    roles_at_time: dict[int, str] = {}
+    pids: list[int] = []
+    for r in rows:
+        pid = r.person_id
+        if pid is not None:
+            pids.append(pid)
+            if r.role and pid not in roles_at_time:
+                roles_at_time[pid] = r.role
+    pids.extend(int(p) for p in extra_pids)
+    return voices.meeting_display_names(people, dict.fromkeys(pids), roles_at_time=roles_at_time)
+
+
+def _serialize_meeting_actions(rt: ServiceRuntime, meeting_id: int, read: Reading | None = None) -> list[dict[str, Any]]:
+    from ..pipeline import review, voices
+    from ..store.segments import role_of
+
+    raw_actions = rt.store.actions.list_for_meeting(meeting_id)
+    if not raw_actions:
+        return []
+    people, _job, clusters, speakers = read if read is not None else review.reading(rt.store, meeting_id)
+    pids: list[int] = []
+    roles_at_time: dict[int, str] = {}
+    for s in speakers:
+        person, _name = voices.speaker_of(s, clusters, people)
+        if person is None:
+            continue
+        spid = int(person["id"])
+        pids.append(spid)
+        role = role_of(s, person)
+        if role and spid not in roles_at_time:
+            roles_at_time[spid] = role
+    pids.extend(int(pid) for a in raw_actions if (pid := a.get("owner_person_id")) is not None)
+    short_names = voices.meeting_display_names(people, dict.fromkeys(pids), roles_at_time=roles_at_time)
     actions: list[dict[str, Any]] = []
-    for a in rt.store.actions.list_for_meeting(meeting_id):
+    for a in raw_actions:
         row: dict[str, Any] = dict(a)
         pid = a.get("owner_person_id")
-        row["owner"] = people_by_id.get(int(pid), "") if pid is not None else str(a.get("owner_text") or "")
+        if pid is not None:
+            full = str(people.get(int(pid), {}).get("name") or a.get("owner_text") or "")
+            row["owner"] = full
+            row["owner_display_name"] = short_names.get(int(pid), full)
+        else:
+            owner_text = str(a.get("owner_text") or "")
+            row["owner"] = owner_text
+            row["owner_display_name"] = owner_text
         actions.append(row)
     return actions
 
@@ -39,7 +85,6 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
     m = rt.store.get_meeting(meeting_id)
     if m is None:
         raise KeyError(f"reunião {meeting_id} não encontrada")
-    summaries_map = rt.store.summaries.current_all(meeting_id)
     summaries: dict[str, Any] = {
         kind: {
             "id": int(srow["id"]), "kind": kind, "text": rt.store.summaries.display_text(srow),
@@ -47,18 +92,18 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
             "provider": srow.get("provider"), "model": srow.get("model"), "created_at": srow.get("created_at"),
             "template": template_from_data_json(srow.get("data_json")),
         }
-        for kind, srow in summaries_map.items()
+        for kind, srow in rt.store.summaries.current_all(meeting_id).items()
     }
-    actions = _serialize_meeting_actions(rt, meeting_id)
+    read = review.reading(rt.store, meeting_id)
+    actions = _serialize_meeting_actions(rt, meeting_id, read=read)
     action_proposals = copilot_api.list_action_proposals(rt, meeting_id)
     markers = [dict(mk) for mk in rt.store.list_markers(meeting_id)]
-    people = review.participants(rt.store, meeting_id)
+    people = review.participants(rt.store, meeting_id, read=read)
     rev_items = review.review_items(rt.store, meeting_id)
     cost = sum(float(c.get("cost_usd") or 0.0) for c in rt.store.llm_calls.list_for_meeting(meeting_id))
     req_states = {str(sp): {"state": str(st.state), "when": st.when, "error": st.error, "reasons": list(st.reasons)}
                   for sp, st in llm_requests.request_states(rt.store, meeting_id).items()}
-    raw_sid = m.get("series_id")
-    sid = int(raw_sid) if raw_sid is not None else None
+    sid = int(raw_sid) if (raw_sid := m.get("series_id")) is not None else None
     srow = rt.store.series.get(sid) if sid is not None else None
     return {
         "id": meeting_id, "title": effective_title(m) or f"Reunião {meeting_id}",
@@ -133,13 +178,12 @@ def delete_meeting_screen(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]
 
 
 def get_transcript(rt: ServiceRuntime, meeting_id: int, params: dict[str, str]) -> dict[str, Any]:
-    from ..pipeline import review, voices
+    from ..pipeline import review
 
     prefer_llm = params.get("mode", "revised") != "original"
     rows = review.transcript_rows(rt.store, meeting_id, prefer_llm=prefer_llm)
     has_revised = any(r.text_llm for r in rows)
-    identified = {r.person_id: r.name for r in rows if r.person_id is not None}
-    short_names = voices.short_display_names(identified)
+    short_names = _meeting_short_names(rt, rows)
     return {
         "meeting_id": meeting_id,
         "has_revised": has_revised,
@@ -161,11 +205,16 @@ def get_timeline(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
     if m is None:
         raise KeyError(f"reunião {meeting_id} não encontrada")
     rows = review.transcript_rows(rt.store, meeting_id, prefer_llm=True)
-    lanes_map: dict[str, dict[str, Any]] = {}
+    short_names = _meeting_short_names(rt, rows)
+    lanes_map: dict[tuple[str, int | str], dict[str, Any]] = {}
     for r in rows:
-        key = r.name
+        key: tuple[str, int | str] = ("p", r.person_id) if r.person_id is not None else ("v", r.name)
         if key not in lanes_map:
-            lanes_map[key] = {"label": r.name, "role": r.role, "person_id": r.person_id, "bars": []}
+            display_name = short_names.get(r.person_id, r.name) if r.person_id is not None else r.name
+            lanes_map[key] = {"label": r.name, "display_name": display_name, "role": r.role,
+                              "person_id": r.person_id, "bars": []}
+        elif not lanes_map[key]["role"] and r.role:
+            lanes_map[key]["role"] = r.role
         lanes_map[key]["bars"].append({"t_start_ms": r.t_start_ms, "t_end_ms": r.t_end_ms, "segment_id": r.segment_id,
                                        "text": r.shown_text[:120]})
     markers = [{"id": int(mk["id"]), "t_ms": int(mk["t_ms"]), "note": str(mk.get("note") or "")}
