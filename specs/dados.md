@@ -20,12 +20,12 @@ que muda. A verdade executável está em `listener/store/schema.py` e `core.py`.
 ## Tabelas
 A coluna "Esquema" diz a versão do `main` em que a tabela mudou pela última vez. Quase toda tabela tem também
 `created_at` ou `updated_at`; `schema_migrations` guarda as migrações aplicadas em cada arquivo. Tabelas e colunas
-conferidas contra um banco novo na v15.
+conferidas contra um banco novo na v16.
 | Tabela | Arquivo | Colunas principais | Feature | Esquema |
 | --- | --- | --- | --- | --- |
 | settings | main | key PK, value, scope (`now` ou `next_recording`), updated_at | F1 | v1 |
 | presets | main | id, name UNIQUE, mic_device_id, mic_device_name, source_kind (`app` ou `system`), source_exe, sample_rate, is_in_room; colunas legadas v7 `live_enabled` e `live_names` preservadas no esquema sem novas escritas (CP3, D-157) | F1 | v7 |
-| people | main | id, name, email, role, company, notes, is_me | F1 | v1 |
+| people | main | id, name, nickname (v16, F6.14: "Como chamar / Apelido" opcional), email, role, company, notes, is_me | F1, F6.14 | v16 |
 | providers | main | id PK texto, kind, api_key, model (F3: modelo de embeddings), params (JSON), is_active_llm, is_active_embed, fast_model, strong_model, models_json (cache de `list_models()`), tested_at, latency_ms, base_url (nulo, P9); linhas `gemini`, `openai`, `anthropic` (Gemini ativo por padrão, CP14), `huggingface` (token, CP10) e `local` (F5.1, só embeddings na CPU, sem chave, criada sob demanda por `ensure_local`) | F1, F2, F3, F5.1 | v6 |
 | meetings | main | id, title, title_llm (F3: sugestão da LLM, com `revisions`), started_at, ended_at, duration_ms, platform, preset_id, status, expected_participants, is_in_room, notes, audio_file (v3), language (v4, D-013), glossary e expected_people_json (v6: warm-up), goal (v10, F6.1: "Meu objetivo nesta reunião", definido no pré-voo ou durante a gravação; nunca no "Perguntar à base"), screen_file (v12, F5.27: o arquivo da tela; nulo = nunca gravou a tela; fica depois de "Apagar a tela", e "tem tela" quer dizer "tem pedaços"), minutes_template (v13, F6.10: modelo de ata escolhido; nulo equivale a `"padrao"`), series_id (v14, F6.11: FK para `series(id)` com `ON DELETE SET NULL`). Status: gravando, pausada, gravada, cancelada, interrompida, processada, revisada | F1, F2, F3, F5.27, F6.1, F6.10, F6.11 | v14 |
 | series | main | id, name UNIQUE, description, glossary, default_participants, minutes_template, created_at, updated_at; agrupa reuniões recorrentes (excluir apenas desvincula `meetings.series_id`, CP3) | F6.11 | v14 |
@@ -115,6 +115,7 @@ Os padrões e a lista completa estão em `listener/config/defaults.py`; o tipo, 
 | v13 | `meetings.minutes_template` (F6.10: modelo de ata por tipo de reunião); com volta (`MAIN_DOWNS[13]`), que remove a coluna preservando as reuniões |
 | v14 | tabela `series`, coluna `meetings.series_id` (`ON DELETE SET NULL`) e índice `idx_meetings_series` (F6.11); com volta (`MAIN_DOWNS[14]`) removendo índice, coluna e tabela preservando reuniões |
 | v15 | tabela `screen_chapters` (`ON DELETE CASCADE`) e índice `idx_screen_chapters_meeting` (F6.9: miniaturas JPEG dos capítulos visuais); com volta (`MAIN_DOWNS[15]`) removendo índice e tabela |
+| v16 | coluna `people.nickname TEXT` (F6.14: "Como chamar / Apelido" opcional); com volta (`MAIN_DOWNS[16]`) removendo a coluna preservando as pessoas |
 
 A volta de uma migração fica em `store/downgrade.py` e roda só pela linha de comando, com o app fechado: `python -m
 listener --downgrade <pasta do banco> <versão>`. Os arquivos de áudio têm v1 (tabela) e v2 (datas); os da tela, v1.

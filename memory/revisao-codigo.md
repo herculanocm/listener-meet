@@ -214,6 +214,17 @@ as chamadas sem reunião.
   `blocks(clipped, Chunks)` + `gain_for` em vez de `mix_meeting_audio` (pula pausas como MP3/MP4); `server.py` em 399 L
   (dividir ao mexer); rotas de leitura `extract_screen_frame`/`format_clip_quote`/`export_clip_bytes` sem `meeting_lock`
   (sem escrita no SQLite; exclusão concorrente devolve 404 ou mídia sem corromper).
+- **Nomes curtos consistentes, apelidos e agrupamento na transcrição, F6.14 (0.34.0, D-167):** revisão independente do
+  agente arquiteto (2 rodadas: `APROVADO`, 0 bloqueios / 0 `corrigir`); corrigidos após a 1ª rodada: `quals` atômicos
+  (`meta_value -> list[str]` + `extend`/`push`), `_unit_in_label` ignorando partículas e espelhamento 1:1 do laço único
+  `expandUnits -> disambiguateByMeta -> unlockNickSurnames` + `roleInDisplayName` entre `voices.py` e `speakerNames.ts`
+  (`B1`), `min-w-0 w-full` nos inputs de grid em `PeopleForms.tsx` e `ReviewSubPanels.tsx` (`B2`), `<span className="sr-only">`
+  substituindo `aria-label` nas falas continuadas (`C1`), remoção de nome pessoal em 3 testes novos (`C2`, `CP15`) e
+  fallback `owner_text` para ação órfã em `_serialize_meeting_actions` (`C3`). Aceitos: `store/migrations.py` lendo
+  constantes/mapas via namespace de `store/core.py` em tempo de execução para preservar monkeypatches de testes sem
+  import circular; `TranscriptPanel.tsx` derivando `effectiveSpeakerFilter` no render + `useEffect` limpando filtro
+  obsoleto para evitar flash de lista vazia e reativação tardia caso `"u:Voz N"` reapareça; paridade 1:1 mantida em
+  `voices.py` e `speakerNames.ts` com `quals` atômicos.
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL

@@ -3,8 +3,8 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-12-07)
-- Versão 0.33.5, esquema do banco v15. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+## Estado (2026-12-08)
+- Versão 0.34.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -20,8 +20,10 @@ Tamanho-alvo: 12 KB.
   `D-161`, `U-225`, [F6.11-series-e-projetos.md](features/F6.11-series-e-projetos.md)), F6.9 (`0.32.0`, `D-162`,
   `U-226`, `U-227`, [F6.9-capitulos-e-contexto-visual-na-ata.md](features/F6.9-capitulos-e-contexto-visual-na-ata.md))
   e F6.13 (`0.33.0`, `D-163`, `U-228`,
-  [F6.13-recorte-e-print-para-compartilhar.md](features/F6.13-recorte-e-print-para-compartilhar.md)) implementadas
-  (`CHANGELOG.md`), encerrando integralmente o pacote de 5 entregas liberado pelo dono (`287ef79`).
+  [F6.13-recorte-e-print-para-compartilhar.md](features/F6.13-recorte-e-print-para-compartilhar.md)) e F6.14 (`0.34.0`,
+  `D-166`, `D-167`, `U-229`, `U-230`,
+  [F6.14-nomes-curtos-apelidos-e-agrupamento.md](features/F6.14-nomes-curtos-apelidos-e-agrupamento.md)) implementadas
+  (`CHANGELOG.md`).
   Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na
   `0.27.0` (`D-157`), preservando o esquema SQLite (`CP3`); F7 é futuro.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
@@ -54,10 +56,15 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
-- **Transcrição — primeiro nome com desambiguação de homônimos (`D-166`, feito no WSL)**: rodar `npm run typecheck`,
-  `npm run build` e `npm run probe` (em especial `bench 1f`) em `ui/`; abrir na casca Tauri/WebView2 uma reunião com
-  participantes distintos (conferindo primeiro nome + nome completo no tooltip e busca por sobrenome) e outra com dois
-  participantes de mesmo primeiro nome (conferindo segundo nome na fala e no filtro de falantes, mantendo `Voz N` intacto).
+- **F6.14 (`0.34.0`, `D-166`, `D-167`, `U-229`, `U-230` — nomes curtos consistentes, apelidos e agrupamento na transcrição, feito no WSL)**:
+  rodar `npm run typecheck`, `npm run build` e `npm run probe` em `ui/` (em especial `bench 1f`, `bench 1g`, `bench 1j`,
+  `flows f67`, `flows f612`, `flows f613`, `layout 1100x680` e `640x480` com o formulário de pessoa aberto) e a suíte
+  completa `pytest -q --tudo -n 4 --dist loadgroup` no venv do Windows (incluindo `PIL`/`av` reais em
+  `test_media_video_review.py` e `test_screen_chapters.py`). Na casca Tauri/WebView2 real, conferir: (a) agrupamento
+  contínuo na Transcrição + barra de hover em falas continuadas curtas + reset automático do filtro de falante após
+  confirmar `Voz N`; (b) Linha do tempo separando homônimos por pessoa e sem duplicar cargo; (c) Ações na reunião com
+  dono curto + nome completo no hover (e página global **Ações** com nome completo); (d) campo *"Como chamar / Apelido"*
+  em **Pessoas & Vozes** e no `InlineReviewPanel` refletindo na Transcrição, Linha do tempo, Ações e vídeo MP4.
 - **Chaves & Provedores — busca na API + Gemini 4 (`D-165`, feito no WSL)**: rodar `npm run typecheck`, `npm run build`
   e `npm run probe` em `ui/` e a suíte inteira `pytest -q --tudo -n 4 --dist loadgroup` no venv completo do Windows;
   em **Configurações → Chaves & Provedores**, com a chave real do Google Gemini, clicar **"Buscar modelos"** e confirmar

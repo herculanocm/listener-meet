@@ -3,6 +3,18 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.34.0 (2026-12-08)
+- `F6.14` (`D-166`, `D-167`, `U-229`, `U-230`): nomes curtos consistentes, apelidos (`people.nickname`) e agrupamento visual na transcrição (esquema SQLite `v16`):
+  - Esquema & Core (`listener/store/{schema,migrations,core,downgrade,people,db}.py`, `listener/pipeline/{voices,review_person,profile_ops}.py`):
+    - Migração `v15 -> v16` adicionando `people.nickname TEXT` (O(1), idempotente, sem interferir na fila/workers) + `MAIN_DOWNS[16]`; divisão limpa de `core.py` -> `migrations.py` (`<= 400 L`) preservando todos os monkeypatches; herança de apelido em `merge_people` (`CP3`); `"nickname"` proibido em `tests/log_privacy.py`.
+    - Motor único espelhado 1:1 em `voices.py` e `ui/src/lib/speakerNames.ts`: primeiro nome + desambiguação progressiva, partículas PT/estrangeiras (inclusive na posição 0), limpeza de separadores/parênteses preservando `"Jean-Luc"`, precedência de `nickname` e desempate atômico `role -> company -> tag` (e sobrenome para apelidos duplicados), mais `meeting_display_names` e `role_in_display_name`.
+  - Serviço & Vídeo (`listener/service/{meetings_api,review_people_api}.py`, `listener/media/guards.py`):
+    - `GET /api/meetings/{id}/transcript` e `/timeline` (agrupando homônimos por `person_id` com `role` tardio) enviam `display_name` mantendo nome completo; `GET /api/meetings/{id}` envia `owner_display_name` nas ações da reunião (página global `/api/actions` mantém nome completo); `GET/POST/PATCH /api/people` e `confirm_voice` (`mode="new"` via `review_person.create_person`) suportam `nickname`; `speeches_for` aplica nomes curtos/apelidos nas legendas MP4/recortes sem duplicar cargo.
+  - Interface (`ui/src/pages/meeting/{TranscriptRows,TranscriptPanel,useVirtualRows,useMeetingData,MeetingDocPanel}.tsx/.ts`, `TimelineView.tsx`, `PeoplePage.tsx`, `ui/src/pages/people/*`, `InlineReviewPanel.tsx`, `ui/src/components/review/*`):
+    - Agrupamento visual 1:1 de falas consecutivas na Transcrição (`TranscriptRows.tsx` + `useVirtualRows.ts` sem `+ 4` hardcoded, piso `16 px`, `<span className="sr-only">` acessível), limpeza automática de `speakerFilter` obsoleto, `speakerColors` por identidade, Linha do tempo + Ações da reunião alinhadas, e campo opcional **"Como chamar / Apelido"** em **Pessoas & Vozes** e no `InlineReviewPanel`.
+- Chaves & Provedores — busca completa na API + Google Gemini 4 (`D-165`, `e436d33`): `POST /api/providers/{id}/models` percorrendo toda a API do Gemini (`page_size=1000`), suporte nativo a `gemini-4-hydrogen`/`neon`/`carbon` (`thinking_level`), combos agrupados e fallback livre para digitar ID.
+- Verificação (`0.34.0`, WSL): agente arquiteto independente (2 rodadas) `APROVADO` (0 bloqueios), `ruff check .` 0, `mypy` Linux/win32 0 (405 arquivos), paridade Python↔TS 100 % (24+12 cenários) e `pytest` integrado (`210 passed, 3 skipped`, + downgrade `1 passed`); validações exclusivas de Windows registradas em `specs/backlog.md`.
+
 ## 0.33.5 (2026-12-07)
 - Empacotamento (`D-156`, `f6fb46d`): restaura `dom_query` para `0.30.0` em `ui/src-tauri/Cargo.lock` (alterado por acidente para `0.32.0` nos bumps `0.30.0 → 0.31.0 → 0.32.0`), corrigindo a falha `cargo build --locked` no `gerar-exe.bat`, com teste de regressão em `tests/test_build_exe.py` (`30 passed`).
 
