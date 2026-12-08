@@ -43,18 +43,40 @@ export interface SettingItem {
   advanced: boolean;
 }
 
+export interface ProviderModelOption {
+  id: string;
+  display_name: string;
+  input_limit: number;
+  output_limit: number;
+  capabilities: string[];
+}
+
+export interface ProviderModelsRefreshResult {
+  ok: boolean;
+  count?: number;
+  total_count?: number;
+  message: string;
+  models: ProviderModelOption[];
+  providers?: ProviderItem[];
+}
+
 export interface ProviderItem {
   id: string;
   kind: string;
   api_key: string;
   fast_model: string;
   strong_model: string;
+  default_fast_model?: string;
+  default_strong_model?: string;
   model: string;
   base_url: string;
   is_active_llm: boolean;
   is_active_embed: boolean;
   tested_at: string | null;
   latency_ms: number | null;
+  models?: ProviderModelOption[];
+  suggested_models?: ProviderModelOption[];
+  models_source?: "api" | "fallback";
 }
 
 export interface PromptItem {

@@ -54,6 +54,13 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **Chaves & Provedores — busca na API + Gemini 4 (`D-165`, feito no WSL)**: rodar `npm run typecheck`, `npm run build`
+  e `npm run probe` em `ui/` e a suíte inteira `pytest -q --tudo -n 4 --dist loadgroup` no venv completo do Windows;
+  em **Configurações → Chaves & Provedores**, com a chave real do Google Gemini, clicar **"Buscar modelos"** e confirmar
+  que toda a lista da API aparece agrupada no combo (incluindo `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`),
+  testar a alternância para o fallback **"Digitar ID"** / **"Outro modelo (digitar ID)…"**, rodar **"Testar conexão"**
+  e uma geração real com `gemini-4-hydrogen` / `gemini-4-neon` (confirmando `thinking_level`, saída JSON e preços contra
+  a fatura).
 - **F6.13 (`0.33.0`, `D-163`, recorte de trecho e print da tela para compartilhar)**: na casca Tauri/WebView2 real
   (Windows 11), abrir uma reunião com tela gravada, clicar **"Copiar print"** na aba **Tela** e no modal
   **"Compartilhar trecho"** e colar (`Ctrl+V`) no Teams/Word/Paint para confirmar `ClipboardItem({"image/png"})` sem

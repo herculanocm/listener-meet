@@ -314,7 +314,9 @@ def _dispatch_config(rt: ServiceRuntime, method: str, head: str, rest: list[str]
         if len(rest) == 2 and rest[1] == "test" and method == "POST":
             if rest[0] == "huggingface":
                 return rt.models.test_huggingface(body.get("token"))
-            return settings_api.test_provider_connection(rt, rest[0])
+            return settings_api.test_provider_connection(rt, rest[0], body)
+        if len(rest) == 2 and rest[1] == "models" and method == "POST":
+            return settings_api.refresh_provider_models(rt, rest[0], body)
     if head == "prompts" and len(rest) >= 1:
         if len(rest) == 1 and method == "PUT":
             return settings_api.save_prompt(rt, rest[0], body)

@@ -10,11 +10,10 @@ from ..config import prompts as prompt_cfg
 from ..config.defaults import HF_PROVIDER_ID, SPECS, SettingSpec, validate_setting
 from ..config.language import LANGUAGES, label as lang_label
 from ..llm import prompts as llm_prompts
-from ..llm.aio import run_async
-from ..llm.registry import build_provider
 from ..llm.types import LlmTask
 from ..model import AppState
 from ..store.providers import LOCAL_ID
+from . import providers_api
 from .runtime import ServiceRuntime
 
 CATEGORY_OF = {
@@ -156,68 +155,10 @@ def _apply_pause_on_record(rt: ServiceRuntime) -> None:
 
 
 # ---------------------------------------------------------------- provedores (CP2 / CP10)
-def _list_providers(rt: ServiceRuntime) -> list[dict[str, Any]]:
-    rows = rt.store.providers.list_llm()
-    local = rt.store.providers.get(LOCAL_ID)
-    out = [{
-        "id": str(r["id"]),
-        "kind": str(r["kind"]),
-        "api_key": str(r.get("api_key") or ""),
-        "fast_model": str(r.get("fast_model") or ""),
-        "strong_model": str(r.get("strong_model") or ""),
-        "model": str(r.get("model") or ""),
-        "base_url": str(r.get("base_url") or ""),
-        "is_active_llm": bool(r.get("is_active_llm")),
-        "is_active_embed": bool(r.get("is_active_embed")),
-        "tested_at": r.get("tested_at"),
-        "latency_ms": r.get("latency_ms"),
-    } for r in rows]
-    out.append({
-        "id": LOCAL_ID,
-        "kind": LOCAL_ID,
-        "api_key": "",
-        "fast_model": "",
-        "strong_model": "",
-        "model": "e5-small (local)",
-        "base_url": "",
-        "is_active_llm": False,
-        "is_active_embed": bool(local.get("is_active_embed")) if local else False,
-        "tested_at": None,
-        "latency_ms": None,
-    })
-    return out
-
-
-def update_provider(rt: ServiceRuntime, provider_id: str, body: dict[str, Any]) -> dict[str, Any]:
-    if provider_id == LOCAL_ID:
-        rt.store.providers.ensure_local()
-        if body.get("active_embed"):
-            rt.store.providers.set_role("embed", LOCAL_ID)
-        return {"providers": _list_providers(rt)}
-    fields: dict[str, Any] = {}
-    for col in ("api_key", "fast_model", "strong_model", "model", "base_url"):
-        if col in body:
-            val = str(body[col] or "").strip()
-            fields[col] = val or None
-    if fields:
-        rt.store.providers.update_provider(provider_id, **fields)
-    if body.get("active_llm"):
-        rt.store.providers.set_role("llm", provider_id)
-    if body.get("active_embed"):
-        rt.store.providers.set_role("embed", provider_id)
-    return {"providers": _list_providers(rt)}
-
-
-def test_provider_connection(rt: ServiceRuntime, provider_id: str) -> dict[str, Any]:
-    row = rt.store.providers.get(provider_id)
-    if row is None or not (row.get("api_key") or "").strip():
-        return {"ok": False, "message": "Informe a chave de acesso antes de testar."}
-    prov, meta = build_provider(rt.store, provider_id)
-    model = str(meta.get("fast_model") or row.get("fast_model") or row.get("model") or "")
-    res = run_async(prov.test_connection(model))
-    if res.ok:
-        rt.store.providers.update_provider(provider_id, latency_ms=res.latency_ms)
-    return {"ok": res.ok, "latency_ms": res.latency_ms, "message": res.error or ("Conectado" if res.ok else "Falhou")}
+_list_providers = providers_api.list_providers
+update_provider = providers_api.update_provider
+refresh_provider_models = providers_api.refresh_provider_models
+test_provider_connection = providers_api.test_provider_connection
 
 
 # ---------------------------------------------------------------- prompts (U-092)

@@ -144,8 +144,13 @@ OpenAI, sem as chaves que o modo estrito dela pode recusar (`maxLength`, `minimu
 `model_context_window_exceeded` vira "grande demais" e o fallback do servidor (beta, nos modelos que o aceitam) soma o
 uso das partes; `Authorization: Bearer`; openai 3.x e anthropic 2.x usam `httpx2` (o `http_client` próprio só entra com
 proxy ou PEM configurados; com o PEM, o contexto TLS sai de `ssl.create_default_context(cafile=…)`, F5.14; sem ele, no
-Windows, o httpx2 já usa o `truststore.SSLContext`). google-genai 2.33: timeout em ms, `retry_options.attempts = 1`,
-`response_json_schema`, `thinking_budget = 0` no rápido (não no Pro, que não desliga), `client.aio.aclose()`. OpenAI:
+Windows, o httpx2 já usa o `truststore.SSLContext`). `google-genai` 2.33: timeout em ms, `retry_options.attempts = 1`, `response_json_schema`, `client.aio.aclose()`;
+`list_models()` consulta com `page_size = 1000` (iterando todas as páginas, aceitando `generateContent` e
+`streamGenerateContent` e deduplicando por id). Nas gerações 2.5 e 3, `thinking_budget = 0` no rápido (não no Pro, que
+não desliga); na geração 4 (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-*`, `THINK_LEVEL`,
+`D-165`), usa `thinking_config.thinking_level` (`LOW`/`MEDIUM`/`HIGH`/`XHIGH`, nunca `thinking_budget` nem `MINIMAL`,
+que a API recusa com 400), sem `temperature`/`top_p`/`top_k` e com folga no `max_output_tokens` (`+2048`/`+8192`/`+16384`/`+32768`,
+até o teto da família). OpenAI:
 `input_audio` só wav e mp3 (o `LLMAudioTranscriber` manda WAV em fatias de 5 min fora do Gemini); `reasoning.effort` e
 sem `temperature` nas famílias que raciocinam. `title` lê o pré-resumo quando já existe, senão o `context` da ata, senão
 as primeiras falas. Erros traduzidos pela forma (`status_code`/`code`, nome da classe, `Retry-After`, texto de "too

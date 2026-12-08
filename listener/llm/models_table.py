@@ -23,6 +23,7 @@ A = ProviderKind.ANTHROPIC
 L = ProviderKind.LOCAL
 JSON_FORMAT, JSON_TOOL = "format", "tool"            # F5.14: `output_config.format` ou a ferramenta forçada (sem pensamento)
 THINK_ADAPTIVE, THINK_BUDGET = "adaptive", "budget"  # `thinking: adaptive` com `output_config.effort`, ou `budget_tokens`
+THINK_LEVEL = "level"                                # Gemini 4: `thinking_config.thinking_level` (LOW/MEDIUM/HIGH/XHIGH)
 HAIKU_LONG = (100_000, 5.0)                          # o Haiku 5.5: acima de 100 mil tokens de entrada, 5 vezes o preço [fato]
 
 
@@ -38,7 +39,7 @@ class Family:
     reasoning: bool = False           # aceita orçamento ou esforço de raciocínio
     embedding: bool = False
     json_style: str = ""              # F5.14, só o Claude: `JSON_FORMAT` ou `JSON_TOOL`
-    thinking: str = ""                # F5.14, só o Claude: `THINK_ADAPTIVE` ou `THINK_BUDGET`
+    thinking: str = ""                # Claude (`THINK_ADAPTIVE`/`THINK_BUDGET`) ou Gemini 4 (`THINK_LEVEL`)
     fallback: bool = False            # F5.14: aceita `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`)
     long_prompt: tuple[int, float] | None = None      # F5.14: (limiar de tokens de entrada, fator sobre o custo inteiro)
     xhigh: bool = True                # F5.14 (R-03): aceita o esforço `xhigh` (chegou com o Opus 4.7; os 4.6 vão até `max` sem ele)
@@ -85,6 +86,12 @@ FAMILIES: tuple[Family, ...] = (
     # voltava vazio); os preços da geração 3 ainda não estão nas sementes [chute: os do 2.5; confira contra a fatura]
     Family(G, "gemini-3.1-pro", "Gemini 3.1 Pro", 1_048_576, 65_536, ALL_GEMINI, "gemini-2.5-pro", True),
     Family(G, "gemini-3", "Gemini 3.x", 1_048_576, 65_536, ALL_GEMINI, "gemini-2.5-flash", True),
+    # Geração 4 (elementos químicos): janela unificada de 1M, `thinking_level` obrigatório (recusa `thinking_budget` com 400)
+    Family(G, "gemini-4-hydrogen", "Gemini 4 Hydrogen", 1_048_576, 65_536, ALL_GEMINI, "gemini-4-hydrogen", True, thinking=THINK_LEVEL),
+    Family(G, "gemini-4-neon", "Gemini 4 Neon", 1_048_576, 65_536, ALL_GEMINI, "gemini-4-neon", True, thinking=THINK_LEVEL),
+    Family(G, "gemini-4-carbon", "Gemini 4 Carbon", 1_048_576, 65_536, ALL_GEMINI, "gemini-4-carbon", True, thinking=THINK_LEVEL),
+    Family(G, "gemini-4-argon", "Gemini 4 Argon", 1_048_576, 65_536, ALL_GEMINI, "gemini-4-carbon", True, thinking=THINK_LEVEL),
+    Family(G, "gemini-4", "Gemini 4", 1_048_576, 65_536, ALL_GEMINI, "gemini-4-neon", True, thinking=THINK_LEVEL),
     Family(G, "gemini-embedding", "Gemini Embedding", 2_048, 0, EMBED_ONLY, "gemini-embedding-001", embedding=True),
     Family(G, "gemini", "Gemini", 1_048_576, 8_192, ALL_GEMINI, "gemini-2.5-flash"),
     Family(O, "gpt-4.1-mini", "GPT-4.1 mini", 1_047_576, 32_768, GPT_VISION, "gpt-4.1-mini"),
@@ -114,6 +121,35 @@ DEFAULT_MODELS: dict[ProviderKind, tuple[str, str]] = {
 DEFAULT_EMBED_MODELS: dict[ProviderKind, str] = {
     ProviderKind.GEMINI: "gemini-embedding-001", ProviderKind.OPENAI: "text-embedding-3-small",
     ProviderKind.LOCAL: "multilingual-e5-small",                                         # F5.1: o local tem um modelo só
+}
+# Catálogo sugerido para o combo antes da primeira consulta à API ou em fallback offline (mais novos primeiro)
+CATALOG_MODELS: dict[ProviderKind, tuple[tuple[str, str], ...]] = {
+    ProviderKind.GEMINI: (
+        ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+        ("gemini-4-neon", "Gemini 4 Neon"),
+        ("gemini-4-carbon", "Gemini 4 Carbon"),
+        ("gemini-3.8-flash", "Gemini 3.8 Flash"),
+        ("gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview"),
+        ("gemini-2.5-flash", "Gemini 2.5 Flash"),
+        ("gemini-2.5-pro", "Gemini 2.5 Pro"),
+        ("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),
+    ),
+    ProviderKind.OPENAI: (
+        ("gpt-5-mini", "GPT-5 mini"),
+        ("gpt-5", "GPT-5"),
+        ("gpt-4.1-mini", "GPT-4.1 mini"),
+        ("gpt-4.1", "GPT-4.1"),
+        ("o4-mini", "o4-mini"),
+        ("o3", "o3"),
+    ),
+    ProviderKind.ANTHROPIC: (
+        ("claude-haiku-5-5", "Claude Haiku 5.5"),
+        ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+        ("claude-opus-5-5", "Claude Opus 5.5"),
+        ("claude-fable-5-1", "Claude Fable 5.1"),
+        ("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+        ("claude-opus-4-6", "Claude Opus 4.6"),
+    ),
 }
 PROVIDER_CAPABILITIES: dict[ProviderKind, frozenset[Capability]] = {
     ProviderKind.GEMINI: ALL_GEMINI | {Capability.EMBEDDINGS},
@@ -164,3 +200,9 @@ def is_embedding_model(kind: ProviderKind | str, model_id: str) -> bool:
 
 def effective_capabilities(kind: ProviderKind | str, info: ModelInfo) -> frozenset[Capability]:
     return frozenset(info.capabilities & PROVIDER_CAPABILITIES[ProviderKind(str(kind))])
+
+
+def catalog_models(kind: ProviderKind | str) -> tuple[ModelInfo, ...]:
+    """Modelos sugeridos do provedor para preencher o combo quando ainda não há lista da API."""
+    pk = ProviderKind(str(kind))
+    return tuple(model_info(pk, mid, display_name=label) for mid, label in CATALOG_MODELS.get(pk, ()))

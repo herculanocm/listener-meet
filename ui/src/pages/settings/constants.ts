@@ -23,7 +23,7 @@ export const SETTINGS_CATEGORIES = [
 ] as const;
 
 const PROVIDER_LABELS: Record<string, string> = {
-  gemini: "Gemini",
+  gemini: "Google Gemini",
   openai: "OpenAI",
   anthropic: "Claude",
   claude: "Claude",

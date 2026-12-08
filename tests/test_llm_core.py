@@ -226,6 +226,18 @@ def test_costs_models_table_and_registry_fake():
     for mid in ("gemini-3.8-flash", "gemini-3.1-pro-preview"):                 # a geração 3 pensa: o adaptador manda o orçamento
         assert models_table.supports_reasoning("gemini", mid) and models_table.model_info("gemini", mid).output_limit == 65_536
     assert models_table.family_for("gemini", "gemini-3.1-pro-preview").price_ref == "gemini-2.5-pro"
+    # Gemini 4 (Hydrogen, Neon, Carbon, Argon e futuros gemini-4-*): janela 1M, thinking_level e sementes de preço
+    for mid, ref in (("gemini-4-hydrogen", "gemini-4-hydrogen"), ("gemini-4-neon", "gemini-4-neon"),
+                     ("gemini-4-carbon", "gemini-4-carbon"), ("gemini-4-argon", "gemini-4-carbon"),
+                     ("gemini-4-future-exp", "gemini-4-neon")):
+        fam = models_table.family_for("gemini", mid)
+        info4 = models_table.model_info("gemini", mid)
+        assert fam is not None and fam.thinking == models_table.THINK_LEVEL and fam.price_ref == ref
+        assert info4.input_limit == 1_048_576 and info4.output_limit == 65_536
+        assert {Capability.AUDIO_IN, Capability.IMAGE_IN, Capability.JSON} <= info4.capabilities
+        assert costs.price_for(list(costs.PRICE_SEEDS), "gemini", mid).model == ref
+    catalog = [m.id for m in models_table.catalog_models("gemini")]
+    assert catalog[:3] == ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]
 
 
 def test_registry_loads_fake_or_refuses_without_key(monkeypatch):
