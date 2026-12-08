@@ -4,7 +4,7 @@ import type { PersonItem, ReviewVoiceItem } from "../api/types";
 import { plural } from "../lib/format";
 import { isTypingTarget } from "../lib/keyboard";
 import { Badge, Button, InlineError } from "./Primitives";
-import type { EditPersonForm, ReviewSubPanel } from "./review/types";
+import type { EditPersonForm, NewPersonForm, ReviewSubPanel } from "./review/types";
 import { pickInitialSubPanel, useReviewActions, useReviewShortcutListener } from "./review/useReviewActions";
 import { VoiceDetailCard } from "./review/VoiceDetailCard";
 import { VoiceList } from "./review/VoiceList";
@@ -91,31 +91,30 @@ function resolveReviewFocusIndex(items: ReviewVoiceItem[], clusterId: number): n
   return cur ? cur.idx : -1;
 }
 
-// Painel inline de revisão de vozes por reunião (F6.3, 1G, U-207, U-213, U-214)
-function useReviewPanelState(
-  meetingId: number, items: ReviewVoiceItem[], people: PersonItem[],
-  focusClusterId?: number | null, focusOpenPicker?: boolean, focusNonce?: number,
-) {
-  const [selectedIdx, setSelectedIdx] = useState(0);
-  const [subPanel, setSubPanel] = useState<ReviewSubPanel>(null);
-  const [pickerQuery, setPickerQuery] = useState("");
-  const [newName, setNewName] = useState("");
-  const [newRole, setNewRole] = useState("");
-  const [mergeTargetId, setMergeTargetId] = useState("");
-  const [editForm, setEditForm] = useState<EditPersonForm>({ name: "", role: "", company: "" });
+const EMPTY_NEW_FORM: NewPersonForm = { name: "", nickname: "", role: "" };
+const EMPTY_EDIT_FORM: EditPersonForm = { name: "", nickname: "", role: "", company: "" };
 
+function useReviewSelectionSync(
+  meetingId: number,
+  items: ReviewVoiceItem[],
+  selectedIdx: number,
+  setSelectedIdx: (idx: number) => void,
+  setPickerQuery: (q: string) => void,
+  setSubPanel: (panel: ReviewSubPanel) => void,
+  focusClusterId?: number | null,
+  focusOpenPicker?: boolean,
+  focusNonce?: number,
+) {
   const advanceAfterActionRef = useRef(false);
   const itemsRef = useRef(items);
   itemsRef.current = items;
-  const current = items[selectedIdx] || items[0] || null;
-  const pendingCount = items.filter((i) => i.pending).length;
-  const mergeCandidates = current ? items.filter((i) => i.cluster_id !== current.cluster_id && i.merged_into == null) : [];
 
   useEffect(() => {
     if (focusClusterId != null) return;
     const idx = itemsRef.current.findIndex((i) => i.pending);
     if (idx >= 0) setSelectedIdx(idx);
-  }, [meetingId, focusClusterId]);
+  }, [meetingId, focusClusterId, setSelectedIdx]);
+
   useEffect(() => {
     if (focusClusterId == null) return;
     const idx = resolveReviewFocusIndex(itemsRef.current, focusClusterId);
@@ -123,17 +122,43 @@ function useReviewPanelState(
     setSelectedIdx(idx);
     setPickerQuery("");
     setSubPanel(focusOpenPicker ? "picker" : null);
-  }, [focusClusterId, focusOpenPicker, focusNonce]);
-  useEffect(() => { if (items.length > 0 && selectedIdx >= items.length) setSelectedIdx(Math.max(0, items.length - 1)); }, [items.length, selectedIdx]);
+  }, [focusClusterId, focusOpenPicker, focusNonce, setPickerQuery, setSelectedIdx, setSubPanel]);
+
+  useEffect(() => {
+    if (items.length > 0 && selectedIdx >= items.length) setSelectedIdx(Math.max(0, items.length - 1));
+  }, [items.length, selectedIdx, setSelectedIdx]);
+
   useEffect(() => {
     if (!advanceAfterActionRef.current) return;
     advanceAfterActionRef.current = false;
     const nextPending = items.findIndex((i) => i.pending);
     if (nextPending >= 0) setSelectedIdx(nextPending);
-  }, [items]);
+  }, [items, setSelectedIdx]);
 
-  const markAdvance = useCallback(() => { advanceAfterActionRef.current = true; }, []);
-  const resetPanels = useCallback(() => { setSubPanel(null); setPickerQuery(""); setNewName(""); setNewRole(""); }, []);
+  return useCallback(() => { advanceAfterActionRef.current = true; }, []);
+}
+
+// Painel inline de revisão de vozes por reunião (F6.3, 1G, U-207, U-213, U-214, F6.14)
+function useReviewPanelState(
+  meetingId: number, items: ReviewVoiceItem[], people: PersonItem[],
+  focusClusterId?: number | null, focusOpenPicker?: boolean, focusNonce?: number,
+) {
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [subPanel, setSubPanel] = useState<ReviewSubPanel>(null);
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [newForm, setNewForm] = useState<NewPersonForm>(EMPTY_NEW_FORM);
+  const [mergeTargetId, setMergeTargetId] = useState("");
+  const [editForm, setEditForm] = useState<EditPersonForm>(EMPTY_EDIT_FORM);
+
+  const current = items[selectedIdx] || items[0] || null;
+  const pendingCount = items.filter((i) => i.pending).length;
+  const mergeCandidates = current ? items.filter((i) => i.cluster_id !== current.cluster_id && i.merged_into == null) : [];
+  const markAdvance = useReviewSelectionSync(
+    meetingId, items, selectedIdx, setSelectedIdx, setPickerQuery, setSubPanel,
+    focusClusterId, focusOpenPicker, focusNonce,
+  );
+
+  const resetPanels = useCallback(() => { setSubPanel(null); setPickerQuery(""); setNewForm(EMPTY_NEW_FORM); }, []);
   const openPanel = useCallback((panel: Exclude<ReviewSubPanel, null>) => {
     setSubPanel(panel);
     pickInitialSubPanel(panel, current, mergeCandidates, people, setMergeTargetId, setEditForm);
@@ -141,7 +166,7 @@ function useReviewPanelState(
 
   return {
     selectedIdx, setSelectedIdx, subPanel, setSubPanel, pickerQuery, setPickerQuery,
-    newName, setNewName, newRole, setNewRole, mergeTargetId, setMergeTargetId,
+    newForm, setNewForm, mergeTargetId, setMergeTargetId,
     editForm, setEditForm, current, pendingCount, mergeCandidates, resetPanels, openPanel, markAdvance,
   };
 }
@@ -169,8 +194,8 @@ export function InlineReviewPanel({
         {st.current && (
           <VoiceDetailCard
             current={st.current} people={people} mergeCandidates={st.mergeCandidates} subPanel={st.subPanel}
-            pickerQuery={st.pickerQuery} onPickerQueryChange={st.setPickerQuery} newName={st.newName} onNewNameChange={st.setNewName}
-            newRole={st.newRole} onNewRoleChange={st.setNewRole} mergeTargetId={st.mergeTargetId} onMergeTargetChange={st.setMergeTargetId}
+            pickerQuery={st.pickerQuery} onPickerQueryChange={st.setPickerQuery} newForm={st.newForm} onNewFormChange={st.setNewForm}
+            mergeTargetId={st.mergeTargetId} onMergeTargetChange={st.setMergeTargetId}
             editForm={st.editForm} onEditFormChange={st.setEditForm} busy={actions.busy} onPlaySample={actions.playSample}
             onTogglePanel={(panel) => (st.subPanel === panel ? st.setSubPanel(null) : st.openPanel(panel))}
             onConfirm={(payload) => void actions.confirm(payload)} onIgnore={(id) => void actions.ignoreVoice(id)}

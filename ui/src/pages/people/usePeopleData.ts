@@ -7,12 +7,13 @@ import { invalidate, useResource } from "../../lib/useResource";
 
 export interface PersonFormState {
   name: string;
+  nickname: string;
   role: string;
   company: string;
   email: string;
 }
 
-const EMPTY_FORM: PersonFormState = { name: "", role: "", company: "", email: "" };
+export const EMPTY_PERSON_FORM: PersonFormState = { name: "", nickname: "", role: "", company: "", email: "" };
 
 function errMsg(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
@@ -58,7 +59,7 @@ export function usePeopleData(initialPeople: PersonItem[], onChanged: () => void
   const [retroOpen, setRetroOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
-  const [form, setForm] = useState<PersonFormState>(EMPTY_FORM);
+  const [form, setForm] = useState<PersonFormState>(EMPTY_PERSON_FORM);
 
   usePeopleEventSync();
   const playClip = useVoiceClipPlayer(setActionError);
@@ -91,9 +92,10 @@ export async function submitPersonForm(
 ): Promise<void> {
   if (!form.name.trim()) return;
   onError("");
+  const payload: PersonFormState = { ...form, nickname: form.nickname.trim() };
   try {
-    if (editing) await api.patch(`/api/people/${editing.id}`, form);
-    else await api.post("/api/people", form);
+    if (editing) await api.patch(`/api/people/${editing.id}`, payload);
+    else await api.post("/api/people", payload);
     onSuccess();
   } catch (e) {
     onError(errMsg(e, "Erro ao salvar pessoa"));

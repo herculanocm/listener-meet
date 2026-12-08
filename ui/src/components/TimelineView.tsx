@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Flag, ZoomIn, ZoomOut } from "lucide-react";
 import type { TimelineData } from "../api/types";
 import { formatStamp, speakerColorsByOrder } from "../lib/format";
+import { resolveSpeakerColor, roleInDisplayName, speakerIdentityKey } from "../lib/speakerNames";
 import { usePlayerTime } from "../pages/meeting/playerTimeStore";
 import { Button, EmptyState } from "./Primitives";
 
@@ -97,21 +98,23 @@ function TimelineLaneRow(props: {
   lane: TimelineData["lanes"][number]; color: string; durationMs: number;
   markers: TimelineData["markers"]; cursorMs?: number; onSeek: (tMs: number) => void;
 }) {
+  const shownName = props.lane.display_name || props.lane.label;
+  const showRole = Boolean(props.lane.role && !roleInDisplayName(shownName, props.lane.role));
   return (
     <div className="flex items-center">
       <div className="w-36 shrink-0 pr-3">
         <div className="flex items-center gap-1.5 truncate text-xs leading-4 font-medium text-[var(--text)]">
           <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: props.color }} />
-          <span className="truncate">{props.lane.label}</span>
+          <span className="truncate" title={shownName !== props.lane.label ? props.lane.label : undefined}>{shownName}</span>
         </div>
-        {props.lane.role && <div className="truncate pl-3.5 text-xs leading-4 text-[var(--text-muted)]">{props.lane.role}</div>}
+        {showRole && <div className="truncate pl-3.5 text-xs leading-4 text-[var(--text-muted)]">{props.lane.role}</div>}
       </div>
       <TimelineLaneTrack {...props} />
     </div>
   );
 }
 
-// Linha do tempo por falante com cores em ordem de fala e playhead isolado (F6.3, 1F.3, U-211)
+// Linha do tempo por falante com cores em ordem de fala e playhead isolado (F6.3, 1F.3, U-211, F6.14)
 export function TimelineView({
   data, cursorMs, speakerColors, onSeek,
 }: {
@@ -121,7 +124,7 @@ export function TimelineView({
   const colorMap = useMemo(() => {
     if (!data) return new Map<string, string>();
     if (speakerColors && speakerColors.size > 0) return speakerColors;
-    return speakerColorsByOrder(data.lanes.map((l) => l.label));
+    return speakerColorsByOrder(data.lanes.map((l) => speakerIdentityKey(l.person_id, l.label)));
   }, [data, speakerColors]);
 
   if (!data || data.lanes.length === 0) {
@@ -142,12 +145,16 @@ export function TimelineView({
         <div style={{ width: `${zoom * 100}%`, minWidth: "100%" }}>
           <TimelineRuler durationMs={dur} />
           <div className="relative space-y-2">
-            {data.lanes.map((lane, idx) => (
-              <TimelineLaneRow
-                key={lane.label} lane={lane} color={colorMap.get(lane.label) ?? `var(--speaker-${idx % 8})`}
-                durationMs={dur} markers={data.markers} cursorMs={cursorMs} onSeek={onSeek}
-              />
-            ))}
+            {data.lanes.map((lane, idx) => {
+              const laneKey = speakerIdentityKey(lane.person_id, lane.label);
+              return (
+                <TimelineLaneRow
+                  key={laneKey} lane={lane}
+                  color={resolveSpeakerColor(colorMap, lane.person_id, lane.label, `var(--speaker-${idx % 8})`)}
+                  durationMs={dur} markers={data.markers} cursorMs={cursorMs} onSeek={onSeek}
+                />
+              );
+            })}
           </div>
         </div>
       </div>

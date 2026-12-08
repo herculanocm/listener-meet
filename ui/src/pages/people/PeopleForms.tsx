@@ -3,7 +3,7 @@ import type { PersonItem } from "../../api/types";
 import { Button, Card } from "../../components/Primitives";
 import type { PersonFormState } from "./usePeopleData";
 
-const INPUT_CLS = "h-8 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-3 text-sm text-[var(--text)]";
+const INPUT_CLS = "h-8 min-w-0 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-3 text-sm text-[var(--text)]";
 
 // Cartões de criação/edição, remoção e mescla de pessoas sem jargão técnico (F6.3, U-214)
 export function DeletePersonCard({
@@ -50,11 +50,18 @@ export function PersonFormCard({
 }) {
   return (
     <Card title={editing ? `Editar ${editing.name}` : "Cadastrar pessoa"}>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-        <input value={form.name} onChange={(e) => onChange({ ...form, name: e.target.value })} placeholder="Nome *" className={INPUT_CLS} />
-        <input value={form.role} onChange={(e) => onChange({ ...form, role: e.target.value })} placeholder="Cargo" className={INPUT_CLS} />
-        <input value={form.company} onChange={(e) => onChange({ ...form, company: e.target.value })} placeholder="Empresa" className={INPUT_CLS} />
-        <input value={form.email} onChange={(e) => onChange({ ...form, email: e.target.value })} placeholder="E-mail (local)" className={INPUT_CLS} />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <input value={form.name} onChange={(e) => onChange({ ...form, name: e.target.value })} placeholder="Nome *" className={`w-full ${INPUT_CLS}`} />
+        <input
+          value={form.nickname}
+          onChange={(e) => onChange({ ...form, nickname: e.target.value })}
+          placeholder="Como chamar / Apelido (opcional)"
+          aria-label="Como chamar ou apelido"
+          className={`w-full ${INPUT_CLS}`}
+        />
+        <input value={form.role} onChange={(e) => onChange({ ...form, role: e.target.value })} placeholder="Cargo" className={`w-full ${INPUT_CLS}`} />
+        <input value={form.company} onChange={(e) => onChange({ ...form, company: e.target.value })} placeholder="Empresa" className={`w-full ${INPUT_CLS}`} />
+        <input value={form.email} onChange={(e) => onChange({ ...form, email: e.target.value })} placeholder="E-mail (local)" className={`w-full ${INPUT_CLS}`} />
       </div>
       <div className="mt-3 flex justify-end gap-2">
         <Button variant="ghost" onClick={onCancel}>

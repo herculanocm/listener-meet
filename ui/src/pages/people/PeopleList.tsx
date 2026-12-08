@@ -60,6 +60,33 @@ function PersonRowActions({ person, hasMeetings, onPlay, onEnroll, onSplit, onEd
   );
 }
 
+function PersonRowTitle({ person, alertCount, onSplit }: Pick<PersonRowProps, "person" | "alertCount" | "onSplit">) {
+  const nickname = person.nickname?.trim() || "";
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <span className="truncate">{person.name}</span>
+      {nickname && (
+        <span className="max-w-[10rem] shrink-0 truncate text-xs font-normal text-[var(--text-muted)]" title={`Como chamar: ${nickname}`}>
+          ({nickname})
+        </span>
+      )}
+      {person.is_me && <Badge tone="accent">Você</Badge>}
+      {alertCount > 0 && (
+        <button
+          type="button"
+          data-testid={`voice-health-badge-${person.id}`}
+          onClick={() => onSplit(person)}
+          className="inline-flex items-center gap-1 rounded-full bg-[var(--warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--warning)] hover:opacity-90 cursor-pointer"
+          title="Revisar amostras de voz suspeitas"
+        >
+          <AlertTriangle className="h-3 w-3" />
+          {plural(alertCount, "amostra suspeita", "amostras suspeitas")}
+        </button>
+      )}
+    </span>
+  );
+}
+
 function PersonRow(props: PersonRowProps) {
   const { person, alertCount, onSplit } = props;
   const roleCompany = [person.role, person.company].filter(Boolean).join(" · ") || "Sem cargo cadastrado";
@@ -77,24 +104,7 @@ function PersonRow(props: PersonRowProps) {
           {initials(person.name)}
         </div>
       }
-      title={
-        <span className="flex items-center gap-2">
-          <span className="truncate">{person.name}</span>
-          {person.is_me && <Badge tone="accent">Você</Badge>}
-          {alertCount > 0 && (
-            <button
-              type="button"
-              data-testid={`voice-health-badge-${person.id}`}
-              onClick={() => onSplit(person)}
-              className="inline-flex items-center gap-1 rounded-full bg-[var(--warning-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--warning)] hover:opacity-90 cursor-pointer"
-              title="Revisar amostras de voz suspeitas"
-            >
-              <AlertTriangle className="h-3 w-3" />
-              {plural(alertCount, "amostra suspeita", "amostras suspeitas")}
-            </button>
-          )}
-        </span>
-      }
+      title={<PersonRowTitle person={person} alertCount={alertCount} onSplit={onSplit} />}
       subtitle={`${roleCompany} · ${meetingsLabel}`}
       meta={
         <span className="hidden sm:inline-flex items-center gap-2">
@@ -110,7 +120,9 @@ function PersonRow(props: PersonRowProps) {
 export function PeopleList(props: PeopleListProps) {
   const { people, healthCounts, query, onQueryChange, loading, error, onRetry } = props;
   const q = query.trim().toLowerCase();
-  const filtered = q ? people.filter((p) => `${p.name} ${p.role} ${p.company} ${p.email}`.toLowerCase().includes(q)) : people;
+  const filtered = q
+    ? people.filter((p) => `${p.name} ${p.nickname || ""} ${p.role} ${p.company} ${p.email}`.toLowerCase().includes(q))
+    : people;
 
   return (
     <div className="space-y-3">
@@ -119,7 +131,7 @@ export function PeopleList(props: PeopleListProps) {
         <input
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
-          placeholder="Filtrar pessoas por nome, cargo ou empresa…"
+          placeholder="Filtrar por nome, apelido, cargo, empresa ou e-mail…"
           className="h-8 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] pl-8 pr-3 text-sm text-[var(--text)]"
         />
       </div>
@@ -132,7 +144,7 @@ export function PeopleList(props: PeopleListProps) {
         <EmptyState
           icon={<Users className="h-4 w-4" />}
           title={q ? "Nenhuma pessoa encontrada" : "Nenhuma pessoa cadastrada"}
-          description={q ? "Tente outro nome, cargo ou empresa." : "Cadastre participantes ou confirme vozes após gravar."}
+          description={q ? "Tente outro nome, apelido, cargo ou empresa." : "Cadastre participantes ou confirme vozes após gravar."}
         />
       ) : (
         <div className="overflow-hidden rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)]">

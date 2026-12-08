@@ -149,13 +149,16 @@ function ActionItemCard({
 }) {
   const done = a.status === "feita";
   const struck = a.status === "feita" || a.status === "descartada";
+  const ownerLabel = a.owner_display_name || a.owner || a.owner_text || "Sem dono";
   return (
     <div className="flex items-start justify-between gap-3 rounded-[4px] border border-[var(--border)] px-3 py-2">
       <label className="flex flex-1 items-start gap-2.5 cursor-pointer">
         <input type="checkbox" checked={done} onChange={() => onSetStatus(a.id, done ? "aberta" : "feita")} className="mt-1 h-4 w-4 accent-[var(--accent)]" />
         <span className={`text-sm leading-5 ${struck ? "line-through text-[var(--text-muted)]" : "text-[var(--text)]"}`}>
           {a.text}
-          <span className="mt-0.5 block text-xs leading-4 text-[var(--text-muted)]">{a.owner || a.owner_text || "Sem dono"} · {formatShortDate(a.due)}</span>
+          <span className="mt-0.5 block text-xs leading-4 text-[var(--text-muted)]">
+            <span title={a.owner && a.owner !== ownerLabel ? a.owner : undefined}>{ownerLabel}</span> · {formatShortDate(a.due)}
+          </span>
         </span>
       </label>
       <div className="flex shrink-0 items-center gap-1.5">

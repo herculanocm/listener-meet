@@ -48,6 +48,7 @@ export interface ActionItemRow {
   owner_person_id: number | null;
   owner_text?: string | null;
   owner?: string;
+  owner_display_name?: string;
   due: string | null;
   overdue?: boolean;
   t_ms: number | null;
@@ -130,6 +131,7 @@ export interface TimelineData {
   duration_ms: number;
   lanes: {
     label: string;
+    display_name?: string;
     role: string;
     person_id: number | null;
     bars: { t_start_ms: number; t_end_ms: number; segment_id: number; text: string }[];

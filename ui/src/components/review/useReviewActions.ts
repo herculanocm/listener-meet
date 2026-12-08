@@ -30,21 +30,34 @@ function useReviewRunner() {
   return { busy, error, setError, runAction };
 }
 
-// Ações de API e reprodução de amostra da revisão inline (F6.3, 1G, U-213)
+function useVoiceSamplePlayer(meetingId: number, setError: (msg: string) => void) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => audioRef.current?.pause(), []);
+
+  return useCallback((clusterId: number) => {
+    void authMediaUrl(`/api/meetings/${meetingId}/review/sample/${clusterId}`)
+      .then((url) => playAudioClip(audioRef, url))
+      .catch((e) => setError(e instanceof Error ? e.message : "Não foi possível reproduzir o trecho"));
+  }, [meetingId, setError]);
+}
+
+function buildEditPersonPayload(form: EditPersonForm): EditPersonForm {
+  return {
+    name: form.name.trim(),
+    nickname: form.nickname.trim(),
+    role: form.role.trim(),
+    company: form.company.trim(),
+  };
+}
+
+// Ações de API e reprodução de amostra da revisão inline (F6.3, 1G, U-213, F6.14)
 export function useReviewActions(
   meetingId: number, current: ReviewVoiceItem | null, editForm: EditPersonForm,
   onUpdated: (startedAt?: number) => void, onClose: () => void, resetPanels: () => void,
   onMarkAdvance?: () => void,
 ) {
   const { busy, error, setError, runAction } = useReviewRunner();
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => () => audioRef.current?.pause(), []);
-
-  const playSample = useCallback((clusterId: number) => {
-    void authMediaUrl(`/api/meetings/${meetingId}/review/sample/${clusterId}`)
-      .then((url) => playAudioClip(audioRef, url))
-      .catch((e) => setError(e instanceof Error ? e.message : "Não foi possível reproduzir o trecho"));
-  }, [meetingId, setError]);
+  const playSample = useVoiceSamplePlayer(meetingId, setError);
 
   const confirm = useCallback((payload: Record<string, unknown>) => runAction(async () => {
     const startedAt = Date.now();
@@ -71,7 +84,7 @@ export function useReviewActions(
     if (!current?.person_id || !editForm.name.trim()) return;
     void runAction(async () => {
       const startedAt = Date.now();
-      await api.patch(`/api/people/${current.person_id}`, { name: editForm.name.trim(), role: editForm.role.trim(), company: editForm.company.trim() });
+      await api.patch(`/api/people/${current.person_id}`, buildEditPersonPayload(editForm));
       resetPanels(); onUpdated(startedAt);
     }, "Falha ao salvar pessoa");
   }, [current, editForm, onUpdated, resetPanels, runAction]);
@@ -85,11 +98,11 @@ export function useReviewActions(
 }
 
 export function buildEditPersonSeed(current: ReviewVoiceItem | null, people: PersonItem[]): EditPersonForm {
-  if (!current?.person_id) return { name: "", role: "", company: "" };
+  if (!current?.person_id) return { name: "", nickname: "", role: "", company: "" };
   const person = people.find((p) => p.id === current.person_id);
   return person
-    ? { name: person.name, role: person.role || "", company: person.company || "" }
-    : { name: current.person_name || "", role: "", company: "" };
+    ? { name: person.name, nickname: person.nickname || "", role: person.role || "", company: person.company || "" }
+    : { name: current.person_name || "", nickname: "", role: "", company: "" };
 }
 
 export function pickInitialSubPanel(

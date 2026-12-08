@@ -2,7 +2,7 @@ import { Check, Edit3, GitMerge, Play, Search, Sparkles, UserPlus, VolumeX } fro
 import type { PersonItem, ReviewVoiceItem } from "../../api/types";
 import { Button } from "../Primitives";
 import { ReviewSubPanels } from "./ReviewSubPanels";
-import type { EditPersonForm, ReviewSubPanel } from "./types";
+import type { EditPersonForm, NewPersonForm, ReviewSubPanel } from "./types";
 
 interface VoiceActionButtonsProps {
   current: ReviewVoiceItem;
@@ -60,10 +60,8 @@ interface VoiceDetailCardProps {
   subPanel: ReviewSubPanel;
   pickerQuery: string;
   onPickerQueryChange: (v: string) => void;
-  newName: string;
-  onNewNameChange: (v: string) => void;
-  newRole: string;
-  onNewRoleChange: (v: string) => void;
+  newForm: NewPersonForm;
+  onNewFormChange: (form: NewPersonForm) => void;
   mergeTargetId: string;
   onMergeTargetChange: (v: string) => void;
   editForm: EditPersonForm;
@@ -103,8 +101,8 @@ export function VoiceDetailCard(p: VoiceDetailCardProps) {
         busy={p.busy} onTogglePanel={p.onTogglePanel} onConfirm={p.onConfirm} onIgnore={p.onIgnore} />
       <ReviewSubPanels
         subPanel={p.subPanel} current={p.current} people={p.people} mergeCandidates={p.mergeCandidates}
-        pickerQuery={p.pickerQuery} onPickerQueryChange={p.onPickerQueryChange} newName={p.newName} onNewNameChange={p.onNewNameChange}
-        newRole={p.newRole} onNewRoleChange={p.onNewRoleChange} mergeTargetId={p.mergeTargetId} onMergeTargetChange={p.onMergeTargetChange}
+        pickerQuery={p.pickerQuery} onPickerQueryChange={p.onPickerQueryChange} newForm={p.newForm} onNewFormChange={p.onNewFormChange}
+        mergeTargetId={p.mergeTargetId} onMergeTargetChange={p.onMergeTargetChange}
         editForm={p.editForm} onEditFormChange={p.onEditFormChange} busy={p.busy} onConfirm={p.onConfirm} onMerge={p.onMerge} onSaveEdit={p.onSaveEdit} />
     </div>
   );

@@ -22,18 +22,18 @@ export interface VirtualWindow {
   paddingBottom: number;
 }
 
-function estimateRowHeight(text: string): number {
+function estimateRowHeight(text: string, continued = false): number {
   const lines = Math.max(1, Math.ceil(Math.max(1, text.length) / 48));
-  return Math.min(420, 28 + lines * 20 + 4);
+  return Math.min(420, (continued ? 8 : 28) + lines * 20);
 }
 
-function buildRowModel(rows: readonly { text: string }[]): RowModel {
+function buildRowModel(rows: readonly { text: string }[], continuedFlags?: readonly boolean[]): RowModel {
   const n = rows.length;
   const heights = new Array<number>(n);
   const prefix = new Float64Array(n + 1);
   let acc = 0;
   for (let i = 0; i < n; i++) {
-    const h = estimateRowHeight(rows[i].text);
+    const h = estimateRowHeight(rows[i].text, Boolean(continuedFlags?.[i]));
     heights[i] = h;
     acc += h;
     prefix[i + 1] = acc;
@@ -91,8 +91,8 @@ function syncMeasuredHeights(listEl: HTMLElement, scroller: HTMLElement | null, 
     const node = nodes[i];
     const idx = Number(node.dataset.virtualIndex);
     if (!Number.isInteger(idx) || idx < 0 || idx >= model.heights.length) continue;
-    const measured = Math.round(node.offsetHeight + 4);
-    if (measured < 24 || Math.abs(measured - model.heights[idx]) < 1) continue;
+    const measured = Math.round(node.offsetHeight);
+    if (measured < 16 || Math.abs(measured - model.heights[idx]) < 1) continue;
     if (idx < firstVis) deltaAbove += measured - model.heights[idx];
     model.heights[idx] = measured;
     if (idx < minChanged) minChanged = idx;
@@ -143,11 +143,15 @@ function attachVirtualScroll(
   };
 }
 
-// Janela própria com alturas por índice, prefix-sum e busca binária O(log n), sem biblioteca externa (F6.7 F, CP14)
-export function useVirtualRows(rows: readonly { text: string }[], listEl: HTMLDivElement | null): VirtualWindow {
+// Janela própria com alturas por índice, prefix-sum e busca binária O(log n), sem biblioteca externa (F6.7 F, F6.14, CP14)
+export function useVirtualRows(
+  rows: readonly { text: string }[],
+  listEl: HTMLDivElement | null,
+  continuedFlags?: readonly boolean[],
+): VirtualWindow {
   const total = rows.length;
   const virtualized = total > VIRTUAL_THRESHOLD;
-  const model = useMemo(() => buildRowModel(rows), [rows]);
+  const model = useMemo(() => buildRowModel(rows, continuedFlags), [rows, continuedFlags]);
   const [, setLayoutTick] = useState(0);
   const bumpRef = useRef(() => setLayoutTick((n) => n + 1));
   const [range, setRange] = useState<VirtualRange>(() =>

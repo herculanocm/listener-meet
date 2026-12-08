@@ -8,6 +8,7 @@ import { DeletePersonCard, MergePersonCard, PersonFormCard } from "./people/Peop
 import { PeopleList } from "./people/PeopleList";
 import { UnknownVoicesList } from "./people/UnknownVoicesList";
 import {
+  EMPTY_PERSON_FORM,
   runAssignUnknownGroup,
   runDeletePerson,
   runMergePerson,
@@ -81,7 +82,7 @@ function PeopleInlineForms({ st }: { st: ReturnType<typeof usePeopleData> }) {
           onSave={() =>
             void submitPersonForm(st.form, st.editing, () => {
               st.setAdding(false); st.setEditing(null);
-              st.setForm({ name: "", role: "", company: "", email: "" }); st.notifyMutation();
+              st.setForm(EMPTY_PERSON_FORM); st.notifyMutation();
             }, st.setActionError)
           }
         />
@@ -151,7 +152,7 @@ function PeopleTabContent({
       onSplit={st.setSplitTarget}
       onEdit={(p) => {
         st.setEditing(p); st.setAdding(false);
-        st.setForm({ name: p.name, role: p.role, company: p.company, email: p.email });
+        st.setForm({ name: p.name, nickname: p.nickname || "", role: p.role, company: p.company, email: p.email });
       }}
       onMerge={st.setMergeSource}
       onDelete={st.setDeleteTarget}
@@ -223,7 +224,7 @@ export function PeoplePage({
         onRetroactive={() => st.setRetroOpen(true)}
         onNewPerson={() => {
           st.setEditing(null);
-          st.setForm({ name: "", role: "", company: "", email: "" });
+          st.setForm(EMPTY_PERSON_FORM);
           st.setAdding((v) => !v);
         }}
       />

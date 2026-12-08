@@ -10,7 +10,10 @@ import type {
 } from "../../api/types";
 import { pushErrorToast } from "../../lib/actionError";
 import { speakerColorsByOrder } from "../../lib/format";
+import { speakerFilterKey } from "../../lib/speakerNames";
 import { evictResourceCache, invalidate, useResource } from "../../lib/useResource";
+
+const EMPTY_TRANSCRIPT: TranscriptRow[] = [];
 
 const DEFAULT_SPLIT = 0.58;
 const MIN_SPLIT = 0.35;
@@ -201,16 +204,13 @@ function useMeetingReloads(
   return { reloadAll, reloadSpeakers, reloadTranscript: rTranscript };
 }
 
-// Carga isolada por AbortController com cache, erro explícito e proteção de exclusão (F6.3, 1F.1, 1F.2)
-export function useMeetingData(meetingId: number, transcriptMode: "revised" | "original") {
-  const [deletedByEvent, setDeletedByEvent] = useState(false);
-  const [chatOverride, setChatOverride] = useState<ChatMessageRow[] | null>(null);
-  useEffect(() => { setDeletedByEvent(false); setChatOverride(null); }, [meetingId]);
-
-  const res = useMeetingResources(meetingId, transcriptMode);
-  const { splitRatio, onSplitChange, applyRemoteSplit } = useSplitPreference();
-  const clearChat = useCallback(() => setChatOverride(null), []);
-  const { reloadAll, reloadSpeakers, reloadTranscript } = useMeetingReloads(meetingId, transcriptMode, res, clearChat);
+function useMeetingSyncCallbacks(
+  meetingId: number,
+  reloadAll: () => void,
+  reloadSpeakers: () => void,
+  onDeleted: () => void,
+  applyRemoteSplit: (raw: unknown) => void,
+) {
   const syncRef = useRef<SseSyncState>({ suppressMeetingUntil: 0, suppressPeopleUntil: 0, lastSseAt: 0 });
   const reloadAfterMutation = useCallback((startedAt?: number) => {
     const now = Date.now();
@@ -227,11 +227,30 @@ export function useMeetingData(meetingId: number, transcriptMode: "revised" | "o
     syncRef.current.suppressPeopleUntil = now + 450;
     reloadAll();
   }, [reloadAll]);
-  const markDeleted = useCallback(() => setDeletedByEvent(true), []);
-  useMeetingSseSync(meetingId, reloadAll, reloadSpeakers, markDeleted, applyRemoteSplit, syncRef);
+  useMeetingSseSync(meetingId, reloadAll, reloadSpeakers, onDeleted, applyRemoteSplit, syncRef);
+  return { reloadAfterMutation, reloadAfterReview };
+}
 
-  const transcript = res.transcriptRes.data?.rows ?? [];
-  const speakerColors = useMemo(() => speakerColorsByOrder(transcript.map((r) => r.name)), [transcript]);
+// Carga isolada por AbortController com cache, erro explícito e proteção de exclusão (F6.3, 1F.1, 1F.2, F6.14)
+export function useMeetingData(meetingId: number, transcriptMode: "revised" | "original") {
+  const [deletedByEvent, setDeletedByEvent] = useState(false);
+  const [chatOverride, setChatOverride] = useState<ChatMessageRow[] | null>(null);
+  useEffect(() => { setDeletedByEvent(false); setChatOverride(null); }, [meetingId]);
+
+  const res = useMeetingResources(meetingId, transcriptMode);
+  const { splitRatio, onSplitChange, applyRemoteSplit } = useSplitPreference();
+  const clearChat = useCallback(() => setChatOverride(null), []);
+  const { reloadAll, reloadSpeakers, reloadTranscript } = useMeetingReloads(meetingId, transcriptMode, res, clearChat);
+  const markDeleted = useCallback(() => setDeletedByEvent(true), []);
+  const { reloadAfterMutation, reloadAfterReview } = useMeetingSyncCallbacks(
+    meetingId, reloadAll, reloadSpeakers, markDeleted, applyRemoteSplit,
+  );
+
+  const transcript = res.transcriptRes.data?.rows ?? EMPTY_TRANSCRIPT;
+  const speakerColors = useMemo(
+    () => speakerColorsByOrder(transcript.map((r) => speakerFilterKey(r))),
+    [transcript],
+  );
   const isDeleted = deletedByEvent || (res.detailRes.error instanceof ApiError && res.detailRes.error.status === 404);
 
   return {

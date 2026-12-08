@@ -1,7 +1,8 @@
-// Tipos de pessoas, perfis de voz, amostras e dossiê pré-reunião (F6.3, contrato 14)
+// Tipos de pessoas, perfis de voz, amostras e dossiê pré-reunião (F6.3, contrato 14, F6.14)
 export interface PersonItem {
   id: number;
   name: string;
+  nickname?: string;
   email: string;
   role: string;
   company: string;
