@@ -3,6 +3,9 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.33.5 (2026-12-07)
+- Empacotamento (`D-156`, `f6fb46d`): restaura `dom_query` para `0.30.0` em `ui/src-tauri/Cargo.lock` (alterado por acidente para `0.32.0` nos bumps `0.30.0 → 0.31.0 → 0.32.0`), corrigindo a falha `cargo build --locked` no `gerar-exe.bat`, com teste de regressão em `tests/test_build_exe.py` (`30 passed`).
+
 ## 0.33.4 (2026-12-07)
 - Empacotamento (`D-156`, `995001b`): passa `--locked` ao `cargo build` em `scripts/build_tauri.py` para não reescrever `ui/src-tauri/Cargo.lock` durante o build (evitando árvore `dirty` e conflito em `git pull`), com teste em `tests/test_build_exe.py` (`29 passed`).
 
