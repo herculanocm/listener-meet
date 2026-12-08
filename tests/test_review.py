@@ -199,3 +199,40 @@ def test_the_voice_card_speaks_percent_and_points():
     assert item.summary() == "pela voz: Ana (similaridade 58 %, margem 1 ponto)"
     assert replace(item, similarity=-0.1, margin=None).summary() == "pela voz: Ana (similaridade 0 %)"
     assert (points(0.0), points(0.03), points(0.105)) == ("0 pontos", "3 pontos", "11 pontos")
+
+
+def test_short_display_names_uses_first_name_and_disambiguates_duplicates():
+    from listener.pipeline import voices
+
+    # Nomes únicos na reunião: apenas o primeiro nome
+    assert voices.short_display_names({1: "Herculano Cunha Madureira", 2: "Rodrigo Lima", 3: "Carla Dias"}) == {
+        1: "Herculano",
+        2: "Rodrigo",
+        3: "Carla",
+    }
+    # Dois com o mesmo primeiro nome: acrescenta o segundo nome apenas aos homônimos
+    assert voices.short_display_names({1: "Ana Silva", 2: "Ana Costa", 3: "Bruno Reis"}) == {
+        1: "Ana Silva",
+        2: "Ana Costa",
+        3: "Bruno",
+    }
+    # Partículas em PT-BR (de/da/do/das/dos/e) permanecem ligadas ao sobrenome seguinte
+    assert voices.short_display_names({1: "João de Souza", 2: "João da Silva Oliveira"}) == {
+        1: "João de Souza",
+        2: "João da Silva",
+    }
+    # Nomes compostos empatados nos dois primeiros termos avançam até distinguir
+    assert voices.short_display_names({1: "Ana Paula Silva", 2: "Ana Paula Costa", 3: "Ana Beatriz Rocha"}) == {
+        1: "Ana Paula Silva",
+        2: "Ana Paula Costa",
+        3: "Ana Beatriz",
+    }
+    # Colisão ignorando acento/caixa e pessoa com nome simples vs composto
+    assert voices.short_display_names({1: "André Lima", 2: "Andre Costa", 3: "Ana", 4: "Ana Rocha"}) == {
+        1: "André Lima",
+        2: "Andre Costa",
+        3: "Ana",
+        4: "Ana Rocha",
+    }
+    # Nomes completos idênticos em pessoas distintas terminam sem laço infinito
+    assert voices.short_display_names({1: "Ana Silva", 2: "Ana Silva"}) == {1: "Ana Silva", 2: "Ana Silva"}

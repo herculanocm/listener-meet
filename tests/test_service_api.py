@@ -274,6 +274,41 @@ def test_status_layout_prefs_and_recording_goal(svc: tuple[ServiceServer, Servic
     assert _req(server, "POST", "/api/recording/stop")[0] == 200
 
 
+def test_transcript_display_name_first_name_and_homonym_disambiguation(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
+    """D-166: `display_name` exibe só o primeiro nome; homônimos na mesma reunião ganham o segundo nome; `Voz N` intacto."""
+    server, _rt, store = svc
+    me_id = store.upsert_me("Herculano Cunha Madureira")
+    ana1 = store.people.create_person("Ana Paula Silva")
+    ana2 = store.people.create_person("Ana Beatriz Costa")
+    mid = store.create_meeting("Alinhamento", "ms-teams.exe", None, None, language="pt-BR")
+    store.finish_meeting(mid, 4000, MeetingStatus.PROCESSED)
+    jid = store.jobs.enqueue(mid)
+    vec = np.ones(8, dtype=np.float32)
+    cids = store.segments.insert_clusters([
+        ClusterInsert(mid, jid, "R", "SPEAKER_00", 800, vec, "fake-emb", ClusterStatus.CONFIRMED, ana1, 0.9, 0.2),
+        ClusterInsert(mid, jid, "R", "SPEAKER_01", 800, vec, "fake-emb", ClusterStatus.CONFIRMED, ana2, 0.9, 0.2),
+        ClusterInsert(mid, jid, "R", "SPEAKER_02", 800, vec, "fake-emb", ClusterStatus.UNNAMED, None, None, None),
+    ])
+    store.segments.insert_segments([
+        SegmentInsert(mid, jid, "L", 0, 500, "Oi pessoal.", str(Attribution.CHANNEL), str(SegmentSource.FINAL),
+                      None, None, me_id, None, None, None),
+        SegmentInsert(mid, jid, "R", 600, 1200, "Oi, aqui é a primeira Ana.", str(Attribution.PYANNOTE), str(SegmentSource.FINAL),
+                      "SPEAKER_00", cids["SPEAKER_00"], ana1, None, None, None),
+        SegmentInsert(mid, jid, "R", 1300, 1900, "E aqui é a segunda Ana.", str(Attribution.PYANNOTE), str(SegmentSource.FINAL),
+                      "SPEAKER_01", cids["SPEAKER_01"], ana2, None, None, None),
+        SegmentInsert(mid, jid, "R", 2000, 2600, "Alguém sem perfil.", str(Attribution.PYANNOTE), str(SegmentSource.FINAL),
+                      "SPEAKER_02", cids["SPEAKER_02"], None, None, None, None),
+    ])
+    code, tr = _req(server, "GET", f"/api/meetings/{mid}/transcript")
+    assert code == 200
+    assert [(r["name"], r["display_name"]) for r in tr["rows"]] == [
+        ("Herculano Cunha Madureira", "Herculano"),
+        ("Ana Paula Silva", "Ana Paula"),
+        ("Ana Beatriz Costa", "Ana Beatriz"),
+        ("Voz 3", "Voz 3"),
+    ]
+
+
 def test_service_modules_never_import_qt_torch_or_top_level_sdks() -> None:
     root = Path(__file__).resolve().parent.parent / "listener" / "service"
     banned = {"PySide6", "torch", "faster_whisper", "pyannote", "onnxruntime", "google", "openai", "anthropic", "httpx", "truststore"}

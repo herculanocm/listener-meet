@@ -133,17 +133,21 @@ def delete_meeting_screen(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]
 
 
 def get_transcript(rt: ServiceRuntime, meeting_id: int, params: dict[str, str]) -> dict[str, Any]:
-    from ..pipeline import review
+    from ..pipeline import review, voices
 
     prefer_llm = params.get("mode", "revised") != "original"
     rows = review.transcript_rows(rt.store, meeting_id, prefer_llm=prefer_llm)
     has_revised = any(r.text_llm for r in rows)
+    identified = {r.person_id: r.name for r in rows if r.person_id is not None}
+    short_names = voices.short_display_names(identified)
     return {
         "meeting_id": meeting_id,
         "has_revised": has_revised,
         "rows": [{
             "segment_id": r.segment_id, "channel": r.channel, "t_start_ms": r.t_start_ms, "t_end_ms": r.t_end_ms,
-            "stamp": r.stamp, "name": r.name, "role": r.role, "person_id": r.person_id, "cluster_id": r.cluster_id,
+            "stamp": r.stamp, "name": r.name,
+            "display_name": short_names.get(r.person_id, r.name) if r.person_id is not None else r.name,
+            "role": r.role, "person_id": r.person_id, "cluster_id": r.cluster_id,
             "text": r.shown_text,
             "text_original": r.text, "text_llm": r.text_llm, "play_from_ms": r.play_from_ms,
         } for r in rows],

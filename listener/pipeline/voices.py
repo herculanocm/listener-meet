@@ -11,6 +11,7 @@ fala (o Whisper roda) vem depois, pelo id. Confirmar uma voz não renumera as ou
 (a revisão mostra o número de todas; a transcrição, só das que seguem sem pessoa). Sem job vigente, nenhuma (A-05)."""
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -24,6 +25,55 @@ if TYPE_CHECKING:
 
 VOICE_PREFIX = "Voz "            # a voz sem pessoa: "Voz 2" pela numeração, "Voz <rótulo>" fora dela
 UNKNOWN = "Desconhecido"         # a fala sem cluster nem rótulo
+_NAME_PARTICLES = frozenset({"da", "de", "do", "das", "dos", "e"})
+
+
+def _norm_name(text: str) -> str:
+    """Chave de comparação sem acentos nem caixa para detectar homônimos na mesma reunião."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    plain = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return " ".join(plain.casefold().split())
+
+
+def _name_units(full_name: str) -> list[str]:
+    """Divide nome em unidades exibíveis, mantendo partículas (de/da/do/das/dos/e) ligadas ao sobrenome seguinte."""
+    tokens = full_name.strip().split()
+    if not tokens:
+        return []
+    units = [tokens[0]]
+    pending: list[str] = []
+    for tok in tokens[1:]:
+        if tok.casefold() in _NAME_PARTICLES:
+            pending.append(tok)
+            continue
+        units.append(" ".join([*pending, tok]))
+        pending.clear()
+    if pending:
+        units[-1] = f"{units[-1]} {' '.join(pending)}"
+    return units
+
+
+def short_display_names(people: Mapping[int, str]) -> dict[int, str]:
+    """Primeiro nome por pessoa na reunião; quando há homônimos, acrescenta o próximo nome até distinguir."""
+    units = {pid: _name_units(name) for pid, name in people.items()}
+    take = dict.fromkeys(people, 1)
+    while True:
+        groups: dict[str, list[int]] = {}
+        for pid, name in people.items():
+            u = units[pid]
+            label = " ".join(u[:take[pid]]) if u else name.strip()
+            groups.setdefault(_norm_name(label), []).append(pid)
+        grew = False
+        for pids in groups.values():
+            if len(pids) <= 1:
+                continue
+            for pid in pids:
+                if take[pid] < len(units[pid]):
+                    take[pid] += 1
+                    grew = True
+        if not grew:
+            break
+    return {pid: (" ".join(units[pid][:take[pid]]) if units[pid] else name.strip()) for pid, name in people.items()}
 
 
 def voice_title(number: int) -> str:
@@ -116,5 +166,5 @@ def voice_names(store: Store, meeting_id: int) -> VoiceNames:
     return number_voices(store.segments.list_clusters(meeting_id, job_id), first)
 
 
-__all__ = ["NO_NAMES", "UNKNOWN", "VOICE_PREFIX", "VoiceNames", "first_speech", "number_voices", "numbering", "speaker_of",
-           "voice_label", "voice_names", "voice_title"]
+__all__ = ["NO_NAMES", "UNKNOWN", "VOICE_PREFIX", "VoiceNames", "first_speech", "number_voices", "numbering",
+           "short_display_names", "speaker_of", "voice_label", "voice_names", "voice_title"]

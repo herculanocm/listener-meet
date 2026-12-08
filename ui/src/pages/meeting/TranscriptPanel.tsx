@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AudioLines, Play, Search, Share2, UserCheck } from "lucide-react";
 import type { TranscriptRow } from "../../api/types";
 import { InlineError, Skeleton } from "../../components/Primitives";
+import { buildTranscriptDisplayNames, speakerFilterKey, speakerFilterOptions, transcriptSpeakerLabel } from "../../lib/speakerNames";
 import { playerTimeStore, type PlayerTimeStore, useActiveSegmentId, useIsSegmentActive } from "./playerTimeStore";
 import { useVirtualRows } from "./useVirtualRows";
 
@@ -50,11 +51,16 @@ function canIdentifyRow(row: TranscriptRow, reviewableClusterIds?: ReadonlySet<n
 }
 
 const TranscriptRowView = React.memo(function TranscriptRowView({
-  row, color, active, virtualIndex, focusable = true, identifiable = false,
+  row, displayName, color, active, virtualIndex, focusable = true, identifiable = false,
 }: {
-  row: TranscriptRow; color: string; active: boolean; virtualIndex?: number; focusable?: boolean; identifiable?: boolean;
+  row: TranscriptRow; displayName?: string; color: string; active: boolean; virtualIndex?: number; focusable?: boolean; identifiable?: boolean;
 }) {
   const unnamed = row.person_id == null;
+  const shownName = displayName ?? row.display_name ?? row.name;
+  const fullHint = shownName !== row.name ? row.name : undefined;
+  const title = identifiable
+    ? (unnamed ? "Clique para atribuir nome a esta voz" : (fullHint ? `${fullHint} — Clique para alterar ou reidentificar esta voz` : "Clique para alterar ou reidentificar esta voz"))
+    : fullHint;
   return (
     <div
       role="button" tabIndex={focusable ? 0 : -1} data-segment-id={row.segment_id} data-active={active ? "true" : "false"}
@@ -67,14 +73,14 @@ const TranscriptRowView = React.memo(function TranscriptRowView({
         <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: color }} />
         <span
           data-speaker-action={identifiable ? "true" : undefined}
-          title={identifiable ? (unnamed ? "Clique para atribuir nome a esta voz" : "Clique para alterar ou reidentificar esta voz") : undefined}
+          title={title}
           className={`shrink-0 text-xs leading-4 font-semibold ${
             identifiable
               ? `${unnamed ? "text-[var(--warning)]" : "text-[var(--text)]"} hover:underline hover:text-[var(--accent)]`
               : "text-[var(--text)]"
           }`}
         >
-          {row.name}
+          {shownName}
         </span>
         {row.role && <span className="min-w-0 truncate text-xs leading-4 text-[var(--text-muted)]">· {row.role}</span>}
         <span className="ml-auto shrink-0 font-mono text-xs leading-4 text-[var(--text-muted)] tabular-nums">{row.stamp}</span>
@@ -146,7 +152,7 @@ function TranscriptContextMenu({
 function TranscriptFilterBar({
   query, speakerFilter, speakers, onQueryChange, onSpeakerChange,
 }: {
-  query: string; speakerFilter: string; speakers: string[];
+  query: string; speakerFilter: string; speakers: { key: string; label: string }[];
   onQueryChange: (q: string) => void; onSpeakerChange: (s: string) => void;
 }) {
   return (
@@ -163,7 +169,7 @@ function TranscriptFilterBar({
         className="h-8 max-w-44 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2 text-xs leading-4 text-[var(--text)]"
       >
         <option value="">Todos os falantes</option>
-        {speakers.map((s) => <option key={s} value={s}>{s}</option>)}
+        {speakers.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
       </select>
     </div>
   );
@@ -289,9 +295,9 @@ function TranscriptHoverBar({
 
 // Lista de transcrição virtualizada sem biblioteca externa, com hover único e delegação (F6.3, F6.7 F, F6.13, CP14)
 export const TranscriptList = React.memo(function TranscriptList({
-  rows, speakerColors, durationMs, reviewableClusterIds, timeStore = playerTimeStore, onSeek, onEnroll, onShareClip, onIdentifyVoice,
+  rows, speakerColors, displayNames, durationMs, reviewableClusterIds, timeStore = playerTimeStore, onSeek, onEnroll, onShareClip, onIdentifyVoice,
 }: {
-  rows: TranscriptRow[]; speakerColors: Map<string, string>; durationMs?: number | null;
+  rows: TranscriptRow[]; speakerColors: Map<string, string>; displayNames?: ReadonlyMap<number, string>; durationMs?: number | null;
   reviewableClusterIds?: ReadonlySet<number>; timeStore?: PlayerTimeStore;
   onSeek: (tMs: number) => void; onEnroll: (draft: EnrollDraft) => void;
   onShareClip?: (draft: ClipDraft) => void; onIdentifyVoice?: (clusterId: number, openPicker: boolean) => void;
@@ -301,6 +307,8 @@ export const TranscriptList = React.memo(function TranscriptList({
   const activeSegmentId = useActiveSegmentId(timeStore);
   const virt = useVirtualRows(rows, listEl);
   const indexById = useMemo(() => buildIndexById(rows), [rows]);
+  const fallbackNames = useMemo(() => (displayNames ? null : buildTranscriptDisplayNames(rows)), [displayNames, rows]);
+  const nameMap = displayNames ?? fallbackNames;
   useEffect(() => { timeStore.setSegments(rows); }, [rows, timeStore]);
 
   if (rows.length === 0) {
@@ -319,14 +327,15 @@ export const TranscriptList = React.memo(function TranscriptList({
     >
       {visibleRows.map((row, offset) => (
         <TranscriptRowView
-          key={row.segment_id} row={row} color={speakerColors.get(row.name) ?? "var(--speaker-0)"}
+          key={row.segment_id} row={row} displayName={transcriptSpeakerLabel(row, nameMap)}
+          color={speakerColors.get(row.name) ?? "var(--speaker-0)"}
           active={row.segment_id === activeSegmentId} virtualIndex={virt.virtualized ? virt.start + offset : undefined}
           identifiable={Boolean(onIdentifyVoice && canIdentifyRow(row, reviewableClusterIds))}
         />
       ))}
       {extraActive && (
         <div className="sr-only pointer-events-none" aria-hidden="true">
-          <TranscriptRowView row={extraActive} color={speakerColors.get(extraActive.name) ?? "var(--speaker-0)"} active focusable={false} />
+          <TranscriptRowView row={extraActive} displayName={transcriptSpeakerLabel(extraActive, nameMap)} color={speakerColors.get(extraActive.name) ?? "var(--speaker-0)"} active focusable={false} />
         </div>
       )}
       <TranscriptHoverBar
@@ -355,12 +364,14 @@ export function TranscriptPanel(props: {
 }) {
   const [trQuery, setTrQuery] = useState("");
   const [speakerFilter, setSpeakerFilter] = useState("");
-  const speakers = useMemo(() => Array.from(new Set(props.transcript.map((r) => r.name))), [props.transcript]);
+  const displayNames = useMemo(() => buildTranscriptDisplayNames(props.transcript), [props.transcript]);
+  const speakers = useMemo(() => speakerFilterOptions(props.transcript, displayNames), [props.transcript, displayNames]);
   const filtered = useMemo(() => {
     const q = trQuery.trim().toLowerCase();
     if (!q && !speakerFilter) return props.transcript;
-    return props.transcript.filter((r) => (!speakerFilter || r.name === speakerFilter) && (!q || `${r.name} ${r.text}`.toLowerCase().includes(q)));
-  }, [speakerFilter, trQuery, props.transcript]);
+    return props.transcript.filter((r) => (!speakerFilter || speakerFilterKey(r) === speakerFilter)
+      && (!q || `${r.name} ${transcriptSpeakerLabel(r, displayNames)} ${r.text}`.toLowerCase().includes(q)));
+  }, [speakerFilter, trQuery, props.transcript, displayNames]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -372,7 +383,7 @@ export function TranscriptPanel(props: {
           <InlineError message={props.error.message || "Falha ao carregar transcrição."} onRetry={props.onRetry} />
         ) : (
           <TranscriptList
-            rows={filtered} speakerColors={props.speakerColors} durationMs={props.durationMs}
+            rows={filtered} speakerColors={props.speakerColors} displayNames={displayNames} durationMs={props.durationMs}
             reviewableClusterIds={props.reviewableClusterIds}
             timeStore={props.timeStore ?? playerTimeStore} onSeek={props.onSeek}
             onEnroll={props.onEnroll} onShareClip={props.onShareClip} onIdentifyVoice={props.onIdentifyVoice}

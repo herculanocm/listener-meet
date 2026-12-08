@@ -54,6 +54,10 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **Transcrição — primeiro nome com desambiguação de homônimos (`D-166`, feito no WSL)**: rodar `npm run typecheck`,
+  `npm run build` e `npm run probe` (em especial `bench 1f`) em `ui/`; abrir na casca Tauri/WebView2 uma reunião com
+  participantes distintos (conferindo primeiro nome + nome completo no tooltip e busca por sobrenome) e outra com dois
+  participantes de mesmo primeiro nome (conferindo segundo nome na fala e no filtro de falantes, mantendo `Voz N` intacto).
 - **Chaves & Provedores — busca na API + Gemini 4 (`D-165`, feito no WSL)**: rodar `npm run typecheck`, `npm run build`
   e `npm run probe` em `ui/` e a suíte inteira `pytest -q --tudo -n 4 --dist loadgroup` no venv completo do Windows;
   em **Configurações → Chaves & Provedores**, com a chave real do Google Gemini, clicar **"Buscar modelos"** e confirmar
