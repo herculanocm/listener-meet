@@ -483,3 +483,13 @@ def test_build_tauri_shell_passes_locked_to_cargo(tmp_path, monkeypatch):
     exe, _secs = build_tauri.build_tauri_shell(tmp_path, tmp_path / "out")
     assert exe == tauri_bin
     assert seen == [["npm", "run", "build"], ["cargo", "build", "--release", "--locked", "--features", "custom-protocol"]]
+
+
+def test_cargo_lock_keeps_app_version_aligned_without_mutating_crates():
+    """Cargo.lock mantém `listener-meet-ui` na versão do app e não altera crates de terceiros (`dom_query`)."""
+    from listener import __version__
+
+    lock = (ROOT / "ui" / "src-tauri" / "Cargo.lock").read_text(encoding="utf-8")
+    assert f'name = "listener-meet-ui"\nversion = "{__version__}"\n' in lock
+    assert 'name = "dom_query"\nversion = "0.30.0"\n' in lock
+    assert '"dom_query 0.30.0"' in lock

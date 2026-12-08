@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "dom_query"
-version = "0.32.0"
+version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b35b4f772a1a8b88e5545a67c2d3a62a93d4edccc5a68f2145fe52e39c96d275"
 dependencies = [
@@ -4543,7 +4543,7 @@ dependencies = [
  "cookie",
  "crossbeam-channel",
  "dirs",
- "dom_query 0.32.0",
+ "dom_query 0.30.0",
  "dpi",
  "dunce",
  "gdkx11",
