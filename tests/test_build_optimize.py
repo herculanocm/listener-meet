@@ -337,7 +337,17 @@ def test_hook_pyannote_excludes_sample_and_subprocess_env_hides_torchcodec(monke
 
     monkeypatch.setenv("PYTHONWARNINGS", "default")
     env = build_exe.subprocess_env()
-    assert env["PYTHONWARNINGS"] == "default,ignore:.*libtorchcodec.*:UserWarning"
+    assert env["PYTHONWARNINGS"] == (
+        "default,ignore:torchcodec is not installed correctly:UserWarning,ignore::UserWarning:pyannote.audio.core.io"
+    )
+    res = subprocess.run(
+        [sys.executable, "-c", "import warnings; warnings.warn('torchcodec is not installed correctly\\n\\nlibtorchcodec', UserWarning)"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert res.stderr == ""
 
 
 def test_build_prunes_internal_and_run_pyinstaller_dumps_log_tail(tmp_path: Path, monkeypatch: Any, capsys: Any):

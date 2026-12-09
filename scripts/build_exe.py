@@ -183,7 +183,7 @@ def settle(dist: Path, old: Path | None, ok: bool) -> str | None:
 
 # ---------------------------------------------------------------- etapas com efeito
 def subprocess_env() -> dict[str, str]:
-    warn = "ignore:.*libtorchcodec.*:UserWarning"
+    warn = "ignore:torchcodec is not installed correctly:UserWarning,ignore::UserWarning:pyannote.audio.core.io"
     existing = os.environ.get("PYTHONWARNINGS", "").strip()
     combined = f"{existing},{warn}" if existing else warn
     return dict(os.environ, PYTHONPATH=str(ROOT), PYANNOTE_METRICS_ENABLED="0", HF_HUB_OFFLINE="1",
