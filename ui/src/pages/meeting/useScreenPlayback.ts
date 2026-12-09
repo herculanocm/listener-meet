@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, authMediaUrl, subscribeEvents } from "../../api/client";
 import type { ScreenChunkMeta, ScreenChunksResponse } from "../../api/types";
 import { formatActionError, isAbortError } from "../../lib/actionError";
+import { classifyMeetingsChanged } from "../../lib/meetingEvents";
 import type { PlayerTimeStore } from "./playerTimeStore";
 
 const PLAYING_DRIFT_SEC = 0.35;
@@ -190,8 +191,9 @@ export function useScreenChunks(meetingId: number) {
       if (!alive) return;
       if (name === "resync") { setUrlNonce((n) => n + 1); loadChunks(true); }
       else if (name === "meetings.changed") {
-        if (data.deleted_id != null) { if (Number(data.deleted_id) === meetingId) setChunks([]); return; }
-        if (data.meeting_id == null || Number(data.meeting_id) === meetingId) loadChunks(true);
+        const eff = classifyMeetingsChanged(meetingId, data);
+        if (eff === "deleted") setChunks([]);
+        else if (eff === "changed") loadChunks(true);
       }
     }).then((fn) => (alive ? (unsub = fn) : fn()));
     return () => { alive = false; acRef.current?.abort(); unsub?.(); };

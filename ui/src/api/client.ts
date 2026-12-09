@@ -30,7 +30,7 @@ const OVERLAY_HIDDEN_CLOSE_MS = 5000;
 const SSE_EVENT_NAMES = [
   "recording.state", "recording.tick", "recording.marker", "recording.device", "recording.stopped", "recording.cancelled",
   "devices.changed", "screen.state",
-  "queue.changed", "queue.progress", "meetings.changed", "people.changed", "settings.changed",
+  "queue.changed", "queue.progress", "meetings.changed", "people.changed", "series.changed", "settings.changed",
   "toast", "call.detected", "call.dismissed", "hotkey.action", "export.progress", "models.prepare",
   "resync", "connection.state",
 ] as const;

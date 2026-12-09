@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import logging
 import queue
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 
 from listener.capture.audio import encode_flac
 from listener.model import (
@@ -243,7 +246,8 @@ def test_bulk_delete_screen_updates_has_screen_in_list(
     assert store.get_meeting(m_screen) is not None
     assert store.screen.list_chunks(m_screen) == []
     assert store.screen_chapters.list_for_meeting(m_screen) == []
-    assert space.pending(store.core) or True
+    # Como m_rec está gravando, `free_pending` mantém o arquivo pendente para não disputar I/O com a gravação.
+    assert space.pending(store.core) == [store.screen.file_for(m_screen)]
 
 
 def test_bulk_and_delete_privacy_in_logs(
@@ -276,3 +280,36 @@ def test_bulk_and_delete_privacy_in_logs(
     assert hidden_title not in joined
     assert hidden_series not in joined
     assert "Ana Martins" not in joined
+
+
+def test_meeting_events_classifier_avoids_other_meeting_fetches() -> None:
+    """Critério 4: `classifyMeetingsChanged` e assinantes de reunião ignoram lotes de outras reuniões."""
+    root = Path(__file__).resolve().parent.parent
+    for rel in (
+        "ui/src/pages/meeting/useMeetingData.ts",
+        "ui/src/pages/meeting/useScreenPlayback.ts",
+        "ui/src/components/MeetingExportMenu.tsx",
+        "ui/src/components/PlayerDock.tsx",
+    ):
+        assert "classifyMeetingsChanged" in (root / rel).read_text(encoding="utf-8"), rel
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node ausente para testar TypeScript")
+    mod = (root / "ui/src/lib/meetingEvents.ts").as_uri()
+    script = (
+        f"import assert from 'node:assert/strict';"
+        f"const m = await import({mod!r});"
+        f"assert.equal(m.classifyMeetingsChanged(10, {{deleted_ids: [1, 2]}}), 'ignore');"
+        f"assert.equal(m.classifyMeetingsChanged(2, {{deleted_ids: [1, 2]}}), 'deleted');"
+        f"assert.equal(m.classifyMeetingsChanged(10, {{meeting_ids: [1, 2]}}), 'ignore');"
+        f"assert.equal(m.classifyMeetingsChanged(2, {{meeting_ids: [1, 2]}}), 'changed');"
+        f"assert.equal(m.classifyMeetingsChanged(10, {{deleted_id: 2}}), 'ignore');"
+        f"assert.equal(m.classifyMeetingsChanged(2, {{deleted_id: 2}}), 'deleted');"
+        f"assert.equal(m.classifyMeetingsChanged(10, {{meeting_id: 2}}), 'ignore');"
+        f"assert.equal(m.classifyMeetingsChanged(10, {{}}), 'changed');"
+        f"assert.equal(m.isSeriesEventRelevant(10, {{meeting_ids: [1, 2]}}), false);"
+        f"assert.equal(m.isSeriesEventRelevant(2, {{meeting_ids: [1, 2]}}), true);"
+    )
+    proc = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=False)  # noqa: S603
+    assert proc.returncode == 0, proc.stderr or proc.stdout

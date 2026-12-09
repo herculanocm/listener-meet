@@ -10,6 +10,7 @@ import type {
 } from "../../api/types";
 import { pushErrorToast } from "../../lib/actionError";
 import { speakerColorsByOrder } from "../../lib/format";
+import { classifyMeetingsChanged, isSeriesEventRelevant } from "../../lib/meetingEvents";
 import { speakerFilterKey } from "../../lib/speakerNames";
 import { evictResourceCache, invalidate, useResource } from "../../lib/useResource";
 
@@ -112,25 +113,14 @@ function handleMeetingsChangedEvent(
   coal: ReturnType<typeof createSseCoalescer>,
   syncRef: React.RefObject<SseSyncState>,
 ): void {
-  if (data.deleted_id != null) {
-    if (Number(data.deleted_id) === meetingId) onDeleted();
+  const effect = classifyMeetingsChanged(meetingId, data);
+  if (effect === "deleted") { onDeleted(); return; }
+  if (effect === "ignore") return;
+  if (data.meeting_id != null && Number(data.meeting_id) === meetingId && Date.now() <= syncRef.current.suppressMeetingUntil) {
+    syncRef.current.suppressMeetingUntil = 0;
     return;
   }
-  if (Array.isArray(data.deleted_ids)) {
-    if (data.deleted_ids.some((id) => Number(id) === meetingId)) onDeleted();
-    return;
-  }
-  if (Array.isArray(data.meeting_ids)) {
-    if (data.meeting_ids.some((id) => Number(id) === meetingId)) coal.schedule("all");
-    return;
-  }
-  if (data.meeting_id == null || Number(data.meeting_id) === meetingId) {
-    if (Number(data.meeting_id) === meetingId && Date.now() <= syncRef.current.suppressMeetingUntil) {
-      syncRef.current.suppressMeetingUntil = 0;
-      return;
-    }
-    coal.schedule("all");
-  }
+  coal.schedule("all");
 }
 
 function useMeetingSseSync(
@@ -153,7 +143,9 @@ function useMeetingSseSync(
       else if (name === "people.changed") {
         if (Date.now() <= syncRef.current.suppressPeopleUntil) { syncRef.current.suppressPeopleUntil = 0; return; }
         coal.schedule("speakers");
-      } else if (name === "series.changed" || name === "resync") coal.schedule("all");
+      } else if (name === "series.changed") {
+        if (isSeriesEventRelevant(meetingId, data)) coal.schedule("all");
+      } else if (name === "resync") coal.schedule("all");
       else if (name === "settings.changed") {
         const keys = Array.isArray(data.keys) ? (data.keys as unknown[]) : [];
         if (data.key === "ui.meeting_split") applyRemoteSplit(data.value);

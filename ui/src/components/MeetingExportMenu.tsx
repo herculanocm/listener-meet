@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, Download, Film, FileText, Music, X } from "lucide-react";
 import { api, authMediaUrl, subscribeEvents } from "../api/client";
 import type { ExportOptions, ExportProgressState } from "../api/types";
+import { classifyMeetingsChanged } from "../lib/meetingEvents";
 import { plural } from "../lib/format";
 import { Button, InlineError } from "./Primitives";
 
@@ -93,7 +94,7 @@ function useExportState(meetingId: number, onFlash: (msg: string) => void) {
     let unsub: (() => void) | null = null;
     void subscribeEvents((name, data) => {
       if (name === "meetings.changed") {
-        if (data.deleted_id == null && (data.meeting_id == null || Number(data.meeting_id) === meetingId)) loadOptions();
+        if (classifyMeetingsChanged(meetingId, data) === "changed") loadOptions();
         return;
       }
       if (name === "people.changed" || name === "resync") {

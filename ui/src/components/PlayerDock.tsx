@@ -5,6 +5,7 @@ import { useAudioOutputSync } from "../lib/audioOutput";
 import { formatDuration } from "../lib/format";
 import { isAbortError, pushErrorToast } from "../lib/actionError";
 import { isInteractiveControl, isTypingTarget } from "../lib/keyboard";
+import { classifyMeetingsChanged } from "../lib/meetingEvents";
 import { playerTimeStore, type PlayerTimeStore } from "../pages/meeting/playerTimeStore";
 import { AudioOutputMenu } from "./AudioOutputMenu";
 import { SpeedSelector } from "./PlayerSpeedSelector";
@@ -131,7 +132,7 @@ function usePlayerMediaLoader(
       if (!alive) return;
       if (name === "recording.stopped") fetchWaveform();
       if (name === "resync") { refreshMediaUrl(); fetchWaveform(); }
-      if (name === "meetings.changed" && Number(data.deleted_id) === meetingId) {
+      if (name === "meetings.changed" && classifyMeetingsChanged(meetingId, data) === "deleted") {
         setDeletedError(true); clearAudioElement(audioRef.current); onMeetingDeleted?.();
       }
     }).then((fn) => (alive ? (unsub = fn) : fn()));

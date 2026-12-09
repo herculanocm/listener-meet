@@ -107,6 +107,41 @@ def test_list_people_uses_at_most_5_statements(svc: tuple[ServiceServer, Service
     assert len(queries) <= 5
 
 
+def _seed_perf_meeting(
+    store: Store, idx: int, vec: np.ndarray, me_id: int, ana: int, bia: int,
+) -> int:
+    mid = store.create_meeting(f"Reunião {idx}", "ms-teams.exe", None, None, language="pt-BR")
+    jid = store.jobs.enqueue(mid)
+    if idx % 3 != 0:
+        store.jobs.finish(jid, JobStatus.DONE)
+    pending_voice = idx % 2 == 0
+    cids = store.segments.insert_clusters([
+        ClusterInsert(mid, jid, "R", "S0", 12_000, vec, "emb", ClusterStatus.CONFIRMED, ana, 0.9, 0.1),
+        ClusterInsert(mid, jid, "R", "S1", 9_000, vec, "emb",
+                      ClusterStatus.UNNAMED if pending_voice else ClusterStatus.AUTO,
+                      None if pending_voice else bia),
+    ])
+    store.segments.insert_segments([
+        SegmentInsert(mid, jid, "L", 0, 400, "Olá", str(Attribution.CHANNEL), str(SegmentSource.FINAL),
+                      None, None, me_id, "Diretor"),
+        SegmentInsert(mid, jid, "R", 500, 900, "Oi", str(Attribution.PYANNOTE), str(SegmentSource.FINAL),
+                      "S0", cids["S0"], ana, "Cargo do Dia"),
+        SegmentInsert(mid, jid, "R", 1000, 1400, "Certo", str(Attribution.PYANNOTE), str(SegmentSource.FINAL),
+                      "S1", cids["S1"], None if pending_voice else bia),
+    ])
+    store.summaries.insert(SummaryInsert(
+        mid, SummaryKind.PRE_SUMMARY, "{}", f"Pré-resumo {idx}", "gemini", "fake", "pre/1.0", jid, None, "pt-BR",
+    ))
+    if idx in (0, 1):
+        store.screen.ensure_file(mid)
+        if idx == 0:
+            store.screen.insert_chunk(
+                mid, idx=0, t_start_ms=0, t_end_ms=1000, frames=1, width=640, height=360, codec="h264", data=b"mp4",
+            )
+    store.finish_meeting(mid, 2000, MeetingStatus.PROCESSED)
+    return mid
+
+
 def test_list_meetings_uses_at_most_20_statements(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:  # noqa: F811
     """1A.2: `/api/meetings` com muitas reuniões executa <= 20 instruções SQL e preserva participantes, pendentes e pré-resumo."""
     _server, rt, store = svc
@@ -114,39 +149,7 @@ def test_list_meetings_uses_at_most_20_statements(svc: tuple[ServiceServer, Serv
     ana = store.people.create_person("Ana", role="PM")
     bia = store.people.create_person("Bia", role="Dev")
     vec = np.ones(4, dtype=np.float32)
-
-    mids: list[int] = []
-    for idx in range(30):
-        mid = store.create_meeting(f"Reunião {idx}", "ms-teams.exe", None, None, language="pt-BR")
-        jid = store.jobs.enqueue(mid)
-        if idx % 3 != 0:
-            store.jobs.finish(jid, JobStatus.DONE)
-        pending_voice = idx % 2 == 0
-        cids = store.segments.insert_clusters([
-            ClusterInsert(mid, jid, "R", "S0", 12_000, vec, "emb", ClusterStatus.CONFIRMED, ana, 0.9, 0.1),
-            ClusterInsert(mid, jid, "R", "S1", 9_000, vec, "emb",
-                          ClusterStatus.UNNAMED if pending_voice else ClusterStatus.AUTO,
-                          None if pending_voice else bia),
-        ])
-        store.segments.insert_segments([
-            SegmentInsert(mid, jid, "L", 0, 400, "Olá", str(Attribution.CHANNEL), str(SegmentSource.FINAL),
-                          None, None, me_id, "Diretor"),
-            SegmentInsert(mid, jid, "R", 500, 900, "Oi", str(Attribution.PYANNOTE), str(SegmentSource.FINAL),
-                          "S0", cids["S0"], ana, "Cargo do Dia"),
-            SegmentInsert(mid, jid, "R", 1000, 1400, "Certo", str(Attribution.PYANNOTE), str(SegmentSource.FINAL),
-                          "S1", cids["S1"], None if pending_voice else bia),
-        ])
-        store.summaries.insert(SummaryInsert(
-            mid, SummaryKind.PRE_SUMMARY, "{}", f"Pré-resumo {idx}", "gemini", "fake", "pre/1.0", jid, None, "pt-BR",
-        ))
-        if idx in (0, 1):
-            store.screen.ensure_file(mid)
-            if idx == 0:
-                store.screen.insert_chunk(
-                    mid, idx=0, t_start_ms=0, t_end_ms=1000, frames=1, width=640, height=360, codec="h264", data=b"mp4",
-                )
-        store.finish_meeting(mid, 2000, MeetingStatus.PROCESSED)
-        mids.append(mid)
+    mids = [_seed_perf_meeting(store, idx, vec, me_id, ana, bia) for idx in range(30)]
 
     with _trace_sql(store) as queries:
         res = meetings_api.list_meetings(rt, {})
@@ -158,7 +161,6 @@ def test_list_meetings_uses_at_most_20_statements(svc: tuple[ServiceServer, Serv
     assert by_id[mids[0]]["participants"] == ["Eu — Diretor", "Ana — Cargo do Dia"]
     assert by_id[mids[1]]["participants"] == ["Eu — Diretor", "Ana — Cargo do Dia", "Bia — Dev"]
     assert by_id[mids[0]]["pre_summary"] == "Pré-resumo 0"
-    # Coerência com `review.participants` e `review.review_items`
     for mid in mids[:4]:
         assert by_id[mid]["participants"] == review.participants(store, mid)
         assert by_id[mid]["pending_voices"] == len(review.pending(review.review_items(store, mid)))
