@@ -196,11 +196,13 @@ def refresh_provider_models(rt: ServiceRuntime, provider_id: str, body: dict[str
     cached_raw = [_model_dict(m) for m in infos]
     rt.store.providers.update_provider(provider_id, models_json=cached_raw)
     text_models = _normalize_cached(str(row["kind"]), cached_raw)
+    n = len(text_models)
+    msg = f"{n} modelo disponível na API" if n == 1 else f"{n} modelos disponíveis na API"
     return {
         "ok": True,
-        "count": len(text_models),
+        "count": n,
         "total_count": len(cached_raw),
-        "message": f"{len(text_models)} modelo(s) disponível(is) na API",
+        "message": msg,
         "models": text_models,
         "providers": list_providers(rt),
     }

@@ -65,7 +65,9 @@ def test_discover_msvc_accepts_already_configured_path(tmp_path: Path):
         kits_roots=[],
     )
     assert ok is True
-    assert env["PATH"].startswith(str(vc))
+    assert str(vc) in env["PATH"].split(os.pathsep)
+    assert build_env._find_tool_in_path("cl.exe", env["PATH"]) == vc / "cl.exe"
+    assert build_env._find_tool_in_path("link.exe", env["PATH"]) == vc / "link.exe"
 
 
 def test_discover_msvc_rejects_git_bash_shim_and_finds_vs2022_via_vswhere(tmp_path: Path):

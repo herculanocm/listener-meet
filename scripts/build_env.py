@@ -150,7 +150,8 @@ def _pick_win_sdk(kits_roots: Sequence[Path]) -> tuple[list[Path], list[Path], l
 
 def discover_msvc_sdk(vs_roots: Sequence[Path] | None = None) -> Path | None:
     """Fallback legado: procura `ScopeCppSDK\\vc15` dentro das instalacoes do Visual Studio no Windows."""
-    for base in (vs_roots or _program_subpaths("Microsoft Visual Studio")):
+    bases = _program_subpaths("Microsoft Visual Studio") if vs_roots is None else vs_roots
+    for base in bases:
         if not base.is_dir():
             continue
         for cand in sorted(base.glob("*/*/SDK/ScopeCppSDK/vc15")):
