@@ -1,40 +1,22 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FolderClock, Monitor, Plus, Search, Sparkles } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FolderClock, Plus, Search, Sparkles, X } from "lucide-react";
 import { api } from "../api/client";
 import type { MeetingItem, PersonItem, SearchResponse, SeriesItem } from "../api/types";
-import { Badge, Button, EmptyState, InlineError, ListRow, Skeleton } from "../components/Primitives";
+import { ConfirmActionModal } from "../components/ConfirmActionModal";
+import { Badge, Button, EmptyState, InlineError, Skeleton } from "../components/Primitives";
 import { SeriesSelect } from "../components/SeriesSelect";
-import {
-  dateGroup,
-  formatDate,
-  formatDuration,
-  formatStamp,
-  formatUsd,
-  initials,
-  plural,
-  speakerColor,
-  type DateGroupLabel,
-} from "../lib/format";
+import { dateGroup, formatDate, formatDuration, formatStamp, formatUsd, initials, plural, speakerColor, type DateGroupLabel } from "../lib/format";
 import { invalidate, useResource } from "../lib/useResource";
+import { useRecording } from "../state/recording";
 import { MeetingDetailView } from "./MeetingDetailView";
+import { type FormattedMeeting, MeetingListRow } from "./meetings/MeetingListRow";
+import { MeetingsBulkBar } from "./meetings/MeetingsBulkBar";
+import { type ConfirmTarget, useMeetingsBulkActions } from "./meetings/useMeetingsBulkActions";
+import { isMeetingSelectable, useMeetingsSelection } from "./meetings/useMeetingsSelection";
 
 const DATE_GROUP_ORDER: DateGroupLabel[] = ["Hoje", "Ontem", "Esta semana", "Este mês", "Antes"];
 const PERIOD_OPTIONS = [{ id: "all", label: "Tudo" }, { id: "7d", label: "7 dias" }, { id: "30d", label: "30 dias" }, { id: "90d", label: "90 dias" }] as const;
-const STATUS_TONE: Record<string, "neutral" | "info" | "warning" | "success" | "danger"> = {
-  gravando: "danger", pausada: "warning", gravada: "info", processada: "neutral", revisada: "success", interrompida: "danger",
-};
 
-interface FormattedMeeting {
-  item: MeetingItem;
-  formattedDate: string;
-  formattedDuration: string;
-  formattedCost: string;
-  pendingLabel: string;
-  avatars: { raw: string; label: string; color: string }[];
-  extraCount: number;
-}
-
-// Formata datas, durações, plurais e grupos uma vez no transform (F6.3, 1G.1, U-207, U-214)
 function formatMeetingRows(items: MeetingItem[]): { label: DateGroupLabel; rows: FormattedMeeting[] }[] {
   const buckets = new Map<DateGroupLabel, FormattedMeeting[]>(DATE_GROUP_ORDER.map((l) => [l, []]));
   for (const item of items) {
@@ -50,47 +32,6 @@ function formatMeetingRows(items: MeetingItem[]): { label: DateGroupLabel; rows:
   }
   return DATE_GROUP_ORDER.map((label) => ({ label, rows: buckets.get(label)! })).filter((g) => g.rows.length > 0);
 }
-
-// Linha de reunião memoizada em ListRow com metadados junto ao título (F6.3, 1G.1, U-207, U-211, U-215)
-const MeetingRow = memo(function MeetingRow({ row, onSelect }: { row: FormattedMeeting; onSelect: (id: number) => void }) {
-  const m = row.item;
-  const trailing = row.avatars.length > 0 ? (
-    <div className="hidden items-center -space-x-1.5 sm:flex">
-      {row.avatars.map((a) => (
-        <span key={a.raw} title={a.raw} style={{ background: a.color }}
-          className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[var(--bg-surface)] text-xs font-semibold text-[var(--on-speaker)]">
-          {a.label}
-        </span>
-      ))}
-      {row.extraCount > 0 && (
-        <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[var(--bg-surface)] bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-muted)]">+{row.extraCount}</span>
-      )}
-    </div>
-  ) : undefined;
-
-  return (
-    <ListRow onClick={() => onSelect(m.id)} className="last:border-b-0" trailing={trailing}
-      title={
-        <span className="flex flex-wrap items-center gap-2">
-          <span className="truncate font-semibold text-[var(--text)]">{m.title}</span>
-          {m.series_name && <Badge tone="accent">{m.series_name}</Badge>}
-          <Badge tone={STATUS_TONE[m.status] || "neutral"} className={m.status === "processada" ? "text-[var(--status-done)]" : ""}>{m.status}</Badge>
-          {row.pendingLabel && <Badge tone="warning">{row.pendingLabel}</Badge>}
-          {m.has_screen && <Badge tone="info"><Monitor className="h-4 w-4" /> Tela</Badge>}
-        </span>
-      }
-      subtitle={
-        <div className="space-y-0.5">
-          {m.pre_summary && <p className="m-0 truncate text-xs text-[var(--text-secondary)]">{m.pre_summary}</p>}
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
-            <span>{row.formattedDate}</span><span>·</span><span className="tabular-nums">{row.formattedDuration}</span>
-            {row.formattedCost && <><span>·</span><span className="tabular-nums">{row.formattedCost}</span></>}
-          </div>
-        </div>
-      }
-    />
-  );
-});
 
 interface FiltersBarProps {
   query: string; onQueryChange: (v: string) => void;
@@ -111,10 +52,8 @@ function MeetingsFiltersBar(p: FiltersBarProps) {
           className="h-8 w-full rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] pl-8 pr-3 text-sm text-[var(--text)]" />
       </div>
       {p.series.length > 0 && (
-        <SeriesSelect
-          value={p.seriesId} onChange={p.onSeriesChange} series={p.series}
-          emptyLabel="Todas as séries" testId="meetings-series-filter" ariaLabel="Filtrar por série"
-        />
+        <SeriesSelect value={p.seriesId} onChange={p.onSeriesChange} series={p.series}
+          emptyLabel="Todas as séries" testId="meetings-series-filter" ariaLabel="Filtrar por série" />
       )}
       <select value={p.personId} onChange={(e) => p.onPersonChange(e.target.value)} aria-label="Filtrar por pessoa"
         className="h-8 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text)]">
@@ -156,12 +95,10 @@ function SearchGroupCard({ grp, onSelectMeeting }: { grp: SearchResponse["groups
   );
 }
 
-interface SearchResultsProps {
+function SearchResultsSection(p: {
   searchRes: SearchResponse | undefined; searching: boolean; error: Error | null;
   onRetry: () => void; onSelectMeeting: (id: number, seekMs?: number | null) => void;
-}
-
-function SearchResultsSection(p: SearchResultsProps) {
+}) {
   if (p.error) return <InlineError message={p.error.message} onRetry={p.onRetry} />;
   if (p.searching && !p.searchRes) return <Skeleton lines={5} />;
   return (
@@ -182,7 +119,10 @@ function SearchResultsSection(p: SearchResultsProps) {
 interface MeetingsListProps {
   loading: boolean; error: Error | null; onRetry: () => void;
   groups: { label: DateGroupLabel; rows: FormattedMeeting[] }[];
-  hasFilter: boolean; onClearFilters: () => void; onNewRecording: () => void; onSelect: (id: number) => void;
+  hasFilter: boolean; activeRecordingId: number | null;
+  selectedIds: Set<number>; busy: boolean;
+  onClearFilters: () => void; onNewRecording: () => void; onSelect: (id: number) => void;
+  onToggleSelect: (id: number, shiftKey: boolean) => void; onRequestDelete: (m: MeetingItem) => void;
 }
 
 function MeetingsListSection(p: MeetingsListProps) {
@@ -199,6 +139,7 @@ function MeetingsListSection(p: MeetingsListProps) {
         action={<Button variant="primary" onClick={p.onNewRecording}><Plus className="h-4 w-4" /> Começar primeira gravação</Button>} />
     );
   }
+  const hasAny = p.selectedIds.size > 0;
   return (
     <div className="space-y-4">
       {p.groups.map((group) => (
@@ -208,7 +149,14 @@ function MeetingsListSection(p: MeetingsListProps) {
             <span className="text-xs text-[var(--text-muted)]">{plural(group.rows.length, "reunião", "reuniões")}</span>
           </div>
           <div className="overflow-hidden rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-surface)]">
-            {group.rows.map((row) => <MeetingRow key={row.item.id} row={row} onSelect={p.onSelect} />)}
+            {group.rows.map((row) => (
+              <MeetingListRow
+                key={row.item.id} row={row}
+                selectable={isMeetingSelectable(row.item, p.activeRecordingId)}
+                selected={p.selectedIds.has(row.item.id)} hasAnySelection={hasAny} busy={p.busy}
+                onOpen={p.onSelect} onToggleSelect={p.onToggleSelect} onRequestDelete={p.onRequestDelete}
+              />
+            ))}
           </div>
         </section>
       ))}
@@ -216,7 +164,6 @@ function MeetingsListSection(p: MeetingsListProps) {
   );
 }
 
-// Busca e filtragem com AbortController via useResource (F6.3, 1G.1, 1G.3, F6.11)
 function useMeetingsQueries(query: string, personId: string, seriesId: string, period: string) {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   useEffect(() => {
@@ -228,7 +175,6 @@ function useMeetingsQueries(query: string, personId: string, seriesId: string, p
 
   const hasQuery = Boolean(debouncedQuery);
   const hasFilter = Boolean(personId || seriesId || period !== "all");
-
   const searchRes = useResource<SearchResponse>(
     hasQuery ? `meetings:search:${debouncedQuery}:${personId}:${seriesId}:${period}` : null,
     (signal) => {
@@ -238,7 +184,6 @@ function useMeetingsQueries(query: string, personId: string, seriesId: string, p
       return api.get<SearchResponse>(`/api/search?${qs.toString()}`, { signal });
     },
   );
-
   const filteredRes = useResource<{ meetings: MeetingItem[] }>(
     !hasQuery && hasFilter ? `meetings:list:${personId}:${seriesId}:${period}` : null,
     (signal) => {
@@ -249,40 +194,146 @@ function useMeetingsQueries(query: string, personId: string, seriesId: string, p
       return api.get<{ meetings: MeetingItem[] }>(`/api/meetings${qs.toString() ? `?${qs.toString()}` : ""}`, { signal });
     },
   );
-
   return { hasQuery, hasFilter, searchRes, filteredRes };
 }
 
-interface MeetingsPageProps {
-  meetings: MeetingItem[];
-  people: PersonItem[];
-  series?: SeriesItem[];
-  selectedId: number | null;
-  initialSeekMs: number | null;
-  playbackRate: number;
-  onChangeRate: (r: number) => void;
-  onSelectMeeting: (id: number | null, seekMs?: number | null) => void;
-  onNewRecording: () => void;
-  onRefresh: () => void;
+function buildConfirmCopy(target: ConfirmTarget | null) {
+  if (!target) return { title: "", description: "", note: "", confirmLabel: "", items: [] as string[] };
+  const n = target.meetings.length;
+  const items = target.meetings.map((m) => m.title);
+  if (target.kind === "delete_screen") {
+    return {
+      title: `Apagar gravação de tela de ${plural(n, "reunião", "reuniões")}?`,
+      description: "Esta ação remove permanentemente os quadros de tela gravados das reuniões selecionadas.",
+      note: "Áudio, transcrição, ata, ações e perfis de voz permanecem intactos.",
+      confirmLabel: n === 1 ? "Apagar tela" : `Apagar tela (${n})`,
+      items,
+    };
+  }
+  return {
+    title: n === 1 ? "Excluir reunião permanentemente?" : `Excluir ${n} reuniões permanentemente?`,
+    description: n === 1
+      ? `“${target.meetings[0].title}” será removida definitivamente (áudio, tela, falas, atas, ações e índice).`
+      : `As ${n} reuniões selecionadas serão removidas definitivamente (áudio, tela, falas, atas, ações e índice).`,
+    note: "Perfis de voz e histórico de custos serão mantidos.",
+    confirmLabel: n === 1 ? "Excluir reunião" : `Excluir (${n})`,
+    items: n === 1 ? [] : items,
+  };
 }
 
-// Página de listagem e busca de reuniões (F6.3, 1G.1, 1G.2, 1G.3, F6.11)
-export function MeetingsPage({
-  meetings, people, series = [], selectedId, initialSeekMs, playbackRate, onChangeRate, onSelectMeeting, onNewRecording, onRefresh,
-}: MeetingsPageProps) {
+interface MeetingsBodyProps {
+  hasQuery: boolean; hasFilter: boolean; series: SeriesItem[];
+  searchRes: ReturnType<typeof useMeetingsQueries>["searchRes"];
+  filteredRes: ReturnType<typeof useMeetingsQueries>["filteredRes"];
+  groups: { label: DateGroupLabel; rows: FormattedMeeting[] }[];
+  activeRecordingId: number | null; sel: ReturnType<typeof useMeetingsSelection>;
+  actions: ReturnType<typeof useMeetingsBulkActions>;
+  onSelectMeeting: (id: number | null, seekMs?: number | null) => void;
+  onSelectRow: (id: number) => void; onRequestDeleteRow: (m: MeetingItem) => void;
+  onClearFilters: () => void; onNewRecording: () => void;
+}
+
+function MeetingsPageContent(p: MeetingsBodyProps) {
+  return (
+    <>
+      {p.actions.actionError && <InlineError message={p.actions.actionError.message} onRetry={p.actions.actionError.retry} />}
+      {p.actions.notice && (
+        <div role="status" className={`flex items-center justify-between gap-2 rounded-[8px] border border-[var(--stroke-card)] px-3 py-2 text-xs ${p.actions.notice.tone === "warning" ? "bg-[var(--warning-bg)] text-[var(--warning)]" : "bg-[var(--info-bg)] text-[var(--info)]"}`}>
+          <span>{p.actions.notice.message}</span>
+          <button type="button" onClick={() => p.actions.setNotice(null)} aria-label="Fechar aviso" className="rounded-[4px] p-1 hover:bg-[var(--bg-hover)] cursor-pointer"><X className="h-3.5 w-3.5" /></button>
+        </div>
+      )}
+      {!p.hasQuery && (
+        <MeetingsBulkBar
+          selectedCount={p.sel.selectedMeetings.length} selectableCount={p.sel.selectableCount}
+          allSelected={p.sel.allSelected} partiallySelected={p.sel.partiallySelected}
+          screenCount={p.sel.selectedMeetings.filter((m) => m.has_screen).length}
+          anyHasSeries={p.sel.selectedMeetings.some((m) => m.series_id != null)}
+          series={p.series} busy={p.actions.busy}
+          onToggleSelectAll={p.sel.toggleSelectAll} onClear={p.sel.clearSelection}
+          onSetSeries={(sid) => void p.actions.executeBulk("set_series", p.sel.selectedMeetings, sid)}
+          onReprocess={() => void p.actions.executeBulk("reprocess", p.sel.selectedMeetings)}
+          onDeleteScreen={() => p.actions.openDeleteScreenConfirm(p.sel.selectedMeetings)}
+          onRequestDelete={() => p.actions.openDeleteConfirm(p.sel.selectedMeetings, false)}
+        />
+      )}
+      {p.hasQuery ? (
+        <SearchResultsSection searchRes={p.searchRes.data} searching={p.searchRes.loading} error={p.searchRes.error} onRetry={p.searchRes.reload} onSelectMeeting={p.onSelectMeeting} />
+      ) : (
+        <MeetingsListSection
+          loading={p.hasFilter ? p.filteredRes.loading : false} error={p.hasFilter ? p.filteredRes.error : null} onRetry={p.filteredRes.reload}
+          groups={p.groups} hasFilter={p.hasFilter} activeRecordingId={p.activeRecordingId} selectedIds={p.sel.selectedIds} busy={p.actions.busy}
+          onClearFilters={p.onClearFilters} onNewRecording={p.onNewRecording}
+          onSelect={p.onSelectRow} onToggleSelect={p.sel.toggleOne} onRequestDelete={p.onRequestDeleteRow}
+        />
+      )}
+    </>
+  );
+}
+
+function MeetingsHeaderBar({
+  hasFilter, count, onNewRecording,
+}: {
+  hasFilter: boolean; count: number; onNewRecording: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 className="type-title m-0 text-[var(--text)]">Reuniões</h1>
+        <p className="m-0 text-xs text-[var(--text-muted)]">
+          {hasFilter ? `${plural(count, "reunião encontrada", "reuniões encontradas")} com os filtros` : `${plural(count, "reunião guardada", "reuniões guardadas")} no banco local`}
+        </p>
+      </div>
+      <Button variant="secondary" onClick={onNewRecording}><Plus className="h-4 w-4" /> Nova gravação</Button>
+    </div>
+  );
+}
+
+interface MeetingsPageProps {
+  meetings: MeetingItem[]; people: PersonItem[]; series?: SeriesItem[];
+  selectedId: number | null; initialSeekMs: number | null; playbackRate: number;
+  onChangeRate: (r: number) => void; onSelectMeeting: (id: number | null, seekMs?: number | null) => void;
+  onNewRecording: () => void; onRefresh: () => void;
+}
+
+function useMeetingsPageState(
+  meetings: MeetingItem[],
+  series: SeriesItem[],
+  onSelectMeeting: (id: number | null, seekMs?: number | null) => void,
+  onRefresh: () => void,
+) {
   const [query, setQuery] = useState("");
   const [personId, setPersonId] = useState("");
   const [seriesId, setSeriesId] = useState("");
   const [period, setPeriod] = useState("all");
+  const activeRecordingId = useRecording((s) => (s.active ? (s.meeting_id ?? null) : null));
   const effectiveSeriesId = seriesId && series.some((s) => String(s.id) === seriesId) ? seriesId : "";
   const { hasQuery, hasFilter, searchRes, filteredRes } = useMeetingsQueries(query, personId, effectiveSeriesId, period);
-
+  const visibleMeetings = hasFilter ? (filteredRes.data?.meetings ?? []) : meetings;
+  const groups = useMemo(() => formatMeetingRows(visibleMeetings), [visibleMeetings]);
   const onSelectRef = useRef(onSelectMeeting);
   onSelectRef.current = onSelectMeeting;
   const handleSelect = useCallback((id: number) => onSelectRef.current(id), []);
+  const deleteTriggerRef = useRef<() => void>(() => {});
+  const [modalOpenFlag, setModalOpenFlag] = useState(false);
+  const sel = useMeetingsSelection(visibleMeetings, activeRecordingId, hasQuery, modalOpenFlag, () => deleteTriggerRef.current());
+  const actions = useMeetingsBulkActions(onRefresh, sel.clearSelection, sel.retainFailedIds);
+  deleteTriggerRef.current = () => actions.openDeleteConfirm(sel.selectedMeetings, false);
+  useEffect(() => { setModalOpenFlag(Boolean(actions.confirmTarget)); }, [actions.confirmTarget]);
+  const requestDeleteRow = useCallback((m: MeetingItem) => actions.openDeleteConfirm([m], true), [actions.openDeleteConfirm]);
+  const clearFilters = useCallback(() => { setPersonId(""); setSeriesId(""); setPeriod("all"); }, []);
+  return {
+    query, setQuery, personId, setPersonId, effectiveSeriesId, setSeriesId, period, setPeriod,
+    activeRecordingId, hasQuery, hasFilter, searchRes, filteredRes, visibleMeetings, groups,
+    handleSelect, sel, actions, requestDeleteRow, clearFilters,
+  };
+}
 
-  const visibleMeetings = hasFilter ? (filteredRes.data?.meetings ?? []) : meetings;
-  const groups = useMemo(() => formatMeetingRows(visibleMeetings), [visibleMeetings]);
+// Página de listagem, busca, exclusão rápida e ações em massa de reuniões (F6.3, F6.11, F6.15, U-231, U-232)
+export function MeetingsPage({
+  meetings, people, series = [], selectedId, initialSeekMs, playbackRate, onChangeRate, onSelectMeeting, onNewRecording, onRefresh,
+}: MeetingsPageProps) {
+  const st = useMeetingsPageState(meetings, series, onSelectMeeting, onRefresh);
 
   if (selectedId !== null) {
     return (
@@ -294,30 +345,26 @@ export function MeetingsPage({
     );
   }
 
+  const copy = buildConfirmCopy(st.actions.confirmTarget);
   return (
     <div className="mx-auto w-full max-w-[1200px] space-y-4 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="type-title m-0 text-[var(--text)]">Reuniões</h1>
-          <p className="m-0 text-xs text-[var(--text-muted)]">
-            {hasFilter ? `${plural(visibleMeetings.length, "reunião encontrada", "reuniões encontradas")} com os filtros` : `${plural(visibleMeetings.length, "reunião guardada", "reuniões guardadas")} no banco local`}
-          </p>
-        </div>
-        <Button variant="secondary" onClick={onNewRecording}><Plus className="h-4 w-4" /> Nova gravação</Button>
-      </div>
+      <MeetingsHeaderBar hasFilter={st.hasFilter} count={st.visibleMeetings.length} onNewRecording={onNewRecording} />
       <MeetingsFiltersBar
-        query={query} onQueryChange={setQuery} personId={personId} onPersonChange={setPersonId}
-        seriesId={effectiveSeriesId} onSeriesChange={setSeriesId} period={period} onPeriodChange={setPeriod}
+        query={st.query} onQueryChange={st.setQuery} personId={st.personId} onPersonChange={st.setPersonId}
+        seriesId={st.effectiveSeriesId} onSeriesChange={st.setSeriesId} period={st.period} onPeriodChange={st.setPeriod}
         people={people} series={series}
       />
-      {hasQuery ? (
-        <SearchResultsSection searchRes={searchRes.data} searching={searchRes.loading} error={searchRes.error} onRetry={searchRes.reload} onSelectMeeting={onSelectMeeting} />
-      ) : (
-        <MeetingsListSection
-          loading={hasFilter ? filteredRes.loading : false} error={hasFilter ? filteredRes.error : null} onRetry={filteredRes.reload}
-          groups={groups} hasFilter={hasFilter} onClearFilters={() => { setPersonId(""); setSeriesId(""); setPeriod("all"); }} onNewRecording={onNewRecording} onSelect={handleSelect}
-        />
-      )}
+      <MeetingsPageContent
+        hasQuery={st.hasQuery} hasFilter={st.hasFilter} series={series} searchRes={st.searchRes} filteredRes={st.filteredRes}
+        groups={st.groups} activeRecordingId={st.activeRecordingId} sel={st.sel} actions={st.actions}
+        onSelectMeeting={onSelectMeeting} onSelectRow={st.handleSelect} onRequestDeleteRow={st.requestDeleteRow}
+        onClearFilters={st.clearFilters} onNewRecording={onNewRecording}
+      />
+      <ConfirmActionModal
+        open={Boolean(st.actions.confirmTarget)} title={copy.title} description={copy.description} note={copy.note}
+        items={copy.items} confirmLabel={copy.confirmLabel} busy={st.actions.busy} error={st.actions.modalError}
+        onConfirm={st.actions.confirmModal} onCancel={st.actions.closeConfirm}
+      />
     </div>
   );
 }

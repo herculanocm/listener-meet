@@ -21,7 +21,7 @@ function buildGeneratePayload(
 }
 
 function useMeetingDangerActions(
-  meetingId: number, detail: MeetingDetail | null, reloadAll: (startedAt?: number) => void,
+  meetingId: number, reloadAll: (startedAt?: number) => void,
   flash: (msg: string) => void, onDeleted: () => void,
   run: (label: string, fn: () => Promise<void>, retry: () => void) => Promise<void>,
 ) {
@@ -41,9 +41,8 @@ function useMeetingDangerActions(
   }, () => void runDelete()), [meetingId, onDeleted, run]);
 
   const deleteMeeting = useCallback(async () => {
-    if (!detail || !window.confirm(`Excluir permanentemente “${detail.title}”? Perfis de voz serão mantidos.`)) return;
     await runDelete();
-  }, [detail, runDelete]);
+  }, [runDelete]);
 
   return { reprocess, deleteScreen, deleteMeeting };
 }
@@ -87,7 +86,7 @@ export function useMeetingCrudActions(
     }, () => void requestGen(species, opts),
   ), [detail, flash, meetingId, reloadAll, run]);
 
-  const danger = useMeetingDangerActions(meetingId, detail, reloadAll, flash, onDeleted, run);
+  const danger = useMeetingDangerActions(meetingId, reloadAll, flash, onDeleted, run);
   return { saveTitle, saveSeries, requestGen, ...danger };
 }
 

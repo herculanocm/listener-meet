@@ -105,6 +105,34 @@ interface SseSyncState {
   lastSseAt: number;
 }
 
+function handleMeetingsChangedEvent(
+  meetingId: number,
+  data: Record<string, unknown>,
+  onDeleted: () => void,
+  coal: ReturnType<typeof createSseCoalescer>,
+  syncRef: React.RefObject<SseSyncState>,
+): void {
+  if (data.deleted_id != null) {
+    if (Number(data.deleted_id) === meetingId) onDeleted();
+    return;
+  }
+  if (Array.isArray(data.deleted_ids)) {
+    if (data.deleted_ids.some((id) => Number(id) === meetingId)) onDeleted();
+    return;
+  }
+  if (Array.isArray(data.meeting_ids)) {
+    if (data.meeting_ids.some((id) => Number(id) === meetingId)) coal.schedule("all");
+    return;
+  }
+  if (data.meeting_id == null || Number(data.meeting_id) === meetingId) {
+    if (Number(data.meeting_id) === meetingId && Date.now() <= syncRef.current.suppressMeetingUntil) {
+      syncRef.current.suppressMeetingUntil = 0;
+      return;
+    }
+    coal.schedule("all");
+  }
+}
+
 function useMeetingSseSync(
   meetingId: number,
   reloadAll: () => void,
@@ -121,26 +149,12 @@ function useMeetingSseSync(
 
     subscribeEvents((name, data) => {
       if (!alive) return;
-      if (name === "meetings.changed") {
-        if (data.deleted_id != null) { if (Number(data.deleted_id) === meetingId) onDeleted(); return; }
-        if (data.meeting_id == null || Number(data.meeting_id) === meetingId) {
-          if (Number(data.meeting_id) === meetingId && Date.now() <= syncRef.current.suppressMeetingUntil) {
-            syncRef.current.suppressMeetingUntil = 0;
-            return;
-          }
-          coal.schedule("all");
-        }
-      } else if (name === "people.changed") {
-        if (Date.now() <= syncRef.current.suppressPeopleUntil) {
-          syncRef.current.suppressPeopleUntil = 0;
-          return;
-        }
+      if (name === "meetings.changed") handleMeetingsChangedEvent(meetingId, data, onDeleted, coal, syncRef);
+      else if (name === "people.changed") {
+        if (Date.now() <= syncRef.current.suppressPeopleUntil) { syncRef.current.suppressPeopleUntil = 0; return; }
         coal.schedule("speakers");
-      } else if (name === "series.changed") {
-        coal.schedule("all");
-      } else if (name === "resync") {
-        coal.schedule("all");
-      } else if (name === "settings.changed") {
+      } else if (name === "series.changed" || name === "resync") coal.schedule("all");
+      else if (name === "settings.changed") {
         const keys = Array.isArray(data.keys) ? (data.keys as unknown[]) : [];
         if (data.key === "ui.meeting_split") applyRemoteSplit(data.value);
         else if (keys.includes("ui.meeting_split")) {

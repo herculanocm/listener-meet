@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { MeetingDetail, PersonItem, SeriesItem } from "../../api/types";
 import { EnrollRangeModal } from "../../components/EnrollRangeModal";
+import { ConfirmActionModal } from "../../components/ConfirmActionModal";
 import { InlineReviewPanel } from "../../components/InlineReviewPanel";
 import { PlayerDock } from "../../components/PlayerDock";
 import { InlineError, SplitPane } from "../../components/Primitives";
@@ -182,7 +183,9 @@ function useMeetingShellState(meetingId: number, hasScreen: boolean) {
   const [reviewFocus, setReviewFocus] = useState<ReviewFocusState | null>(null);
   const [enrollDraft, setEnrollDraft] = useState<EnrollDraft | null>(null);
   const [clipDraft, setClipDraft] = useState<ClipDraft | null>(null);
-  useEffect(() => { setLeftTab("doc"); setReviewFocus(null); setEnrollDraft(null); setClipDraft(null); }, [meetingId]);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => { setLeftTab("doc"); setReviewFocus(null); setEnrollDraft(null); setClipDraft(null); setConfirmDeleteOpen(false); setDeleting(false); }, [meetingId]);
   useEffect(() => { if (!hasScreen) setLeftTab((cur) => (cur === "screen" ? "doc" : cur)); }, [hasScreen]);
   const openReviewForCluster = useCallback((clusterId: number, openPicker: boolean) => {
     setReviewOpen(true);
@@ -192,7 +195,23 @@ function useMeetingShellState(meetingId: number, hasScreen: boolean) {
   return {
     leftTab, setLeftTab, rightTab, setRightTab, reviewOpen, setReviewOpen, reviewFocus,
     openReviewForCluster, closeReview, enrollDraft, setEnrollDraft, clipDraft, setClipDraft,
+    confirmDeleteOpen, setConfirmDeleteOpen, deleting, setDeleting,
   };
+}
+
+function MeetingDeleteModal({
+  open, title, busy, onCancel, onConfirm,
+}: {
+  open: boolean; title: string; busy: boolean; onCancel: () => void; onConfirm: () => void;
+}) {
+  return (
+    <ConfirmActionModal
+      open={open} title="Excluir reunião permanentemente?"
+      description={`“${title}” será removida definitivamente (áudio, tela, falas, atas, ações e índice).`}
+      note="Perfis de voz e histórico de custos serão mantidos." confirmLabel="Excluir reunião"
+      busy={busy} onCancel={onCancel} onConfirm={onConfirm}
+    />
+  );
 }
 
 function MeetingLoadedShell(p: MeetingLoadedShellProps) {
@@ -211,11 +230,9 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
   );
   const rightPane = (
     <MeetingRightPane
-      rightTab={st.rightTab} transcriptMode={p.transcriptMode} data={p.data} chatBusy={p.inter.chatBusy}
-      reviewableClusterIds={reviewableClusterIds}
-      onTabChange={st.setRightTab} onToggleMode={p.onToggleTranscriptMode} onSendChat={p.inter.sendChat}
-      onAddMarker={p.inter.addMarker} onSeek={p.seek} onEnroll={st.setEnrollDraft} onShareClip={st.setClipDraft}
-      onIdentifyVoice={st.openReviewForCluster}
+      rightTab={st.rightTab} transcriptMode={p.transcriptMode} data={p.data} chatBusy={p.inter.chatBusy} reviewableClusterIds={reviewableClusterIds}
+      onTabChange={st.setRightTab} onToggleMode={p.onToggleTranscriptMode} onSendChat={p.inter.sendChat} onAddMarker={p.inter.addMarker}
+      onSeek={p.seek} onEnroll={st.setEnrollDraft} onShareClip={st.setClipDraft} onIdentifyVoice={st.openReviewForCluster}
     />
   );
   return (
@@ -225,23 +242,23 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
         onBack={p.onBack} onToggleReview={() => st.setReviewOpen((v) => !v)} onOpenReview={() => st.setReviewOpen(true)}
         onFlash={p.flash} onSaveTitle={p.crud.saveTitle} onSaveSeries={(sid) => void p.crud.saveSeries(sid)}
         onOpenEnroll={(startSec) => st.setEnrollDraft({ startSec, endSec: startSec + 5, channel: "R" })}
-        onReprocess={() => void p.crud.reprocess()} onDeleteScreen={() => void p.crud.deleteScreen()} onDeleteMeeting={() => void p.crud.deleteMeeting()}
+        onReprocess={() => void p.crud.reprocess()} onDeleteScreen={() => void p.crud.deleteScreen()} onDeleteMeeting={() => st.setConfirmDeleteOpen(true)}
       />
-      {p.actionError && (
-        <div className="border-b border-[var(--border)] bg-[var(--bg-layer)] px-4 py-2" data-testid="meeting-action-error">
-          <InlineError message={p.actionError.message} onRetry={p.actionError.retry} />
-        </div>
-      )}
+      {p.actionError && <div className="border-b border-[var(--border)] bg-[var(--bg-layer)] px-4 py-2" data-testid="meeting-action-error"><InlineError message={p.actionError.message} onRetry={p.actionError.retry} /></div>}
       <MeetingLoadedModals
         meetingId={p.meetingId} detail={detail} people={p.people} reviewOpen={st.reviewOpen} reviewFocus={st.reviewFocus}
         reviewItems={p.data.reviewItems} enrollDraft={st.enrollDraft} clipDraft={st.clipDraft} onReload={p.data.reloadAfterReview}
-        onCloseReview={st.closeReview} onCloseEnroll={() => st.setEnrollDraft(null)}
-        onCloseClip={() => st.setClipDraft(null)} onFlash={p.flash}
+        onCloseReview={st.closeReview} onCloseEnroll={() => st.setEnrollDraft(null)} onCloseClip={() => st.setClipDraft(null)} onFlash={p.flash}
       />
       <MeetingWorkspaceBody isCompact={p.isCompact} splitRatio={p.data.splitRatio} onSplitChange={p.data.onSplitChange} leftPane={leftPane} rightPane={rightPane} />
+      <MeetingDeleteModal
+        open={st.confirmDeleteOpen} title={detail.title} busy={st.deleting}
+        onCancel={() => { if (!st.deleting) st.setConfirmDeleteOpen(false); }}
+        onConfirm={() => { st.setDeleting(true); void p.crud.deleteMeeting().finally(() => { st.setDeleting(false); st.setConfirmDeleteOpen(false); }); }}
+      />
       <PlayerDock
         meetingId={p.meetingId} durationMs={detail.duration_ms || 0} seekToMs={p.seekTarget.ms} seekNonce={p.seekTarget.nonce}
-        playbackRate={p.playbackRate} onChangeRate={p.onChangeRate} shortcutsEnabled={!st.reviewOpen && !p.minutes.editing && !st.enrollDraft && !st.clipDraft}
+        playbackRate={p.playbackRate} onChangeRate={p.onChangeRate} shortcutsEnabled={!st.reviewOpen && !p.minutes.editing && !st.enrollDraft && !st.clipDraft && !st.confirmDeleteOpen}
       />
     </div>
   );

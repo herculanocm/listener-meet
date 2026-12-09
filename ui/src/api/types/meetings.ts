@@ -293,3 +293,26 @@ export interface ScreenChaptersResponse {
   meeting_id: number;
   chapters: ScreenChapterItem[];
 }
+
+export type MeetingBulkAction = "delete" | "set_series" | "reprocess" | "delete_screen";
+
+export interface MeetingBulkItemResult {
+  meeting_id: number;
+  ok: boolean;
+  message?: string;
+  cancelled_jobs?: number;
+  job_id?: number;
+  changed?: boolean;
+  series_id?: number | null;
+  chunks?: number;
+  bytes?: number;
+  skipped?: boolean;
+}
+
+export interface MeetingBulkResponse {
+  action: MeetingBulkAction;
+  total: number;
+  succeeded: number;
+  failed: number;
+  results: MeetingBulkItemResult[];
+}
