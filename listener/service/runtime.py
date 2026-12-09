@@ -391,7 +391,7 @@ class ServiceRuntime:
         self.hotkeys.shutdown()
         self.screen.shutdown()
         from . import meetings_bulk_api
-        meetings_bulk_api.stop_space_reclaim(self)
+        meetings_bulk_api.stop_space_reclaim(self, permanent=True)
         self.bus.close()
         self.device_queue.stop()
         with suppress(Exception):

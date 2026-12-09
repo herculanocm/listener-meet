@@ -32,11 +32,14 @@ class _SpaceReclaimWorker:
         self._lock = threading.Lock()
         self._running = False
         self._rerun = False
+        self._closed = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
     def schedule(self, rt: ServiceRuntime) -> None:
         with self._lock:
+            if self._closed:
+                return
             self._stop.clear()
             if self._running:
                 self._rerun = True
@@ -70,8 +73,10 @@ class _SpaceReclaimWorker:
                 self._rerun = False
             rt.store.close_thread()
 
-    def stop(self, timeout_s: float = 2.0) -> None:
+    def stop(self, timeout_s: float = 2.0, *, permanent: bool = False) -> None:
         with self._lock:
+            if permanent:
+                self._closed = True
             self._rerun = False
             self._stop.set()
             thread = self._thread
@@ -97,12 +102,12 @@ def schedule_space_reclaim(rt: ServiceRuntime) -> None:
     _reclaimer_for(rt).schedule(rt)
 
 
-def stop_space_reclaim(rt: ServiceRuntime, timeout_s: float = 2.0) -> None:
+def stop_space_reclaim(rt: ServiceRuntime, timeout_s: float = 2.0, *, permanent: bool = False) -> None:
     """Interrompe e aguarda o worker de liberação de espaço ao desligar o serviço."""
     with _RECLAIMERS_LOCK:
         worker = _RECLAIMERS.get(rt)
     if worker is not None:
-        worker.stop(timeout_s=timeout_s)
+        worker.stop(timeout_s=timeout_s, permanent=permanent)
 
 
 def is_active_session_meeting(rt: ServiceRuntime, meeting_id: int) -> bool:
