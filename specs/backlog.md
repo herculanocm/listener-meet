@@ -4,7 +4,7 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-09)
-- Versão 0.35.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+- Versão 0.36.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -22,10 +22,10 @@ Tamanho-alvo: 12 KB.
   F6.13 (`0.33.0`, `D-163`, `U-228`,
   [F6.13-recorte-e-print-para-compartilhar.md](features/F6.13-recorte-e-print-para-compartilhar.md)), F6.14 (`0.34.0`,
   `D-166`, `D-167`, `U-229`, `U-230`,
-  [F6.14-nomes-curtos-apelidos-e-agrupamento.md](features/F6.14-nomes-curtos-apelidos-e-agrupamento.md)) e F6.15 (`0.35.0`,
+  [F6.14-nomes-curtos-apelidos-e-agrupamento.md](features/F6.14-nomes-curtos-apelidos-e-agrupamento.md)), F6.15 (`0.35.0`,
   `D-168`, `U-231`, `U-232`,
-  [F6.15-acoes-em-massa-e-exclusao-reunioes.md](features/F6.15-acoes-em-massa-e-exclusao-reunioes.md)) implementadas
-  (`CHANGELOG.md`).
+  [F6.15-acoes-em-massa-e-exclusao-reunioes.md](features/F6.15-acoes-em-massa-e-exclusao-reunioes.md)) e F6.16 (`0.36.0`,
+  `D-169`, [F6.16-otimizacao-build-windows.md](features/F6.16-otimizacao-build-windows.md)) implementadas (`CHANGELOG.md`).
   Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na
   `0.27.0` (`D-157`), preservando o esquema SQLite (`CP3`); F7 é futuro.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
@@ -58,6 +58,14 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.16 (`0.36.0`, `D-169` — otimização do build Windows / `gerar-exe.bat`, feito no WSL)**:
+  rodar `pytest -q --tudo -n 4 --dist loadgroup` no venv completo do Windows e executar `gerar-exe.bat` na máquina Windows
+  11 alvo (em repositório git limpo, em cópia `sem-git` estilo ZIP do GitHub e com `--no-zip`), confirmando: (a)
+  preflight sem travar e detecção de MSVC Build Tools/VS padrão sem depender de `ScopeCppSDK`; (b) ausência de
+  warning/traceback de `libtorchcodec` / `pyannote.audio.sample` no PyInstaller e logs separados em `build\exe\logs\`;
+  (c) `build\exe\dist\listener-meet\listener-meet-core.exe --probe` com `ok: true` após `prune_internal` e exclusão
+  de `torchcodec`; (d) tempo de build frio vs build incremental ao editar um `.py` em `listener/` (pular
+  `CLOSURE_PROBE` e Vite/Cargo desnecessários) e redução de tamanho em `_internal\`.
 - **F6.15 (`0.35.0`, `D-168`, `U-231`, `U-232` — exclusão rápida e ações em massa na tela Reuniões, feito no WSL)**:
   rodar `npm run typecheck`, `npm run build` e `npm run probe` em `ui/` (incluindo `layout 1100x680` e `640x480` com
   `MeetingsBulkBar` visível) e a suíte completa `pytest -q --tudo -n 4 --dist loadgroup` no venv do Windows com

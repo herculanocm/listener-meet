@@ -3,6 +3,14 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.36.0 (2026-12-09)
+- `F6.16` (`D-169`): otimização do build Windows (`gerar-exe.bat`, `scripts/build_env.py`, `scripts/build_exe.py`, `scripts/build_tauri.py`, `scripts/pyinstaller_hooks/hook-pyannote.audio.py`, `README.md`):
+  - Preflight único (`--preflight`) antes de criar `.venv` ou baixar dependências validando Python 3.12+, `npm`, `cargo`, MSVC + Windows SDK, instância aberta e estado git (`sem-git` com fallback automático para `--no-zip`, `.dirty` falhando em `< 2 s` salvo `--no-zip`, mantendo `build_exe.py --zip` estrito sob `D-081`).
+  - Descoberta universal de MSVC em `discover_msvc_env` (Visual Studio / Build Tools 2019 e 2022 via `vswhere.exe` e Windows Kits 10, rejeitando shims `Git/usr/bin`/`msys` e preservando fallback `ScopeCppSDK\vc15`) e checagem consolidada `--check-deps` (`uv pip install` ou `pip --prefer-binary` unificado + `npm ci --no-audit --no-fund --prefer-offline`).
+  - Caches incrementais reais e saída limpa: `metadata_fingerprint` desacoplado de `listener/**/*.py`, cache `build/exe/ui-dist-cache.json` evitando recompilar Vite quando `ui/` não mudou, logs brutos isolados em `build/exe/logs/` (`pyinstaller.log`, `tauri.log`) com impressão de cauda em falha e `make_fast_zip` atômico (`.zip.tmp` + `Path.replace`).
+  - Sem ruído/DLLs inúteis de `torchcodec` (`D-025`): exclusão de `torchcodec` e `pyannote.audio.sample`, hook local filtrando `pyannote.audio.sample*`, filtro `PYTHONWARNINGS` para `libtorchcodec`, e `prune_internal` removendo headers/libs/PDBs/CMake de `_internal/`.
+  - Verificação (`0.36.0`, WSL): revisão independente (`research`) `0` bloqueios após correção de `3 corrigir` e `3 sugestão` (`bfa91dc`); `ruff check .` 0, `mypy` Linux/win32 0 (`408` arquivos) e `--explicit-package-bases scripts/build_*.py` 0 (`3` arquivos), `pytest` direcionado `67 passed` (`test_build_exe.py` + `test_build_optimize.py` `43 passed`, `test_about.py`, `test_config.py`, `test_log.py`); validação do `.exe`, `--probe` e `pytest --tudo` no Windows nativo registrada em `specs/backlog.md`.
+
 ## 0.35.0 (2026-12-09)
 - `F6.15` (`D-168`, `U-231`, `U-232`): exclusão rápida por linha e ações em massa na tela **Reuniões** (sem migração de esquema `v16`):
   - Backend & Serviço (`listener/store/screen_chapters.py`, `listener/media/screen_chapters.py`, `listener/service/{meetings_bulk_api,meetings_api,meetings_list,router,runtime}.py`):
