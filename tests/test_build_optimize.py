@@ -362,3 +362,22 @@ def test_hook_pyannote_excludes_sample_and_subprocess_env_hides_torchcodec_warni
     assert "falha pyi" in pyi_log.read_text(encoding="utf-8")
     assert "falha pyi" in capsys.readouterr().err
 
+
+def test_gerar_exe_bat_ascii_and_bootstrap_contract():
+    raw = (ROOT / "gerar-exe.bat").read_bytes()
+    assert raw.isascii() and b"\r\n" in raw
+    text = raw.decode("ascii")
+    for snippet in (
+        "scripts\\build_env.py",
+        "--preflight",
+        "--check-deps",
+        '"!CODE!"=="10"',
+        "--no-zip",
+        "uv pip install",
+        "--prefer-binary",
+        "npm ci --no-audit --no-fund --prefer-offline",
+        "build\\exe\\logs\\",
+    ):
+        assert snippet in text
+
+

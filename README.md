@@ -137,25 +137,22 @@ Busca & Banco**. Para atualizar o lock, o comando está no cabeçalho de `requir
 ## Gerar o executável e o zip (Windows)
 
 O pacote integrado sai numa pasta (`--onedir`), montado por `scripts/build_exe.py` + `scripts/build_tauri.py` (`D-069`,
-`D-127`): a casca nativa Tauri v2 (`listener-meet.exe`, com o Workspace React/Vite embutido via `custom-protocol`) e o
-sidecar do core Python (`listener-meet-core.exe`, PyInstaller `--onedir --windowed`), sem descompactação lenta a cada
-abertura.
+`D-127`, `F6.16`): a casca nativa Tauri v2 (`listener-meet.exe`, com o Workspace React/Vite embutido) e o sidecar Python
+(`listener-meet-core.exe`, PyInstaller `--onedir --windowed`), sem descompactação lenta a cada abertura.
 
-Com dois cliques em `gerar-exe.bat`, na raiz, saem os dois passos abaixo (ferramentas pelo lock e build com `--zip`):
+Com dois cliques em `gerar-exe.bat` na raiz (ou `gerar-exe.bat --no-zip` para desenvolvimento local), o script:
 
-```powershell
-# uma vez (o gerar-exe.bat pula o pip install automaticamente quando as ferramentas do lock ja estao no venv):
-.venv\Scripts\python.exe -m pip install -r requirements\build-windows.txt
-# compila frontend Vite + casca Tauri v2 e sidecar PyInstaller em paralelo (--clean para reconstrucao limpa;
-# --low-priority para rodar abaixo do normal; com --zip, recusa mudanca sem commit):
-.venv\Scripts\python.exe scripts\build_exe.py --zip
-```
+1. Roda o preflight (`scripts/build_env.py --preflight`) validando Python 3.12+, Node/npm, Rust/cargo, MSVC Build Tools
+   e se o app está fechado antes de criar `.venv` ou baixar pacotes.
+2. Instala os locks `requirements/windows.txt` + `requirements/build-windows.txt` (usando `uv` quando disponível, ou
+   `pip --prefer-binary`) e `ui\node_modules` (`npm ci --prefer-offline`) apenas quando faltam ou mudaram.
+3. Compila Vite/Tauri e PyInstaller em paralelo com cache incremental e logs separados em `build\exe\logs\`.
 
+- Em cópia baixada pelo **ZIP do GitHub (`sem-git`)**, `gerar-exe.bat` emite um aviso e gera apenas o executável local
+  (`--no-zip` automático); `python scripts\build_exe.py --zip` mantém a trava de commit para release (`D-081`).
 - O app fica em `build\exe\dist\listener-meet\listener-meet.exe` (ao lado de `listener-meet-core.exe` e `_internal\`).
-- Para compartilhar, use o `build\exe\listener-meet-<versão>-win64.zip` com a pasta inteira (~350 MB): o `.exe` sozinho
-  não roda.
-- Feche o app antes: com ele ou um worker aberto, o build recusa e a pasta antiga fica intacta.
-- A versão vem de `listener/__init__.py` (`0.33.0`), e o commit do build aparece em **Configurações -> Armazenamento &
+- Para compartilhar, use o `build\exe\listener-meet-<versão>-win64.zip` inteiro: o `.exe` sozinho não roda.
+- A versão vem de `listener/__init__.py` (`0.36.0`), e o commit do build aparece em **Configurações -> Armazenamento &
   Sobre** (`D-081`).
 
 ## Como contribuir
