@@ -15,26 +15,12 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from scripts.build_env import discover_msvc_sdk as _discover_msvc_sdk
+from scripts.build_env import msvc_env as _msvc_env
+
 TAURI_BIN = "listener-meet-ui.exe"
 STORED_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".zip", ".whl", ".flac", ".mp3", ".mp4", ".woff2"})
 ZIP_LEVEL = 3
-
-
-def _env_key(env: dict[str, str], target: str) -> str:
-    for k in env:
-        if k.upper() == target.upper():
-            return k
-    return target
-
-
-def _prepend_paths(env: dict[str, str], key: str, dirs: list[Path]) -> None:
-    add = [str(d) for d in dirs if d.is_dir()]
-    if not add:
-        return
-    actual = _env_key(env, key)
-    current = [p for p in env.get(actual, "").split(os.pathsep) if p]
-    merged = [*add, *(p for p in current if p not in add)]
-    env[actual] = os.pathsep.join(merged)
 
 
 def find_cargo() -> str:
@@ -60,35 +46,12 @@ def find_npm() -> str:
 
 def discover_msvc_sdk() -> Path | None:
     """Procura `ScopeCppSDK\\vc15` dentro das instalações do Visual Studio no Windows."""
-    roots = (Path(r"C:\Program Files\Microsoft Visual Studio"), Path(r"C:\Program Files (x86)\Microsoft Visual Studio"))
-    for base in roots:
-        if not base.is_dir():
-            continue
-        for cand in sorted(base.glob("*/*/SDK/ScopeCppSDK/vc15")):
-            if (cand / "VC" / "bin" / "link.exe").is_file() and (cand / "SDK" / "bin" / "rc.exe").is_file():
-                return cand
-    return None
+    return _discover_msvc_sdk()
 
 
 def msvc_env(base: Mapping[str, str] | None = None, sdk_dir: Path | None = None) -> dict[str, str]:
-    """Prepara `PATH`, `LIB` e `INCLUDE` com `~/.cargo/bin` e `ScopeCppSDK\\vc15` quando `link.exe` não está no PATH."""
-    env = dict(os.environ if base is None else base)
-    cargo_bin = Path.home() / ".cargo" / "bin"
-    _prepend_paths(env, "PATH", [cargo_bin])
-    path_key = _env_key(env, "PATH")
-    chosen = sdk_dir
-    if chosen is None and not shutil.which("link.exe", path=env.get(path_key, "")):
-        chosen = discover_msvc_sdk()
-    if chosen is not None:
-        _prepend_paths(env, "PATH", [chosen / "VC" / "bin", chosen / "SDK" / "bin"])
-        _prepend_paths(env, "LIB", [chosen / "VC" / "lib", chosen / "SDK" / "lib"])
-        _prepend_paths(
-            env,
-            "INCLUDE",
-            [chosen / "VC" / "include", chosen / "SDK" / "include" / "um", chosen / "SDK" / "include" / "shared",
-             chosen / "SDK" / "include" / "ucrt"],
-        )
-    return env
+    """Prepara `PATH`, `LIB` e `INCLUDE` com `~/.cargo/bin` e MSVC / Windows SDK."""
+    return _msvc_env(base, sdk_dir)
 
 
 def is_file_writable(path: Path) -> bool:
