@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
+import types
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -21,6 +25,7 @@ def _load(name: str) -> ModuleType:
 
 
 build_env = _load("build_env")
+build_exe = _load("build_exe")
 build_tauri = _load("build_tauri")
 
 
@@ -197,3 +202,163 @@ def test_prune_internal_removes_cpp_artifacts_and_preserves_runtime_files(tmp_pa
     assert (internal / "listener" / "app.py").is_file()
     assert build_env.prune_internal(tmp_path / "missing") == (0, 0)
     assert sys.version_info >= (3, 12)
+
+
+def test_metadata_fingerprint_ignores_listener_py_edits_and_tracks_locks(tmp_path: Path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.35.0"\n', encoding="utf-8")
+    (tmp_path / "requirements").mkdir()
+    (tmp_path / "requirements" / "windows.txt").write_text("torch==2.8.0\n", encoding="utf-8")
+    (tmp_path / "requirements" / "build-windows.txt").write_text("pyinstaller==6.22.3\n", encoding="utf-8")
+    (tmp_path / "listener").mkdir()
+    (tmp_path / "listener" / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    fp1 = build_tauri.metadata_fingerprint(tmp_path, ("torch",), ("torchcodec",), ("av",))
+    (tmp_path / "listener" / "b.py").write_text("y = 2\n", encoding="utf-8")
+    (tmp_path / "listener" / "a.py").write_text("x = 999\n", encoding="utf-8")
+    assert build_tauri.metadata_fingerprint(tmp_path, ("torch",), ("torchcodec",), ("av",)) == fp1
+
+    (tmp_path / "requirements" / "build-windows.txt").write_text("pyinstaller==6.23.0\n", encoding="utf-8")
+    fp2 = build_tauri.metadata_fingerprint(tmp_path, ("torch",), ("torchcodec",), ("av",))
+    assert fp2 != fp1
+    assert build_tauri.metadata_fingerprint(tmp_path, ("torch",), ("torchcodec", "x"), ("av",)) != fp2
+
+
+def test_build_tauri_shell_skips_vite_when_ui_cache_matches_and_logs_tail_on_error(tmp_path: Path, monkeypatch: Any, capsys: Any):
+    ui = tmp_path / "ui"
+    (ui / "node_modules").mkdir(parents=True)
+    (ui / "src").mkdir(parents=True)
+    (ui / "public").mkdir(parents=True)
+    (ui / "index.html").write_text("<html>1</html>", encoding="utf-8")
+    (ui / "overlay.html").write_text("<html>o</html>", encoding="utf-8")
+    (ui / "package-lock.json").write_text("{}", encoding="utf-8")
+    (ui / "src" / "main.tsx").write_text("export {}\n", encoding="utf-8")
+
+    tauri_bin = ui / "src-tauri" / "target" / "release" / build_tauri.TAURI_BIN
+    seen: list[list[str]] = []
+
+    def fake_run(cmd: list[str], stdout: Any = None, **_kw: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(list(cmd))
+        if cmd[0] == "npm":
+            (ui / "dist").mkdir(parents=True, exist_ok=True)
+            (ui / "dist" / "index.html").write_text("built", encoding="utf-8")
+            (ui / "dist" / "overlay.html").write_text("built", encoding="utf-8")
+        elif cmd[0] == "cargo":
+            tauri_bin.parent.mkdir(parents=True, exist_ok=True)
+            tauri_bin.write_bytes(b"MZ")
+        if stdout is not None:
+            stdout.write(f"ok {' '.join(cmd)}\n")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(build_tauri, "find_npm", lambda: "npm")
+    monkeypatch.setattr(build_tauri, "find_cargo", lambda: "cargo")
+    monkeypatch.setattr(build_tauri.subprocess, "run", fake_run)
+
+    out = tmp_path / "out"
+    log_file = out / "logs" / "tauri.log"
+    build_tauri.build_tauri_shell(tmp_path, out, log_path=log_file)
+    assert [c[0] for c in seen] == ["npm", "cargo"]
+    assert "ok npm run build" in log_file.read_text(encoding="utf-8")
+
+    seen.clear()
+    build_tauri.build_tauri_shell(tmp_path, out, log_path=log_file)
+    assert [c[0] for c in seen] == ["cargo"]
+
+    seen.clear()
+    (ui / "src" / "main.tsx").write_text("export const v = 2\n", encoding="utf-8")
+    build_tauri.build_tauri_shell(tmp_path, out, log_path=log_file)
+    assert [c[0] for c in seen] == ["npm", "cargo"]
+
+    seen.clear()
+    (ui / "dist" / "overlay.html").unlink()
+    build_tauri.build_tauri_shell(tmp_path, out, log_path=log_file)
+    assert [c[0] for c in seen] == ["npm", "cargo"]
+
+    def failing_run(cmd: list[str], stdout: Any = None, **_kw: Any) -> subprocess.CompletedProcess[str]:
+        if stdout is not None:
+            stdout.write("linha 1\nerro critico tauri\n")
+        return subprocess.CompletedProcess(cmd, 1)
+
+    monkeypatch.setattr(build_tauri.subprocess, "run", failing_run)
+    with pytest.raises(subprocess.CalledProcessError):
+        build_tauri.build_tauri_shell(tmp_path, out, clean=True, log_path=log_file)
+    assert "erro critico tauri" in capsys.readouterr().err
+
+
+def test_make_fast_zip_is_atomic_on_success_and_failure(tmp_path: Path, monkeypatch: Any):
+    dist = tmp_path / "dist" / "listener-meet"
+    dist.mkdir(parents=True)
+    (dist / "listener-meet.exe").write_bytes(b"MZ")
+    target = build_tauri.make_fast_zip(dist, tmp_path / "out", "listener-meet", "0.36.0")
+    assert target.is_file() and not target.with_suffix(".zip.tmp").exists()
+
+    class BrokenZip:
+        def __init__(self, *_a: Any, **_kw: Any) -> None:
+            raise OSError("disco cheio")
+
+    monkeypatch.setattr(build_tauri.zipfile, "ZipFile", BrokenZip)
+    out2 = tmp_path / "out2"
+    with pytest.raises(OSError, match="disco cheio"):
+        build_tauri.make_fast_zip(dist, out2, "listener-meet", "0.36.0")
+    assert not (out2 / "listener-meet-0.36.0-win64.zip").exists()
+    assert not (out2 / "listener-meet-0.36.0-win64.zip.tmp").exists()
+
+
+def test_hook_pyannote_excludes_sample_and_subprocess_env_hides_torchcodec_warning(
+    tmp_path: Path, monkeypatch: Any, capsys: Any,
+):
+    fake_pkg = types.ModuleType("PyInstaller")
+    fake_utils = types.ModuleType("PyInstaller.utils")
+    fake_hooks = types.ModuleType("PyInstaller.utils.hooks")
+
+    def fake_collect(pkg: str, filter: Any = None) -> list[str]:
+        mods = [f"{pkg}.pipelines", f"{pkg}.sample", f"{pkg}.core.plda"]
+        return [m for m in mods if filter is None or filter(m)]
+
+    fake_hooks.collect_submodules = fake_collect  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "PyInstaller", fake_pkg)
+    monkeypatch.setitem(sys.modules, "PyInstaller.utils", fake_utils)
+    monkeypatch.setitem(sys.modules, "PyInstaller.utils.hooks", fake_hooks)
+
+    hook_path = ROOT / "scripts" / "pyinstaller_hooks" / "hook-pyannote.audio.py"
+    spec = importlib.util.spec_from_file_location("hook_pyannote_test", hook_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.hiddenimports == ["pyannote.audio.pipelines", "pyannote.audio.core.plda"]
+
+    monkeypatch.setenv("PYTHONWARNINGS", "default")
+    env = build_exe.subprocess_env()
+    assert env["PYTHONWARNINGS"] == "default,ignore:.*libtorchcodec.*:UserWarning"
+
+    # Build completo roda prune_internal no stage antes de mover para dist
+    stage_core = tmp_path / "work" / "pyinstaller-dist" / build_exe.CORE_NAME
+    monkeypatch.setattr(build_exe, "prepare", lambda *_a: build_exe.Prepared(Path("l.py"), Path("i.ico"), Path("v.txt"), ["numpy"], []))
+
+    def fake_pyi(_cmd: list[str]) -> int:
+        (stage_core / "_internal" / "torch" / "include").mkdir(parents=True)
+        (stage_core / "_internal" / "torch" / "include" / "a.h").write_bytes(b"1234")
+        (stage_core / build_exe.CORE_EXE).write_text("core", encoding="utf-8")
+        return 0
+
+    def fake_ui(_root: Path, _out: Path) -> tuple[Path, float]:
+        exe = tmp_path / "ui.exe"
+        exe.write_text("tauri", encoding="utf-8")
+        return exe, 0.5
+
+    dist = tmp_path / "dist" / "listener-meet"
+    assert build_exe.build("0.36.0", dist=dist, out=tmp_path, run=fake_pyi, build_ui=fake_ui) == 0
+    assert not (dist / "_internal" / "torch" / "include").exists()
+    info = json.loads((tmp_path / "build-info.json").read_text(encoding="utf-8"))
+    assert info["pruned_files"] == 1
+
+    # run_pyinstaller grava log e imprime tail no stderr ao falhar
+    pyi_log = tmp_path / "logs" / "pyinstaller.log"
+    monkeypatch.setattr(
+        build_exe.subprocess,
+        "run",
+        lambda cmd, stdout=None, **_kw: (stdout.write("warn\nfalha pyi\n"), subprocess.CompletedProcess(cmd, 1))[1],
+    )
+    assert build_exe.run_pyinstaller(["pyinstaller"], log_path=pyi_log) == 1
+    assert "falha pyi" in pyi_log.read_text(encoding="utf-8")
+    assert "falha pyi" in capsys.readouterr().err
+

@@ -46,8 +46,10 @@ def test_the_command_is_a_windowed_folder_without_the_fakes():
     assert "--clean" not in cmd
     clean_cmd = build_exe.pyinstaller_command(Path("launcher.py"), Path("icone.ico"), Path("versao.txt"), ["numpy"], clean=True)
     assert "--clean" in clean_cmd
-    for package in ("av", "filelock", "pyannote.audio"):
+    for package in ("av", "filelock"):
         assert f"--collect-submodules={package}" in cmd
+    assert f"--additional-hooks-dir={build_exe.HOOKS_DIR}" in cmd
+    assert "--exclude-module=torchcodec" in cmd and "--exclude-module=pyannote.audio.sample" in cmd
     for package in ("faster_whisper", "pyannote.audio", "lightning"):
         assert f"--collect-data={package}" in cmd
     assert "--onefile" not in cmd and cmd[-1] == "launcher.py" and cmd[1:3] == ["-m", "PyInstaller"]

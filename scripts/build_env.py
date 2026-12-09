@@ -9,6 +9,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -225,7 +226,8 @@ def prune_internal(internal_dir: Path) -> tuple[int, int]:
     return files, freed
 
 
-def _git_stamp_simple(root: Path, run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run) -> str:
+def git_stamp(root: Path, run: Callable[..., Any] = subprocess.run) -> str:
+    """Commit curto do repositorio, `.dirty` com alteracao local ou `sem-git`."""
     try:
         head = run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
         changed = run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
@@ -316,7 +318,7 @@ def preflight(
     target_dist = dist or (root / "build" / "exe" / "dist" / "listener-meet")
     if busy_msg := (running_fn or _default_running_check)(target_dist):
         return EXIT_STATE, [busy_msg], no_zip
-    stamp = (stamp_fn or _git_stamp_simple)(root)
+    stamp = (stamp_fn or git_stamp)(root)
     if stamp.endswith(".dirty") and not no_zip:
         return EXIT_STATE, ["build_env: mudancas locais sem commit; commite ou rode `gerar-exe.bat --no-zip`."], no_zip
     if stamp == "sem-git" and not no_zip:

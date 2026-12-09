@@ -21,6 +21,28 @@ from scripts.build_env import msvc_env as _msvc_env
 TAURI_BIN = "listener-meet-ui.exe"
 STORED_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".zip", ".whl", ".flac", ".mp3", ".mp4", ".woff2"})
 ZIP_LEVEL = 3
+UI_DIST_CACHE = "ui-dist-cache.json"
+UI_DIST_INPUTS = ("ui/index.html", "ui/overlay.html", "ui/package.json", "ui/package-lock.json", "ui/vite.config.ts")
+CLOSURE_PROBE = """
+import importlib, json, pkgutil, sys
+import listener
+failed = []
+for m in pkgutil.walk_packages(listener.__path__, "listener.", onerror=failed.append):
+    if not m.name.endswith("__main__"):
+        try:
+            importlib.import_module(m.name)
+        except Exception:
+            failed.append(m.name)
+for name in ("torch", "pyannote.audio", "faster_whisper", "ctranslate2", "onnxruntime", "google.genai", "openai", "anthropic"):
+    try:
+        importlib.import_module(name)
+    except Exception:
+        failed.append(name)
+from importlib.metadata import packages_distributions
+dists = packages_distributions()
+loaded = sorted({d for m in list(sys.modules) for d in dists.get(m.split(".")[0], [])})
+print(json.dumps({"dists": loaded, "failed": sorted(set(failed))}))
+"""
 
 
 def find_cargo() -> str:
@@ -131,21 +153,109 @@ def check_tauri_prereqs(root: Path) -> str | None:
     return None
 
 
-def build_tauri_shell(root: Path, out: Path) -> tuple[Path, float]:
+def tail_log(log_path: Path, *, limit: int = 40) -> str:
+    """Devolve as ultimas linhas de um arquivo de log para diagnostico rapido no stderr."""
+    if not log_path.is_file():
+        return ""
+    lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return "\n".join(lines[-limit:])
+
+
+def _run_logged(
+    cmd: Sequence[str],
+    *,
+    cwd: Path,
+    env: Mapping[str, str] | None = None,
+    log_path: Path | None = None,
+) -> None:
+    if log_path is None:
+        env_kw: dict[str, Any] = {"env": dict(env)} if env is not None else {}
+        subprocess.run(list(cmd), cwd=str(cwd), check=True, **env_kw)  # noqa: S603
+        return
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8", errors="replace") as handle:
+        handle.write(f"$ {' '.join(cmd)}\n")
+        res = subprocess.run(  # noqa: S603
+            list(cmd),
+            cwd=str(cwd),
+            env=dict(env) if env is not None else None,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    if res.returncode != 0:
+        if tail := tail_log(log_path):
+            print(tail, file=sys.stderr)
+        raise subprocess.CalledProcessError(res.returncode, list(cmd))
+
+
+def ui_dist_fingerprint(root: Path) -> str:
+    """Hash deterministico das entradas do frontend React/Vite para pular recompilacao identica."""
+    paths: set[Path] = set()
+    for rel in UI_DIST_INPUTS:
+        if (p := root / rel).is_file():
+            paths.add(p)
+    ui_dir = root / "ui"
+    if ui_dir.is_dir():
+        for pattern in ("tsconfig*.json", ".env*"):
+            paths.update(p for p in ui_dir.glob(pattern) if p.is_file())
+        for folder_name in ("src", "public"):
+            folder = ui_dir / folder_name
+            if folder.is_dir():
+                paths.update(p for p in folder.rglob("*") if p.is_file())
+    h = hashlib.sha256()
+    for path in sorted(paths, key=lambda p: p.relative_to(root).as_posix()):
+        rel_posix = path.relative_to(root).as_posix()
+        h.update(rel_posix.encode("utf-8"))
+        h.update(b"\0")
+        h.update(path.read_bytes())
+        h.update(b"\0")
+    return h.hexdigest()[:16]
+
+
+def ui_dist_up_to_date(root: Path, cache_path: Path, fingerprint: str) -> bool:
+    """True quando os artefatos `ui/dist/{index,overlay}.html` existem e batem com o ultimo hash."""
+    dist_dir = root / "ui" / "dist"
+    if not (dist_dir / "index.html").is_file() or not (dist_dir / "overlay.html").is_file():
+        return False
+    if not cache_path.is_file():
+        return False
+    with contextlib.suppress(OSError, ValueError):
+        cached = json.loads(cache_path.read_text(encoding="utf-8"))
+        return bool(cached.get("fingerprint") == fingerprint)
+    return False
+
+
+def _write_ui_dist_cache(cache_path: Path, fingerprint: str) -> None:
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps({"fingerprint": fingerprint}, ensure_ascii=False), encoding="utf-8")
+
+
+def build_tauri_shell(root: Path, out: Path, *, clean: bool = False, log_path: Path | None = None) -> tuple[Path, float]:
     """Compila frontend Vite (`ui/`) e casca Tauri release (`--features custom-protocol`); retorna `(exe, segundos)`."""
     t0 = time.perf_counter()
     if err := check_tauri_prereqs(root):
         raise FileNotFoundError(err)
     npm = find_npm()
     cargo = find_cargo()
-    subprocess.run([npm, "run", "build"], cwd=str(root / "ui"), check=True)  # noqa: S603
+    if log_path is not None:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text("", encoding="utf-8")
+    ui_cache = out / UI_DIST_CACHE
+    ui_fp = ui_dist_fingerprint(root)
+    if clean or not ui_dist_up_to_date(root, ui_cache, ui_fp):
+        _run_logged([npm, "run", "build"], cwd=root / "ui", log_path=log_path)
+        _write_ui_dist_cache(ui_cache, ui_fp)
     default_target = root / "ui" / "src-tauri" / "target"
     custom_target = not is_file_writable(default_target / "release" / TAURI_BIN)
     target_dir = (out / "tauri-target") if custom_target else default_target
     cmd = [cargo, "build", "--release", "--locked", "--features", "custom-protocol"]
     if custom_target:
         cmd.extend(["--target-dir", str(target_dir)])
-    subprocess.run(cmd, cwd=str(root / "ui" / "src-tauri"), env=msvc_env(), check=True)  # noqa: S603
+    _run_logged(cmd, cwd=root / "ui" / "src-tauri", env=msvc_env(), log_path=log_path)
     exe = target_dir / "release" / TAURI_BIN
     if not exe.is_file():
         raise FileNotFoundError(f"build_tauri: binário Tauri ausente após build ({exe.name})")
@@ -165,9 +275,13 @@ def _dist_version(name: str) -> str:
 
 
 def write_build_info(out: Path, dist: Path, exe_name: str, code: int, seconds: float, version: str, failed: list[str],
-                     stamp: str = "dev", pyi_s: float = 0.0, tauri_s: float = 0.0) -> dict[str, Any]:
+                     stamp: str = "dev", pyi_s: float = 0.0, tauri_s: float = 0.0,
+                     pruned_files: int = 0, pruned_mb: float = 0.0) -> dict[str, Any]:
     extra = {**folder_stats(dist), "pyinstaller_seconds": round(pyi_s, 1), "tauri_seconds": round(tauri_s, 1),
              "tauri_mb": round((dist / exe_name).stat().st_size / 1024 / 1024, 1)} if code == 0 and (dist / exe_name).exists() else {}
+    if code == 0 and pruned_files > 0:
+        extra["pruned_files"] = pruned_files
+        extra["pruned_mb"] = round(pruned_mb, 1)
     info: dict[str, Any] = {"exit": code, "seconds": round(seconds, 1), "version": version, "product_version": f"{version}+{stamp}",
                             "pyinstaller": _dist_version("pyinstaller"),
                             "hooks_contrib": _dist_version("pyinstaller-hooks-contrib"), "python": sys.version.split()[0],
@@ -176,18 +290,19 @@ def write_build_info(out: Path, dist: Path, exe_name: str, code: int, seconds: f
     return info
 
 
-def metadata_fingerprint(root: Path, metadata_names: Sequence[str], excludes: Sequence[str]) -> str:
-    """Hash da versão do Python, locks e lista de módulos de `listener/` para reusar `CLOSURE_PROBE` e cache incremental."""
+def metadata_fingerprint(
+    root: Path,
+    metadata_names: Sequence[str],
+    excludes: Sequence[str],
+    extra: Sequence[str] = (),
+) -> str:
+    """Hash da versao Python (major.minor), locks e configuracao do empacotamento para cache incremental."""
     h = hashlib.sha256()
-    h.update(f"{sys.version_info[:3]}|{tuple(metadata_names)}|{tuple(excludes)}".encode())
-    for rel in ("pyproject.toml", "requirements/windows.txt"):
+    h.update(f"{sys.version_info[:2]}|{tuple(metadata_names)}|{tuple(excludes)}|{tuple(extra)}".encode())
+    for rel in ("pyproject.toml", "requirements/windows.txt", "requirements/build-windows.txt"):
         p = root / rel
         if p.is_file():
             h.update(p.read_bytes())
-    pkg = root / "listener"
-    if pkg.is_dir():
-        mods = sorted(p.relative_to(root).as_posix() for p in pkg.rglob("*.py") if "__pycache__" not in p.parts)
-        h.update("\n".join(mods).encode("utf-8"))
     return h.hexdigest()[:16]
 
 
@@ -208,12 +323,19 @@ def write_metadata_cache(cache_path: Path, fingerprint: str, dists: Sequence[str
 
 
 def make_fast_zip(dist: Path, out: Path, name: str, version: str, *, level: int = ZIP_LEVEL) -> Path:
-    """Empacota `dist` com `dist.name` na raiz em nível 3 (~1,9x mais rápido), sem recomprimir `STORED_EXTS`."""
+    """Empacota `dist` com `dist.name` na raiz em nivel 3 de forma atomica (`.tmp` + `os.replace`)."""
     target = out / f"{name}-{version}-win64.zip"
+    tmp = target.with_suffix(".zip.tmp")
+    out.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in dist.rglob("*") if p.is_file())
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=level) as archive:
-        for path in files:
-            arcname = f"{dist.name}/{path.relative_to(dist).as_posix()}"
-            comp = zipfile.ZIP_STORED if path.suffix.lower() in STORED_EXTS else zipfile.ZIP_DEFLATED
-            archive.write(path, arcname, compress_type=comp)
+    try:
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=level) as archive:
+            for path in files:
+                arcname = f"{dist.name}/{path.relative_to(dist).as_posix()}"
+                comp = zipfile.ZIP_STORED if path.suffix.lower() in STORED_EXTS else zipfile.ZIP_DEFLATED
+                archive.write(path, arcname, compress_type=comp)
+        tmp.replace(target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return target

@@ -1,17 +1,6 @@
-"""Empacota o listener-meet em PASTA (F5.8/F6, D-069, D-126, D-156): `listener-meet.exe` (Tauri v2) +
-`listener-meet-core.exe` (PyInstaller `--onedir --windowed`), sem console e nunca `--onefile`.
-
-  .venv\\Scripts\\python.exe scripts\\build_exe.py [--zip] [--clean] [--low-priority]
-
-- Versão (D-081): `listener.__version__` nas propriedades e produto com commit (`0.26.0+hash`); carimbo em `build-stamp.txt`.
-- Desempenho (D-156): PyInstaller e Tauri v2 (`npm run build` + `cargo build --release`) em paralelo; cache incremental do
-  PyInstaller e de metadata (`metadata-cache.json`) quando lock e módulos não mudaram (`--clean` força rebuild); exclui GUI/dev
-  não usados; EcoQoS desligado por padrão (`--low-priority` em segundo plano); `--zip` em nível 3 sem recomprimir `STORED_EXTS`.
-- Recusa em duas camadas: `.exe` aberto recusa; pasta antiga vira `.old` e volta no `finally` se falhar ou cair (Ctrl+C).
-- Empacotamento: lançador em `build/exe/launcher/` (`--probe` chama `exe_probe.py`), submódulos de `listener`, dados de VAD/
-  pyannote/lightning, pacotes inteiros `av`/`filelock`/`pyannote.audio`, `truststore`, modo UTF-8 (`--python-option X utf8`),
-  ícone `ui/src-tauri/icons/icon.ico` e relatório em `build/exe/build-info.json`.
-"""
+"""Empacota listener-meet em PASTA (F5.8/F6/F6.16, D-069, D-126, D-156): `listener-meet.exe` (Tauri v2) +
+`listener-meet-core.exe` (PyInstaller `--onedir --windowed`), sidecar + UI em paralelo, cache incremental e logs
+em `build/exe/logs/`. Use `python scripts\\build_exe.py [--zip] [--clean] [--low-priority]`."""
 from __future__ import annotations
 
 import argparse
@@ -37,6 +26,7 @@ EXE = f"{NAME}.exe"
 CORE_NAME = "listener-meet-core"
 CORE_EXE = f"{CORE_NAME}.exe"
 DIST = OUT / "dist" / NAME
+HOOKS_DIR = ROOT / "scripts" / "pyinstaller_hooks"
 STAMP = "build-stamp.txt"                          # D-081: o commit do build, dentro do pacote `listener` (lido pelo Sobre)
 UNSHAREABLE = ("o zip é para compartilhar e precisa de um commit: commite as mudanças e gere de novo (o carimbo deu {stamp})")
 REFUSAL = ("feche o listener-meet; se já fechou, um processamento em segundo plano ainda roda: espere ou encerre pelo "
@@ -51,38 +41,17 @@ METADATA_SKIP = frozenset({"listener-meet"})       # a do próprio app (instalad
 # dados lidos em tempo de execução: o VAD (onnx) do faster-whisper, a configuração da telemetria do pyannote
 # (lida na importação) e o version.info do lightning
 DATA_PACKAGES = ("faster_whisper", "pyannote.audio", "lightning")
-# importações que a análise estática não vê: o PyAV importa submódulos Cython de dentro do C (`av._cyutil`); o filelock 4
-# importa por nome num `__getattr__` preguiçoso (`filelock._soft`); o pyannote.audio acha as classes pelo nome do YAML
-WHOLE_PACKAGES = ("av", "filelock", "pyannote.audio")
+# importações que a análise estática não vê: PyAV (`av._cyutil`), filelock (`filelock._soft`) e `pyannote.audio` (hook exclui `sample`)
+WHOLE_PACKAGES = ("av", "filelock")
 HIDDEN = ("truststore", "exe_probe")               # o truststore entra por nome (llm/registry.py); a sonda pelo lançador
-# salvaguarda contra fakes, toolkits GUI (impede hooks do matplotlib de puxar Tcl/Tk ~1.000 arquivos) e ferramentas dev
+# salvaguarda contra fakes, toolkits GUI (impede hooks do matplotlib de puxar Tcl/Tk), dev e torchcodec sem FFmpeg (D-025)
 EXCLUDES = ("tests", "PySide6", "shiboken6", "PyQt5", "PyQt6", "tkinter", "_tkinter", "turtle", "idlelib", "turtledemo",
-            "pytest", "_pytest", "pytest_xdist", "execnet", "mypy", "ruff", "IPython", "jupyter", "notebook", "lib2to3")
+            "pytest", "_pytest", "pytest_xdist", "execnet", "mypy", "ruff", "IPython", "jupyter", "notebook", "lib2to3",
+            "torchcodec", "pyannote.audio.sample")
 METADATA_CACHE = "metadata-cache.json"
 # o Python embutido ignora o `PYTHONUTF8` do `worker_env` (medido em 30/10: `utf8_mode` 0 no filho): o modo UTF-8 vai no
 # próprio executável, para o app e para todos os filhos, como os filhos do venv já rodam
 UTF8_OPTION = "X utf8"
-
-CLOSURE_PROBE = """
-import importlib, json, pkgutil, sys
-import listener
-failed = []
-for m in pkgutil.walk_packages(listener.__path__, "listener.", onerror=failed.append):
-    if not m.name.endswith("__main__"):
-        try:
-            importlib.import_module(m.name)
-        except Exception:
-            failed.append(m.name)
-for name in ("torch", "pyannote.audio", "faster_whisper", "ctranslate2", "onnxruntime", "google.genai", "openai", "anthropic"):
-    try:
-        importlib.import_module(name)
-    except Exception:
-        failed.append(name)
-from importlib.metadata import packages_distributions
-dists = packages_distributions()
-loaded = sorted({d for m in list(sys.modules) for d in dists.get(m.split(".")[0], [])})
-print(json.dumps({"dists": loaded, "failed": sorted(set(failed))}))
-"""
 LAUNCHER = '''"""Entrada do listener-meet.exe, gerada por scripts/build_exe.py (F5.8): o mesmo despacho de `python -m listener`;
 `--probe` roda a sonda do build (scripts/exe_probe.py)."""
 import sys
@@ -125,8 +94,9 @@ def pyinstaller_command(launcher: Path, icon: Path, version_file: Path, dists: S
     target_dist = distpath or (OUT / "work" / "pyinstaller-dist")
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", *(["--clean"] if clean else ()), "--onedir", "--windowed",
            f"--name={CORE_NAME}", f"--distpath={target_dist}", f"--workpath={OUT / 'work'}", f"--specpath={OUT}",
-           f"--paths={ROOT}", f"--paths={ROOT / 'scripts'}", f"--icon={icon}", f"--version-file={version_file}",
-           "--collect-submodules=listener", f"--python-option={UTF8_OPTION}", "--log-level=WARN"]
+           f"--paths={ROOT}", f"--paths={ROOT / 'scripts'}", f"--additional-hooks-dir={HOOKS_DIR}",
+           f"--icon={icon}", f"--version-file={version_file}", "--collect-submodules=listener",
+           f"--python-option={UTF8_OPTION}", "--log-level=WARN"]
     cmd += [f"--exclude-module={m}" for m in EXCLUDES]
     cmd += [f"--collect-data={p}" for p in DATA_PACKAGES]
     cmd += [f"--collect-submodules={p}" for p in WHOLE_PACKAGES]
@@ -138,18 +108,10 @@ def pyinstaller_command(launcher: Path, icon: Path, version_file: Path, dists: S
 
 
 def git_stamp(root: Path, run: Callable[..., Any] = subprocess.run) -> str:
-    """O commit do build (D-081): o hash curto, com `.dirty` se um arquivo rastreado mudou sem commit; "sem-git" fora de
-    um repositório ou sem o git no PATH."""
-    try:
-        head = run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
-        changed = run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"], capture_output=True,
-                      text=True, check=False)
-    except OSError:
-        return "sem-git"
-    commit = (head.stdout or "").strip()
-    if head.returncode != 0 or not commit:
-        return "sem-git"
-    return f"{commit}.dirty" if (changed.stdout or "").strip() else commit
+    """O commit do build (D-081): delega ao helper compartilhado em `scripts/build_env.py`."""
+    from scripts.build_env import git_stamp as _stamp
+
+    return _stamp(root, run)
 
 
 def make_zip(dist: Path, out: Path, version: str, *, level: int = 3) -> Path:
@@ -194,8 +156,7 @@ def move_aside(dist: Path) -> Path | None:
 
 
 def discard(path: Path) -> None:
-    """Tira uma pasta do caminho sem nunca deixar metade dela: primeiro a renomeação, que falha (OSError) com algo aberto lá
-    dentro e deixa a pasta inteira; só então o apagar, num nome que nada mais abre (a sobra de uma vez anterior sai antes)."""
+    """Renomeia antes de apagar para falhar inteiro caso algo esteja aberto."""
     doomed = path.with_name(path.name + ".apagar")
     if doomed.exists():
         shutil.rmtree(doomed, ignore_errors=True)
@@ -204,9 +165,7 @@ def discard(path: Path) -> None:
 
 
 def settle(dist: Path, old: Path | None, ok: bool) -> str | None:
-    """Depois do build, também quando ele cai (exceção, Ctrl+C: roda no `finally`): certo, o `.old` sai; com falha, a pasta
-    nova (incompleta) sai e a antiga volta. Devolve um aviso quando não deu (algo aberto numa delas), com as pastas inteiras
-    onde ficaram."""
+    """Limpa `.old` no sucesso ou restaura `.old` na falha."""
     if old is None:
         return None
     try:
@@ -224,19 +183,23 @@ def settle(dist: Path, old: Path | None, ok: bool) -> str | None:
 
 # ---------------------------------------------------------------- etapas com efeito
 def subprocess_env() -> dict[str, str]:
-    return dict(os.environ, PYTHONPATH=str(ROOT), PYANNOTE_METRICS_ENABLED="0", HF_HUB_OFFLINE="1", PYTHONUTF8="1")
+    warn = "ignore:.*libtorchcodec.*:UserWarning"
+    existing = os.environ.get("PYTHONWARNINGS", "").strip()
+    combined = f"{existing},{warn}" if existing else warn
+    return dict(os.environ, PYTHONPATH=str(ROOT), PYANNOTE_METRICS_ENABLED="0", HF_HUB_OFFLINE="1",
+                PYTHONUTF8="1", PYTHONWARNINGS=combined)
 
 
 def metadata_fingerprint(root: Path = ROOT) -> str:
     from scripts.build_tauri import metadata_fingerprint as _fp
 
-    return _fp(root, METADATA, EXCLUDES)
+    return _fp(root, METADATA, EXCLUDES, (*DATA_PACKAGES, *WHOLE_PACKAGES, *HIDDEN))
 
 
 def loaded_distributions(cache_path: Path | None = None, *, clean: bool = False,
                          probe: Callable[[], tuple[list[str], list[str]]] | None = None) -> tuple[list[str], list[str], bool]:
     """`METADATA` mais as distribuições carregadas pelo core, com cache em `build/exe/metadata-cache.json`."""
-    from scripts.build_tauri import read_metadata_cache, write_metadata_cache
+    from scripts.build_tauri import CLOSURE_PROBE, read_metadata_cache, write_metadata_cache
 
     fp = metadata_fingerprint()
     if cache_path is not None and not clean and (hit := read_metadata_cache(cache_path, fp)) is not None:
@@ -283,14 +246,20 @@ def prepare(version: str, stamp: str = "dev", clean: bool = False) -> Prepared:
     return Prepared(launcher, ICON, version_file, dists, failed, stamp_file, clean_needed=(clean or not hit))
 
 
-def folder_stats(folder: Path) -> dict[str, float]:
-    from scripts.build_tauri import folder_stats as _stats
+def run_pyinstaller(cmd: list[str], *, log_path: Path | None = None) -> int:
+    env = subprocess_env()
+    if log_path is None:
+        return subprocess.run(cmd, cwd=str(ROOT), env=env, check=False).returncode  # noqa: S603
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("w", encoding="utf-8", errors="replace") as handle:
+        res = subprocess.run(cmd, cwd=str(ROOT), env=env, stdout=handle, stderr=subprocess.STDOUT,  # noqa: S603
+                             text=True, encoding="utf-8", errors="replace", check=False)
+    if res.returncode != 0:
+        from scripts.build_tauri import tail_log
 
-    return _stats(folder)
-
-
-def run_pyinstaller(cmd: list[str]) -> int:
-    return subprocess.run(cmd, cwd=str(ROOT), check=False).returncode  # noqa: S603
+        if tail := tail_log(log_path):
+            print(tail, file=sys.stderr)
+    return res.returncode
 
 
 def refuse(message: str) -> int:
@@ -317,6 +286,33 @@ def _run_parallel(run: Callable[[list[str]], int], cmd: list[str],
         return code, pyi_s, tauri_exe, tauri_s
 
 
+def _make_runners(
+    run: Callable[[list[str]], int],
+    build_ui: Callable[[Path, Path], tuple[Path, float]] | None,
+    out: Path,
+    need_clean: bool,
+) -> tuple[Callable[[list[str]], int], Callable[[Path, Path], tuple[Path, float]]]:
+    run_step = (lambda c: run_pyinstaller(c, log_path=out / "logs" / "pyinstaller.log")) if run is run_pyinstaller else run
+    if build_ui is not None:
+        return run_step, build_ui
+    from scripts.build_tauri import build_tauri_shell
+
+    print("build_exe: compilando PyInstaller + Tauri v2 em paralelo (logs em build/exe/logs/)", flush=True)
+    return run_step, lambda r, o: build_tauri_shell(r, o, clean=need_clean, log_path=out / "logs" / "tauri.log")
+
+
+def _stage_dist(stage_core: Path, dist: Path, tauri_exe: Path | None) -> tuple[int, float]:
+    if not (stage_core / CORE_EXE).is_file() or tauri_exe is None or not tauri_exe.is_file():
+        return 0, 0.0
+    from scripts.build_env import prune_internal
+
+    pruned_files, pruned_bytes = prune_internal(stage_core / "_internal")
+    shutil.copy2(tauri_exe, stage_core / EXE)
+    dist.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(stage_core), str(dist))
+    return pruned_files, pruned_bytes / 1024 / 1024
+
+
 def build(version: str, dist: Path = DIST, out: Path = OUT, run: Callable[[list[str]], int] = run_pyinstaller,
           stamp: str = "dev", build_ui: Callable[[Path, Path], tuple[Path, float]] | None = None,
           *, clean: bool = False) -> int:
@@ -327,16 +323,13 @@ def build(version: str, dist: Path = DIST, out: Path = OUT, run: Callable[[list[
         old = move_aside(dist)
     except (InterruptedBuildError, OSError) as e:
         return refuse(str(e) if isinstance(e, InterruptedBuildError) else REFUSAL)
-    default_ui = build_ui is None
-    if build_ui is None:
-        from scripts.build_tauri import build_tauri_shell as build_ui
     stage_core = out / "work" / "pyinstaller-dist" / CORE_NAME
     shutil.rmtree(stage_core, ignore_errors=True)
     t0 = time.perf_counter()
-    code, ok, failed, pyi_s, tauri_s = 1, False, [], 0.0, 0.0
+    code, ok, failed, pyi_s, tauri_s, pruned_files, pruned_mb = 1, False, [], 0.0, 0.0, 0, 0.0
     try:
         prereq_err: str | None = None
-        if default_ui:
+        if build_ui is None:
             from scripts.build_tauri import check_tauri_prereqs
 
             prereq_err = check_tauri_prereqs(ROOT)
@@ -348,11 +341,10 @@ def build(version: str, dist: Path = DIST, out: Path = OUT, run: Callable[[list[
             need_clean = clean or bool(getattr(prepared, "clean_needed", False))
             cmd = pyinstaller_command(prepared.launcher, prepared.icon, prepared.version_file, prepared.dists,
                                       prepared.stamp_file, distpath=stage_core.parent, clean=need_clean)
-            code, pyi_s, tauri_exe, tauri_s = _run_parallel(run, cmd, build_ui, out)
-            if code == 0 and (stage_core / CORE_EXE).is_file() and tauri_exe is not None and tauri_exe.is_file():
-                shutil.copy2(tauri_exe, stage_core / EXE)
-                dist.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(stage_core), str(dist))
+            run_step, ui_step = _make_runners(run, build_ui, out, need_clean)
+            code, pyi_s, tauri_exe, tauri_s = _run_parallel(run_step, cmd, ui_step, out)
+            if code == 0:
+                pruned_files, pruned_mb = _stage_dist(stage_core, dist, tauri_exe)
             ok = code == 0 and (dist / EXE).is_file() and (dist / CORE_EXE).is_file()
     finally:
         shutil.rmtree(stage_core, ignore_errors=True)
@@ -361,7 +353,8 @@ def build(version: str, dist: Path = DIST, out: Path = OUT, run: Callable[[list[
     result = 0 if ok else (code or 1)
     from scripts.build_tauri import write_build_info
 
-    info = write_build_info(out, dist, EXE, result, time.perf_counter() - t0, version, failed, stamp, pyi_s, tauri_s)
+    info = write_build_info(out, dist, EXE, result, time.perf_counter() - t0, version, failed, stamp, pyi_s, tauri_s,
+                            pruned_files=pruned_files, pruned_mb=pruned_mb)
     print(json.dumps(info, ensure_ascii=False))
     return result
 
