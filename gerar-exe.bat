@@ -107,7 +107,7 @@ if "!NEED_PY!"=="1" (
 echo gerar-exe: [3/4] conferindo dependencias do front ^(ui\node_modules^)
 if "!NEED_UI!"=="1" (
     echo gerar-exe: instalando dependencias do front ^(npm ci --prefer-offline em ui\^)...
-    pushd ui
+    pushd ui || (set "CODE=1" & goto :fim)
     call npm ci --no-audit --no-fund --prefer-offline
     set "CODE=!errorlevel!"
     popd

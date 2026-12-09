@@ -230,12 +230,12 @@ def git_stamp(root: Path, run: Callable[..., Any] = subprocess.run) -> str:
     """Commit curto do repositorio, `.dirty` com alteracao local ou `sem-git`."""
     try:
         head = run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False)
+        commit = (head.stdout or "").strip()
+        if head.returncode != 0 or not commit:
+            return "sem-git"
         changed = run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
                       capture_output=True, text=True, check=False)
     except OSError:
-        return "sem-git"
-    commit = (head.stdout or "").strip()
-    if head.returncode != 0 or not commit:
         return "sem-git"
     return f"{commit}.dirty" if (changed.stdout or "").strip() else commit
 
@@ -256,13 +256,14 @@ def _default_running_check(dist: Path) -> str | None:
 
 
 def _missing_tool_messages(
-    py_version: tuple[int, ...],
+    py_version: Sequence[int] | None,
     npm_finder: Callable[[], str],
     cargo_finder: Callable[[], str],
     msvc_probe: Callable[[], tuple[dict[str, str], bool]],
 ) -> list[str]:
     missing: list[str] = []
-    if py_version[:2] < (3, 12):
+    ver = sys.version_info if py_version is None else py_version
+    if tuple(ver[:2]) < (3, 12):
         missing.append("Python 3.12+ ausente -> winget install Python.Python.3.12 (python.org/downloads)")
     for finder, hint in (
         (npm_finder, "Node.js / npm ausente -> winget install OpenJS.NodeJS.LTS (nodejs.org)"),
@@ -299,7 +300,7 @@ def preflight(
     *,
     no_zip: bool = False,
     dist: Path | None = None,
-    py_version: tuple[int, ...] = sys.version_info,
+    py_version: Sequence[int] | None = None,
     npm_finder: Callable[[], str] | None = None,
     cargo_finder: Callable[[], str] | None = None,
     msvc_probe: Callable[[], tuple[dict[str, str], bool]] | None = None,
