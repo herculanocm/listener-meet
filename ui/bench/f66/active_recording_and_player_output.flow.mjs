@@ -203,6 +203,10 @@ async function exercisePlayerSinkMenu(cdp, sessionId) {
 }
 
 async function exercisePlayerRebindTriggers(cdp, sessionId) {
+  await waitFor(
+    () => cdp.evalJs(sessionId, `(document.querySelector("audio")?.readyState ?? 0) >= 1`),
+    3000, "áudio pronto após retorno ao padrão",
+  );
   const beforeSse = await cdp.evalJs(sessionId, `(() => { const el = document.querySelector("audio"); el.playbackRate = 1.5; return window.__PLAYER_OUT_TEST__.loads; })()`);
   await publishBusEvent(cdp, sessionId, "devices.changed", { mics: 2, outputs: 2 });
   await waitFor(
@@ -225,7 +229,7 @@ async function verifyPlayerOutputSwitching(cdp, ctx) {
   const tab = await cdp.openTab(`${ctx.url}/#/meetings/1?token=${enc}`, 1100, 680);
   try {
     await waitFor(
-      () => cdp.evalJs(tab.sessionId, `Boolean(document.querySelector('[data-testid="player-output-btn"]')) && Boolean(document.querySelector("audio")?.src)`),
+      () => cdp.evalJs(tab.sessionId, `Boolean(document.querySelector('[data-testid="player-output-btn"]')) && Boolean(document.querySelector("audio")?.src) && (document.querySelector("audio")?.readyState ?? 0) >= 1`),
       5000, "PlayerDock e <audio> prontos",
     );
     await instrumentPlayerAudio(cdp, tab.sessionId);

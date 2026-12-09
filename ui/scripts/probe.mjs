@@ -234,7 +234,11 @@ async function runLayout(tmpBase, browserPath, sizeArg) {
     const reports = [];
     for (const route of ROUTES) {
       const tab = await cdp.openTab(`${svc.url}/${route}?token=${enc}`, w, h);
-      await new Promise((r) => setTimeout(r, 500));
+      const readySel = (route === "#/meetings/1" || route === "#/meeting/1") ? '[data-meeting-header="true"]' : "main, section, h1";
+      for (let t = 0; t < 40 && !(await cdp.evalJs(tab.sessionId, `Boolean(document.querySelector(${JSON.stringify(readySel)}))`)); t++) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      await new Promise((r) => setTimeout(r, 150));
       reports.push({ route, ...(await cdp.evalJs(tab.sessionId, LAYOUT_EXPR)) });
       await cdp.closeTab(tab.targetId);
     }

@@ -80,10 +80,12 @@ async function runMinutes500Step(cdp, sessionId) {
 }
 
 async function runDelete500Step(cdp, sessionId) {
-  await cdp.evalJs(sessionId, `window.confirm = () => true; document.querySelector('button[title="Mais ações"]')?.click();`);
+  await cdp.evalJs(sessionId, `document.querySelector('button[title="Mais ações"]')?.click();`);
   await waitFor(() => cdp.evalJs(sessionId, `Array.from(document.querySelectorAll("button")).some((b) => (b.textContent || "").includes("Excluir reunião"))`), 2000, "item Excluir reunião");
-  const t0 = Date.now();
   await cdp.evalJs(sessionId, `Array.from(document.querySelectorAll("button")).find((b) => (b.textContent || "").includes("Excluir reunião"))?.click()`);
+  await waitFor(() => cdp.evalJs(sessionId, `Boolean(document.querySelector('[data-testid="confirm-action-modal"] [data-confirm-accept="true"]'))`), 2000, "modal de confirmação de exclusão");
+  const t0 = Date.now();
+  await cdp.evalJs(sessionId, `document.querySelector('[data-testid="confirm-action-modal"] [data-confirm-accept="true"]')?.click()`);
   const res = await waitFor(
     () => cdp.evalJs(sessionId, `(() => {
       const el = document.querySelector('[data-testid="meeting-action-error"]');
