@@ -139,6 +139,12 @@ def test_list_meetings_uses_at_most_20_statements(svc: tuple[ServiceServer, Serv
         store.summaries.insert(SummaryInsert(
             mid, SummaryKind.PRE_SUMMARY, "{}", f"Pré-resumo {idx}", "gemini", "fake", "pre/1.0", jid, None, "pt-BR",
         ))
+        if idx in (0, 1):
+            store.screen.ensure_file(mid)
+            if idx == 0:
+                store.screen.insert_chunk(
+                    mid, idx=0, t_start_ms=0, t_end_ms=1000, frames=1, width=640, height=360, codec="h264", data=b"mp4",
+                )
         store.finish_meeting(mid, 2000, MeetingStatus.PROCESSED)
         mids.append(mid)
 
@@ -146,6 +152,7 @@ def test_list_meetings_uses_at_most_20_statements(svc: tuple[ServiceServer, Serv
         res = meetings_api.list_meetings(rt, {})
     assert res["total"] == 30 and len(queries) <= 20
     by_id = {m["id"]: m for m in res["meetings"]}
+    assert by_id[mids[0]]["has_screen"] is True and by_id[mids[1]]["has_screen"] is False
     assert by_id[mids[0]]["pending_voices"] == 1
     assert by_id[mids[1]]["pending_voices"] == 0
     assert by_id[mids[0]]["participants"] == ["Eu — Diretor", "Ana — Cargo do Dia"]

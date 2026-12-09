@@ -390,6 +390,8 @@ class ServiceRuntime:
         self.calls.shutdown()
         self.hotkeys.shutdown()
         self.screen.shutdown()
+        from . import meetings_bulk_api
+        meetings_bulk_api.stop_space_reclaim(self)
         self.bus.close()
         self.device_queue.stop()
         with suppress(Exception):

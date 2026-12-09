@@ -200,6 +200,12 @@ def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: 
         if method == "GET":
             return meetings_api.list_meetings(rt, query)
         raise KeyError("método não permitido")
+    if rest == ["bulk"]:
+        if method == "POST":
+            from . import meetings_bulk_api
+
+            return meetings_bulk_api.bulk_meetings_action(rt, body)
+        raise KeyError("método não permitido")
     mid = _parse_int(rest[0])
     if len(rest) == 1:
         if method == "GET":

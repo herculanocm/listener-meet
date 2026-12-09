@@ -7,14 +7,32 @@ contagens, nunca conteúdo visual.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from .core import Core, _now
 
+if TYPE_CHECKING:
+    from . import Store
+
 SCREEN_CHAPTERS_MAIN_VERSION = 15
 _META = "id, meeting_id, idx, t_ms, chunk_idx, width, height, diff_score, created_at"
+
+_LOCKS_GUARD = threading.Lock()
+_MEETING_LOCKS: dict[tuple[str, int], threading.Lock] = {}
+
+
+def meeting_lock(store: Store, meeting_id: int) -> threading.Lock:
+    """Lock único por `(banco, meeting_id)` para serializar extração de capítulos e exclusão da reunião/tela."""
+    key = (str(store.main_path), int(meeting_id))
+    with _LOCKS_GUARD:
+        lock = _MEETING_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _MEETING_LOCKS[key] = lock
+        return lock
 
 
 class ScreenChapterRow(TypedDict):
@@ -93,4 +111,4 @@ class ScreenChaptersRepo:
         return self.core.execute("DELETE FROM screen_chapters WHERE meeting_id = ?", (int(meeting_id),))
 
 
-__all__ = ["SCREEN_CHAPTERS_MAIN_VERSION", "ScreenChapterInsert", "ScreenChapterRow", "ScreenChaptersRepo"]
+__all__ = ["SCREEN_CHAPTERS_MAIN_VERSION", "ScreenChapterInsert", "ScreenChapterRow", "ScreenChaptersRepo", "meeting_lock"]

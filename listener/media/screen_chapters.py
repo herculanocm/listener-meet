@@ -9,7 +9,6 @@ dentro de `decode_segment` (nunca no nível do módulo nem em leituras já em ca
 from __future__ import annotations
 
 import io
-import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -19,7 +18,7 @@ from PIL import Image
 
 from ..log import get_logger
 from ..screen_rec.segment import decode_segment
-from ..store.screen_chapters import ScreenChapterInsert, ScreenChapterRow
+from ..store.screen_chapters import ScreenChapterInsert, ScreenChapterRow, meeting_lock
 
 if TYPE_CHECKING:
     from ..store import Store
@@ -35,20 +34,6 @@ THUMB_QUALITY = 78
 FRAME_MAX_SIDE = 1280
 FRAME_QUALITY = 82
 GRID_SIZE = (96, 54)
-
-_LOCKS_GUARD = threading.Lock()
-_MEETING_LOCKS: dict[tuple[str, int], threading.Lock] = {}
-
-
-def meeting_lock(store: Store, meeting_id: int) -> threading.Lock:
-    """Lock único por `(banco, meeting_id)` para serializar extração de capítulos e exclusão da tela."""
-    key = (str(store.main_path), int(meeting_id))
-    with _LOCKS_GUARD:
-        lock = _MEETING_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _MEETING_LOCKS[key] = lock
-        return lock
 
 
 @dataclass(slots=True)

@@ -1,16 +1,22 @@
 """Listagem em lote de reuniões do serviço local (extraído de `meetings_api.py`, F6.3 <= 20 SQL, F6.11 `series_id`)."""
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta
 from itertools import batched
 from typing import Any, cast
 
 from ..config.language import PT, default_language, output_code
+from ..log import get_logger
 from ..model import PIPELINE_JOB_KINDS, ClusterStatus, JobStatus, MeetingStatus, SummaryKind, SummaryStatus
+from ..store import space
 from ..store.jobs import ACTIVE
 from ..store.meetings import effective_title
 from ..store.segments import ClusterRow, resolve_person, role_of
 from .runtime import ServiceRuntime
+
+log = get_logger("service.meetings_list")
 
 PERIOD_DAYS = {"7d": 7, "30d": 30, "90d": 90}
 # Rótulo do cluster do canal L do usuário: o mesmo `pipeline.runner.USER_CLUSTER`, copiado para o serviço não importar
@@ -133,6 +139,33 @@ def _batch_participants(rt: ServiceRuntime, jobs_by_mid: dict[int, int | None],
     return {mid: list(names) for mid, names in seen.items()}
 
 
+def _batch_has_screen(rt: ServiceRuntime, meta_by_mid: dict[int, Any]) -> set[int]:
+    """Confere em lote quais reuniões têm pedaços reais de tela gravada (`screen_chunks`) agrupadas por arquivo."""
+    by_file: dict[str, list[int]] = {}
+    for mid, meta in meta_by_mid.items():
+        if raw := meta["screen_file"]:
+            by_file.setdefault(str(raw), []).append(mid)
+    if not by_file:
+        return set()
+    has_ids: set[int] = set()
+    for fname, file_mids in by_file.items():
+        path = rt.store.base_dir / fname
+        if not path.is_file():
+            continue
+        try:
+            with closing(space.open_audio(path, readonly=True)) as conn:
+                for part in batched(file_mids, 500):
+                    marks = ",".join("?" * len(part))
+                    rows = conn.execute(
+                        f"SELECT DISTINCT meeting_id FROM screen_chunks WHERE meeting_id IN ({marks})",  # noqa: S608
+                        part,
+                    ).fetchall()
+                    has_ids.update(int(r[0]) for r in rows)
+        except sqlite3.Error as exc:
+            log.warning("serviço: falha ao conferir pedaços de tela (%s)", type(exc).__name__)
+    return has_ids
+
+
 def list_meetings(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any]:
     """F6.3 (1A.2) + F6.11: lista reuniões em lote sem N+1 (<= 20 instruções SQL para 200 reuniões)."""
     selected = _filter_overview(rt, params)
@@ -143,6 +176,7 @@ def list_meetings(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any]:
     default_lang = default_language(rt.store)
     meta_sql = "SELECT id, platform, language, screen_file FROM meetings WHERE id IN ({marks})"
     meta_by_mid = {int(r["id"]): r for r in _query_in(rt, meta_sql, mids)}
+    has_screen_ids = _batch_has_screen(rt, meta_by_mid)
     jobs_by_mid = _batch_current_jobs(rt, rows)
     clusters_by_mid, pending_by_mid = _batch_clusters(rt, jobs_by_mid)
     participants_by_mid = _batch_participants(rt, jobs_by_mid, clusters_by_mid)
@@ -161,7 +195,7 @@ def list_meetings(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any]:
             "started_at": row.get("started_at"), "duration_ms": row.get("duration_ms"), "status": row.get("status"),
             "platform": meta["platform"] if meta else None, "language": lang, "cost_usd": float(row.get("cost_usd") or 0.0),
             "pending_voices": pending_by_mid.get(mid, 0), "participants": participants_by_mid.get(mid, []),
-            "has_screen": bool(meta["screen_file"]) if meta else False, "pre_summary": pre_by_mid.get(mid, ""),
+            "has_screen": mid in has_screen_ids, "pre_summary": pre_by_mid.get(mid, ""),
             "series_id": row.get("series_id"), "series_name": row.get("series_name"),
         })
     return {"meetings": items, "total": len(items)}

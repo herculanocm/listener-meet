@@ -154,27 +154,16 @@ def update_meeting(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) ->
     return get_meeting_detail(rt, meeting_id)
 
 
-def delete_meeting(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
-    from ..media.screen_chapters import meeting_lock
+def delete_meeting(rt: ServiceRuntime, meeting_id: int) -> Any:
+    from . import meetings_bulk_api
 
-    if rt.store.get_meeting(meeting_id) is None:
-        raise KeyError(f"reunião {meeting_id} não encontrada")
-    with meeting_lock(rt.store, meeting_id):
-        rt.store.delete_meeting(meeting_id)
-    rt.bus.publish("meetings.changed", {"deleted_id": meeting_id})
-    return {"deleted": True, "id": meeting_id}
+    return meetings_bulk_api.delete_single_meeting(rt, meeting_id)
 
 
-def delete_meeting_screen(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
-    from ..media.screen_chapters import meeting_lock
+def delete_meeting_screen(rt: ServiceRuntime, meeting_id: int) -> Any:
+    from . import meetings_bulk_api
 
-    if rt.store.get_meeting(meeting_id) is None:
-        raise KeyError(f"reunião {meeting_id} não encontrada")
-    with meeting_lock(rt.store, meeting_id):
-        res = rt.store.screen.delete_for_meeting(meeting_id)
-        rt.store.screen_chapters.delete_for_meeting(meeting_id)
-    rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
-    return {"deleted": True, "chunks": res.chunks, "bytes": res.data_bytes}
+    return meetings_bulk_api.delete_single_screen(rt, meeting_id)
 
 
 def get_transcript(rt: ServiceRuntime, meeting_id: int, params: dict[str, str]) -> dict[str, Any]:
