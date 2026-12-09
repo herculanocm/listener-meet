@@ -3,8 +3,8 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-12-08)
-- Versão 0.34.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+## Estado (2026-12-09)
+- Versão 0.35.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -18,11 +18,13 @@ Tamanho-alvo: 12 KB.
   `U-223`, [F6.12-reidentificacao-retroativa-e-saude-de-vozes.md](features/F6.12-reidentificacao-retroativa-e-saude-de-vozes.md)),
   F6.10 (`0.30.0`, `D-160`, `U-224`, [F6.10-modelos-de-ata.md](features/F6.10-modelos-de-ata.md)), F6.11 (`0.31.0`,
   `D-161`, `U-225`, [F6.11-series-e-projetos.md](features/F6.11-series-e-projetos.md)), F6.9 (`0.32.0`, `D-162`,
-  `U-226`, `U-227`, [F6.9-capitulos-e-contexto-visual-na-ata.md](features/F6.9-capitulos-e-contexto-visual-na-ata.md))
-  e F6.13 (`0.33.0`, `D-163`, `U-228`,
-  [F6.13-recorte-e-print-para-compartilhar.md](features/F6.13-recorte-e-print-para-compartilhar.md)) e F6.14 (`0.34.0`,
+  `U-226`, `U-227`, [F6.9-capitulos-e-contexto-visual-na-ata.md](features/F6.9-capitulos-e-contexto-visual-na-ata.md)),
+  F6.13 (`0.33.0`, `D-163`, `U-228`,
+  [F6.13-recorte-e-print-para-compartilhar.md](features/F6.13-recorte-e-print-para-compartilhar.md)), F6.14 (`0.34.0`,
   `D-166`, `D-167`, `U-229`, `U-230`,
-  [F6.14-nomes-curtos-apelidos-e-agrupamento.md](features/F6.14-nomes-curtos-apelidos-e-agrupamento.md)) implementadas
+  [F6.14-nomes-curtos-apelidos-e-agrupamento.md](features/F6.14-nomes-curtos-apelidos-e-agrupamento.md)) e F6.15 (`0.35.0`,
+  `D-168`, `U-231`, `U-232`,
+  [F6.15-acoes-em-massa-e-exclusao-reunioes.md](features/F6.15-acoes-em-massa-e-exclusao-reunioes.md)) implementadas
   (`CHANGELOG.md`).
   Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na
   `0.27.0` (`D-157`), preservando o esquema SQLite (`CP3`); F7 é futuro.
@@ -56,6 +58,16 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.15 (`0.35.0`, `D-168`, `U-231`, `U-232` — exclusão rápida e ações em massa na tela Reuniões, feito no WSL)**:
+  rodar `npm run typecheck`, `npm run build` e `npm run probe` em `ui/` (incluindo `layout 1100x680` e `640x480` com
+  `MeetingsBulkBar` visível) e a suíte completa `pytest -q --tudo -n 4 --dist loadgroup` no venv do Windows com
+  `Pillow` (especialmente `test_service_perf_queries.py` com `<= 20` SQL e `has_screen` em lote e
+  `test_service_api.py`). Na casca Tauri/WebView2 real, conferir: (a) lixeira rápida por linha na lista **Reuniões**
+  abrindo `ConfirmActionModal` com foco inicial em **"Cancelar"** (e o mesmo modal em `⋯ → Excluir reunião` dentro da
+  reunião aberta); (b) seleção múltipla (`Shift+Clique`, *"Selecionar todas"*, `Esc`/`Delete`) e barra com combo
+  **"Ações em massa"** (*Mover para série*, *Reprocessar*, *Apagar gravação de tela* e *Excluir*); (c) janela avulsa
+  `#/meeting/<id>` aberta durante lote fechando apenas quando excluída e sem gerar `GET` em outras reuniões; (d)
+  liberação de espaço em disco via `free_pending`.
 - **F6.14 (`0.34.0`, `D-166`, `D-167`, `U-229`, `U-230` — nomes curtos consistentes, apelidos e agrupamento na transcrição, feito no WSL)**:
   rodar `npm run typecheck`, `npm run build` e `npm run probe` em `ui/` (em especial `bench 1f`, `bench 1g`, `bench 1j`,
   `flows f67`, `flows f612`, `flows f613`, `layout 1100x680` e `640x480` com o formulário de pessoa aberto) e a suíte

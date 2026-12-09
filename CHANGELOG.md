@@ -3,6 +3,16 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.35.0 (2026-12-09)
+- `F6.15` (`D-168`, `U-231`, `U-232`): exclusão rápida por linha e ações em massa na tela **Reuniões** (sem migração de esquema `v16`):
+  - Backend & Serviço (`listener/store/screen_chapters.py`, `listener/media/screen_chapters.py`, `listener/service/{meetings_bulk_api,meetings_api,meetings_list,router,runtime}.py`):
+    - `meeting_lock` movido para `listener/store/screen_chapters.py` mantendo a exclusão livre de `PIL` (`CP15`); `DELETE /api/meetings/{id}` alinhado a `pipeline/delete.py` (recusa `gravando`/`pausada`/sessão ativa/`SAVING` com `HTTP 409`, cancela jobs e aguarda worker, preserva perfis de voz e custos, agenda `free_pending` em `_SpaceReclaimWorker` daemon encerrável em `shutdown`).
+    - Novo endpoint `POST /api/meetings/bulk` (`delete`, `set_series`, `reprocess`, `delete_screen`, `1..200` IDs deduplicados, processamento item a item com falhas parciais e 1 evento SSE coalescido) e `has_screen` real em `GET /api/meetings` via checagem em lote de `screen_chunks` agrupada por `screen_file` (`9` SQL para 30 reuniões).
+  - Interface (`ConfirmActionModal.tsx`, `MeetingsPage.tsx`, `ui/src/pages/meetings/*`, `ui/src/lib/meetingEvents.ts`, `ui/src/api/{client.ts,types/meetings.ts}`, `MeetingDetailContent.tsx`, `useMeetingActions.ts`, `useMeetingData.ts`, `useScreenPlayback.ts`, `MeetingExportMenu.tsx`, `PlayerDock.tsx`):
+    - `U-231`: checkbox por linha (`Shift+Clique`), lixeira rápida sem `<button>` aninhado, barra contextual com *"Selecionar todas (N)"* / *"Limpar"*, combo **"Ações em massa"**, atalho **"Excluir (N)"**, atalhos `Esc`/`Delete` e poda ao filtrar/buscar.
+    - `U-232`: `ConfirmActionModal` acessível com foco inicial em **"Cancelar"** substituindo `window.confirm` na lista e no detalhe da reunião; classificador `classifyMeetingsChanged` + `"series.changed"` em `SSE_EVENT_NAMES` evitando `GET` em outras janelas.
+  - Verificação (`0.35.0`, WSL): revisão independente (`research`, 2 rodadas: `pronto para validação`, 0 bloqueios / 0 `corrigir` após B1 e C1–C4), `ruff check .` 0, `mypy` Linux/win32 0 (`407` arquivos), `pytest` (`79 passed` incluindo Node v24 em `meetingEvents.ts` e privacidade em `tests/log_privacy.py`); validações de Windows (`npm run typecheck`/`build`/`probe`, testes com `PIL` e WebView2) registradas em `specs/backlog.md`.
+
 ## 0.34.0 (2026-12-08)
 - `F6.14` (`D-166`, `D-167`, `U-229`, `U-230`): nomes curtos consistentes, apelidos (`people.nickname`) e agrupamento visual na transcrição (esquema SQLite `v16`):
   - Esquema & Core (`listener/store/{schema,migrations,core,downgrade,people,db}.py`, `listener/pipeline/{voices,review_person,profile_ops}.py`):

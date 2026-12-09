@@ -225,6 +225,14 @@ as chamadas sem reunião.
   import circular; `TranscriptPanel.tsx` derivando `effectiveSpeakerFilter` no render + `useEffect` limpando filtro
   obsoleto para evitar flash de lista vazia e reativação tardia caso `"u:Voz N"` reapareça; paridade 1:1 mantida em
   `voices.py` e `speakerNames.ts` com `quals` atômicos.
+- **Exclusão rápida e ações em massa em Reuniões, F6.15 (0.35.0, D-168):** revisão independente (`research`,
+  2 rodadas: `pronto para validação`, 0 bloqueios / 0 `corrigir`); corrigido na 1ª rodada (`59ba4f7`): extração de
+  `ui/src/lib/meetingEvents.ts` (`classifyMeetingsChanged` + `isSeriesEventRelevant`) e `"series.changed"` em
+  `SSE_EVENT_NAMES`, eliminando `GET` em outras janelas em `useScreenPlayback.ts`, `MeetingExportMenu.tsx` e
+  `PlayerDock.tsx` (B1/C3), além de `_seed_perf_meeting` (C1), asserção real de `space.pending` (C2) e teste via Node
+  em `test_service_meetings_bulk.py` (C4). Aceitos: `meeting_lock` centralizado em `listener/store/screen_chapters.py`
+  (mantém exclusão livre de `PIL`); ordem `meeting_lock -> rt._lock`; `_SpaceReclaimWorker` com `permanent=True` em
+  `shutdown()`; `deleteTriggerRef` + `modalOpenFlag` em `MeetingsPage.tsx`.
 
 ## Vistos e deixados de fora
 Sem efeito no uso, ou decisão de UX: código morto e duplicado; arquivos acima de 400 linhas (dividir ao mexer); SQL
