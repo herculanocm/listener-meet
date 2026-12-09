@@ -58,35 +58,38 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
-- **F6.16 (`0.36.0`, `D-169` — otimização do build Windows / `gerar-exe.bat`, feito no WSL)**:
-  rodar `pytest -q --tudo -n 4 --dist loadgroup` no venv completo do Windows e executar `gerar-exe.bat` na máquina Windows
-  11 alvo (em repositório git limpo, em cópia `sem-git` estilo ZIP do GitHub e com `--no-zip`), confirmando: (a)
-  preflight sem travar e detecção de MSVC Build Tools/VS padrão sem depender de `ScopeCppSDK`; (b) ausência de
-  warning/traceback de `libtorchcodec` / `pyannote.audio.sample` no PyInstaller e logs separados em `build\exe\logs\`;
-  (c) `build\exe\dist\listener-meet\listener-meet-core.exe --probe` com `ok: true` após `prune_internal` e exclusão
-  de `torchcodec`; (d) tempo de build frio vs build incremental ao editar um `.py` em `listener/` (pular
-  `CLOSURE_PROBE` e Vite/Cargo desnecessários) e redução de tamanho em `_internal\`.
-- **F6.15 (`0.35.0`, `D-168`, `U-231`, `U-232` — exclusão rápida e ações em massa na tela Reuniões, feito no WSL)**:
-  rodar `npm run typecheck`, `npm run build` e `npm run probe` em `ui/` (incluindo `layout 1100x680` e `640x480` com
-  `MeetingsBulkBar` visível) e a suíte completa `pytest -q --tudo -n 4 --dist loadgroup` no venv do Windows com
-  `Pillow` (especialmente `test_service_perf_queries.py` com `<= 20` SQL e `has_screen` em lote e
-  `test_service_api.py`). Na casca Tauri/WebView2 real, conferir: (a) lixeira rápida por linha na lista **Reuniões**
+- **F6.16 (`0.36.0`, `D-169` — otimização do build Windows / `gerar-exe.bat`)**:
+  validado no Windows 11 (2026-12-09) `[fato]`: (a) build frio `gerar-exe.bat` (`f33e4f1`) `348,4 s` (`pyinstaller 332,1 s`,
+  `tauri 82,4 s`, zip `329,0 MB`) vs incremental `gerar-exe.bat --no-zip` em árvore `.dirty` (`2d1a641`) `292,2 s`
+  (`pyinstaller 287,3 s`, `tauri 1,5 s` pulando `pip`, `npm ci`, `CLOSURE_PROBE`, `--clean` e `npm run build`), `4.356`
+  arquivos / `797,0 MB`, `tauri_mb: 9,9 MB`, `pruned_files: 77` (`0,2 MB`), `metadata_probe_failed: []`; (b) `0` ocorrências
+  de `torchcodec` e `pyannote.audio.sample` em `build\exe\logs\pyinstaller.log` e logs isolados em `build\exe\logs\`;
+  (c) `preflight` em pasta `sem-git` retornando código `10` (`effective_no_zip: True`) e detecção MSVC via
+  `ScopeCppSDK`; (d) `build\exe\dist\listener-meet\listener-meet-core.exe --probe` com `ok: true` (`utf8_mode: 1`,
+  `child_utf8_mode: "1"`, `pyside6_in_build: false`, `tests_in_build: false`) e subida isolada `--service` sem `.venv`
+  respondendo `200` (`ok: true`) em `/api/status`; (e) suíte Python `1.456 passed, 10 skipped` (`100,44 s`), `ruff` +
+  `mypy` + `mypy --platform linux` limpos (`408` arquivos), `cargo test` `21 passed` (`15,50 s`), `npm run typecheck`,
+  `build` e sondas `probe.mjs` verdes. Falta apenas uso interativo de `listener-meet.exe` pelo dono (e eventual teste em
+  máquina com VS/Build Tools padrão sem `ScopeCppSDK`).
+- **F6.15 (`0.35.0`, `D-168`, `U-231`, `U-232` — exclusão rápida e ações em massa na tela Reuniões)**:
+  gates automatizados confirmados no Windows 11 (2026-12-09) `[fato]`: `npm run typecheck`, `npm run build`, `probe.mjs`
+  (`layout 1100x680`, `700x800`, `640x480` e `flows`, incluindo `f67` com `ConfirmActionModal`) e suíte completa
+  `pytest -q --tudo` (`1.456 passed, 10 skipped`) com `Pillow`. Na casca Tauri/WebView2 real, conferir: (a) lixeira rápida por linha na lista **Reuniões**
   abrindo `ConfirmActionModal` com foco inicial em **"Cancelar"** (e o mesmo modal em `⋯ → Excluir reunião` dentro da
   reunião aberta); (b) seleção múltipla (`Shift+Clique`, *"Selecionar todas"*, `Esc`/`Delete`) e barra com combo
   **"Ações em massa"** (*Mover para série*, *Reprocessar*, *Apagar gravação de tela* e *Excluir*); (c) janela avulsa
   `#/meeting/<id>` aberta durante lote fechando apenas quando excluída e sem gerar `GET` em outras reuniões; (d)
   liberação de espaço em disco via `free_pending`.
-- **F6.14 (`0.34.0`, `D-166`, `D-167`, `U-229`, `U-230` — nomes curtos consistentes, apelidos e agrupamento na transcrição, feito no WSL)**:
-  rodar `npm run typecheck`, `npm run build` e `npm run probe` em `ui/` (em especial `bench 1f`, `bench 1g`, `bench 1j`,
-  `flows f67`, `flows f612`, `flows f613`, `layout 1100x680` e `640x480` com o formulário de pessoa aberto) e a suíte
-  completa `pytest -q --tudo -n 4 --dist loadgroup` no venv do Windows (incluindo `PIL`/`av` reais em
-  `test_media_video_review.py` e `test_screen_chapters.py`). Na casca Tauri/WebView2 real, conferir: (a) agrupamento
+- **F6.14 (`0.34.0`, `D-166`, `D-167`, `U-229`, `U-230` — nomes curtos consistentes, apelidos e agrupamento na transcrição)**:
+  gates automatizados confirmados no Windows 11 (2026-12-09) `[fato]`: `npm run typecheck`, `npm run build`, `probe.mjs`
+  (`benches 0b..1k`, `flows 1e..f613`, `layout 1100x680`/`700x800`/`640x480`) e `pytest -q --tudo` (`1.456 passed, 10 skipped`)
+  com `PIL`/`av` reais. Na casca Tauri/WebView2 real, conferir: (a) agrupamento
   contínuo na Transcrição + barra de hover em falas continuadas curtas + reset automático do filtro de falante após
   confirmar `Voz N`; (b) Linha do tempo separando homônimos por pessoa e sem duplicar cargo; (c) Ações na reunião com
   dono curto + nome completo no hover (e página global **Ações** com nome completo); (d) campo *"Como chamar / Apelido"*
   em **Pessoas & Vozes** e no `InlineReviewPanel` refletindo na Transcrição, Linha do tempo, Ações e vídeo MP4.
-- **Chaves & Provedores — busca na API + Gemini 4 (`D-165`, feito no WSL)**: rodar `npm run typecheck`, `npm run build`
-  e `npm run probe` em `ui/` e a suíte inteira `pytest -q --tudo -n 4 --dist loadgroup` no venv completo do Windows;
+- **Chaves & Provedores — busca na API + Gemini 4 (`D-165`)**: gates automatizados confirmados no Windows 11 (2026-12-09)
+  `[fato]`: `npm run typecheck`, `npm run build`, `probe.mjs` e `pytest -q --tudo` (`1.456 passed, 10 skipped`);
   em **Configurações → Chaves & Provedores**, com a chave real do Google Gemini, clicar **"Buscar modelos"** e confirmar
   que toda a lista da API aparece agrupada no combo (incluindo `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`),
   testar a alternância para o fallback **"Digitar ID"** / **"Outro modelo (digitar ID)…"**, rodar **"Testar conexão"**
@@ -124,17 +127,15 @@ só o Windows confirma.
   **Próximo trecho**, **Apagar a tela desta reunião** (aba **Tela** some e volta a **Resumo & Ata**), botão **Tela
   cheia** nativo + saída por botão/`Esc` (inclusive em monitor 125 % / 150 %), aviso de codec `mpeg4` legado orientando
   `Exportar -> Vídeo MP4` (se houver gravação antiga) e ausência de cache em disco no WebView2 (`CP9`).
-- **Remoção ao vivo/sugestões (`0.27.0`, `D-157`)**: na máquina alvo, rodar `cargo test` em `ui/src-tauri/` (confirmando
-  `overlay_spec("drawer").is_err()` e `sync_recording_overlays(app, active, state)`), gravar na casca Tauri real
+- **Remoção ao vivo/sugestões (`0.27.0`, `D-157`)**: `cargo test` confirmado em `ui/src-tauri/` (`21 passed`, 2026-12-09 `[fato]`); na máquina alvo, gravar na casca Tauri real
   confirmando que apenas a Ilha abre (sem `drawer`), bandeja/`toast`/`call-prompt` funcionam normalmente, e testar
   `"Preparar busca local"` (`--prepare-rag`) em `Configurações -> Busca & Banco` confirmando progresso SSE, `.ready` e
   `listener-prepare.log` separado de `listener.log`.
-- **Lote W3 (`0.26.0`, `D-155`, remoção do PySide6)**: na máquina alvo (Core Ultra 5 235U), limpar/recriar `.venv` pelo
-  novo `requirements/windows.txt` (sem `PySide6`, `shiboken6`, `pytest-qt`), rodar `cargo test`, gerar o pacote
-  `scripts/build_exe.py --zip` após OK do dono, conferir `listener-meet-core.exe --probe` (`ok: true`,
-  `pyside6_in_build: false`, `tests_in_build: false`), testar a subida isolada de `listener-meet.exe` sem `.venv` e
-  validar `scripts/perf/common.py::cpu_mask()`/`pin_p_cores()` na CPU híbrida P/E (e opcionalmente
-  `scripts/probe_f527.py --encode --minutes 1`).
+- **Lote W3 (`0.26.0`, `D-155`, remoção do PySide6)**: na máquina alvo (Core Ultra 5 235U), `cargo test` (`21 passed`),
+  `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e subida isolada de
+  `listener-meet-core.exe --service` (`200 ok`) confirmados em 2026-12-09 `[fato]`. Resta testar a subida isolada
+  completa da casca `listener-meet.exe` sem `.venv`, validar `scripts/perf/common.py::cpu_mask()`/`pin_p_cores()` na CPU
+  híbrida P/E (e opcionalmente `scripts/probe_f527.py --encode --minutes 1`).
 - **F6.7 (`0.25.0`, `D-153`, `D-154`, `U-220`, `U-221`)**: na máquina alvo com a casca Tauri/WebView2 real, rodar
   `cargo test` (em `ui/src-tauri/`) e conferir: (a) redimensionamento da ilha ao exibir `IslandActionError` sem cortar
   `"Tentar de novo"` nem vazar transparência; (b) sincronização `<= 1 s` entre janela principal e janela avulsa
@@ -282,9 +283,6 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - O `tests/hang_guard.py` não cobre o controlador do xdist: worker caído ainda trava a rodada.
 - `tauri_probe.py`: erro passageiro `0x800700AA` do WebView2 ao reusar a pasta `wv2` entre as duas sessões (1 vez em
   mais de 35 execuções); se voltar, uma pasta por sessão.
-- `ui/scripts/probe.mjs` (`runLayout`): usa atraso fixo de `500 ms` após `openTab`; em máquina carregada ao fim de
-  `probe.mjs all`, `#/meetings/1` a `640x480` pode não ter terminado o fetch inicial (passa isoladamente). Trocar por
-  espera explícita de `[data-meeting-header]` ao mexer em `probe.mjs`.
 - Serviço, só visto com filhos de teste que caem na hora: na tela, o `EXIT` que chega antes de a sessão ser registrada
   é ignorado (`listener/service/screen_controller.py`).
 
