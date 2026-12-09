@@ -25,6 +25,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from importlib import metadata
@@ -281,7 +282,36 @@ def _announce(store: Store, light: bool) -> None:
     log_versions({"papel": "worker-llm" if light else "worker", "pid": str(os.getpid()), **versions})   # D-092: sem a pasta
 
 
-def _serve(store: Store, once: bool, idle_exit_s: float, poll_s: float, light: bool = False) -> int:
+def _service_alive_check() -> Callable[[], bool] | None:
+    lock_name = os.environ.get(process.SERVICE_LOCK_ENV, "").strip()
+    if not lock_name:
+        return None
+    try:
+        from ..platform import get_platform
+
+        plat = get_platform()
+    except NotImplementedError:
+        return None
+
+    def _alive() -> bool:
+        try:
+            return bool(plat.instance_exists(lock_name))
+        except Exception:
+            return True
+
+    return _alive
+
+
+def _service_exited(check: Callable[[], bool] | None) -> bool:
+    if check is None:
+        return False
+    try:
+        return not bool(check())
+    except Exception:
+        return False
+
+
+def _setup_worker_process(store: Store, light: bool) -> tuple[Any, Any, Any]:
     _announce(store, light)
     lower, memory, spawn, set_priority = _platform_hooks()
     log.info("prioridade baixa: %s", "ok" if lower() else "não aplicada")
@@ -291,16 +321,21 @@ def _serve(store: Store, once: bool, idle_exit_s: float, poll_s: float, light: b
         from ..llm import local_embed
 
         local_embed.configure(LOCAL_EMBED_THREADS)
+    return memory, spawn, set_priority
+
+
+def _serve(store: Store, once: bool, idle_exit_s: float, poll_s: float, light: bool = False, *,
+           service_alive: Callable[[], bool] | None = None) -> int:
+    memory, spawn, set_priority = _setup_worker_process(store, light)
     kinds = LIGHT_JOB_KINDS if light else HEAVY_JOB_KINDS
     held = _Deps(os.environ.get("LISTENER_PIPELINE", "").lower() == "fake")
+    alive_check = service_alive if service_alive is not None else _service_alive_check()
     idle_since: float | None = None
     released = False
     processed = 0
     while True:
-        # a espera é lida antes do claim: um `index` que vença entre as duas consultas é pego pelo próprio claim (com o claim
-        # primeiro, ele vencia no meio, nem esperava nem era pego, e o leve saía ocioso com ele pendente)
+        # a espera é lida antes do claim para que um `index` que vença no meio não deixe o leve sair ocioso
         waiting = light and bool(store.jobs.delayed(kinds))
-        # PF-20: o snapshot (no leve, o `LlmJobConfig` inteiro) só é montado quando há um pendente da classe a pegar
         job = store.jobs.claim(os.getpid(), functools.partial(llm_snapshot if light else config_snapshot, store), kinds=kinds)
         if job is not None:
             idle_since, released = None, False
@@ -313,14 +348,15 @@ def _serve(store: Store, once: bool, idle_exit_s: float, poll_s: float, light: b
             if once:
                 break
             continue
-        if once:
-            break
-        if light and _light_idle(store):                           # PF-20: o e5 solto aos 120 s; sai se o esquema mudou
+        if once or (light and _light_idle(store)):
             break
         if waiting:                                                # há `index` esperando a edição assentar (R5-07): fica
             idle_since = None
             time.sleep(poll_s)
             continue
+        if _service_exited(alive_check):
+            log.info("worker: serviço encerrado e fila vazia; encerrando (%d job(s) processado(s))", processed)
+            break
         now = time.monotonic()
         idle_since = idle_since if idle_since is not None else now
         if now - idle_since >= idle_exit_s:

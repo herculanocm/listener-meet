@@ -65,6 +65,16 @@ def enqueue_leftovers(rt: ServiceRuntime) -> int:
     return count
 
 
+def _worker_env_for(rt: ServiceRuntime, *, light: bool) -> dict[str, str]:
+    from .recovery import service_lock_name
+
+    env = process.worker_env(1 if light else rt.store.get(SPECS["pipeline.torch_threads"]))
+    lock_name = service_lock_name(rt.store.base_dir)
+    if rt.platform.instance_exists(lock_name):
+        env[process.SERVICE_LOCK_ENV] = lock_name
+    return env
+
+
 def launch_worker(rt: ServiceRuntime, *, light: bool = False, force: bool = False) -> bool:
     kinds = LIGHT_JOB_KINDS if light else HEAVY_JOB_KINDS
     active = rt.store.jobs.active(kinds=kinds, due_only=True)
@@ -79,7 +89,7 @@ def launch_worker(rt: ServiceRuntime, *, light: bool = False, force: bool = Fals
     try:
         pid = rt.platform.spawn_detached(
             process.worker_command(light=light, db_dir=rt.store.base_dir),
-            process.worker_env(1 if light else rt.store.get(SPECS["pipeline.torch_threads"])),
+            _worker_env_for(rt, light=light),
         )
     except Exception as e:
         log.warning("serviço: worker%s não lançado: %s", " leve" if light else "", e)

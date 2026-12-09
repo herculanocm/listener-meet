@@ -13,7 +13,7 @@ from typing import Any
 
 from listener.model import AppState, JobKind, JobStatus, MeetingStatus
 from listener.platform.common import process
-from listener.service import EventBus, ServiceRuntime, ServiceServer, queue_ops
+from listener.service import EventBus, ServiceRuntime, ServiceServer, queue_ops, recovery
 from listener.store import Store
 from tests.fake_platform import FakePlatform
 
@@ -274,3 +274,22 @@ def test_end_to_end_real_worker_subprocess_processes_voices(tmp_path: Path) -> N
                     except subprocess.TimeoutExpired:
                         p.kill()
                         p.wait(timeout=5)
+
+
+def test_launch_worker_passes_service_lock_env_only_when_service_lock_exists(store: Store, tmp_path: Path) -> None:
+    store.upsert_me("Ana")
+    mid = store.create_meeting("Com ou sem trava", "teams", None, None)
+    store.finish_meeting(mid, 1000, MeetingStatus.RECORDED)
+    store.jobs.enqueue(mid)
+    lock_name = recovery.service_lock_name(store.base_dir)
+    plat = FakePlatform(tmp_path / "plat")
+    rt = ServiceRuntime(store, plat)
+    try:
+        assert rt.launch_worker(light=False, force=True) is True
+        assert process.SERVICE_LOCK_ENV not in plat.spawned[-1][1]
+
+        plat.existing_instances.add(lock_name)
+        assert rt.launch_worker(light=False, force=True) is True
+        assert plat.spawned[-1][1].get(process.SERVICE_LOCK_ENV) == lock_name
+    finally:
+        rt.shutdown()

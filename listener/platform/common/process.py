@@ -18,6 +18,7 @@ LIGHT_FLAG = "--light"           # F3: worker leve (só jobs `llm`, sem torch)
 PREPARE_RAG_FLAG = "--prepare-rag"  # F5.1 (D-157): preparo do modelo e5-small da busca local
 SCREEN_FLAG = "--screen"         # F5.27: o filho da gravação da tela, preso à tela da reunião
 OPEN_FLAG = "--open"             # F5.13: a tela pedida ao app (o ícone fixado, o Jump List)
+SERVICE_LOCK_ENV = "LISTENER_SERVICE_LOCK"
 
 
 def worker_command(light: bool = False, db_dir: str | Path | None = None) -> list[str]:

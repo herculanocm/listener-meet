@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -267,3 +268,48 @@ def test_a_failure_after_the_runner_never_overwrites_a_finished_job(store, monke
     assert worker._serve(store, once=False, idle_exit_s=0.0, poll_s=0.0, light=False) == 0
     row = store.jobs.get(job)
     assert row["status"] == JobStatus.DONE and row["attempts"] == 0 and row["error"] is None
+
+
+def test_idle_worker_exits_immediately_when_service_is_gone(store: Store) -> None:
+    from listener.pipeline import worker
+
+    t0 = time.monotonic()
+    rc = worker._serve(store, once=False, idle_exit_s=600.0, poll_s=0.01, light=True, service_alive=lambda: False)
+    assert rc == 0
+    assert time.monotonic() - t0 < 1.0
+
+
+def test_idle_worker_finishes_pending_job_then_exits_when_service_is_gone(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    from listener.model import JobKind
+    from listener.pipeline import worker
+
+    mid = store.create_meeting("Sair apos fila", None, None, None)
+    store.finish_meeting(mid, 1000)
+    jid = store.jobs.enqueue(mid, JobKind.LLM, {"tasks": ["minutes"]})
+    monkeypatch.setattr(worker, "run_light_job", lambda st, job: (st.jobs.finish(int(job["id"]), JobStatus.DONE), JobStatus.DONE)[1])
+
+    t0 = time.monotonic()
+    rc = worker._serve(store, once=False, idle_exit_s=600.0, poll_s=0.01, light=True, service_alive=lambda: False)
+    assert rc == 0
+    assert time.monotonic() - t0 < 1.0
+    row = store.jobs.get(jid)
+    assert row is not None and row["status"] == JobStatus.DONE
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="mutex Win32")
+def test_real_light_worker_subprocess_exits_when_service_lock_absent(tmp_path: Path) -> None:
+    db_dir = tmp_path / "db"
+    with Store(db_dir) as store:
+        store.upsert_me("Ana")
+    env = {
+        **os.environ,
+        "LISTENER_LLM": "fake",
+        process.SERVICE_LOCK_ENV: f"listener-meet-svc-test-absent-{os.getpid()}",
+    }
+    t0 = time.monotonic()
+    proc = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "listener", "--worker", "--light", "--db", str(db_dir), "--idle-exit", "60", "--poll", "0.1"],
+        env=env, capture_output=True, text=True, timeout=15, check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert time.monotonic() - t0 < 5.0
