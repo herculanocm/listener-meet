@@ -44,13 +44,15 @@ function PreflightContent({
           onRefresh={() => void dev.loadDevices()}
         />
         <ContextAndLiveColumn
-          title={form.title} isAutoTitle={form.isAutoTitle} windowTitleChip={form.windowTitleChip}
+          title={form.title} isAutoTitle={form.isAutoTitle} autoTitleSource={form.titleAutoSource}
+          windowTitleChip={form.windowTitleChip} calendar={form.calendar}
           participants={form.participants} goal={form.goal} language={form.language}
           minutesTemplate={form.minutesTemplate} series={series} seriesId={form.seriesId}
           glossary={form.glossary} briefing={form.briefing} glossaryBusy={form.glossaryBusy} glossaryStatus={form.glossaryStatus}
           inRoom={form.inRoom} monitors={dev.devices.monitors} recordScreen={form.recordScreen}
           monitorKey={dev.monitorKey} active={!recording.active}
-          onChangeTitle={form.setTitle} onClearAutoTitle={form.clearAutoTitle} onApplyWindowTitle={form.applyWindowTitleChip}
+          onChangeTitle={form.setTitle} onClearAutoTitle={form.clearAutoTitle}
+          onApplyWindowTitle={form.applyWindowTitleChip} onApplyCalendarEvent={form.applyCalendarEvent}
           onChangeParticipants={form.setParticipants} onChangeGoal={form.setGoal}
           onChangeLanguage={form.setLanguage} onChangeMinutesTemplate={form.setMinutesTemplate}
           onSelectSeries={form.selectSeries} onSeriesCreated={onSeriesCreated} onChangeGlossary={form.setGlossary}
@@ -94,7 +96,7 @@ export function PreflightPage({
   const form = usePreflightForm({
     micId: dev.micId, sourceKind: dev.sourceKind, sourcePid: dev.sourcePid,
     sourceExe: dev.sourceExe, sourceLabel: dev.sourceLabel, monitorKey: dev.monitorKey,
-    apps: dev.devices.apps, series, onRecordingChange, onApplyPresetDevices: applyPresetDevices,
+    calendarActive: !recording.active, apps: dev.devices.apps, series, onRecordingChange, onApplyPresetDevices: applyPresetDevices,
   });
 
   if (recording.active) {

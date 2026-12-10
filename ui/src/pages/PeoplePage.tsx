@@ -1,5 +1,7 @@
-import { Sparkles, UserPlus } from "lucide-react";
+import { useState } from "react";
+import { Download, Sparkles, UserPlus } from "lucide-react";
 import type { MeetingItem, PersonItem } from "../api/types";
+import { ContactsSyncModal } from "../components/ContactsSyncModal";
 import { EnrollRangeModal } from "../components/EnrollRangeModal";
 import { Button, InlineError } from "../components/Primitives";
 import { RetroactiveVoiceModal } from "../components/RetroactiveVoiceModal";
@@ -22,11 +24,12 @@ interface PeopleHeaderProps {
   unknownCount: number;
   unknownLoaded: boolean;
   onSelectTab: (next: "profiles" | "unknown") => void;
+  onSyncContacts: () => void;
   onRetroactive: () => void;
   onNewPerson: () => void;
 }
 
-function PeopleHeader({ tab, peopleCount, unknownCount, unknownLoaded, onSelectTab, onRetroactive, onNewPerson }: PeopleHeaderProps) {
+function PeopleHeader({ tab, peopleCount, unknownCount, unknownLoaded, onSelectTab, onSyncContacts, onRetroactive, onNewPerson }: PeopleHeaderProps) {
   const tabCls = (active: boolean) =>
     `rounded-[4px] px-3 py-1 font-medium cursor-pointer ${active ? "bg-[var(--bg-selected)] text-[var(--accent)]" : "text-[var(--text-secondary)]"}`;
   return (
@@ -46,6 +49,9 @@ function PeopleHeader({ tab, peopleCount, unknownCount, unknownLoaded, onSelectT
             {unknownLoaded ? `Vozes desconhecidas (${unknownCount})` : "Vozes desconhecidas"}
           </button>
         </div>
+        <Button variant="secondary" data-testid="contacts-sync-open-btn" onClick={onSyncContacts}>
+          <Download className="h-4 w-4" /> Importar / Sincronizar
+        </Button>
         <Button variant="secondary" data-testid="retroactive-open-btn" onClick={onRetroactive}>
           <Sparkles className="h-4 w-4" /> Reaplicar vozes
         </Button>
@@ -163,14 +169,25 @@ function PeopleTabContent({
 function PeopleModals({
   st,
   meetings,
+  syncOpen,
+  onCloseSync,
   onOpenMeeting,
 }: {
   st: ReturnType<typeof usePeopleData>;
   meetings?: MeetingItem[];
+  syncOpen: boolean;
+  onCloseSync: () => void;
   onOpenMeeting: (id: number) => void;
 }) {
   return (
     <>
+      {syncOpen && (
+        <ContactsSyncModal
+          open={syncOpen}
+          onClose={onCloseSync}
+          onDone={(msg) => { onCloseSync(); st.setNotice(msg); st.notifyMutation(); }}
+        />
+      )}
       {st.retroOpen && (
         <RetroactiveVoiceModal
           onOpenMeeting={onOpenMeeting}
@@ -212,6 +229,7 @@ export function PeoplePage({
   onOpenMeeting: (meetingId: number) => void;
 }) {
   const st = usePeopleData(people, onChanged);
+  const [syncOpen, setSyncOpen] = useState(false);
 
   return (
     <div className="mx-auto w-full max-w-[1200px] space-y-4 p-4">
@@ -221,6 +239,7 @@ export function PeoplePage({
         unknownCount={st.unknownGroups.length}
         unknownLoaded={st.unknownLoaded}
         onSelectTab={st.setTab}
+        onSyncContacts={() => setSyncOpen(true)}
         onRetroactive={() => st.setRetroOpen(true)}
         onNewPerson={() => {
           st.setEditing(null);
@@ -237,7 +256,7 @@ export function PeoplePage({
           Os perfis de voz usam embeddings locais do motor pyannote (CP5), armazenados apenas no SQLite do aplicativo e refinados a cada confirmação.
         </p>
       </details>
-      <PeopleModals st={st} meetings={meetings} onOpenMeeting={onOpenMeeting} />
+      <PeopleModals st={st} meetings={meetings} syncOpen={syncOpen} onCloseSync={() => setSyncOpen(false)} onOpenMeeting={onOpenMeeting} />
     </div>
   );
 }

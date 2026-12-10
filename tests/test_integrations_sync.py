@@ -132,6 +132,9 @@ def test_import_local_csv_vcard_and_power_automate_json(tmp_path: Path) -> None:
     contacts_csv = parse_contacts_csv(csv_semicolon)
     assert contacts_csv == [ExternalContact("João Silva", "joao@acme.com", "Tech Lead", "ACME", "csv")]
 
+    csv_outlook = b"Display Name,Email Address,Job Title,Company\nBruno Novo,bruno@acme.com,Arquiteto,ACME\n"
+    assert parse_contacts_csv(csv_outlook) == [ExternalContact("Bruno Novo", "bruno@acme.com", "Arquiteto", "ACME", "csv")]
+
     vcf_bytes = (
         b"BEGIN:VCARD\r\nFN:Maria Clara\r\nEMAIL;TYPE=WORK:maria@acme.com\r\nTITLE:Head de Dados\r\nORG:ACME;BI\r\nEND:VCARD\r\n"
     )

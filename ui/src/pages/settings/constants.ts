@@ -7,11 +7,13 @@ import {
   Keyboard,
   Mic,
   Palette,
+  Plug,
   Sparkles,
 } from "lucide-react";
 
 export const SETTINGS_CATEGORIES = [
   { id: "keys", label: "Chaves & Provedores", icon: KeyRound },
+  { id: "integrations", label: "Integrações", icon: Plug },
   { id: "appearance", label: "Aparência & Idioma", icon: Palette },
   { id: "capture", label: "Captura & Tela", icon: Mic },
   { id: "hotkeys", label: "Atalhos globais", icon: Keyboard },

@@ -1,8 +1,12 @@
 // Rascunho em memória do Pré-voo: preserva campos ao trocar de seção no Workspace sem gravar em disco (F6.7, CP3, CP9)
+export type AutoTitleSource = "window" | "calendar";
+
 export interface PreflightDraftState {
   title: string;
   titleAutoValue: string | null;
+  titleAutoSource: AutoTitleSource | null;
   participants: string;
+  participantsAutoValue: string | null;
   goal: string;
   glossary: string;
   language: string;
@@ -22,7 +26,9 @@ function emptyDraft(): PreflightDraftState {
   return {
     title: "",
     titleAutoValue: null,
+    titleAutoSource: null,
     participants: "",
+    participantsAutoValue: null,
     goal: "",
     glossary: "",
     language: "pt-BR",

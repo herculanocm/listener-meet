@@ -37,7 +37,7 @@ POWER_AUTOMATE_TEMPLATE = json.dumps(
 )
 
 _NAME_COLS = ("name", "nome", "nome completo", "displayname", "display name", "givenname", "fn")
-_EMAIL_COLS = ("email", "e-mail", "mail", "userprincipalname", "emailaddress", "address")
+_EMAIL_COLS = ("email", "e-mail", "mail", "userprincipalname", "emailaddress", "email address", "e-mail address", "address")
 _ROLE_COLS = ("role", "cargo", "jobtitle", "job title", "title", "titulo", "título", "department", "departamento")
 _COMPANY_COLS = ("company", "empresa", "companyname", "company name", "organization", "org", "departamento", "department")
 

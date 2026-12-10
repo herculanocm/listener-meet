@@ -7,6 +7,7 @@ import { Badge, Button, InlineError, Skeleton } from "../components/Primitives";
 import { formatActionError } from "../lib/actionError";
 import { applyTheme } from "../lib/format";
 import { SETTINGS_CATEGORIES } from "./settings/constants";
+import { IntegrationsSection } from "./settings/IntegrationsSection";
 import { KeysSection } from "./settings/KeysSection";
 import { PreferencesCard } from "./settings/PreferencesCard";
 import { PromptsSection } from "./settings/PromptsSection";
@@ -145,6 +146,9 @@ function SettingsContentBody(p: SettingsBodyProps) {
   return (
     <>
       {!isSearch && p.cat === "keys" && <KeysSection providers={p.bundle.providers} hfToken={p.hfToken} onHfTokenChange={p.onHfTokenChange} onReload={p.onReload} />}
+      {!isSearch && p.cat === "integrations" && (
+        <IntegrationsSection draft={p.draft} onDraftChange={p.onDraftChange} onReload={p.onReload} onFlash={p.onFlash} />
+      )}
       {!isSearch && p.cat === "prompts" && (
         <PromptsSection
           prompts={p.bundle.prompts}
@@ -161,7 +165,7 @@ function SettingsContentBody(p: SettingsBodyProps) {
       {!isSearch && p.cat === "search" && <ModelsCard focus="rag" />}
       {!isSearch && p.cat === "search" && <StorageSection storage={p.bundle.storage} />}
       {!isSearch && p.cat === "about" && p.about && <AboutSection about={p.about} />}
-      {p.filteredSettings.length > 0 && (
+      {p.filteredSettings.length > 0 && (isSearch || p.cat !== "integrations") && (
         <PreferencesCard settings={p.filteredSettings} draft={p.draft} hotkeyErrors={p.bundle.hotkey_errors} isSearch={isSearch} onChange={p.onDraftChange} />
       )}
     </>

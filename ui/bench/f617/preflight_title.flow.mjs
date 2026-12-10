@@ -74,11 +74,13 @@ async function clickRefreshDevices(cdp, sessionId) {
 
 export default async function flow(cdp, ctx) {
   const enc = encodeURIComponent(ctx.token);
-  const tab = await cdp.openTab(`${ctx.url}/#/preflight?token=${enc}`, 1200, 820);
+  const tab = await cdp.openTab(`${ctx.url}/#/about?token=${enc}`, 1200, 820);
   const state = { suggestedTitle: "Alinhamento semanal de produto" };
+  await waitFor(() => cdp.evalJs(tab.sessionId, `Boolean(document.body.innerText.trim())`), 6000, "shell inicial carregado");
   await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*://127.0.0.1:*/api/devices*" }] }, tab.sessionId);
   const off = attachDevicesMock(cdp, tab.sessionId, state);
   try {
+    await cdp.evalJs(tab.sessionId, `window.location.hash = '#/preflight?token=${enc}'`);
     await waitFor(() => cdp.evalJs(tab.sessionId, `document.body.innerText.includes("ms-teams.exe")`), 6000, "lista ms-teams.exe");
 
     // 1) Sistema inteiro: chip visível -> clique preenche + hint + Limpar

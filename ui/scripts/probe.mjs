@@ -356,7 +356,7 @@ async function runAll(tmpBase, browserPath) {
   const benches = {};
   for (const l of ["0b", "1e", "1f", "1g", "1h", "1i", "1j", "1k"]) benches[l] = await runBench(l, tmpBase, browserPath);
   const flows = {};
-  for (const l of ["1e", "1g", "1h", "1i", "f64", "f65", "f66", "f67", "f68", "f69", "f610", "f611", "f612", "f613", "f617"]) flows[l] = await runFlows(l, tmpBase, browserPath);
+  for (const l of ["1e", "1g", "1h", "1i", "f64", "f65", "f66", "f67", "f68", "f69", "f610", "f611", "f612", "f613", "f617", "f618"]) flows[l] = await runFlows(l, tmpBase, browserPath);
   return {
     budget: await runBudget(tmpBase), contrast: await runContrast(tmpBase, browserPath),
     events: await runEvents(tmpBase, browserPath), layout_1100: await runLayout(tmpBase, browserPath, "1100x680"),

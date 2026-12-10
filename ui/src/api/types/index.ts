@@ -5,3 +5,4 @@ export * from "./meetings";
 export * from "./people";
 export * from "./series";
 export * from "./settings";
+export * from "./integrations";

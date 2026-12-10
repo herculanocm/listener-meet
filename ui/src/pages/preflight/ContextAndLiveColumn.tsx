@@ -1,10 +1,13 @@
 import { Sliders } from "lucide-react";
-import type { DeviceSnapshot, PreMeetingBriefing, SeriesItem } from "../../api/types";
+import type { CalendarEventItem, DeviceSnapshot, PreMeetingBriefing, SeriesItem } from "../../api/types";
 import { MinutesTemplateSelect } from "../../components/MinutesTemplateSelect";
 import { PreMeetingBriefingCard } from "../../components/PreMeetingBriefingCard";
 import { Card, Switch } from "../../components/Primitives";
 import { PreflightSeriesField } from "../../components/SeriesSelect";
 import { MonitorPickerCard } from "../MonitorPickerCard";
+import { CalendarTodayStrip } from "./CalendarTodayStrip";
+import type { AutoTitleSource } from "./preflightDraft";
+import type { PreflightCalendarState } from "./usePreflightCalendar";
 
 const INPUT_CLS =
   "mt-1 h-8 w-full min-w-0 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-3 text-sm text-[var(--text)]";
@@ -40,6 +43,7 @@ function LanguageGlossaryRow({
 function TitleField({
   title,
   isAutoTitle = false,
+  autoTitleSource = null,
   windowTitleChip = null,
   onChangeTitle,
   onClearAutoTitle,
@@ -47,11 +51,13 @@ function TitleField({
 }: {
   title: string;
   isAutoTitle?: boolean;
+  autoTitleSource?: AutoTitleSource | null;
   windowTitleChip?: string | null;
   onChangeTitle: (v: string) => void;
   onClearAutoTitle?: () => void;
   onApplyWindowTitle?: (v: string) => void;
 }) {
+  const hintLabel = autoTitleSource === "calendar" ? "Sugerido pela agenda" : "Sugerido pela janela do Teams";
   return (
     <div>
       <label className="block">
@@ -60,7 +66,7 @@ function TitleField({
       </label>
       {isAutoTitle && (
         <div className="mt-1 flex items-center justify-between gap-2 text-xs leading-4 text-[var(--text-muted)]" data-testid="preflight-auto-title-hint">
-          <span>Sugerido pela janela do Teams</span>
+          <span>{hintLabel}</span>
           {onClearAutoTitle && (
             <button
               type="button"
@@ -91,7 +97,9 @@ function TitleField({
 interface ContextCardProps {
   title: string;
   isAutoTitle?: boolean;
+  autoTitleSource?: AutoTitleSource | null;
   windowTitleChip?: string | null;
+  calendar?: PreflightCalendarState;
   participants: string;
   goal: string;
   language: string;
@@ -105,6 +113,7 @@ interface ContextCardProps {
   onChangeTitle: (v: string) => void;
   onClearAutoTitle?: () => void;
   onApplyWindowTitle?: (v: string) => void;
+  onApplyCalendarEvent?: (ev: CalendarEventItem) => void;
   onChangeParticipants: (v: string) => void;
   onChangeGoal: (v: string) => void;
   onChangeLanguage: (v: string) => void;
@@ -118,6 +127,17 @@ function ContextCard(props: ContextCardProps) {
   return (
     <Card title="Contexto da reunião (opcional)" subtitle="Ajuda a transcrição e os resumos nos nomes e termos">
       <div className="space-y-3">
+        {props.calendar && props.onApplyCalendarEvent && (
+          <CalendarTodayStrip
+            events={props.calendar.events}
+            activeEvent={props.calendar.activeEvent}
+            selectedTitle={props.title}
+            error={props.calendar.error}
+            loading={props.calendar.loading}
+            onSelectEvent={props.onApplyCalendarEvent}
+            onRefresh={props.calendar.refresh}
+          />
+        )}
         <PreflightSeriesField
           series={props.series} seriesId={props.seriesId}
           onSelect={props.onSelectSeries} onCreated={props.onSeriesCreated} inputClass={INPUT_CLS}
@@ -125,6 +145,7 @@ function ContextCard(props: ContextCardProps) {
         <TitleField
           title={props.title}
           isAutoTitle={props.isAutoTitle}
+          autoTitleSource={props.autoTitleSource}
           windowTitleChip={props.windowTitleChip}
           onChangeTitle={props.onChangeTitle}
           onClearAutoTitle={props.onClearAutoTitle}
@@ -202,7 +223,9 @@ function RecordingOptionsCard(props: RecordingOptionsCardProps) {
 export function ContextAndLiveColumn(props: {
   title: string;
   isAutoTitle?: boolean;
+  autoTitleSource?: AutoTitleSource | null;
   windowTitleChip?: string | null;
+  calendar?: PreflightCalendarState;
   participants: string;
   goal: string;
   language: string;
@@ -221,6 +244,7 @@ export function ContextAndLiveColumn(props: {
   onChangeTitle: (v: string) => void;
   onClearAutoTitle?: () => void;
   onApplyWindowTitle?: (v: string) => void;
+  onApplyCalendarEvent?: (ev: CalendarEventItem) => void;
   onChangeParticipants: (v: string) => void;
   onChangeGoal: (v: string) => void;
   onChangeLanguage: (v: string) => void;

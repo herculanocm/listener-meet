@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { DeviceSnapshot, MicTestResult, PresetItem, SeriesItem } from "../../api/types";
+import type { CalendarEventItem, DeviceSnapshot, MicTestResult, PresetItem, SeriesItem } from "../../api/types";
 import { formatActionError } from "../../lib/actionError";
-import { getPreflightDraft, patchPreflightDraft, resetPreflightDraft } from "./preflightDraft";
+import { type AutoTitleSource, getPreflightDraft, patchPreflightDraft, resetPreflightDraft } from "./preflightDraft";
 import { useBriefingPreview, useGlossarySuggest } from "./usePreflightBriefing";
+import { usePreflightCalendar } from "./usePreflightCalendar";
 
 export interface PreflightActionError {
   message: string;
@@ -65,62 +66,117 @@ interface PreflightFormOpts {
   sourceExe: string;
   sourceLabel: string;
   monitorKey: string;
+  calendarActive?: boolean;
   apps?: DeviceSnapshot["apps"];
   onRecordingChange: () => void;
   onApplyPresetDevices: (p: PresetItem) => void;
 }
 
-function useTitleDraftState(initialTitle: string, initialAuto: string | null) {
+function useTitleDraftState(initialTitle: string, initialAuto: string | null, initialSource: AutoTitleSource | null) {
   const [title, setTitleState] = useState(initialTitle);
   const [titleAutoValue, setTitleAutoValueState] = useState<string | null>(initialAuto);
+  const [titleAutoSource, setTitleAutoSourceState] = useState<AutoTitleSource | null>(initialSource);
   const titleRef = useRef(title);
   const titleAutoRef = useRef(titleAutoValue);
+  const sourceRef = useRef(titleAutoSource);
   titleRef.current = title;
   titleAutoRef.current = titleAutoValue;
+  sourceRef.current = titleAutoSource;
 
   const setTitle = useCallback((v: string) => {
     titleRef.current = v;
     titleAutoRef.current = null;
-    patchPreflightDraft({ title: v, titleAutoValue: null });
+    sourceRef.current = null;
+    patchPreflightDraft({ title: v, titleAutoValue: null, titleAutoSource: null });
     setTitleState(v);
     setTitleAutoValueState(null);
+    setTitleAutoSourceState(null);
   }, []);
 
-  const applyWindowTitleChip = useCallback((suggested: string) => {
+  const setAutoTitleDirect = useCallback((suggested: string, source: AutoTitleSource = "window") => {
     const clean = suggested.trim();
     if (!clean) return;
     titleRef.current = clean;
     titleAutoRef.current = clean;
-    patchPreflightDraft({ title: clean, titleAutoValue: clean });
+    sourceRef.current = source;
+    patchPreflightDraft({ title: clean, titleAutoValue: clean, titleAutoSource: source });
     setTitleState(clean);
     setTitleAutoValueState(clean);
+    setTitleAutoSourceState(source);
   }, []);
 
-  const applyAutoTitle = useCallback((suggested: string) => {
+  const applyWindowTitleChip = useCallback((suggested: string) => {
+    setAutoTitleDirect(suggested, "window");
+  }, [setAutoTitleDirect]);
+
+  const applyAutoTitle = useCallback((suggested: string, source: AutoTitleSource = "window") => {
     const clean = suggested.trim();
     if (!clean) return;
     const cur = titleRef.current;
     const auto = titleAutoRef.current;
+    const curSource = sourceRef.current;
     if (cur.trim() && (auto === null || cur !== auto)) return;
-    if (cur === clean && auto === clean) return;
-    applyWindowTitleChip(clean);
-  }, [applyWindowTitleChip]);
+    if (source === "window" && curSource === "calendar" && auto !== null && cur === auto) return;
+    if (cur === clean && auto === clean && curSource === source) return;
+    setAutoTitleDirect(clean, source);
+  }, [setAutoTitleDirect]);
 
   const clearAutoTitle = useCallback(() => {
     titleRef.current = "";
     titleAutoRef.current = null;
-    patchPreflightDraft({ title: "", titleAutoValue: null });
+    sourceRef.current = null;
+    patchPreflightDraft({ title: "", titleAutoValue: null, titleAutoSource: null });
     setTitleState("");
     setTitleAutoValueState(null);
+    setTitleAutoSourceState(null);
   }, []);
 
-  return { title, titleAutoValue, setTitle, applyAutoTitle, applyWindowTitleChip, clearAutoTitle };
+  return { title, titleAutoValue, titleAutoSource, setTitle, applyAutoTitle, applyWindowTitleChip, setAutoTitleDirect, clearAutoTitle };
+}
+
+function useParticipantsDraftState(initialParticipants: string, initialAuto: string | null) {
+  const [participants, setParticipantsState] = useState(initialParticipants);
+  const [participantsAuto, setParticipantsAutoState] = useState<string | null>(initialAuto);
+  const valRef = useRef(participants);
+  const autoRef = useRef(participantsAuto);
+  valRef.current = participants;
+  autoRef.current = participantsAuto;
+
+  const setParticipants = useCallback((v: string) => {
+    valRef.current = v;
+    autoRef.current = null;
+    patchPreflightDraft({ participants: v, participantsAutoValue: null });
+    setParticipantsState(v);
+    setParticipantsAutoState(null);
+  }, []);
+
+  const setAutoParticipantsDirect = useCallback((suggested: string) => {
+    const clean = suggested.trim();
+    if (!clean) return;
+    valRef.current = clean;
+    autoRef.current = clean;
+    patchPreflightDraft({ participants: clean, participantsAutoValue: clean });
+    setParticipantsState(clean);
+    setParticipantsAutoState(clean);
+  }, []);
+
+  const applyAutoParticipants = useCallback((suggested: string) => {
+    const clean = suggested.trim();
+    if (!clean) return;
+    const cur = valRef.current;
+    const auto = autoRef.current;
+    if (cur.trim() && (auto === null || cur !== auto)) return;
+    if (cur === clean && auto === clean) return;
+    setAutoParticipantsDirect(clean);
+  }, [setAutoParticipantsDirect]);
+
+  return { participants, setParticipants, applyAutoParticipants, setAutoParticipantsDirect };
 }
 
 function usePreflightDraftFields() {
   const initial = getPreflightDraft();
-  const titleState = useTitleDraftState(initial.title, initial.titleAutoValue);
-  const [participants, setParticipantsState] = useState(initial.participants);
+  const titleState = useTitleDraftState(initial.title, initial.titleAutoValue, initial.titleAutoSource);
+  const partState = useParticipantsDraftState(initial.participants, initial.participantsAutoValue);
   const [goal, setGoalState] = useState(initial.goal);
   const [glossary, setGlossaryState] = useState(initial.glossary);
   const [language, setLanguageState] = useState(initial.language);
@@ -131,7 +187,6 @@ function usePreflightDraftFields() {
   const glossaryRef = useRef(glossary);
   glossaryRef.current = glossary;
 
-  const setParticipants = useCallback((v: string) => { patchPreflightDraft({ participants: v }); setParticipantsState(v); }, []);
   const setGoal = useCallback((v: string) => { patchPreflightDraft({ goal: v }); setGoalState(v); }, []);
   const setGlossary = useCallback((v: string | ((prev: string) => string)) => {
     const next = typeof v === "function" ? v(glossaryRef.current) : v;
@@ -146,7 +201,7 @@ function usePreflightDraftFields() {
   const setRecordScreen = useCallback((v: boolean) => { patchPreflightDraft({ recordScreen: v }); setRecordScreenState(v); }, []);
 
   return {
-    ...titleState, participants, setParticipants, goal, setGoal, glossary, setGlossary,
+    ...titleState, ...partState, goal, setGoal, glossary, setGlossary,
     language, setLanguage, minutesTemplate, setMinutesTemplate, seriesId, setSeriesId, inRoom, setInRoom, recordScreen, setRecordScreen,
   };
 }
@@ -192,6 +247,21 @@ export function usePreflightForm(opts: PreflightFormOpts & { series?: SeriesItem
   const seriesList = opts.series ?? [];
   const apps = opts.apps ?? [];
   const selectedSuggested = useSelectedWindowTitle(apps, opts.sourceKind, opts.sourcePid, opts.sourceExe, f.applyAutoTitle);
+  const calendar = usePreflightCalendar(opts.calendarActive !== false);
+  const applyActiveRef = useRef({ title: f.applyAutoTitle, participants: f.applyAutoParticipants });
+  applyActiveRef.current = { title: f.applyAutoTitle, participants: f.applyAutoParticipants };
+
+  useEffect(() => {
+    const ev = calendar.activeEvent;
+    if (!ev) return;
+    if (ev.title) applyActiveRef.current.title(ev.title, "calendar");
+    if (ev.participants_text) applyActiveRef.current.participants(ev.participants_text);
+  }, [calendar.activeEvent]);
+
+  const applyCalendarEvent = useCallback((ev: CalendarEventItem) => {
+    if (ev.title) f.setAutoTitleDirect(ev.title, "calendar");
+    if (ev.participants_text) f.setAutoParticipantsDirect(ev.participants_text);
+  }, [f.setAutoTitleDirect, f.setAutoParticipantsDirect]);
 
   const validSeriesId = f.seriesId != null && (seriesList.some((s) => s.id === f.seriesId) || createdSeriesIdRef.current === f.seriesId)
     ? f.seriesId
@@ -233,5 +303,8 @@ export function usePreflightForm(opts: PreflightFormOpts & { series?: SeriesItem
   const isAutoTitle = Boolean(f.titleAutoValue && f.title === f.titleAutoValue);
   const windowTitleChip = computeWindowTitleChip(apps, opts.sourceKind, selectedSuggested, f.title, isAutoTitle);
 
-  return { ...f, seriesId: validSeriesId, isAutoTitle, windowTitleChip, briefing, ...glossaryState, selectSeries, applyPreset, ...actions };
+  return {
+    ...f, seriesId: validSeriesId, isAutoTitle, windowTitleChip,
+    calendar, applyCalendarEvent, briefing, ...glossaryState, selectSeries, applyPreset, ...actions,
+  };
 }
