@@ -53,3 +53,5 @@ gravado junto da fala (D-016).
   ativado na plataforma (D-113, D-157).
 - O canal de doação, o nome do autor e o repositório ficam em `listener/about.py` como dado público do projeto, sem
   ferir a CP15 (D-079).
+- Leitura opcional de contatos, cargos e calendário via Microsoft Graph, `.ics` ou arquivo local, desligada por padrão e sem nada ativo dentro da reunião, cabe como exceção controlada à CP4 (`F6.18`, `D-171`).
+- O `refresh_token` OAuth corporativo (`m365.refresh_token`) fica cifrado via DPAPI do Windows (`CurrentUser`) no SQLite em vez de texto aberto, como exceção de segurança à CP10 (`F6.18`, `D-171`).
