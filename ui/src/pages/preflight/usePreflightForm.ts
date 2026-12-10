@@ -1,6 +1,6 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { MicTestResult, PresetItem, SeriesItem } from "../../api/types";
+import type { DeviceSnapshot, MicTestResult, PresetItem, SeriesItem } from "../../api/types";
 import { formatActionError } from "../../lib/actionError";
 import { getPreflightDraft, patchPreflightDraft, resetPreflightDraft } from "./preflightDraft";
 import { useBriefingPreview, useGlossarySuggest } from "./usePreflightBriefing";
@@ -65,13 +65,61 @@ interface PreflightFormOpts {
   sourceExe: string;
   sourceLabel: string;
   monitorKey: string;
+  apps?: DeviceSnapshot["apps"];
   onRecordingChange: () => void;
   onApplyPresetDevices: (p: PresetItem) => void;
 }
 
+function useTitleDraftState(initialTitle: string, initialAuto: string | null) {
+  const [title, setTitleState] = useState(initialTitle);
+  const [titleAutoValue, setTitleAutoValueState] = useState<string | null>(initialAuto);
+  const titleRef = useRef(title);
+  const titleAutoRef = useRef(titleAutoValue);
+  titleRef.current = title;
+  titleAutoRef.current = titleAutoValue;
+
+  const setTitle = useCallback((v: string) => {
+    titleRef.current = v;
+    titleAutoRef.current = null;
+    patchPreflightDraft({ title: v, titleAutoValue: null });
+    setTitleState(v);
+    setTitleAutoValueState(null);
+  }, []);
+
+  const applyWindowTitleChip = useCallback((suggested: string) => {
+    const clean = suggested.trim();
+    if (!clean) return;
+    titleRef.current = clean;
+    titleAutoRef.current = clean;
+    patchPreflightDraft({ title: clean, titleAutoValue: clean });
+    setTitleState(clean);
+    setTitleAutoValueState(clean);
+  }, []);
+
+  const applyAutoTitle = useCallback((suggested: string) => {
+    const clean = suggested.trim();
+    if (!clean) return;
+    const cur = titleRef.current;
+    const auto = titleAutoRef.current;
+    if (cur.trim() && (auto === null || cur !== auto)) return;
+    if (cur === clean && auto === clean) return;
+    applyWindowTitleChip(clean);
+  }, [applyWindowTitleChip]);
+
+  const clearAutoTitle = useCallback(() => {
+    titleRef.current = "";
+    titleAutoRef.current = null;
+    patchPreflightDraft({ title: "", titleAutoValue: null });
+    setTitleState("");
+    setTitleAutoValueState(null);
+  }, []);
+
+  return { title, titleAutoValue, setTitle, applyAutoTitle, applyWindowTitleChip, clearAutoTitle };
+}
+
 function usePreflightDraftFields() {
   const initial = getPreflightDraft();
-  const [title, setTitleState] = useState(initial.title);
+  const titleState = useTitleDraftState(initial.title, initial.titleAutoValue);
   const [participants, setParticipantsState] = useState(initial.participants);
   const [goal, setGoalState] = useState(initial.goal);
   const [glossary, setGlossaryState] = useState(initial.glossary);
@@ -83,7 +131,6 @@ function usePreflightDraftFields() {
   const glossaryRef = useRef(glossary);
   glossaryRef.current = glossary;
 
-  const setTitle = useCallback((v: string) => { patchPreflightDraft({ title: v }); setTitleState(v); }, []);
   const setParticipants = useCallback((v: string) => { patchPreflightDraft({ participants: v }); setParticipantsState(v); }, []);
   const setGoal = useCallback((v: string) => { patchPreflightDraft({ goal: v }); setGoalState(v); }, []);
   const setGlossary = useCallback((v: string | ((prev: string) => string)) => {
@@ -99,16 +146,53 @@ function usePreflightDraftFields() {
   const setRecordScreen = useCallback((v: boolean) => { patchPreflightDraft({ recordScreen: v }); setRecordScreenState(v); }, []);
 
   return {
-    title, setTitle, participants, setParticipants, goal, setGoal, glossary, setGlossary,
+    ...titleState, participants, setParticipants, goal, setGoal, glossary, setGlossary,
     language, setLanguage, minutesTemplate, setMinutesTemplate, seriesId, setSeriesId, inRoom, setInRoom, recordScreen, setRecordScreen,
   };
 }
 
-// F6.4 (B2, D-134) / F6.7 (C) / F6.11: rascunho em memória sobrevive a trocas de seção; série pré-preenche campos vazios
+function computeWindowTitleChip(
+  apps: DeviceSnapshot["apps"],
+  sourceKind: "app" | "system",
+  selectedSuggested: string,
+  currentTitle: string,
+  isAutoTitle: boolean,
+): string | null {
+  if (isAutoTitle) return null;
+  const trimmed = currentTitle.trim();
+  if (sourceKind === "app") {
+    return selectedSuggested && selectedSuggested !== trimmed ? selectedSuggested : null;
+  }
+  const unique = Array.from(new Set(apps.map((a) => (a.suggested_title || "").trim()).filter(Boolean)));
+  return unique.length === 1 && unique[0] !== trimmed ? unique[0] : null;
+}
+
+function useSelectedWindowTitle(
+  apps: DeviceSnapshot["apps"],
+  sourceKind: "app" | "system",
+  sourcePid: number | null,
+  sourceExe: string,
+  applyAutoTitle: (s: string) => void,
+): string {
+  const selectedApp = sourceKind === "app"
+    ? apps.find((a) => (sourcePid != null && a.pid === sourcePid)
+        || (Boolean(sourceExe) && a.exe.toLowerCase() === sourceExe.toLowerCase()))
+    : undefined;
+  const selectedSuggested = selectedApp?.suggested_title?.trim() || "";
+  useEffect(() => {
+    if (selectedSuggested) applyAutoTitle(selectedSuggested);
+  }, [selectedSuggested, applyAutoTitle]);
+  return selectedSuggested;
+}
+
+// F6.4 (B2, D-134) / F6.7 (C) / F6.11 / F6.17 (U-233): rascunho em memória; série e janela do Teams pré-preenchem vazios
 export function usePreflightForm(opts: PreflightFormOpts & { series?: SeriesItem[] }) {
   const f = usePreflightDraftFields();
   const createdSeriesIdRef = useRef<number | null>(null);
   const seriesList = opts.series ?? [];
+  const apps = opts.apps ?? [];
+  const selectedSuggested = useSelectedWindowTitle(apps, opts.sourceKind, opts.sourcePid, opts.sourceExe, f.applyAutoTitle);
+
   const validSeriesId = f.seriesId != null && (seriesList.some((s) => s.id === f.seriesId) || createdSeriesIdRef.current === f.seriesId)
     ? f.seriesId
     : null;
@@ -146,5 +230,8 @@ export function usePreflightForm(opts: PreflightFormOpts & { series?: SeriesItem
     },
   });
 
-  return { ...f, seriesId: validSeriesId, briefing, ...glossaryState, selectSeries, applyPreset, ...actions };
+  const isAutoTitle = Boolean(f.titleAutoValue && f.title === f.titleAutoValue);
+  const windowTitleChip = computeWindowTitleChip(apps, opts.sourceKind, selectedSuggested, f.title, isAutoTitle);
+
+  return { ...f, seriesId: validSeriesId, isAutoTitle, windowTitleChip, briefing, ...glossaryState, selectSeries, applyPreset, ...actions };
 }

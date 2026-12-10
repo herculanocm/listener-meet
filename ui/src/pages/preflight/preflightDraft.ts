@@ -1,6 +1,7 @@
 // Rascunho em memória do Pré-voo: preserva campos ao trocar de seção no Workspace sem gravar em disco (F6.7, CP3, CP9)
 export interface PreflightDraftState {
   title: string;
+  titleAutoValue: string | null;
   participants: string;
   goal: string;
   glossary: string;
@@ -20,6 +21,7 @@ export interface PreflightDraftState {
 function emptyDraft(): PreflightDraftState {
   return {
     title: "",
+    titleAutoValue: null,
     participants: "",
     goal: "",
     glossary: "",

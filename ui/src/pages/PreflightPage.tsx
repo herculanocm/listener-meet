@@ -37,16 +37,21 @@ function PreflightContent({
           sourceKind={dev.sourceKind} sourcePid={dev.sourcePid} onChangeMic={dev.setMicId}
           onRunMicTest={() => void form.runMicTest()}
           onSelectSystem={() => { dev.setSourceKind("system"); dev.setSourcePid(null); dev.setSourceExe(""); dev.setSourceLabel("Sistema inteiro"); }}
-          onSelectApp={(app) => { dev.setSourceKind("app"); dev.setSourcePid(app.pid); dev.setSourceExe(app.exe); dev.setSourceLabel(app.title || app.exe); }}
+          onSelectApp={(app) => {
+            dev.setSourceKind("app"); dev.setSourcePid(app.pid); dev.setSourceExe(app.exe); dev.setSourceLabel(app.title || app.exe);
+            form.applyAutoTitle(app.suggested_title || "");
+          }}
           onRefresh={() => void dev.loadDevices()}
         />
         <ContextAndLiveColumn
-          title={form.title} participants={form.participants} goal={form.goal} language={form.language}
+          title={form.title} isAutoTitle={form.isAutoTitle} windowTitleChip={form.windowTitleChip}
+          participants={form.participants} goal={form.goal} language={form.language}
           minutesTemplate={form.minutesTemplate} series={series} seriesId={form.seriesId}
           glossary={form.glossary} briefing={form.briefing} glossaryBusy={form.glossaryBusy} glossaryStatus={form.glossaryStatus}
           inRoom={form.inRoom} monitors={dev.devices.monitors} recordScreen={form.recordScreen}
           monitorKey={dev.monitorKey} active={!recording.active}
-          onChangeTitle={form.setTitle} onChangeParticipants={form.setParticipants} onChangeGoal={form.setGoal}
+          onChangeTitle={form.setTitle} onClearAutoTitle={form.clearAutoTitle} onApplyWindowTitle={form.applyWindowTitleChip}
+          onChangeParticipants={form.setParticipants} onChangeGoal={form.setGoal}
           onChangeLanguage={form.setLanguage} onChangeMinutesTemplate={form.setMinutesTemplate}
           onSelectSeries={form.selectSeries} onSeriesCreated={onSeriesCreated} onChangeGlossary={form.setGlossary}
           onToggleInRoom={form.setInRoom}
@@ -89,7 +94,7 @@ export function PreflightPage({
   const form = usePreflightForm({
     micId: dev.micId, sourceKind: dev.sourceKind, sourcePid: dev.sourcePid,
     sourceExe: dev.sourceExe, sourceLabel: dev.sourceLabel, monitorKey: dev.monitorKey,
-    series, onRecordingChange, onApplyPresetDevices: applyPresetDevices,
+    apps: dev.devices.apps, series, onRecordingChange, onApplyPresetDevices: applyPresetDevices,
   });
 
   if (recording.active) {

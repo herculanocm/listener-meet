@@ -70,6 +70,6 @@ export interface DeviceSwitchResult {
 export interface DeviceSnapshot {
   mics: { id: string; name: string; channels: number; sample_rate: number; is_default: boolean }[];
   outputs: { id: string; name: string; is_default: boolean }[];
-  apps: { pid: number; exe: string; title: string; is_meeting: boolean; level: number }[];
+  apps: { pid: number; exe: string; title: string; suggested_title?: string; is_meeting: boolean; level: number }[];
   monitors: { key: string; label: string; width: number; height: number; primary: boolean }[];
 }

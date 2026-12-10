@@ -37,8 +37,61 @@ function LanguageGlossaryRow({
   );
 }
 
-function ContextCard(props: {
+function TitleField({
+  title,
+  isAutoTitle = false,
+  windowTitleChip = null,
+  onChangeTitle,
+  onClearAutoTitle,
+  onApplyWindowTitle,
+}: {
   title: string;
+  isAutoTitle?: boolean;
+  windowTitleChip?: string | null;
+  onChangeTitle: (v: string) => void;
+  onClearAutoTitle?: () => void;
+  onApplyWindowTitle?: (v: string) => void;
+}) {
+  return (
+    <div>
+      <label className="block">
+        <span className="text-xs leading-4 font-medium text-[var(--text-secondary)]">Título</span>
+        <input value={title} onChange={(e) => onChangeTitle(e.target.value)} placeholder="Ex.: Alinhamento semanal de produto" className={INPUT_CLS} />
+      </label>
+      {isAutoTitle && (
+        <div className="mt-1 flex items-center justify-between gap-2 text-xs leading-4 text-[var(--text-muted)]" data-testid="preflight-auto-title-hint">
+          <span>Sugerido pela janela do Teams</span>
+          {onClearAutoTitle && (
+            <button
+              type="button"
+              onClick={onClearAutoTitle}
+              data-testid="preflight-auto-title-clear"
+              className="cursor-pointer font-medium text-[var(--accent)] hover:underline"
+            >
+              Limpar
+            </button>
+          )}
+        </div>
+      )}
+      {!isAutoTitle && windowTitleChip && onApplyWindowTitle && (
+        <button
+          type="button"
+          title={windowTitleChip}
+          onClick={() => onApplyWindowTitle(windowTitleChip)}
+          data-testid="preflight-window-title-chip"
+          className="mt-1.5 inline-flex max-w-full cursor-pointer items-center gap-1 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-subtle)] px-2 py-0.5 text-xs leading-4 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+        >
+          <span className="truncate">Usar título da janela: «{windowTitleChip}»</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface ContextCardProps {
+  title: string;
+  isAutoTitle?: boolean;
+  windowTitleChip?: string | null;
   participants: string;
   goal: string;
   language: string;
@@ -50,6 +103,8 @@ function ContextCard(props: {
   glossaryBusy: boolean;
   glossaryStatus: string;
   onChangeTitle: (v: string) => void;
+  onClearAutoTitle?: () => void;
+  onApplyWindowTitle?: (v: string) => void;
   onChangeParticipants: (v: string) => void;
   onChangeGoal: (v: string) => void;
   onChangeLanguage: (v: string) => void;
@@ -57,7 +112,9 @@ function ContextCard(props: {
   onSelectSeries: (id: number | null, createdItem?: SeriesItem) => void;
   onSeriesCreated: () => void;
   onChangeGlossary: (v: string) => void;
-}) {
+}
+
+function ContextCard(props: ContextCardProps) {
   return (
     <Card title="Contexto da reunião (opcional)" subtitle="Ajuda a transcrição e os resumos nos nomes e termos">
       <div className="space-y-3">
@@ -65,10 +122,14 @@ function ContextCard(props: {
           series={props.series} seriesId={props.seriesId}
           onSelect={props.onSelectSeries} onCreated={props.onSeriesCreated} inputClass={INPUT_CLS}
         />
-        <label className="block">
-          <span className="text-xs leading-4 font-medium text-[var(--text-secondary)]">Título</span>
-          <input value={props.title} onChange={(e) => props.onChangeTitle(e.target.value)} placeholder="Ex.: Alinhamento semanal de produto" className={INPUT_CLS} />
-        </label>
+        <TitleField
+          title={props.title}
+          isAutoTitle={props.isAutoTitle}
+          windowTitleChip={props.windowTitleChip}
+          onChangeTitle={props.onChangeTitle}
+          onClearAutoTitle={props.onClearAutoTitle}
+          onApplyWindowTitle={props.onApplyWindowTitle}
+        />
         <label className="block">
           <span className="text-xs leading-4 font-medium text-[var(--text-secondary)]">Participantes esperados</span>
           <input value={props.participants} onChange={(e) => props.onChangeParticipants(e.target.value)} placeholder="Ana, Rodrigo, Camila" className={INPUT_CLS} />
@@ -140,6 +201,8 @@ function RecordingOptionsCard(props: RecordingOptionsCardProps) {
 // F6.3 (1I.2, 1I.3, U-214): coluna direita do Pré-voo com Contexto e Opções de gravação
 export function ContextAndLiveColumn(props: {
   title: string;
+  isAutoTitle?: boolean;
+  windowTitleChip?: string | null;
   participants: string;
   goal: string;
   language: string;
@@ -156,6 +219,8 @@ export function ContextAndLiveColumn(props: {
   monitorKey: string;
   active: boolean;
   onChangeTitle: (v: string) => void;
+  onClearAutoTitle?: () => void;
+  onApplyWindowTitle?: (v: string) => void;
   onChangeParticipants: (v: string) => void;
   onChangeGoal: (v: string) => void;
   onChangeLanguage: (v: string) => void;
