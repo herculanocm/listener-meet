@@ -3,6 +3,15 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.37.0 (2026-12-10)
+- `F6.17` (`D-170`, `U-233`): sugestão automática do título da reunião pela janela do Microsoft Teams (sem login, sem API da plataforma e sem sobrescrever digitação manual):
+  - Core & Plataforma (`listener/detect/window_title.py`, `listener/platform/audio_types.py`, `listener/platform/win32/{processes,playing_apps,platform}.py`, `listener/service/devices_api.py`):
+    - Extrator puro `clean_teams_title` / `extract_meeting_title` para `ms-teams.exe`, `teams.exe` e navegadores (Edge, Chrome, Firefox, Brave, Opera, Vivaldi com sufixo Microsoft Teams), removendo caracteres invisíveis, contadores `(N) `, sufixos de navegador/Teams e descartando abas de navegação PT-BR/EN (`Chat`, `Calendário`, `Atividade`, etc.) e títulos genéricos, com limite de `160` caracteres.
+    - `all_window_titles_by_pid` (`4,8 ms` no Windows 11) + `playing_apps.py` (reduzindo `platform.py` de `612` para `599` linhas), coletando janelas da árvore da raiz e PIDs irmãos do Teams para capturar pop-outs menores que a janela de Chat, e expondo `suggested_title` em `GET /api/devices` com `0` vazamentos no log (`D-053`).
+  - Interface (`ui/src/api/types/recording.ts`, `ui/src/pages/PreflightPage.tsx`, `ui/src/pages/preflight/{preflightDraft,usePreflightForm,ContextAndLiveColumn}`):
+    - `U-233`: ao selecionar o Teams (clique em fontes, `sourceHint` da `F5.7` ou atualização de `/api/devices`), preenche **Título** quando vazio com indicação *"Sugerido pela janela do Teams"* + *"Limpar"*, preserva texto digitado pelo usuário e oferece chip de 1 clique *"Usar título da janela: «...»"* quando `"Sistema inteiro"` estiver selecionado (ou quando houver título diferente digitado).
+  - Verificação (`0.37.0`, Windows 11 `[fato]`): `ruff check .` 0, `mypy` win/linux 0 (`412` arquivos), `npm run typecheck` 0, `vite build` 0 (`20,88 s`), `probe.mjs budget` (`270,88 KB <= 280 KB`), `flows f617` e `1i` `ok: true`, `pytest -q --tudo -n 4` (`1.509 passed, 9 skipped` + `test_service_device_queue.py` `1 passed` isolado); validação interativa em reunião real no New Teams registrada em `specs/backlog.md`.
+
 ## 0.36.0 (2026-12-09)
 - `F6.16` (`D-169`): otimização do build Windows (`gerar-exe.bat`, `scripts/build_env.py`, `scripts/build_exe.py`, `scripts/build_tauri.py`, `scripts/pyinstaller_hooks/hook-pyannote.audio.py`, `README.md`):
   - Preflight único (`--preflight`) antes de criar `.venv` ou baixar dependências validando Python 3.12+, `npm`, `cargo`, MSVC + Windows SDK, instância aberta e estado git (`sem-git` com fallback automático para `--no-zip`, `.dirty` falhando em `< 2 s` salvo `--no-zip`, mantendo `build_exe.py --zip` estrito sob `D-081`).

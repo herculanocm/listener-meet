@@ -3,8 +3,8 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-12-09)
-- Versão 0.36.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+## Estado (2026-12-10)
+- Versão 0.37.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -24,8 +24,9 @@ Tamanho-alvo: 12 KB.
   `D-166`, `D-167`, `U-229`, `U-230`,
   [F6.14-nomes-curtos-apelidos-e-agrupamento.md](features/F6.14-nomes-curtos-apelidos-e-agrupamento.md)), F6.15 (`0.35.0`,
   `D-168`, `U-231`, `U-232`,
-  [F6.15-acoes-em-massa-e-exclusao-reunioes.md](features/F6.15-acoes-em-massa-e-exclusao-reunioes.md)) e F6.16 (`0.36.0`,
-  `D-169`, [F6.16-otimizacao-build-windows.md](features/F6.16-otimizacao-build-windows.md)) implementadas (`CHANGELOG.md`).
+  [F6.15-acoes-em-massa-e-exclusao-reunioes.md](features/F6.15-acoes-em-massa-e-exclusao-reunioes.md)), F6.16 (`0.36.0`,
+  `D-169`, [F6.16-otimizacao-build-windows.md](features/F6.16-otimizacao-build-windows.md)) e F6.17 (`0.37.0`, `D-170`,
+  `U-233`, [F6.17-titulo-janela-teams.md](features/F6.17-titulo-janela-teams.md)) implementadas (`CHANGELOG.md`).
   Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na
   `0.27.0` (`D-157`), preservando o esquema SQLite (`CP3`); F7 é futuro.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
@@ -58,6 +59,14 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.17 (`0.37.0`, `D-170`, `U-233` — sugestão automática do título pela janela do Teams)**:
+  gates automatizados confirmados no Windows 11 (2026-12-10) `[fato]`: `ruff check .` 0, `mypy` win/linux 0 (`412`
+  arquivos), `npm run typecheck` 0, `npm run build` 0, `probe.mjs budget` (`270,88 KB <= 280 KB`), `flows f617` e `1i`
+  (`ok: true`), `all_window_titles_by_pid` (`4,8 ms`), `0` vazamentos de título no log (`log_privacy.py` + `caplog`) e
+  `pytest -q --tudo -n 4` (`1.509 passed, 9 skipped` + `test_service_device_queue.py` `1 passed` isolado). Falta
+  confirmar no uso real durante uma reunião no New Teams (`ms-teams.exe`): (a) abrir o Pré-voo direto e pelo aviso
+  `F5.7` conferindo sugestão correta do título (inclusive com janela de Chat aberta junto); (b) fora de reunião (só
+  Chat/Calendário abertos), confirmar que nada é sugerido.
 - **F6.16 (`0.36.0`, `D-169` — otimização do build Windows / `gerar-exe.bat`)**:
   validado no Windows 11 (2026-12-09) `[fato]`: (a) build frio `gerar-exe.bat` (`f33e4f1`) `348,4 s` (`pyinstaller 332,1 s`,
   `tauri 82,4 s`, zip `329,0 MB`) vs incremental `gerar-exe.bat --no-zip` em árvore `.dirty` (`2d1a641`) `292,2 s`
