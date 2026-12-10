@@ -121,6 +121,7 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         "learning": lambda: _dispatch_learning(rt, method, rest, body),
         "minutes-templates": lambda: dispatch_minutes_templates(rt, method, rest, body),
         "series": lambda: dispatch_series(rt, method, rest, body),
+        "integrations": lambda: _dispatch_integrations(rt, method, rest, query, body),
     }
     if handler := routes.get(head):
         return handler()
@@ -334,6 +335,12 @@ def _dispatch_config(rt: ServiceRuntime, method: str, head: str, rest: list[str]
         if len(rest) == 1 and method == "DELETE":
             return settings_api.delete_preset(rt, _parse_int(rest[0]))
     raise KeyError("rota de configuração inválida")
+
+
+def _dispatch_integrations(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
+    from . import integrations_api
+
+    return integrations_api.dispatch_integrations(rt, method, rest, query, body)
 
 
 def _dispatch_learning(rt: ServiceRuntime, method: str, rest: list[str], body: dict[str, Any]) -> Any:

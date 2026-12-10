@@ -29,6 +29,7 @@ CATEGORY_OF = {
     "rag": "search",
     "log": "data",
     "donate": "about",
+    "m365": "integrations",
 }
 
 PROMPT_LABELS: dict[str, str] = {
@@ -102,6 +103,8 @@ def update_settings(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
         raise TypeError("formato inválido: informe o objeto 'settings'")
     errors: dict[str, str] = {}
     for key, raw in values.items():
+        if str(key) == "m365.refresh_token":
+            raise ValueError("m365.refresh_token é gerenciado apenas pela conexão OAuth")
         err = validate_setting(str(key), str(raw))
         if err:
             errors[str(key)] = err
@@ -115,6 +118,9 @@ def update_settings(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
         rt.hotkeys.reload()
     if any(str(k).startswith("detect.") for k in values):
         rt.calls.reload()
+    if any(str(k).startswith("m365.") for k in values):
+        from . import integrations_api
+        integrations_api.invalidate_calendar_cache(rt)
     if "pipeline.pause_on_record" in values:
         _apply_pause_on_record(rt)
     if "hf_token" in body:
@@ -133,6 +139,9 @@ def reset_settings(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
         rt.store.set_setting(k, SPECS[k].default_text)
     if any(k.startswith("screen_rec.") for k in targets):
         rt.screen.settings_changed()
+    if any(k.startswith("m365.") for k in targets):
+        from . import integrations_api
+        integrations_api.invalidate_calendar_cache(rt)
     if any(k.startswith("hotkeys.") for k in targets):
         rt.hotkeys.reload()
     if any(k.startswith("detect.") for k in targets):
