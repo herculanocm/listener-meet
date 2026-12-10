@@ -142,6 +142,18 @@ class PeopleRepo:
         rows = self.core.q("SELECT * FROM people WHERE name = ? COLLATE NOCASE ORDER BY id", (name.strip(),))
         return [cast(PersonRow, dict(r)) for r in rows]
 
+    def find_by_email(self, email: str) -> PersonRow | None:
+        """Busca pessoa pelo e-mail normalizado (F6.18); e-mail vazio sempre retorna None."""
+        clean = email.strip()
+        if not clean:
+            return None
+        rows = self.core.q(
+            "SELECT * FROM people WHERE LOWER(TRIM(COALESCE(email, ''))) = LOWER(?) "
+            "AND TRIM(COALESCE(email, '')) != '' ORDER BY id LIMIT 1",
+            (clean,),
+        )
+        return cast(PersonRow, dict(rows[0])) if rows else None
+
     def create_person(self, name: str, email: str = "", role: str = "", company: str = "", notes: str = "",
                       nickname: str = "") -> int:
         now = _now()

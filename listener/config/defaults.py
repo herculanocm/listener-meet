@@ -224,6 +224,17 @@ SPECS: dict[str, SettingSpec] = {s.key: s for s in (
     SettingSpec("donate.next_at", "", _NOW, "Convite para apoiar: pode voltar a partir de", _text, phase="F5.12", internal=True),
     SettingSpec("donate.shown", 0, _NOW, "Convite para apoiar: vezes que apareceu", int, low=0, phase="F5.12", internal=True),
     SettingSpec("donate.donated_at", "", _NOW, "Convite para apoiar: apoio informado em", _text, phase="F5.12", internal=True),
+    # F6.18: integrações opcionais somente leitura (Microsoft 365 OAuth, feed .ics e JSON local / Power Automate)
+    SettingSpec("m365.enabled", False, _NOW, "Ativar integração com Microsoft 365 / agenda", _bool, phase="F6.18"),
+    SettingSpec("m365.client_id", "", _NOW, "Microsoft 365: Client ID (App Registration)", _text, phase="F6.18"),
+    SettingSpec("m365.tenant_id", "organizations", _NOW, "Microsoft 365: Tenant ID", _text, phase="F6.18"),
+    SettingSpec("m365.include_org_users", False, _NOW, "Microsoft 365: incluir diretório completo (User.Read.All)", _bool,
+                phase="F6.18"),
+    SettingSpec("m365.sync_mode", "existing_and_meetings", _NOW, "Sincronização de contatos: modo padrão", _text,
+                choices=frozenset({"existing_and_meetings", "all"}), phase="F6.18"),
+    SettingSpec("m365.ics_url", "", _NOW, "Calendário: URL privada (.ics)", _text, phase="F6.18"),
+    SettingSpec("m365.local_json_path", "", _NOW, "Agenda/contatos: arquivo JSON local (Power Automate)", _text, phase="F6.18"),
+    SettingSpec("m365.refresh_token", "", _NOW, "Microsoft 365: refresh token (interno)", _text, phase="F6.18", internal=True),
 )}
 
 CAPTURE_KEYS = tuple(k for k in SPECS if k.startswith("capture."))
