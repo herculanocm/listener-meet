@@ -3,6 +3,8 @@ reuniões, revisão inline, pessoas/vozes desconhecidas (U-007), busca, ações,
 from __future__ import annotations
 
 import ast
+import base64
+import io
 import json
 import logging
 import queue
@@ -275,8 +277,28 @@ def test_status_layout_prefs_and_recording_goal(svc: tuple[ServiceServer, Servic
     assert _req(server, "POST", "/api/recording/stop")[0] == 200
 
 
+def _assert_exported_short_names(server: ServiceServer, mid: int) -> None:
+    code, exp_md = _req(server, "POST", f"/api/meetings/{mid}/export", {"format": "md"})
+    assert code == 200 and "**Participantes:** Herculano Cunha Madureira, Ana Paula Silva, Ana Beatriz Costa" in exp_md["content"]
+    for line in ("[00:00] Herculano: Oi pessoal.", "[00:00] Ana Paula: Oi, aqui é a primeira Ana.",
+                 "[00:01] Ana Beatriz: E aqui é a segunda Ana.", "[00:02] Voz 3: Alguém sem perfil."):
+        assert line in exp_md["content"]
+    code, exp_txt = _req(server, "POST", f"/api/meetings/{mid}/export", {"format": "transcript_txt"})
+    assert code == 200 and exp_txt["content"].splitlines() == [
+        "[00:00] Herculano: Oi pessoal.", "[00:00] Ana Paula: Oi, aqui é a primeira Ana.",
+        "[00:01] Ana Beatriz: E aqui é a segunda Ana.", "[00:02] Voz 3: Alguém sem perfil.",
+    ]
+    docx = pytest.importorskip("docx")
+    code, exp_docx = _req(server, "POST", f"/api/meetings/{mid}/export", {"format": "docx"})
+    assert code == 200 and exp_docx["content_b64"]
+    doc_text = "\n".join(p.text for p in docx.Document(io.BytesIO(base64.b64decode(exp_docx["content_b64"]))).paragraphs)
+    assert "Participantes: Herculano Cunha Madureira, Ana Paula Silva, Ana Beatriz Costa" in doc_text
+    assert "[00:00] Herculano: Oi pessoal." in doc_text and "[00:00] Ana Paula: Oi, aqui é a primeira Ana." in doc_text
+    assert "[00:01] Ana Beatriz: E aqui é a segunda Ana." in doc_text and "[00:02] Voz 3: Alguém sem perfil." in doc_text
+
+
 def test_transcript_display_name_first_name_and_homonym_disambiguation(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
-    """D-166: `display_name` exibe só o primeiro nome; homônimos na mesma reunião ganham o segundo nome; `Voz N` intacto."""
+    """D-166/D-172: `display_name` e exportações (.md/.txt/.docx) exibem só o primeiro nome e desambiguam homônimos."""
     server, _rt, store = svc
     me_id = store.upsert_me("Herculano Cunha Madureira")
     ana1 = store.people.create_person("Ana Paula Silva")
@@ -308,6 +330,7 @@ def test_transcript_display_name_first_name_and_homonym_disambiguation(svc: tupl
         ("Ana Beatriz Costa", "Ana Beatriz"),
         ("Voz 3", "Voz 3"),
     ]
+    _assert_exported_short_names(server, mid)
 
 
 def test_people_and_review_confirm_new_support_nickname_without_log_leaks(

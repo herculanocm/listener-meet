@@ -151,15 +151,37 @@ def _clean(text: str) -> str:
 
 
 # ---------------------------------------------------------------- leitura
+def _transcript_export_lines(people: Mapping[int, Mapping[str, Any]], rows: Sequence[Any]) -> tuple[ExportLine, ...]:
+    """Formata as falas exportadas com nome curto/apelido/desempate (`F6.14`, `D-172`), sem duplicar cargo."""
+    from ..pipeline import voices
+
+    roles_at_time: dict[int, str] = {}
+    pids: list[int] = []
+    for r in rows:
+        pid = r.person_id
+        if pid is not None:
+            pids.append(pid)
+            if r.role and pid not in roles_at_time:
+                roles_at_time[pid] = r.role
+    short_names = voices.meeting_display_names(people, dict.fromkeys(pids), roles_at_time=roles_at_time)
+    lines: list[ExportLine] = []
+    for r in rows:
+        name = short_names.get(r.person_id, r.name) if r.person_id is not None else r.name
+        role = "" if voices.role_in_display_name(name, r.role) else r.role
+        speaker = f"{name} — {role}" if role else name
+        lines.append(ExportLine(r.t_start_ms, speaker, _clean(r.shown_text)))
+    return tuple(lines)
+
+
 def gather(store: Store, meeting_id: int, prefer_llm: bool = True) -> ExportMeeting | None:
-    """A reunião como a leitura mostra (transcrição revisada quando existe, "Nome — Cargo" do dia, a ata exibida e as ações
-    vigentes da ata atual). None quando a reunião não existe."""
+    """A reunião como a leitura mostra (transcrição revisada quando existe, nomes curtos/desambiguados `F6.14` com
+    cargo do dia sem duplicar, ata exibida, ações vigentes e ficha completa de participantes). None sem reunião."""
     from ..pipeline import review
 
     m = store.get_meeting(meeting_id)
     if m is None:
         return None
-    people = {int(p["id"]): str(p["name"]) for p in store.people.list_people()}
+    people_rows = {int(p["id"]): dict(p) for p in store.people.list_people()}
     minutes = store.summaries.current(meeting_id, SummaryKind.MINUTES)
     language = output_code(str((minutes or {}).get("language") or "") or meeting_language(store, m))
     texts = texts_for(language)
@@ -167,12 +189,12 @@ def gather(store: Store, meeting_id: int, prefer_llm: bool = True) -> ExportMeet
     if minutes is not None:
         for a in store.actions.list_for_meeting(meeting_id, summary_id=int(minutes["id"])):
             pid = a.get("owner_person_id")
-            owner = people.get(int(pid), "") if pid is not None else str(a.get("owner_text") or "")
+            owner = str(people_rows.get(int(pid), {}).get("name") or "") if pid is not None else str(a.get("owner_text") or "")
             status = str(a.get("status") or ActionStatus.OPEN)
             actions.append(ExportAction(_clean(str(a.get("text") or "")), owner, str(a.get("due") or ""),
                                         texts.status.get(status, status)))
     rows = review.transcript_rows(store, meeting_id, prefer_llm)
-    lines = tuple(ExportLine(r.t_start_ms, f"{r.name} — {r.role}" if r.role else r.name, _clean(r.shown_text)) for r in rows)
+    lines = _transcript_export_lines(people_rows, rows)
     return ExportMeeting(int(meeting_id), str(m.get("title") or m.get("title_llm") or ""), str(m.get("started_at") or ""),
                          m.get("duration_ms"), tuple(review.participants(store, meeting_id)), store.summaries.display_text(minutes),
                          store.summaries.display_text(store.summaries.current(meeting_id, SummaryKind.EXECUTIVE)),

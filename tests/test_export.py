@@ -99,3 +99,52 @@ def test_quote_with_citation_for_a_line_a_hit_and_an_answer():
     plain, rich = export.quote_answer("Ficou aprovado [R1 12:03].\n<fim>", saved, {5: ("Orçamento 2027", "2026-10-24")})
     assert plain == "Ficou aprovado [Orçamento 2027, 24/10, 12:03].\n<fim>"
     assert rich == "Ficou aprovado [Orçamento 2027, 24/10, 12:03].<br>&lt;fim&gt;" and "listener://" not in rich
+
+
+def _seed_homonym_meeting(store):
+    from listener.model import ClusterStatus
+    from listener.store.segments import ClusterInsert, SegmentInsert
+    from tests.test_rag_index import _pipeline_job
+
+    pids = [
+        store.people.create_person("Carlos Eduardo Mendes", role="Diretor"),
+        store.people.create_person("Ana Paula Silva"), store.people.create_person("Ana Beatriz Costa"),
+        store.people.create_person("João de Souza"), store.people.create_person("João da Silva"),
+        store.people.create_person("Lucas Lima", role="CFO"), store.people.create_person("Lucas Lima", role="CTO"),
+        store.people.create_person("Roberto Carlos", nickname="Beto"),
+    ]
+    mid = store.create_meeting("Comitê Semanal", None, None, None)
+    store.finish_meeting(mid, 60_000)
+    job = _pipeline_job(store, mid)
+    cids = store.segments.insert_clusters([ClusterInsert(mid, job, "R", "SPK_0", 5_000, None, None, ClusterStatus.UNNAMED)])
+    texts = ["Abrindo a pauta.", "Primeira Ana.", "Segunda Ana.", "Primeiro João.", "Segundo João.",
+             "Primeiro Lucas.", "Segundo Lucas.", "Aqui é o Beto."]
+    segs = [SegmentInsert(mid, job, "R", i * 5_000, (i + 1) * 5_000, txt, "pyannote", "final", None, None, pid)
+            for i, (pid, txt) in enumerate(zip(pids, texts, strict=True))]
+    segs.append(SegmentInsert(mid, job, "R", 40_000, 45_000, "Voz sem perfil.", "pyannote", "final", "SPK_0", cids["SPK_0"], None))
+    store.segments.insert_segments(segs)
+    return mid
+
+
+def test_gather_uses_short_names_and_disambiguates_homonyms_in_transcript(store):
+    """F6.14 / D-172: transcrição exportada (.md/.docx/.txt) usa primeiro nome, apelido, partículas e desempate sem duplicar cargo."""
+    import io
+
+    data = export.gather(store, _seed_homonym_meeting(store))
+    assert data is not None and "Carlos Eduardo Mendes — Diretor" in data.participants
+    assert [(ln.speaker, ln.text) for ln in data.transcript] == [
+        ("Carlos — Diretor", "Abrindo a pauta."), ("Ana Paula", "Primeira Ana."), ("Ana Beatriz", "Segunda Ana."),
+        ("João de Souza", "Primeiro João."), ("João da Silva", "Segundo João."), ("Lucas Lima (CFO)", "Primeiro Lucas."),
+        ("Lucas Lima (CTO)", "Segundo Lucas."), ("Beto", "Aqui é o Beto."), ("Voz 1", "Voz sem perfil."),
+    ]
+    tr_md = export.transcript_markdown(data)
+    assert "[00:00] Carlos — Diretor: Abrindo a pauta." in tr_md
+    assert "[00:25] Lucas Lima (CFO): Primeiro Lucas." in tr_md and "CFO — CFO" not in tr_md
+    assert "[00:35] Beto: Aqui é o Beto." in tr_md and "[00:40] Voz 1: Voz sem perfil." in tr_md
+    docx = pytest.importorskip("docx")
+    from listener.rag import docx_export
+
+    doc_text = "\n".join(p.text for p in docx.Document(io.BytesIO(docx_export.meeting_docx(data))).paragraphs)
+    assert "Participantes: Carlos Eduardo Mendes — Diretor" in doc_text
+    assert "[00:00] Carlos — Diretor: Abrindo a pauta." in doc_text
+    assert "[00:25] Lucas Lima (CFO): Primeiro Lucas." in doc_text and "[00:35] Beto: Aqui é o Beto." in doc_text
