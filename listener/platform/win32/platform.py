@@ -31,17 +31,14 @@ from ...log import get_logger
 from ..base import (NAME_ID_PREFIX, AudioCallback, AudioDevice, ChildProcess, Endpoints, ErrorCallback, Platform, PlayingApp,
                     log_id, pick_device, text_scale_from_percent)
 from ..common import paths, portaudio, process
-from . import activity, app_loopback, endpoints, mute, output, processes, screen, sessions, system_loopback, taskbar
+from . import (activity, app_loopback, endpoints, mute, output, playing_apps, processes, screen, sessions,
+               system_loopback, taskbar)
 from .hotkeys import Win32Hotkeys
 from .stream import _StreamHandle
 
 log = get_logger("platform.win32")
 
 APP_USER_MODEL_ID = "listener-meet"
-BROWSERS = {"msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"}
-MEETING_EXES = {"ms-teams.exe", "teams.exe", "zoom.exe", "cpthost.exe", "webex.exe", "atmgr.exe",
-                "slack.exe", "discord.exe", "skype.exe", "googlemeet.exe"}
-MEETING_TITLE_HINTS = ("meet", "teams", "zoom", "webex", "reunião", "meeting", "chamada", "call")
 ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
 CREATE_NO_WINDOW = 0x08000000
 IDLE_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS = 0x00000040, 0x00004000, 0x00000020
@@ -58,7 +55,6 @@ STD_OUTPUT_HANDLE = -11 & 0xFFFFFFFF                   # (DWORD)-11
 VK_MENU, KEYEVENTF_KEYUP = 0x12, 0x0002
 WDA_EXCLUDEFROMCAPTURE = 0x00000011                    # F5.3 (A-13): SetWindowDisplayAffinity, Windows 10 2004 ou mais novo
 DEVICE_CACHE_S = 2.0           # lista de microfones (COM + PortAudio)
-SLOW_LIST_APPS_MS = 500.0      # a lista de apps com som acima disto vai para o log mesmo sem mudar
 # SetConsoleCtrlHandler: o que fechou o terminal do app (os demais encerram o processo em ~5 s sem passar pelo "Sair")
 CTRL_EVENTS = {0: "Ctrl+C no terminal do app", 1: "Ctrl+Break no terminal do app", 2: "o terminal do app foi fechado",
                5: "o usuário saiu do Windows", 6: "o Windows está desligando"}
@@ -211,7 +207,9 @@ class Win32Platform(activity.Win32Activity, output.Win32Output, app_loopback.Win
         self._endpoints = endpoints.EndpointReader()             # F5.3 (A-19): o Core Audio, com os nomes em cache
         self._render_sessions = sessions.FlowSessions(endpoints.FLOW_RENDER)   # F5.7: todas as saídas, sem guardar COM
         self._apps_sig: tuple[tuple[int, str], ...] | None = None   # o último conjunto de apps com som que foi para o log
-        self._procs_cache: tuple[float, dict[int, processes.ProcInfo], dict[int, str]] | None = None
+        self._procs_cache: tuple[
+            float, dict[int, processes.ProcInfo], dict[int, str], dict[int, list[tuple[int, str]]]
+        ] | None = None
 
     # ---------------------------------------------------------------- processo
     @override
@@ -399,41 +397,30 @@ class Win32Platform(activity.Win32Activity, output.Win32Output, app_loopback.Win
             return self._procs_cache[1], self._procs_cache[2]
         try:
             procs = processes.snapshot_processes()
-            titles = processes.window_titles_by_pid()
+            all_titles = processes.all_window_titles_by_pid()
+            titles = {pid: wins[0][1] for pid, wins in all_titles.items() if wins}
         except Exception as e:
             log.debug("processos e janelas: %s", e)
-            procs, titles = {}, {}
-        self._procs_cache = (now, procs, titles)
+            procs, titles, all_titles = {}, {}, {}
+        self._procs_cache = (now, procs, titles, all_titles)
         return procs, titles
 
     @override
     def list_playing_apps(self) -> list[PlayingApp]:
-        """F5.7 (item 10): as sessões de todas as saídas ativas, não só a padrão (`sessions.py`, com os gerenciadores criados
-        e soltos na leitura, na thread do `_Poller`); o mesmo pid em duas saídas é uma linha só, com o maior pico; a saída
-        que falha fica de fora e a falha geral dá a lista vazia."""
+        """F5.7 (item 10) / F6.17: sessões de todas as saídas ativas e título de reunião sugerido."""
         t0 = time.perf_counter()
         try:
             reading = self._render_sessions.read()
         except Exception as e:
             log.warning("sessões de áudio: %s", e)
             return []
-        peaks = sessions.peaks_by_pid(reading.values())
         n_sessions = sum(len(group) for group in reading.values())
         apps: list[PlayingApp] = []
-        if peaks:
+        if sessions.peaks_by_pid(reading.values()):
             procs, titles = self._processes()
-            per_output = {eid: processes.group_by_app(sessions.peaks_by_pid([group]), procs) for eid, group in reading.items()}
-            # D-055: uma linha por app, com o pid da raiz (o Teams novo toca a chamada num WebView2 fora da árvore do
-            # ms-teams.exe que tem a outra sessão); o loopback captura a árvore inteira da raiz
-            for root, (peak, members) in processes.group_by_app(peaks, procs).items():
-                info = procs.get(root)
-                exe = info.name if info else f"pid {root}"
-                title = titles.get(root) or next((titles[m] for m in members if titles.get(m)), "")
-                low = exe.lower()
-                meeting = low in MEETING_EXES or (low in BROWSERS and any(h in title.lower() for h in MEETING_TITLE_HINTS))
-                outputs = tuple((eid, roots[root][0]) for eid, roots in per_output.items() if root in roots)   # F5.9 (item 9)
-                apps.append(PlayingApp(pid=root, exe=exe, title=title, peak=peak, is_meeting_app=meeting, outputs=outputs))
-            apps.sort(key=lambda a: (not a.is_meeting_app, -a.peak, a.exe.lower()))
+            cache = self._procs_cache
+            all_titles = cache[3] if cache is not None and cache[1] is procs else None
+            apps = playing_apps.build_playing_apps(reading, procs, titles, all_titles)
         self.last_list_apps_ms = (time.perf_counter() - t0) * 1000
         sig = tuple(sorted((a.pid, a.exe) for a in apps))
         if sig != self._apps_sig:                          # uma linha quando a lista muda, não a cada 0,5 s do warm-up
@@ -441,7 +428,7 @@ class Win32Platform(activity.Win32Activity, output.Win32Output, app_loopback.Win
             log.debug("apps com som mudaram: %s (%d sessões, %.0f ms)",
                       ", ".join(f"{a.exe} (pid {a.pid}, pico {a.peak:.2f})" for a in apps) or "nenhum", n_sessions,
                       self.last_list_apps_ms)
-        elif self.last_list_apps_ms > SLOW_LIST_APPS_MS:
+        elif self.last_list_apps_ms > playing_apps.SLOW_LIST_APPS_MS:
             log.debug("lista de apps com som lenta: %.0f ms (%d sessões)", self.last_list_apps_ms, n_sessions)
         return apps
 

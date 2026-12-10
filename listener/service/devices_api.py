@@ -50,8 +50,8 @@ def _list_devices_impl(rt: ServiceRuntime) -> dict[str, Any]:
     return {
         "mics": mics,
         "outputs": outputs,
-        "apps": [{"pid": a.pid, "exe": a.exe, "title": a.title, "is_meeting": a.is_meeting_app,
-                  "level": round(float(a.peak), 3)} for a in apps],
+        "apps": [{"pid": a.pid, "exe": a.exe, "title": a.title, "suggested_title": a.suggested_title,
+                  "is_meeting": a.is_meeting_app, "level": round(float(a.peak), 3)} for a in apps],
         "monitors": [{"key": m.key, "label": m.label, "width": m.rect.width, "height": m.rect.height,
                       "primary": m.primary} for m in monitors],
     }

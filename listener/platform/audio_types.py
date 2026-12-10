@@ -97,6 +97,7 @@ class PlayingApp:
     peak: float = 0.0          # pico de áudio recente, 0 a 1 (o maior entre as saídas)
     is_meeting_app: bool = False
     outputs: tuple[tuple[str, float], ...] = ()   # F5.9 (item 9): (id do endpoint, pico) de cada saída em que o app toca
+    suggested_title: str = ""  # F6.17: título limpo da reunião extraído da janela, nunca vai para o log (D-053)
 
     @property
     def label(self) -> str:

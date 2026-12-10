@@ -240,15 +240,13 @@ def loopback_targets(root: int, session_pids: Iterable[int], procs: dict[int, Pr
     return targets
 
 
-def window_titles_by_pid(only: set[int] | None = None) -> dict[int, str]:
-    """Título da maior janela visível de cada processo, menos as do próprio processo: o texto de uma janela nossa vem por
-    `SendMessage` à thread dona (a da interface) e espera enquanto ela está ocupada (2 s medidos na revisão da F5.7, R-05).
-    O pid vem antes do texto; com `only`, o texto só é lido para esses pids."""
+def all_window_titles_by_pid(only: set[int] | None = None) -> dict[int, list[tuple[int, str]]]:
+    """Todas as janelas visíveis não vazias por processo, ordenadas por área decrescente (pula o próprio processo)."""
     if sys.platform != "win32":
-        raise OSError("window_titles_by_pid só existe no Windows")
+        raise OSError("all_window_titles_by_pid só existe no Windows")
     user32 = ctypes.windll.user32
     own = os.getpid()
-    titles: dict[int, tuple[int, str]] = {}
+    found: dict[int, list[tuple[int, str]]] = {}
 
     def cb(hwnd: int, _lparam: int) -> bool:
         if not user32.IsWindowVisible(hwnd):
@@ -265,10 +263,17 @@ def window_titles_by_pid(only: set[int] | None = None) -> dict[int, str]:
         rect = wintypes.RECT()
         user32.GetWindowRect(hwnd, ctypes.byref(rect))
         area = max(0, rect.right - rect.left) * max(0, rect.bottom - rect.top)
-        prev = titles.get(pid.value)
-        if prev is None or area > prev[0]:
-            titles[pid.value] = (area, buf.value)
+        found.setdefault(pid.value, []).append((area, buf.value))
         return True
 
     user32.EnumWindows(WNDENUMPROC(cb), 0)
-    return {pid: t for pid, (_, t) in titles.items()}
+    for wins in found.values():
+        wins.sort(key=lambda item: item[0], reverse=True)
+    return found
+
+
+def window_titles_by_pid(only: set[int] | None = None) -> dict[int, str]:
+    """Título da maior janela visível de cada processo, menos as do próprio processo: o texto de uma janela nossa vem por
+    `SendMessage` à thread dona (a da interface) e espera enquanto ela está ocupada (2 s medidos na revisão da F5.7, R-05).
+    O pid vem antes do texto; com `only`, o texto só é lido para esses pids."""
+    return {pid: wins[0][1] for pid, wins in all_window_titles_by_pid(only).items() if wins}
