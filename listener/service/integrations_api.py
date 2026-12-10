@@ -12,8 +12,19 @@ from weakref import WeakKeyDictionary
 from zoneinfo import ZoneInfo
 
 from ..config.defaults import SPECS
-from ..integrations import calendar_resolver, contacts_sync, ics, import_local, m365_graph, m365_oauth
-from ..integrations.models import MAX_IMPORT_BYTES, CalendarEvent, ContactDiff, ContactsSyncPreview, ExternalContact
+from ..integrations import (
+    MAX_IMPORT_BYTES,
+    CalendarEvent,
+    ContactDiff,
+    ContactsSyncPreview,
+    ExternalContact,
+    calendar_resolver,
+    contacts_sync,
+    ics,
+    import_local,
+    m365_graph,
+    m365_oauth,
+)
 from ..log import get_logger
 from ..platform.win32 import dpapi
 from . import lifecycle

@@ -3,6 +3,19 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.38.0 (2026-12-10)
+- `F6.18` (`D-171`, `U-234` a `U-236`): contatos, cargos e agenda do dia opcionais e somente leitura via Microsoft 365 (OAuth PKCE + Graph API), feed `.ics` e importação local (CSV, vCard e JSON de Power Automate), sob exceções controladas `CP4` e `CP10`:
+  - Domínio, Plataforma & Configuração (`listener/integrations/{__init__,models,contacts_sync,ics,import_local,m365_oauth,m365_graph,calendar_resolver}.py`, `listener/platform/win32/dpapi.py`, `listener/store/{people,settings}.py`, `listener/config/defaults.py`):
+    - OAuth 2.0 PKCE (`S256`) no navegador com callback efêmero `127.0.0.1:0` (`300 s`), escopos `offline_access User.Read People.Read Calendars.Read` (+ `User.Read.All` opcional), tratamento explícito de Admin Consent (`AADSTS65001` em HTTP `403`) e `refresh_token` cifrado via Windows DPAPI `CurrentUser` (`dpapi:<base64>`) no SQLite.
+    - Parser `.ics` RFC 5545 puro (`VEVENT`, `TZID` Windows/IANA, `RRULE`, `EXDATE`, `ATTENDEE`, `https://` ou local) e importadores locais para CSV (`,`/`;`, UTF-8/BOM e `latin-1`), vCard e JSON Power Automate (limite `5 MB`), sem dependências novas (`CP14`).
+    - Motor de sincronização `contacts_sync.py` com prévia obrigatória, `PeopleRepo.find_by_email` e detecção de homônimos em `skipped_ambiguous`, modo padrão `existing_and_meetings`, preservação de `is_me`/`nickname`/`notes`/`voice_profiles`/`segments.role_at_time` (`D-016`), histórico em `revisions(author='integracao')` e `0` vazamentos em log (`D-053`).
+  - Serviço & Interface (`listener/service/{integrations_api,settings_api,router}.py`, `ui/src/api/types/integrations.ts`, `ui/src/pages/settings/IntegrationsSection.tsx`, `ui/src/components/ContactsSyncModal.tsx`, `ui/src/pages/PeoplePage.tsx`, `ui/src/pages/preflight/*`):
+    - Rotas `/api/integrations/{status,calendar/today,m365/connect,m365/test,m365/disconnect,contacts/preview,contacts/apply}` com cache de agenda em memória (`300 s`).
+    - `U-234`: aba **Configurações → Integrações** com os cartões M365, link `.ics` mascarável e importação local/modelo Power Automate.
+    - `U-235`: botão **"Importar / Sincronizar"** em **Pessoas & Vozes** abrindo modal com prévia de novos, atualizados e ambíguos antes de gravar.
+    - `U-236`: faixa **"Agenda de hoje"** no Pré-voo preenchendo **Título** (*"Sugerido pela agenda"*) e **Participantes esperados** no evento ativo, respeitando precedência `manual > agenda (F6.18) > janela Teams (F6.17)`.
+  - Verificação (`0.38.0`, Windows 11 `[fato]`): `ruff check .` 0, `mypy` win/linux 0 (`424` arquivos), `npm run typecheck` 0, `vite build` 0 (`4,81 s`), `probe.mjs budget` (`270,88 KB <= 280 KB`), `flows f618`, `f617` e `1i` `ok: true`, DPAPI Win32 + `log_privacy.py` `0` vazamentos e `pytest -q --tudo -n 4` `1.520 passed, 9 skipped` (`85,71 s`); teste com tenant M365 real e feed `.ics` registrado em `specs/backlog.md`.
+
 ## 0.37.0 (2026-12-10)
 - `F6.17` (`D-170`, `U-233`): sugestão automática do título da reunião pela janela do Microsoft Teams (sem login, sem API da plataforma e sem sobrescrever digitação manual):
   - Core & Plataforma (`listener/detect/window_title.py`, `listener/platform/audio_types.py`, `listener/platform/win32/{processes,playing_apps,platform}.py`, `listener/service/devices_api.py`):

@@ -4,7 +4,7 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-10)
-- Versão 0.37.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+- Versão 0.38.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -25,8 +25,9 @@ Tamanho-alvo: 12 KB.
   [F6.14-nomes-curtos-apelidos-e-agrupamento.md](features/F6.14-nomes-curtos-apelidos-e-agrupamento.md)), F6.15 (`0.35.0`,
   `D-168`, `U-231`, `U-232`,
   [F6.15-acoes-em-massa-e-exclusao-reunioes.md](features/F6.15-acoes-em-massa-e-exclusao-reunioes.md)), F6.16 (`0.36.0`,
-  `D-169`, [F6.16-otimizacao-build-windows.md](features/F6.16-otimizacao-build-windows.md)) e F6.17 (`0.37.0`, `D-170`,
-  `U-233`, [F6.17-titulo-janela-teams.md](features/F6.17-titulo-janela-teams.md)) implementadas (`CHANGELOG.md`).
+  `D-169`, [F6.16-otimizacao-build-windows.md](features/F6.16-otimizacao-build-windows.md)), F6.17 (`0.37.0`, `D-170`,
+  `U-233`, [F6.17-titulo-janela-teams.md](features/F6.17-titulo-janela-teams.md)) e F6.18 (`0.38.0`, `D-171`, `U-234` a
+  `U-236`, [F6.18-contatos-e-agenda-m365.md](features/F6.18-contatos-e-agenda-m365.md)) implementadas (`CHANGELOG.md`).
   Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na
   `0.27.0` (`D-157`), preservando o esquema SQLite (`CP3`); F7 é futuro.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
@@ -59,6 +60,14 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.18 (`0.38.0`, `D-171`, `U-234` a `U-236` — contatos, cargos e agenda M365/.ics/local)**:
+  gates automatizados confirmados no Windows 11 (2026-12-10) `[fato]`: `ruff` 0, `mypy` win/linux 0 (`424` arquivos),
+  `npm run typecheck` e `vite build` 0, `probe.mjs budget` (`270,88 KB <= 280 KB`), `flows f618`/`f617`/`1i`
+  (`ok: true`), DPAPI Win32 round-trip, `log_privacy.py` com `0` vazamentos e `pytest -q --tudo -n 4` (`1.520 passed,
+  9 skipped` em `85,71 s`). Falta validar com a conta real do dono: (a) fluxo OAuth PKCE no Entra ID da empresa (ou
+  degradação para aviso de Admin Consent caso bloqueado por TI); (b) sincronização real de contatos via Graph ou `.ics`
+  / CSV / JSON do Power Automate; (c) pré-preenchimento de **Título** e **Participantes esperados** pela faixa **Agenda
+  de hoje** no Pré-voo antes de uma reunião real no Teams.
 - **F6.17 (`0.37.0`, `D-170`, `U-233` — sugestão automática do título pela janela do Teams)**:
   gates automatizados confirmados no Windows 11 (2026-12-10) `[fato]`: `ruff check .` 0, `mypy` win/linux 0 (`412`
   arquivos), `npm run typecheck` 0, `npm run build` 0, `probe.mjs budget` (`270,88 KB <= 280 KB`), `flows f617` e `1i`
