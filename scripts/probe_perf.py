@@ -11,6 +11,7 @@ recente (`--no-quiet-check` desliga). O banco real nunca é escrito; o token do 
   python scripts/probe_perf.py sqlite   [--n 60000] [--repeat 5]                                                 M-09
   python scripts/probe_perf.py tls                                                                               M-10
   python scripts/probe_perf.py lean     --meeting ID [--minutes 1] [--runs 1]                                    PF-04 (paridade)
+  python scripts/probe_perf.py concurrency --meeting ID [--offset-min 10] [--variants serie12,thr444,thr444k0,proc444]  F6.20
 
 Opções comuns: `--out PASTA` (um JSON por rodada, `<sonda>-<data-hora>.json`; padrão `%LOCALAPPDATA%/listener-meet/perf-out`,
 criada se faltar), `--runs N` (3; `diar` e `weights` 1), `--minutes M` (corte do áudio, 5; `echo` 0 = a reunião
@@ -87,6 +88,10 @@ def build_parser() -> argparse.ArgumentParser:
     add_common(sub.add_parser("tls", help="M-10: aperto de mão TLS com contexto novo, partilhado e com retomada de sessão"), "tls")
     add_common(sub.add_parser("lean", help="PF-04: a mesma janela pelo pyannote original e pela LeanDiarization (paridade e segundos)"),
                "lean", runs=1, minutes=1.0)
+    p = sub.add_parser("concurrency", help="F6.20: wall de diarização + Whisper R + Whisper L em série, em threads e em processos")
+    add_common(p, "concurrency")
+    p.add_argument("--offset-min", type=float, default=10.0, help="início do trecho na reunião, em minutos (padrão 10)")
+    p.add_argument("--variants", default="serie12,thr444,thr444k0,proc444", help="variantes (m_concurrency.parse_variant)")
     add_child(sub.add_parser("_child", help=argparse.SUPPRESS))
     return ap
 
@@ -101,12 +106,22 @@ def add_child(p: argparse.ArgumentParser) -> None:
     c.add_argument("--language", default=None)
     c.add_argument("--db", default=None)
     c.add_argument("--p-cores", dest="p_cores", action="store_true")
+    c = sub.add_parser("conc")
+    c.add_argument("--npy-r", required=True)
+    c.add_argument("--npy-l", required=True)
+    c.add_argument("--language", default="pt")
+    c.add_argument("--db", default=None)
+    c.add_argument("--mode", choices=("serial", "threads", "single"), required=True)
+    c.add_argument("--task", choices=("diar", "wr", "wl"), default=None)
+    c.add_argument("--threads", type=int, default=0)
+    c.add_argument("--tv", type=int, default=0)
+    c.add_argument("--tw", type=int, default=0)
 
 
 def run_child(args: argparse.Namespace) -> None:
     import faulthandler
 
-    from perf import m_threads
+    from perf import m_concurrency, m_threads
 
     watchdog = os.environ.get("PROBE_PERF_WATCHDOG_S", "").strip()      # depuração: as pilhas de todas as threads no stderr
     if watchdog:
@@ -117,6 +132,8 @@ def run_child(args: argparse.Namespace) -> None:
 
             pin_p_cores()
         m_threads.child(args)
+    elif args.child == "conc":
+        m_concurrency.child(args)
 
 
 def params_of(args: argparse.Namespace) -> dict[str, Any]:
@@ -156,7 +173,7 @@ def run_probe(args: argparse.Namespace) -> None:
 
 def dispatch(args: argparse.Namespace, report: Any, store: Any, db_dir: Path | None, source: Any, config: Any, language: str,
              silence_rms: float) -> None:
-    from perf import common, m_batched, m_diar, m_echo, m_lean, m_sqlite, m_threads, m_tls, m_weights
+    from perf import common, m_batched, m_concurrency, m_diar, m_echo, m_lean, m_sqlite, m_threads, m_tls, m_weights
 
     token = common.read_token(store)
     match args.cmd:
@@ -176,6 +193,8 @@ def dispatch(args: argparse.Namespace, report: Any, store: Any, db_dir: Path | N
             m_sqlite.run(args, report)
         case "tls":
             m_tls.run(args, report, store)
+        case "concurrency":
+            m_concurrency.run(args, report, store, db_dir, language)
 
 
 def main() -> int:
