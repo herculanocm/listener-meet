@@ -46,6 +46,16 @@ Tamanho-alvo: 12 KB.
 - Na segunda máquina dev (i7-8565U, `memory/maquina.md`), sem modelos, sem chaves, sem Rust/`cargo` e sem PyInstaller:
   na `0.33.5`, a suíte inteira roda com **0 falhas** (`1.419 passed, 11 skipped` com `-p no:qt`).
 
+## Entrega em curso: F6.20 (faixas paralelas no job pesado, D-174)
+Posição:
+- [x] Spec aprovada por delegação e D-174 registrada.
+- [ ] Lote 0: sonda `probe_perf.py concurrency` e medida com a fila real parada (portão `<= 0,75` da série).
+- [ ] Lote 1: `pipeline/lanes.py`, travas do runner e de `PipelineDeps`, `num_workers` do Whisper, `parallel_streams`.
+- [ ] Lote 2: testes com fakes (sobreposição, cancelamento, falha, lease, retomada, série).
+- [ ] Aceites 2 e 3 numa cópia do banco real; revisão do diff; suíte inteira; fechamento `0.40.0`.
+Como retomar: ler a spec F6.20; conferir no banco real (só leitura) que não há gravação nem job pesado rodando antes de
+medir; seguir o primeiro item aberto.
+
 ## Próximos passos
 1. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), validar e empacotar após OK explícito do dono
    (`CP13`, roteiro em [F6-playbook-windows.md](features/F6-playbook-windows.md)):
