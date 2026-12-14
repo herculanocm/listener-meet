@@ -25,7 +25,8 @@ from ..log import get_logger
 from ..model import JobKind, JobStatus, JobStep
 from .core import Core, _now, json_default
 from .floors import JOBS, next_id_sql
-from .jobs_sql import NOT_BEFORE_SQL, SWEEP_LAST_SQL, iso_after, iso_before, kinds_clause, parse_params
+from .jobs_sql import (NOT_BEFORE_SQL, iso_after, iso_before, kinds_clause, parse_params,
+                       reclaim_stale_jobs, select_claimable_id)
 
 log = get_logger("store.jobs")
 
@@ -86,6 +87,24 @@ class JobsRepo:
     def get(self, job_id: int) -> JobRow | None:
         rows = self.core.q("SELECT * FROM processing_jobs WHERE id = ?", (job_id,))
         return cast(JobRow, dict(rows[0])) if rows else None
+
+    def get_many(self, job_ids: Iterable[int]) -> list[JobRow]:
+        """F6.19: lê um conjunto de jobs por id (o `QueueWatcher` inspeciona os que acabaram de sair de `ACTIVE`)."""
+        ids = [int(i) for i in job_ids]
+        if not ids:
+            return []
+        rows = self.core.q(f"SELECT * FROM processing_jobs WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id", tuple(ids))  # noqa: S608
+        return [cast(JobRow, dict(r)) for r in rows]
+
+    def max_id(self) -> int:
+        row = self.core.q("SELECT COALESCE(MAX(id), 0) FROM processing_jobs")[0]
+        return int(row[0] or 0)
+
+    def terminal_after(self, after_id: int) -> list[JobRow]:
+        """F6.19: jobs criados e já terminados depois de `after_id` (ex.: job rápido concluído entre dois ticks)."""
+        rows = self.core.q("SELECT * FROM processing_jobs WHERE id > ? AND status NOT IN (?, ?, ?) ORDER BY id",
+                           (int(after_id), *ACTIVE))
+        return [cast(JobRow, dict(r)) for r in rows]
 
     def set_params(self, job_id: int, params: dict[str, Any]) -> bool:
         """Troca o `params_json` de um job ainda pendente (F5.3 A-05: o idioma de um processamento na fila); False quando ele
@@ -258,45 +277,26 @@ class JobsRepo:
 
     # ---------------------------------------------------------------- claim e ciclo do worker
     def claim(self, pid: int, config_json: str | Callable[[], str | None] | None = None, now: str | None = None,
-              stale_s: float = STALE_S, max_attempts: int = MAX_ATTEMPTS, kinds: Iterable[JobKind | str] | None = None) -> JobRow | None:
-        """Pega o primeiro `pendente` da classe (`kinds`; None = qualquer) se nenhum worker vivo segura um job dessa classe;
-        os `index` vão depois de todos os outros pendentes, e os da varredura depois dos outros `index` (F5A-02, R5-08); job
-        com "não antes de" no futuro espera (R5-07). A devolução dos jobs com heartbeat vencido e o esgotamento das
-        tentativas valem para todas as classes. F5.18 (PF-20): `config_json` pode ser uma função, chamada dentro da transação
-        só quando há um pendente da classe já devido (o snapshot do leve monta o `LlmJobConfig` inteiro, e saía a cada 2 s)."""
+              stale_s: float = STALE_S, max_attempts: int = MAX_ATTEMPTS, kinds: Iterable[JobKind | str] | None = None,
+              *, max_running: int = 1, distinct_meeting: bool = False) -> JobRow | None:
+        """Pega o primeiro `pendente` elegível da classe (`kinds`; None = qualquer): `embed_range` passa à frente na fila
+        pesada; `index` vai depois de `llm`, e `sweep` por último (F5A-02, R5-08); job com `not_before` no futuro espera
+        (R5-07). Com `max_running > 1` e `distinct_meeting=True` (F6.19), permite até `max_running` jobs ativos da classe em
+        reuniões distintas, mantendo serialização estrita dentro da mesma reunião."""
         now = now or _now()
         limit = iso_before(now, stale_s)
-        clause, params = kinds_clause(kinds)
         with self.core.transaction() as c:
-            for r in c.execute("SELECT id, kind, worker_pid, heartbeat_at, attempts FROM processing_jobs WHERE status IN (?, ?) "
-                               "AND (heartbeat_at IS NULL OR julianday(heartbeat_at) < julianday(?))", (*HELD, limit)).fetchall():
-                log.warning("job %s (%s) devolvido à fila: o worker %s parou sem concluir (último heartbeat %s; tentativa %d de %d)",
-                            r["id"], r["kind"], r["worker_pid"], r["heartbeat_at"], int(r["attempts"]) + 1, int(max_attempts))
-            c.execute("UPDATE processing_jobs SET status = ?, attempts = attempts + 1, worker_pid = NULL, "
-                      "error = COALESCE(error, 'worker parou sem concluir') "
-                      "WHERE status IN (?, ?) AND (heartbeat_at IS NULL OR julianday(heartbeat_at) < julianday(?))",
-                      (JobStatus.PENDING, *HELD, limit))
-            for r in c.execute("SELECT id, kind, attempts FROM processing_jobs WHERE status = ? AND attempts >= ?",
-                               (JobStatus.PENDING, int(max_attempts))).fetchall():
-                log.error("job %s (%s): tentativas esgotadas (%d); fica com erro", r["id"], r["kind"], r["attempts"])
-            c.execute("UPDATE processing_jobs SET status = ?, finished_at = ?, error = COALESCE(error, '') || ' (tentativas esgotadas)' "
-                      "WHERE status = ? AND attempts >= ?", (JobStatus.ERROR, now, JobStatus.PENDING, int(max_attempts)))
-            if callable(config_json):
-                due = c.execute(f"SELECT 1 FROM processing_jobs WHERE status = ? AND attempts < ?{clause} "  # noqa: S608
-                                f"AND NOT COALESCE({NOT_BEFORE_SQL} > julianday(?), 0) LIMIT 1",
-                                (JobStatus.PENDING, int(max_attempts), *params, now)).fetchone()
-                if due is None:
-                    return None
-                config_json = config_json()
+            reclaim_stale_jobs(c, now=now, limit=limit, max_attempts=int(max_attempts), held=HELD, log=log)
+            cand_id = select_claimable_id(c, now=now, limit=limit, max_attempts=int(max_attempts), kinds=kinds, held=HELD,
+                                          max_running=max_running, distinct_meeting=distinct_meeting)
+            if cand_id is None:
+                return None
+            resolved_cfg = config_json() if callable(config_json) else config_json
             row = c.execute(
-                "UPDATE processing_jobs SET status = ?, worker_pid = ?, claimed_at = ?, heartbeat_at = ?, "  # noqa: S608
+                "UPDATE processing_jobs SET status = ?, worker_pid = ?, claimed_at = ?, heartbeat_at = ?, "
                 "started_at = COALESCE(started_at, ?), config_json = COALESCE(config_json, ?) "
-                f"WHERE id = (SELECT id FROM processing_jobs WHERE status = ? AND attempts < ?{clause} "
-                f"AND NOT COALESCE({NOT_BEFORE_SQL} > julianday(?), 0) ORDER BY (kind = ?), {SWEEP_LAST_SQL}, id LIMIT 1) "
-                "AND NOT EXISTS (SELECT 1 FROM processing_jobs WHERE status IN (?, ?) AND heartbeat_at IS NOT NULL "
-                f"AND julianday(heartbeat_at) >= julianday(?){clause}) RETURNING *",
-                (JobStatus.RUNNING, int(pid), now, now, now, config_json, JobStatus.PENDING, int(max_attempts), *params, now, JobKind.INDEX,
-                 *HELD, limit, *params),
+                "WHERE id = ? AND status = ? RETURNING *",
+                (JobStatus.RUNNING, int(pid), now, now, now, resolved_cfg, cand_id, JobStatus.PENDING),
             ).fetchone()
         return cast(JobRow, dict(row)) if row is not None else None
 

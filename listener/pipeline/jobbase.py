@@ -32,6 +32,7 @@ type Clock = Callable[[], datetime]
 type Sleep = Callable[[float], None]
 type SetPriority = Callable[[bool], bool]      # F5.18 (PF-02): `Platform.set_own_priority` (True = classe ociosa)
 LEASE_POLL_S = 2.0                             # F5.18 (PF-01): dentro da janela, a lease e a pausa manual relidas a cada 2 s ou mais
+DEFAULT_STALL_TIMEOUT_S = 300.0                # F6.19: sem progresso nem pausa por 5 min = para heartbeat e aciona `on_stall`
 
 
 class JobCancelledError(Exception):
@@ -62,7 +63,8 @@ class BaseJobRunner:
 
     def __init__(self, store: Store, job: JobRow, *, now: Clock | None = None, sleep: Sleep | None = None, heartbeat_s: float = 15.0,
                  heartbeat_thread: bool = True, wait_poll_s: float = 5.0, memory_rss: Callable[[], int | None] | None = None,
-                 set_priority: SetPriority | None = None, lease_poll_s: float = LEASE_POLL_S):
+                 set_priority: SetPriority | None = None, lease_poll_s: float = LEASE_POLL_S,
+                 stall_timeout_s: float | None = DEFAULT_STALL_TIMEOUT_S, on_stall: Callable[[str], None] | None = None):
         self.store = store
         self.job = job
         self.job_id = int(job["id"])
@@ -76,6 +78,10 @@ class BaseJobRunner:
         self.memory_rss = memory_rss
         self.set_priority = set_priority                 # F5.18 (PF-02): None = plataforma sem o controle (ou o runner leve)
         self.lease_poll_s = lease_poll_s                 # F5.18 (PF-01): o throttle das leituras da lease dentro da janela
+        self.stall_timeout_s = stall_timeout_s           # F6.19: vigia de progresso contra travamentos nativos
+        self.on_stall = on_stall
+        self._last_activity_at = time.monotonic()
+        self._stalled = False
         self._lease_read_at = -math.inf                  # `time.monotonic()` da última leitura dentro da janela
         self._idle = False                               # a prioridade está na classe ociosa (só a thread do heartbeat a muda)
         self.timings: dict[str, StepTiming] = {}
@@ -146,7 +152,28 @@ class BaseJobRunner:
         return traceback.format_exception_only(type(e), e)[-1].strip()
 
     # ---------------------------------------------------------------- heartbeat, pausa, cancelamento
+    def _touch_activity(self) -> None:
+        self._last_activity_at = time.monotonic()
+
+    def _check_stall(self) -> bool:
+        """F6.19: interrompe o heartbeat quando o job fica sem progresso fora de pausa por `>= stall_timeout_s`."""
+        if self.stall_timeout_s is None or self.stall_timeout_s <= 0:
+            return False
+        if self._paused():
+            self._touch_activity()
+            return False
+        idle_s = time.monotonic() - self._last_activity_at
+        if idle_s < self.stall_timeout_s:
+            return False
+        self._stalled = True
+        reason = f"job {self.job_id} (reunião {self.meeting_id}, etapa {self._step or '-'}) sem progresso há {idle_s:.1f} s"
+        log.error("vigia de progresso: %s; interrompendo heartbeat", reason)
+        if self.on_stall is not None:
+            self.on_stall(reason)
+        return True
+
     def _start_heartbeat(self) -> None:
+        self._touch_activity()
         self.store.jobs.heartbeat(self.job_id)                      # antes de carregar qualquer modelo
         self._follow_lease()                                        # aplica prioridade ociosa já na largada se houver gravação
         if self.heartbeat_thread:
@@ -157,6 +184,8 @@ class BaseJobRunner:
         try:
             while not self._stop.wait(self.heartbeat_s):
                 try:
+                    if self._check_stall():
+                        return
                     self.store.jobs.heartbeat(self.job_id)
                     self._follow_lease()
                 except Exception as e:  # o heartbeat nunca derruba o job; o banco pode estar ocupado
@@ -203,6 +232,7 @@ class BaseJobRunner:
         Whisper (a cada segmento de ~30 s) e os laços do embedder passam aqui. O pedido de cancelamento é conferido em toda
         chamada; a lease e a pausa manual só quando passaram `lease_poll_s` ou mais desde a última leitura. Pausa como o
         `checkpoint()`, com o lote parcial em memória, e devolve os segundos esperados (o runner os tira do `wall_s`)."""
+        self._touch_activity()
         if self.store.jobs.cancel_requested(self.job_id):
             raise JobCancelledError
         now = time.monotonic()
@@ -252,6 +282,7 @@ class BaseJobRunner:
             self.store.jobs.set_status(self.job_id, JobStatus.RUNNING, self._step)
 
     def _beat(self) -> None:
+        self._touch_activity()
         self.store.jobs.heartbeat(self.job_id)
         if self.store.jobs.cancel_requested(self.job_id):
             raise JobCancelledError
@@ -283,6 +314,7 @@ class BaseJobRunner:
 
     # ---------------------------------------------------------------- progresso e tempos
     def _begin_step(self, step: JobStep, share: float = 1.0) -> None:
+        self._touch_activity()
         self._share = share
         if self._step != step:
             self._step = step
@@ -290,9 +322,11 @@ class BaseJobRunner:
             self._event(EventType.JOB_STEP, {"job_id": self.job_id, "step": str(step)})
 
     def _progress(self, step: JobStep, fraction: float) -> None:
+        self._touch_activity()
         self.store.jobs.set_progress(self.job_id, step, self._fraction(fraction), self._timings_dict())
 
     def _end_step(self, step: JobStep, share: float = 1.0) -> None:
+        self._touch_activity()
         self._done_weight += self.step_weights.get(step, 0.0) * share
         self._done_weight = min(1.0, self._done_weight)
         rss = self.memory_rss() if self.memory_rss is not None else None

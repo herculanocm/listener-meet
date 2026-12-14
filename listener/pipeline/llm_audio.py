@@ -6,6 +6,7 @@ cada palavra (uma fala de 15 s com dois falantes iria inteira para um só). `nam
 `language_prob = 0,9` fixa [chute]."""
 from __future__ import annotations
 
+import asyncio
 import io
 import sys
 from collections.abc import Callable
@@ -21,6 +22,7 @@ from ..llm.chat_task import LlmSession
 from ..llm.types import AudioPart, Capability, LlmTask, ProviderKind, Request
 from ..log import get_logger
 from .base import PermanentError, Progress
+from .jobbase import JobCancelledError
 from .types import AudioWindow, TranscriptWindow, Word
 
 if TYPE_CHECKING:
@@ -123,30 +125,52 @@ class LLMAudioTranscriber:
                         t0 + int(len(chunk) * 1000 / window.sample_rate)))
         return out
 
-    def transcribe(self, window: AudioWindow, *, language: str | None, initial_prompt: str,
-                   on_segment: Progress | None = None) -> TranscriptWindow:
-        del on_segment            # F5.18 (PF-01): sem lotes numa chamada à LLM; o cancelamento e a lease ficam entre janelas
-        parts = self._encode(window)
-
-        async def go(provider: LLMProvider) -> list[tuple[dict[str, Any], int, int]]:
+    def _transcribe_part(self, window_idx: int, part: AudioPart, *, language: str | None, initial_prompt: str,
+                         on_segment: Progress | None, hook_runner: Any) -> dict[str, Any]:
+        async def go(provider: LLMProvider) -> dict[str, Any]:
             if Capability.AUDIO_IN not in provider.capabilities:
                 raise ProviderUnavailableError(f"{provider.id} não aceita áudio: escolha outro provedor ou volte ao Whisper")
-            results: list[tuple[dict[str, Any], int, int]] = []
-            for part, t0, t1 in parts:
-                ctx = prompts.transcribe.TranscribeCtx(part, language, initial_prompt)
-                msgs = prompts.transcribe.build(ctx, self.instructions)
-                req = Request(LlmTask.TRANSCRIBE, self.model, msgs, prompts.transcribe.SCHEMA,
-                              max_output_tokens=8192, timeout_s=300.0)
-                comp = await provider.complete(req)
-                self.calls.append((window.idx, len(part.data), part.mime))
-                results.append((dict(comp.data or {}), t0, t1))
-            return results
+            ctx = prompts.transcribe.TranscribeCtx(part, language, initial_prompt)
+            msgs = prompts.transcribe.build(ctx, self.instructions)
+            req = Request(LlmTask.TRANSCRIBE, self.model, msgs, prompts.transcribe.SCHEMA,
+                          max_output_tokens=8192, timeout_s=300.0)
+            call = asyncio.ensure_future(provider.complete(req))
+            try:
+                while not call.done():
+                    await asyncio.wait({call}, timeout=0.25)
+                    if not call.done():
+                        if hook_runner is not None:
+                            hook_runner._touch_activity()
+                            if hook_runner.store.jobs.cancel_requested(hook_runner.job_id):
+                                raise JobCancelledError
+                        elif on_segment is not None:
+                            on_segment()
+                comp = call.result()
+            finally:
+                if not call.done():
+                    call.cancel()
+                    with suppress(BaseException):
+                        await call
+            self.calls.append((window_idx, len(part.data), part.mime))
+            return dict(comp.data or {})
 
         try:
-            results = self._session.run(go)              # D-058 (`watched`) + F5.28: mesma sessão entre janelas
+            return self._session.run(go)
         except ProviderUnavailableError as e:
             self.close()
             raise PermanentError(str(e)) from e
+
+    def transcribe(self, window: AudioWindow, *, language: str | None, initial_prompt: str,
+                   on_segment: Progress | None = None) -> TranscriptWindow:
+        parts = self._encode(window)
+        hook_runner = getattr(on_segment, "runner", None)
+        results: list[tuple[dict[str, Any], int, int]] = []
+        for part, t0, t1 in parts:
+            if on_segment is not None:
+                on_segment()
+            data = self._transcribe_part(window.idx, part, language=language, initial_prompt=initial_prompt,
+                                         on_segment=on_segment, hook_runner=hook_runner)
+            results.append((data, t0, t1))
         words: list[Word] = []
         speech = 0
         lang: str | None = None

@@ -87,14 +87,14 @@ def _platform_hooks() -> tuple[Any, Any, Any, Any]:
     return p.lower_own_priority, p.memory_rss, p.spawn_detached, p.set_own_priority
 
 
-def run_llm_job(store: Store, job: Any) -> JobStatus:
+def run_llm_job(store: Store, job: Any, *, global_sem: Any = None) -> JobStatus:
     """Um job `llm` pelo `LlmJobRunner` (`pipeline/llm_steps.py`, importado só aqui: o worker pesado não precisa dele)."""
     try:
         from .llm_steps import LlmJobRunner
     except ImportError as e:
         store.jobs.finish(int(job["id"]), JobStatus.ERROR, error=f"camada de IA indisponível nesta versão ({e})", count_attempt=False)
         return JobStatus.ERROR
-    return LlmJobRunner(store, job).run()
+    return LlmJobRunner(store, job, global_sem=global_sem).run()
 
 
 def run_index_job(store: Store, job: Any) -> JobStatus:
@@ -104,11 +104,20 @@ def run_index_job(store: Store, job: Any) -> JobStatus:
     return IndexJobRunner(store, job).run()
 
 
-def run_light_job(store: Store, job: Any) -> JobStatus:
+def run_light_job(store: Store, job: Any, *, global_sem: Any = None) -> JobStatus:
     """Despacho da classe leve por `kind` (F5A-01): `index` no runner do índice; o resto (`llm`) no da LLM."""
     if str(job.get("kind")) == JobKind.INDEX:
         return run_index_job(store, job)
-    return run_llm_job(store, job)
+    return run_llm_job(store, job, global_sem=global_sem)
+
+
+_DEFAULT_RUN_LIGHT = run_light_job
+
+
+def _dispatch_light_job(store: Store, job: Any, global_sem: Any = None) -> JobStatus:
+    if run_light_job is _DEFAULT_RUN_LIGHT:
+        return run_light_job(store, job, global_sem=global_sem)
+    return run_light_job(store, job)
 
 
 def spawn_light_worker(store: Store, spawn: Any) -> bool:
@@ -248,7 +257,8 @@ def _run_job(store: Store, job: Any, *, light: bool, once: bool, held: _Deps, me
         if not once and spawn_light_worker(store, spawn):      # F5.28: esconde o boot do leve durante `sync_text`
             light_spawned = True
 
-    status = JobRunner(store, deps, job, memory_rss=memory, set_priority=set_priority, on_llm_enqueued=after_llm).run()
+    status = JobRunner(store, deps, job, memory_rss=memory, set_priority=set_priority, on_llm_enqueued=after_llm,
+                       on_stall=exit_stalled).run()
     if status == JobStatus.DONE and not once and not light_spawned:   # `--once` não deixa um leve solto (F5A-16)
         spawn_light_worker(store, spawn)
     return status
@@ -330,6 +340,12 @@ def _serve(store: Store, once: bool, idle_exit_s: float, poll_s: float, light: b
     kinds = LIGHT_JOB_KINDS if light else HEAVY_JOB_KINDS
     held = _Deps(os.environ.get("LISTENER_PIPELINE", "").lower() == "fake")
     alive_check = service_alive if service_alive is not None else _service_alive_check()
+    if light and not once:
+        from .light_pool import serve_light_pool
+
+        return serve_light_pool(store, idle_exit_s=idle_exit_s, poll_s=poll_s,
+                                snapshot_fn=functools.partial(llm_snapshot, store), execute_fn=_dispatch_light_job,
+                                idle_hook=_light_idle, service_exited_fn=_service_exited, alive_check=alive_check)
     idle_since: float | None = None
     released = False
     processed = 0

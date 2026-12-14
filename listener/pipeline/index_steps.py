@@ -21,7 +21,7 @@ from typing import Any, override
 from ..config.defaults import SPECS
 from ..llm.base import LLMProvider
 from ..log import get_logger
-from ..model import EventType, JobStatus, JobStep, SummaryKind
+from ..model import EventType, JobKind, JobStatus, JobStep, SummaryKind
 from ..store import Store
 from ..store.jobs import JobRow
 from .base import PermanentError
@@ -52,15 +52,27 @@ class IndexJobRunner(BaseJobRunner):
         self.info: dict[str, Any] = {}                       # antes do super(): `_load_timings` restaura a tentativa anterior
         super().__init__(store, job, **kw)
         self._provider_override = provider
+        self._is_local_embed = False
 
     @property
     @override
     def respects_lease(self) -> bool:
         return False
 
+    def _llm_waiting(self) -> bool:
+        """F6.19: com embedder local em CPU, cede entre lotes quando há job `llm` pronto para rodar."""
+        return self._is_local_embed and bool(self.store.jobs.active(kinds=(JobKind.LLM,), due_only=True))
+
+    def _index_paused(self) -> bool:
+        return self._paused() or self._llm_waiting()
+
     def _wait(self) -> None:
-        """O `wait` de `fill_vectors`: o `checkpoint()` (F5.18: devolve os segundos em pausa, que aqui não interessam)."""
+        """O `wait` de `fill_vectors`: o `checkpoint()` e, no embedder local, espera cooperativa até os jobs `llm` terminarem."""
         self.checkpoint()
+        while self._llm_waiting():
+            self.sleep(min(0.5, self.wait_poll_s))
+            self._beat()
+            self.checkpoint()
 
     def run(self) -> JobStatus:
         if self.store.get_meeting(self.meeting_id) is None:
@@ -77,7 +89,7 @@ class IndexJobRunner(BaseJobRunner):
 
     @override
     def _execute(self) -> JobStatus:
-        from ..rag.index import AUTO_OFF, FillResult, auto_index_enabled, embedder_status, fill_vectors, sync_text
+        from ..rag.index import AUTO_OFF, FillResult, auto_index_enabled, embedder_status, fill_vectors, is_local, sync_text
 
         self._enter(JobStep.INDEX_TEXT)
         t0 = time.perf_counter()
@@ -94,8 +106,9 @@ class IndexJobRunner(BaseJobRunner):
         self._enter(JobStep.INDEX_VECTORS)
         t0 = time.perf_counter()
         if self.forced or auto_index_enabled(self.store):
-            filled = fill_vectors(self.store, self.meeting_id, provider=self._provider_override, check=self._beat, paused=self._paused,
-                                  wait=self._wait,                  # a espera da pausa, fora do laço (volta a `rodando` sozinho)
+            self._is_local_embed = is_local(embedder_status(self.store).model_key)
+            filled = fill_vectors(self.store, self.meeting_id, provider=self._provider_override, check=self._beat,
+                                  paused=self._index_paused, wait=self._wait,
                                   on_progress=lambda done, total: self._progress(JobStep.INDEX_VECTORS, done / max(1, total)),
                                   defer=self._recording)            # só o local consulta (A-06)
         else:                                                  # vetores automáticos desligados: o FTS já foi; os vetores, não
@@ -150,6 +163,7 @@ class IndexJobRunner(BaseJobRunner):
 
     def _beat(self) -> None:
         """O que roda dentro do laço dos lotes: heartbeat e cancelamento, sem bloquear (R5-04)."""
+        self._touch_activity()
         self.store.jobs.heartbeat(self.job_id)
         if self.store.jobs.cancel_requested(self.job_id):
             raise JobCancelledError
@@ -162,6 +176,7 @@ class IndexJobRunner(BaseJobRunner):
 
     def _enter(self, step: JobStep) -> None:
         """`_begin_step` sem o evento `job_step` (ver o docstring do módulo)."""
+        self._touch_activity()
         self._step, self._share = step, 1.0
         self.store.jobs.set_progress(self.job_id, step, self._fraction(0.0), self._timings_dict())
 

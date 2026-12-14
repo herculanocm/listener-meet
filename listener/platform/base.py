@@ -239,6 +239,12 @@ class Platform(Protocol):
         del pid
         return None
 
+    def is_pid_alive(self, pid: int) -> bool:
+        """F6.19: True quando `pid` ainda existe e não encerrou (descarta o cooldown do worker morto)."""
+        from .common import process
+
+        return process.is_pid_alive(pid)
+
     # F5.18 (PF-02): a prioridade do próprio processo seguindo a lease da gravação, pela thread do heartbeat do job pesado:
     # `idle=True` baixa o processo à classe ociosa (só CPU; nunca o modo background, D-F2-14), False o devolve a abaixo do
     # normal. True = pedido aplicado. Sem o controle nesta plataforma (até a F7), False, e o worker fica como nasceu

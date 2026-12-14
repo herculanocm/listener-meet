@@ -141,11 +141,28 @@ def watch_process(pid: int) -> Win32ProcessWaiter | None:
     return Win32ProcessWaiter(None, already_exited=True)
 
 
+def is_pid_alive(pid: int) -> bool:
+    """F6.19: True enquanto `pid` existe e ainda não encerrou (`WaitForSingleObject(..., 0) == WAIT_TIMEOUT`)."""
+    if sys.platform != "win32" or pid <= 0:
+        return False
+    handle, err = _open_sync_handle(pid)
+    if handle is None:
+        return err == ERROR_ACCESS_DENIED
+    try:
+        exited = has_exited(handle)
+        return exited is False
+    finally:
+        close_handle(handle)
+
+
 class Win32ProcessWatch:
-    """Mixin do `Win32Platform` para espera de término de processo (F6.5, E)."""
+    """Mixin do `Win32Platform` para espera e consulta de processo (F6.5 E, F6.19)."""
 
     def watch_process(self, pid: int) -> Win32ProcessWaiter | None:
         return watch_process(pid)
+
+    def is_pid_alive(self, pid: int) -> bool:
+        return is_pid_alive(pid)
 
 
 def snapshot_processes() -> dict[int, ProcInfo]:

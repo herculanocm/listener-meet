@@ -129,6 +129,25 @@ def set_own_priority(idle: bool) -> bool:
     return False
 
 
+def is_pid_alive(pid: int) -> bool:
+    """F6.19: True quando o processo `pid` segue vivo (sinal 0 no posix; `OpenProcess` + `WaitForSingleObject` no Windows)."""
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        from ..win32 import processes
+
+        return processes.is_pid_alive(pid)
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def memory_rss() -> int | None:
     """RSS atual em bytes (Linux: `/proc/self/statm`; macOS: `ru_maxrss`, que é o pico); None quando não dá para ler."""
     if sys.platform == "win32":
