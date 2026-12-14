@@ -19,7 +19,7 @@ from ..llm.prompts.common import Line, Marker, MeetingCtx, Person, render_lines
 from ..llm.schema import schema_hash
 from ..llm.types import TASK_CLASS, TASK_REASONING, Completion, LlmTask, Message, ModelClass, Request
 from ..log import get_logger
-from ..model import ClusterStatus, JobKind, JobStatus, JobStep, LlmCallStatus, step_task
+from ..model import ClusterStatus, JobKind, JobStatus, JobStep, LlmCallStatus
 from ..store import Store
 from ..store.jobs import JobRow
 from ..store.llm_calls import LlmCallInsert
@@ -172,8 +172,7 @@ def run_post_llm_hooks(store: Store, meeting_id: int, job_id: int, outcomes: Map
         log.debug("job llm %s: atualização de minutes.memo ignorada (%s)", job_id, type(e).__name__)
 
 
-def format_partial_failure(failed: list[TaskOutcome]) -> tuple[str, bool]:
-    names = [step_task(o.step) for o in failed]
+def format_partial_failure(names: list[str], failed: list[TaskOutcome]) -> tuple[str, bool]:
     first = failed[0].error or "falha"
     joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " e " + names[-1]
     msg = redact.GLOBAL.redact(f"{joined} falhou: {first}" if len(names) == 1 else f"{joined} falharam: {first}")

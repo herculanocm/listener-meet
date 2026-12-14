@@ -22,7 +22,7 @@ Princípios de produto:
 | Transcrição | `listener/pipeline/` | `JobRunner` em janelas de 600 s cortadas no silêncio; faster-whisper large-v3-turbo int8 com `word_timestamps` (D-028); glossário e contexto no `initial_prompt`; idioma escolhido por reunião, sem detecção (D-060); um artefato por janela, para retomar. |
 | Identificação | `listener/pipeline/` | L é o usuário (salvo no preset de sala). No R, o pyannote community-1 diariza em janelas de até 20 min, costuradas; cada voz é comparada por cosseno com as referências de voz de cada pessoa (limiar 0,60, margem 0,05; D-008, F5.15); a revisão reforça o perfil a cada confirmação. Sem o token do Hugging Face, o job só transcreve (F5.16). |
 | Tela gravada | `listener/screen_rec/` | F5.27, sem `torch`: o laço da gravação (`ScreenRecorder`, 1 a 5 quadros por segundo no relógio da sessão), os pedaços de 60 s em MP4 com H.264 de CPU (`SegmentEncoder`, o PyAV só dentro das funções), o filho `--screen` e o protocolo com o serviço (`client.py`, controlado por `listener/service/screen_controller.py`), e o bloco do `--check`. |
-| Inteligência | `listener/llm/`, `pipeline/llm_steps.py` | Contrato único de provedor (texto, JSON validado pelo projeto, áudio, imagem, embeddings, streaming) com adaptadores Gemini, OpenAI e Claude carregados sob demanda, e um provedor local de embeddings (e5-small em ONNX, preparado via `--prepare-rag`). Prompts, esquemas, validação de evidência e render da ata são do projeto. Tarefas: glossário, identidade por contexto, ata, resumo executivo, pré-resumo, título, transcrição revisada, memorando da ata e chats. |
+| Inteligência | `listener/llm/`, `pipeline/llm_{steps,context,tasks}.py` | Contrato único de provedor (texto, JSON validado pelo projeto, áudio, imagem, embeddings, streaming) com adaptadores Gemini, OpenAI e Claude carregados sob demanda, e um provedor local de embeddings (e5-small em ONNX, preparado via `--prepare-rag`). Prompts, esquemas, validação de evidência e render da ata são do projeto. Tarefas: glossário, identidade por contexto, ata, resumo executivo, pré-resumo, título, transcrição revisada, memorando da ata e chats. |
 | Base | `listener/store/` | `listener.db`, um `listener-audio-AAAA-MM.db` e um `listener-screen-AAAA-MM.db` (F5.27) por mês, anexados sob demanda na mesma fila de até 8 por conexão (D-003, D-039), em WAL. Conexão por thread, migrações atômicas, `Store` como fachada dos repositórios com os papéis APP, WORKER e READONLY, fila de jobs com claim atômico e artefatos no banco. |
 | Busca | `listener/rag/` | Trechos de 60 a 120 s e itens da ata com nome e cargo; FTS5 obrigatório; vetores float32 com modelo e dimensão por vetor (D-009); busca por assinatura binária em numpy, sem sqlite-vec (D-048); híbrida por RRF com teto por reunião; chat com citações; "perguntar à base" numa sandbox SQL somente leitura (F5.10). |
 | Serviço local | `listener/service/` | F6 (D-126) e F6.3 (D-128): servidor HTTP JSON + SSE único em `127.0.0.1` com token efêmero por sessão (`python -m listener --service`), stdlib pura (sem `torch`), `TCP_NODELAY` e fechamento da conexão SQLite por conexão TCP, expondo captura, reuniões, revisão inline, busca híbrida, ações, perguntar à base, pessoas/vozes, fila, custos, armazenamento/backup, configurações totais (CP8), `/api/meetings/{id}/audio` em fluxo (`StreamBody` com `Range`/`If-Range`/ETag e cache LRU de janelas/waveform só em memória, CP9) e parada graciosa (`POST /api/app/shutdown`, CP3). |
@@ -52,16 +52,21 @@ Princípios de produto:
 | Preparo local | `--prepare-rag` | abaixo do normal | F5.1 (D-157): baixa o modelo `e5-small` (ONNX) da busca local em filho isolado com progresso em linhas JSON. |
 
 Regras dos processos:
-- **Fila.** O serviço cria o job ao parar e lança o worker. O worker faz o claim atômico, bate o heartbeat numa thread
-  própria e grava um artefato por janela. O Workspace recebe o andamento da fila por SSE (`QueueWatcher`,
-  `queue.progress` e `queue.changed`).
+- **Fila.** O serviço cria o job ao parar e lança o worker (conferindo `Platform.is_pid_alive` antes do cooldown). O
+  worker faz o claim atômico (`embed_range` na faixa rápida do pesado), bate o heartbeat numa thread própria com vigia
+  de progresso de `300 s` no pesado (F6.19) e grava um artefato por janela. O Workspace recebe o andamento da fila por
+  SSE (`QueueWatcher`, `queue.progress`, `queue.changed` e `voices_ready` pós-`match`).
 - **Lease da gravação.** Enquanto há gravação, o worker pesado pausa. Ele confere a lease, a pausa manual e o
-  cancelamento dentro da janela (`in_window_checkpoint`, chamado pelo gancho do pyannote a cada lote e pelo gerador do
-  Whisper a cada segmento) e cai para a classe ociosa enquanto a lease vale (F5.18).
-- **Worker leve.** O `LlmJobRunner` roda as tarefas num `asyncio.run()` com `TaskGroup` e `Semaphore`
-  (`llm.max_parallel`). O cliente de rede nasce e morre dentro do laço. Nunca há `await` dentro de transação. Um vigia
-  derruba o worker se o laço ficar parado por 120 s (D-058), e o serviço o relança. O job `index` roda depois dos `llm`,
-  pede os vetores em lotes fora de transação e os adia enquanto há gravação.
+  cancelamento dentro da janela (`in_window_checkpoint`, chamado pelo gancho do pyannote a cada lote, pelo gerador do
+  Whisper a cada segmento e em fatias cooperativas pelo transcritor de áudio via LLM) e cai para a classe ociosa
+  enquanto a lease vale (F5.18, F6.19).
+- **Worker leve.** Em modo contínuo (`light_pool.py`, F6.19), despacha em paralelo jobs `llm` de reuniões distintas
+  (`distinct_meeting=True`, serializando a mesma reunião) sob um `BoundedSemaphore(llm.max_parallel)` global do
+  processo, ao lado de `1` slot independente para `index`. No `LlmJobRunner`, `IDENTIFY` corre em paralelo a
+  `REVISE -> MINUTES -> (EXECUTIVE, PRE_SUMMARY, TITLE)` num `asyncio.run()` com `TaskGroup`. O cliente de rede nasce e
+  morre dentro do laço; nunca há `await` dentro de transação. Um vigia derruba o worker se o laço ficar parado por
+  `120 s` (D-058). O `index` pede vetores fora de transação, os adia durante gravação e cede CPU entre lotes no `e5-small`
+  local quando há `llm` ativo.
 - **Tela.** O serviço cria o arquivo da tela do mês e lança o filho com o `t0_perf` da sessão. O filho pede os pixels
   físicos antes de ler os monitores, roda o laço numa thread e grava os pedaços em ordem noutra (`screen-write`), com
   nova tentativa em "database is locked". A parada da reunião espera o filho sair (até 10 s) antes de a reunião entrar

@@ -3,8 +3,8 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-12-10)
-- Versão 0.38.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+## Estado (2026-12-14)
+- Versão 0.39.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -26,8 +26,10 @@ Tamanho-alvo: 12 KB.
   `D-168`, `U-231`, `U-232`,
   [F6.15-acoes-em-massa-e-exclusao-reunioes.md](features/F6.15-acoes-em-massa-e-exclusao-reunioes.md)), F6.16 (`0.36.0`,
   `D-169`, [F6.16-otimizacao-build-windows.md](features/F6.16-otimizacao-build-windows.md)), F6.17 (`0.37.0`, `D-170`,
-  `U-233`, [F6.17-titulo-janela-teams.md](features/F6.17-titulo-janela-teams.md)) e F6.18 (`0.38.0`, `D-171`, `U-234` a
-  `U-236`, [F6.18-contatos-e-agenda-m365.md](features/F6.18-contatos-e-agenda-m365.md)) implementadas (`CHANGELOG.md`).
+  `U-233`, [F6.17-titulo-janela-teams.md](features/F6.17-titulo-janela-teams.md)), F6.18 (`0.38.0`, `D-171`, `U-234` a
+  `U-236`, [F6.18-contatos-e-agenda-m365.md](features/F6.18-contatos-e-agenda-m365.md)) e F6.19 (`0.39.0`, `D-173`,
+  `U-237` a `U-241`, [F6.19-filas-paralelas-e-estados.md](features/F6.19-filas-paralelas-e-estados.md)) implementadas
+  (`CHANGELOG.md`).
   Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na
   `0.27.0` (`D-157`), preservando o esquema SQLite (`CP3`); F7 é futuro.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
@@ -60,6 +62,16 @@ Tamanho-alvo: 12 KB.
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.19 (`0.39.0`, `D-173`, `U-237` a `U-241` — filas paralelas, vigia de progresso e transições de estado)**:
+  gates automatizados confirmados no Windows 11 (2026-12-14) `[fato]`: revisão independente (`research`) com `0`
+  pendências após correções `423f32a`, `ruff check .` 0 (incluindo `C901` nos módulos tocados), `mypy` win/linux 0
+  (`431` arquivos), `npm run typecheck` e `vite build` 0, `probe.mjs budget` (`270,88 KB <= 280 KB`), `contrast` (`252`
+  pares, `0` falhas), `layout 640x480` (`ok: true`), `flows f619` (`ok: true`) e suíte `pytest -q --tudo -n 4`
+  (`1.536 passed, 11 skipped`, `0` falhas).
+  Falta validar em sessão real com chaves e modelos locais: (a) geração paralela de ata/resumo em duas reuniões
+  distintas sem bloqueio mútuo; (b) revisão antecipada de vozes (`U-238`) no meio de uma transcrição longa do Whisper;
+  (c) troca de idioma e cancelamento (`U-239`) numa reunião real; (d) ações *"Completar índice"* e *"Reindexar tudo"*
+  (`U-241`) sobre a base real com `e5-small`.
 - **F6.18 (`0.38.0`, `D-171`, `U-234` a `U-236` — contatos, cargos e agenda M365/.ics/local)**:
   gates automatizados confirmados no Windows 11 (2026-12-10) `[fato]`: `ruff` 0, `mypy` win/linux 0 (`424` arquivos),
   `npm run typecheck` e `vite build` 0, `probe.mjs budget` (`270,88 KB <= 280 KB`), `flows f618`/`f617`/`1i`
@@ -307,7 +319,7 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 **Partida do serviço (inventário da F6.5, `D-141`)**
 - A partida do serviço ainda não incorpora rotinas legadas que eram do `Controller.start`: adotar o idioma antigo, o
   relatório de órfãos, o aviso de reuniões sem revisão, a limpeza de vínculos com pessoa apagada,
-  `local_embed.configure`, a varredura do índice e o espaço pendente de exclusão.
+  `local_embed.configure` e o espaço pendente de exclusão.
 - `OpenTarget` (`listener/model.py`), `open_command` (`listener/platform/common/process.py`) e `win32/jumplist.py`
   ficaram sem chamador após remover `--open` em `__main__.py` (`D-155`): decidir se a casca Tauri adotará Jump List
   ou se saem em limpeza futura.
@@ -318,9 +330,6 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
   do `DELETE` não é lido (`keep_names` não chega); campo obrigatório ausente responde 404.
 - Casca: fechar a janela principal pode deixar "Abrir Workspace" sem efeito [chute]; os comandos próprios valem para
   todas as janelas.
-- Pipeline: no reprocessamento, a voz `ignorada` ou mesclada transportada para um cluster novo `auto` não limpa a
-  pessoa já gravada nos segmentos [chute]; o heartbeat bate sem olhar o progresso; sem chave ao fim do job, as
-  tarefas automáticas da LLM não rodam sozinhas depois.
 - Log: a pasta dos modelos e a do banco aparecem em `pipeline/whisper.py`, `llm/local_embed.py` e
   `llm/local_prepare.py`, contra a regra de privacidade.
 - CP15: `media/pil_frames.py` tem o caminho das fontes do Windows fora de `listener/platform/`.
@@ -339,10 +348,11 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
   se ler.
 
 **Tamanho do código**
-- Acima de 400 linhas, dividir ao mexer: `capture/recorder.py`, `pipeline/llm_steps.py`, `store/rag.py`,
-  `store/core.py`, `platform/win32/platform.py` (612), `tests/test_runner.py` (579), `tests/test_store.py` (837). Perto
-  do limite: `rag/agent.py`, `rag/sandbox.py`, `service/server.py` (399), `service/runtime.py` (396),
-  `store/segments.py` (396), `store/meetings.py` (400), `ui/scripts/probe.mjs` (395), `tests/test_win32_devices.py`.
+- Acima de 400 linhas, dividir ao mexer: `capture/recorder.py`, `store/rag.py`,
+  `store/core.py`, `platform/win32/platform.py` (599), `tests/test_runner.py` (579), `tests/test_store.py` (837). Perto
+  do limite: `rag/agent.py`, `rag/sandbox.py`, `pipeline/worker.py` (400), `service/server.py` (399),
+  `ui/scripts/probe.mjs` (399), `service/runtime.py` (398), `pipeline/runner_reprocess.py` (396),
+  `store/segments.py` (396), `store/meetings.py` (400), `tests/test_win32_devices.py`.
 
 **Stack**
 - CP17: subir o piso e o teto do `requires-python` quando o WhisperX e o torch aceitarem o Python 3.14.

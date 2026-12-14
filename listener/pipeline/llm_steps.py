@@ -19,7 +19,7 @@ from ..llm.jobconfig import LlmJobConfig
 from ..llm.registry import build_provider
 from ..llm.types import Completion, LlmTask, Message
 from ..log import get_logger
-from ..model import EventType, JobKind, JobStatus, JobStep
+from ..model import EventType, JobKind, JobStatus, JobStep, step_task
 from ..store import Store
 from ..store.jobs import JobRow
 from . import summary_gate
@@ -181,7 +181,7 @@ class LlmJobRunner(_LlmTasksMixin, BaseJobRunner):
         return JobStatus.DONE
 
     def _fail_partial(self, failed: list[TaskOutcome]) -> JobStatus:
-        message, permanent = format_partial_failure(failed)
+        message, permanent = format_partial_failure([step_task(o.step) for o in failed], failed)
         log.error("job llm %s: %s", self.job_id, message)
         self.store.jobs.finish(self.job_id, JobStatus.ERROR, error=message, timings=self._timings_dict(), count_attempt=not permanent)
         self.store.add_event(self.meeting_id, None, EventType.JOB_ERROR,
