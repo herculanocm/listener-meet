@@ -8,8 +8,8 @@ from collections.abc import Iterable
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
-from ..config.language import meeting_language
-from ..model import ActionStatus, JobStep
+from ..config.language import meeting_language, output_code
+from ..model import ActionStatus, JobStep, MeetingStatus
 from ..store.meetings import effective_title
 from .meetings_list import PERIOD_DAYS, _USER_CLUSTER, list_meetings, period_dates
 from .runtime import ServiceRuntime
@@ -74,18 +74,10 @@ def _serialize_meeting_actions(rt: ServiceRuntime, meeting_id: int, read: Readin
     return actions
 
 
-def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
-    from ..config.defaults import SPECS
-    from ..llm.jobconfig import image_capable
+def _serialize_summaries(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
     from ..llm.minutes_templates import template_from_data_json
-    from ..llm.types import ModelClass
-    from ..pipeline import llm_requests, review
-    from . import copilot_api
 
-    m = rt.store.get_meeting(meeting_id)
-    if m is None:
-        raise KeyError(f"reunião {meeting_id} não encontrada")
-    summaries: dict[str, Any] = {
+    return {
         kind: {
             "id": int(srow["id"]), "kind": kind, "text": rt.store.summaries.display_text(srow),
             "text_llm": srow.get("text_llm") or "", "text_edited": srow.get("text_edited"),
@@ -94,6 +86,19 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
         }
         for kind, srow in rt.store.summaries.current_all(meeting_id).items()
     }
+
+
+def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
+    from ..config.defaults import SPECS
+    from ..llm.jobconfig import image_capable
+    from ..llm.types import ModelClass
+    from ..pipeline import llm_requests, reprocess, review
+    from . import copilot_api
+
+    m = rt.store.get_meeting(meeting_id)
+    if m is None:
+        raise KeyError(f"reunião {meeting_id} não encontrada")
+    summaries = _serialize_summaries(rt, meeting_id)
     read = review.reading(rt.store, meeting_id)
     actions = _serialize_meeting_actions(rt, meeting_id, read=read)
     action_proposals = copilot_api.list_action_proposals(rt, meeting_id)
@@ -101,8 +106,10 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
     people = review.participants(rt.store, meeting_id, read=read)
     rev_items = review.review_items(rt.store, meeting_id)
     cost = sum(float(c.get("cost_usd") or 0.0) for c in rt.store.llm_calls.list_for_meeting(meeting_id))
-    req_states = {str(sp): {"state": str(st.state), "when": st.when, "error": st.error, "reasons": list(st.reasons)}
+    req_states = {str(sp): {"state": str(st.state), "when": st.when, "error": st.error,
+                            "reasons": list(st.reasons), "custom": list(st.custom)}
                   for sp, st in llm_requests.request_states(rt.store, meeting_id).items()}
+    pend_lang = reprocess.pending_language(rt.store, meeting_id)
     sid = int(raw_sid) if (raw_sid := m.get("series_id")) is not None else None
     srow = rt.store.series.get(sid) if sid is not None else None
     return {
@@ -110,6 +117,8 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
         "title_user": m.get("title"), "title_llm": m.get("title_llm"),
         "started_at": m.get("started_at"), "ended_at": m.get("ended_at"), "duration_ms": m.get("duration_ms"),
         "platform": m.get("platform"), "status": m.get("status"), "language": meeting_language(rt.store, m),
+        "pending_language": output_code(pend_lang[1]) if pend_lang is not None else None,
+        "pending_language_job_id": pend_lang[0] if pend_lang is not None else None,
         "is_in_room": bool(m.get("is_in_room")), "goal": m.get("goal"), "glossary": m.get("glossary"),
         "minutes_template": str(m.get("minutes_template") or "padrao"),
         "series_id": sid, "series_name": str(srow["name"]) if srow else None,
@@ -145,10 +154,13 @@ def update_meeting(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) ->
         if rt.store.meetings.set_series(meeting_id, sid):
             rt.bus.publish("series.changed", {"meeting_id": meeting_id, "series_id": sid})
             changed = True
-    if body.get("language") and rt.store.meetings.change_language(meeting_id, str(body["language"])):
-        request_reprocess(rt.store, meeting_id)
-        rt.launch_worker(light=False)
-        changed = True
+    if body.get("language"):
+        res = request_reprocess(rt.store, meeting_id, language=str(body["language"]))
+        if res.job_id is not None:
+            rt.launch_worker(light=False, force=True)
+        if res.job_id is not None or res.cancelled is not None or "desfeita" in res.message:
+            rt.bus.publish("queue.changed", {"meeting_id": meeting_id, "job_id": res.job_id})
+            changed = True
     if changed:
         rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return get_meeting_detail(rt, meeting_id)
@@ -226,7 +238,9 @@ def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]
     from ..pipeline import llm_requests
 
     species = str(body.get("species") or "minutes")
-    mode = str(body.get("mode") or llm_requests.Mode.NAMES)
+    m_row = rt.store.get_meeting(meeting_id)
+    default_mode = llm_requests.Mode.NOW if (m_row and str(m_row.get("status")) == str(MeetingStatus.REVIEWED)) else llm_requests.Mode.NAMES
+    mode = str(body.get("mode") or default_mode)
     raw_inc = body.get("include_screen")
     if raw_inc is not None and not isinstance(raw_inc, bool):
         raise TypeError("include_screen deve ser booleano")
@@ -236,7 +250,8 @@ def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]
     res = llm_requests.request(rt.store, meeting_id, tasks, mode, origin="workspace",
                                include_screen=raw_inc if species == "minutes" else None)
     if res.job_id is not None:
-        rt.launch_worker(light=True)
+        rt.launch_worker(light=True, force=True)
+        rt.bus.publish("queue.changed", {"meeting_id": meeting_id, "job_id": res.job_id})
     if not res.refused:
         rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return {"request_id": res.request_id, "job_id": res.job_id, "waiting": res.waiting,

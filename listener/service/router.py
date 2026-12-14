@@ -14,6 +14,7 @@ from .router_sub import (
     dispatch_meeting_screen,
     dispatch_minutes_templates,
     dispatch_people,
+    dispatch_rag,
     dispatch_review,
     dispatch_series,
     parse_int as _parse_int,
@@ -122,6 +123,7 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         "minutes-templates": lambda: dispatch_minutes_templates(rt, method, rest, body),
         "series": lambda: dispatch_series(rt, method, rest, body),
         "integrations": lambda: _dispatch_integrations(rt, method, rest, query, body),
+        "rag": lambda: dispatch_rag(rt, method, rest),
     }
     if handler := routes.get(head):
         return handler()

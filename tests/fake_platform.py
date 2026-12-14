@@ -114,6 +114,8 @@ class FakePlatform(Platform):
         self.pin_text: str | None = None                      # L3: a dica de fixar o ícone (None: a plataforma não tem)
         self.priorities: list[bool] = []                      # F5.18 (PF-02): os pedidos a `set_own_priority` (True = ociosa)
         self.parent_waiter_factory: Callable[[int], ProcessExitWaiter | None] | None = None
+        self.alive_pids: set[int] = set()                     # F6.19: pids falsos de `spawn_detached` ainda vivos
+        self._spawned_pids: set[int] = set()
 
     # ---- condução dos testes ----
     def pump(self, seconds: float, step: float = 0.1) -> None:
@@ -368,6 +370,8 @@ class FakePlatform(Platform):
     def spawn_detached(self, argv: list[str], env: Mapping[str, str] | None = None) -> int:
         self.spawned.append((list(argv), dict(env or {})))
         self.next_pid += 1
+        self._spawned_pids.add(self.next_pid)
+        self.alive_pids.add(self.next_pid)
         return self.next_pid
 
     @override
@@ -408,6 +412,12 @@ class FakePlatform(Platform):
 
             return processes.watch_process(pid)
         return _PosixProcessWaiter(pid) if pid > 0 else None
+
+    @override
+    def is_pid_alive(self, pid: int) -> bool:
+        if pid in self._spawned_pids:
+            return pid in self.alive_pids
+        return super().is_pid_alive(pid)
 
     @override
     def config_dir(self) -> Path:

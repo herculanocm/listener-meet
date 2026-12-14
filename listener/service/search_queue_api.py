@@ -253,6 +253,7 @@ def get_queue(rt: ServiceRuntime) -> dict[str, Any]:
             "step": step,
             "step_label": JOB_STEP_LABELS.get(step, step),
             "progress": round(float(j.get("progress") or 0.0), 3),
+            "cancel_requested": bool(j.get("cancel_requested")),
             "error": j.get("error"),
             "attempts": int(j.get("attempts") or 0),
             "created_at": j.get("created_at"),
@@ -289,17 +290,25 @@ def kick_queue(rt: ServiceRuntime) -> dict[str, Any]:
 
 
 def cancel_job(rt: ServiceRuntime, job_id: int) -> dict[str, Any]:
+    job = rt.store.jobs.get(job_id)
     rt.store.jobs.request_cancel(job_id)
-    return get_queue(rt)
+    snap = get_queue(rt)
+    rt.bus.publish("queue.changed", {"active_count": snap["active_count"], "job_id": job_id})
+    if job is not None:
+        rt.bus.publish("meetings.changed", {"meeting_id": int(job["meeting_id"]), "job_id": job_id})
+    return snap
 
 
 def retry_job(rt: ServiceRuntime, job_id: int) -> dict[str, Any]:
     job = rt.store.jobs.get(job_id)
     if job is None:
         raise KeyError(f"job {job_id} não encontrado")
-    rt.store.jobs.retry(job_id)
+    rt.store.jobs.retry(job_id, reset_config=True)
     rt.launch_worker(light=str(job.get("kind")) in (JobKind.LLM, JobKind.INDEX), force=True)
-    return get_queue(rt)
+    snap = get_queue(rt)
+    rt.bus.publish("queue.changed", {"active_count": snap["active_count"], "job_id": job_id})
+    rt.bus.publish("meetings.changed", {"meeting_id": int(job["meeting_id"]), "job_id": job_id})
+    return snap
 
 
 def reprocess_meeting(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:

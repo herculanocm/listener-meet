@@ -144,12 +144,25 @@ def dispatch_series(rt: ServiceRuntime, method: str, rest: list[str], body: dict
     raise KeyError("rota de séries inválida")
 
 
+def dispatch_rag(rt: ServiceRuntime, method: str, rest: list[str]) -> Any:
+    from . import rag_api
+
+    if rest == ["status"] and method == "GET":
+        return rag_api.get_rag_status(rt)
+    if rest == ["complete"] and method == "POST":
+        return rag_api.post_rag_complete(rt)
+    if rest == ["reindex"] and method == "POST":
+        return rag_api.post_rag_reindex(rt)
+    raise KeyError("rota de índice da busca inválida")
+
+
 __all__ = [
     "dispatch_meeting_clip",
     "dispatch_meeting_proposals",
     "dispatch_meeting_screen",
     "dispatch_minutes_templates",
     "dispatch_people",
+    "dispatch_rag",
     "dispatch_review",
     "dispatch_series",
     "parse_int",

@@ -241,11 +241,14 @@ def complete_onboarding(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, A
     provider = str(body.get("provider") or "").strip()
     api_key = str(body.get("api_key") or "").strip()
     if provider in ("gemini", "openai", "anthropic") and api_key:
+        from . import queue_ops
+
         rt.store.providers.update_provider(provider, api_key=api_key)
         rt.store.providers.set_role("llm", provider)
         if provider == "anthropic":
             rt.store.providers.ensure_local()
             rt.store.providers.set_role("embed", LOCAL_ID)
+        queue_ops.on_llm_provider_ready(rt)
     hf_token = str(body.get("hf_token") or "").strip()
     if hf_token:
         rt.store.upsert_provider(HF_PROVIDER_ID, "huggingface", api_key=hf_token)

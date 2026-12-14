@@ -144,10 +144,13 @@ def _sync_fields(rt: ServiceRuntime, provider_id: str, body: dict[str, Any]) -> 
 
 
 def update_provider(rt: ServiceRuntime, provider_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    from . import queue_ops
+
     if provider_id == LOCAL_ID:
         rt.store.providers.ensure_local()
         if body.get("active_embed"):
             rt.store.providers.set_role("embed", LOCAL_ID)
+            rt.queue_watcher.request_sweep()
         return {"providers": list_providers(rt)}
     fields: dict[str, Any] = {}
     for col in _SYNC_FIELDS:
@@ -160,6 +163,9 @@ def update_provider(rt: ServiceRuntime, provider_id: str, body: dict[str, Any]) 
         rt.store.providers.set_role("llm", provider_id)
     if body.get("active_embed"):
         rt.store.providers.set_role("embed", provider_id)
+        rt.queue_watcher.request_sweep()
+    if rt.store.providers.active_with_key("llm") is not None:
+        queue_ops.on_llm_provider_ready(rt)
     return {"providers": list_providers(rt)}
 
 

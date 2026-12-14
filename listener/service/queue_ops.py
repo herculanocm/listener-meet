@@ -1,4 +1,4 @@
-"""Operações da fila de processamento, índice e vigia do serviço local (Lote W1.4 / F6, sem Qt)."""
+"""Operações da fila de processamento, índice e vigia do serviço local (Lote W1.4 / F6 / F6.19, sem Qt)."""
 from __future__ import annotations
 
 import threading
@@ -6,6 +6,7 @@ import time
 from contextlib import suppress
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from ..config.defaults import SPECS
 from ..log import get_logger
@@ -23,6 +24,9 @@ WATCH_ACTIVE_S = 2.0
 WATCH_IDLE_S = 8.0
 PROGRESS_INTERVAL_S = 2.0  # F6.3 (1C.1, contrato 5): intervalo mínimo entre emissões de queue.progress
 _TERMINAL_STATUSES = frozenset({str(JobStatus.DONE), str(JobStatus.ERROR), str(JobStatus.CANCELLED)})
+_POST_MATCH_STEPS = frozenset({"transcribe_r", "transcribe_l", "segments"})
+_HEAVY_VOICE_KINDS = frozenset({str(JobKind.MEETING), str(JobKind.REPROCESS)})
+_WORKER_PIDS: WeakKeyDictionary[ServiceRuntime, dict[bool, int]] = WeakKeyDictionary()
 
 
 def write_lease(rt: ServiceRuntime) -> None:
@@ -36,6 +40,7 @@ def clear_lease(rt: ServiceRuntime) -> None:
     with suppress(Exception):
         if rt.store.get_setting("pipeline.paused_until"):
             rt.store.set_setting("pipeline.paused_until", "")
+    rt.queue_watcher.request_sweep()
 
 
 def enqueue_processing(rt: ServiceRuntime, meeting_id: int, *, launch: bool = True) -> int | None:
@@ -84,7 +89,9 @@ def launch_worker(rt: ServiceRuntime, *, light: bool = False, force: bool = Fals
     if rt.store.jobs.held_fresh(kinds=kinds):
         return False
     last = rt._worker_spawned[light]
-    if not force and last is not None and time.monotonic() - last < WORKER_COOLDOWN_S:
+    last_pid = _WORKER_PIDS.get(rt, {}).get(light, 0)
+    pid_alive = bool(last_pid and rt.platform.is_pid_alive(last_pid))
+    if not force and last is not None and pid_alive and time.monotonic() - last < WORKER_COOLDOWN_S:
         return False
     try:
         pid = rt.platform.spawn_detached(
@@ -95,6 +102,7 @@ def launch_worker(rt: ServiceRuntime, *, light: bool = False, force: bool = Fals
         log.warning("serviço: worker%s não lançado: %s", " leve" if light else "", e)
         return False
     rt._worker_spawned[light] = time.monotonic()
+    _WORKER_PIDS.setdefault(rt, {})[light] = int(pid)
     log.info("serviço: worker%s lançado (pid %s) para %d job(s) ativo(s)", " leve" if light else "", pid, len(active))
     return True
 
@@ -115,6 +123,53 @@ def enqueue_index(rt: ServiceRuntime, meeting_id: int, reason: str = "edit", *, 
         launch_worker(rt, light=True)
 
 
+def run_index_sweep(rt: ServiceRuntime, *, should_stop: Any = None) -> int:
+    """F6.19: varredura assíncrona do índice (abertura e pós-gravação), só em `IDLE`."""
+    if rt.state != AppState.IDLE:
+        return 0
+    from ..rag import index as rag_index
+
+    n = rag_index.sweep(rt.store, should_stop=should_stop)
+    if n > 0 or rt.store.jobs.active(kinds=(JobKind.INDEX,), due_only=True):
+        launch_worker(rt, light=True)
+    return n
+
+
+def on_llm_provider_ready(rt: ServiceRuntime) -> int:
+    """F6.19: encadeia reuniões processadas sem LLM e solta pedidos adiados prontos ao ativar uma chave de IA."""
+    if rt.store.providers.active_with_key("llm") is None:
+        return 0
+    from ..pipeline import llm_requests, summary_gate
+
+    enqueued = 0
+    touched: list[int] = []
+    for m in rt.store.meetings.list_by_status(MeetingStatus.PROCESSED, MeetingStatus.REVIEWED):
+        mid = int(m["id"])
+        reviewed = str(m.get("status")) == str(MeetingStatus.REVIEWED)
+        ready = llm_requests.ready_job(rt.store, mid)
+        changed = False
+        if ready is not None and llm_requests.unchained(rt.store, mid, ready):
+            kind = str((rt.store.jobs.get(ready) or {}).get("kind") or JobKind.MEETING)
+            if llm_requests.after_pipeline(rt.store, mid, ready, kind) is not None:
+                enqueued += 1
+            changed = True
+        d = summary_gate.deferred(rt.store, mid)
+        if (d is not None and (not d.pending or reviewed)
+                and llm_requests.release(rt.store, mid, "provedor de IA ativado", force=reviewed) is not None):
+            enqueued += 1
+            changed = True
+        if changed:
+            touched.append(mid)
+    if enqueued or rt.store.jobs.active(kinds=(JobKind.LLM,), due_only=True):
+        launch_worker(rt, light=True, force=True)
+        rt.bus.publish("queue.changed", {"enqueued": enqueued})
+    for mid in touched:
+        rt.bus.publish("meetings.changed", {"meeting_id": mid})
+    if enqueued:
+        log.info("serviço: provedor de LLM pronto; %d job(s) encadeado(s)", enqueued)
+    return enqueued
+
+
 def _done_toast_text(kind: str) -> str:
     if kind in (str(JobKind.MEETING), str(JobKind.REPROCESS)):
         return "Processamento concluído: vozes e transcrição prontas."
@@ -125,27 +180,43 @@ def _done_toast_text(kind: str) -> str:
     return "Tarefa da fila concluída."
 
 
+def _is_post_match_heavy(job: Any) -> bool:
+    return str(job.get("kind") or "") in _HEAVY_VOICE_KINDS and str(job.get("step") or "") in _POST_MATCH_STEPS
+
+
 class QueueWatcher:
-    """Vigia leve da fila no serviço local: recupera sobras, relança workers e publica eventos SSE."""
+    """Vigia leve da fila no serviço local: recupera sobras, relança workers, roda varredura do índice e publica SSE."""
 
     def __init__(self, rt: ServiceRuntime) -> None:
         self._rt = rt
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._thread: threading.Thread | None = None
         self._seen_terminal: set[tuple[int, str]] = set()
+        self._prev_active_ids: set[int] = set()
+        self._voices_ready_notified: set[int] = set()
+        self._last_max_id = 0
         self._last_stamp: tuple[int, int] | None = None
         self._last_sig: tuple[tuple[int, str, str], ...] = ()
         self._last_progress: dict[int, float] = {}
         self._last_progress_at: float | None = None
         self._has_active = False
+        self._sweep_due = False
+
+    def request_sweep(self) -> None:
+        """Agenda uma varredura do índice RAG na thread do watcher sem bloquear quem chamou."""
+        self._sweep_due = True
+        self._wake.set()
 
     def _seed_snapshot(self) -> None:
-        jobs = self._rt.store.jobs.list_jobs(limit=50)
-        for j in jobs:
+        active = self._rt.store.jobs.active()
+        self._prev_active_ids = {int(j["id"]) for j in active}
+        self._voices_ready_notified = {int(j["id"]) for j in active if _is_post_match_heavy(j)}
+        self._last_max_id = self._rt.store.jobs.max_id()
+        for j in self._rt.store.jobs.list_jobs(limit=60):
             st = str(j.get("status") or "")
             if st in _TERMINAL_STATUSES:
                 self._seen_terminal.add((int(j["id"]), st))
-        active = self._rt.store.jobs.active()
         self._last_sig = self._active_signature(active)
         self._last_progress = {int(j["id"]): self._rounded_progress(j) for j in active}
         self._last_progress_at = None
@@ -154,11 +225,7 @@ class QueueWatcher:
 
     @staticmethod
     def _active_signature(active: list[Any]) -> tuple[tuple[int, str, str], ...]:
-        """Assinatura para `queue.changed`: apenas (id, status, step), sem progresso (F6.3, 1C.1)."""
-        return tuple(
-            (int(j["id"]), str(j.get("status") or ""), str(j.get("step") or ""))
-            for j in active
-        )
+        return tuple((int(j["id"]), str(j.get("status") or ""), str(j.get("step") or "")) for j in active)
 
     @staticmethod
     def _rounded_progress(job: Any) -> float:
@@ -168,6 +235,8 @@ class QueueWatcher:
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
+        self._wake.clear()
+        self._sweep_due = True
         with suppress(Exception):
             enqueue_leftovers(self._rt)
             self._seed_snapshot()
@@ -177,47 +246,85 @@ class QueueWatcher:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         t, self._thread = self._thread, None
         if t is not None and t.is_alive():
             t.join(timeout=2.0)
 
+    def _run_pending_sweep(self) -> None:
+        if not self._sweep_due or self._rt.state != AppState.IDLE or self._stop.is_set():
+            return
+        self._sweep_due = False
+        try:
+            run_index_sweep(self._rt, should_stop=self._stop.is_set)
+        except Exception as e:
+            log.warning("serviço: varredura do índice falhou (%s)", type(e).__name__)
+
     def _loop(self) -> None:
-        while not self._stop.wait(WATCH_ACTIVE_S if self._has_active else WATCH_IDLE_S):
-            try:
-                self.tick()
-            except Exception as e:
-                log.warning("serviço: vigia da fila falhou (%s)", type(e).__name__)
+        try:
+            self._run_pending_sweep()
+            while not self._stop.is_set():
+                self._wake.wait(timeout=WATCH_ACTIVE_S if self._has_active else WATCH_IDLE_S)
+                self._wake.clear()
+                if self._stop.is_set():
+                    break
+                try:
+                    self._run_pending_sweep()
+                    self.tick()
+                except Exception as e:
+                    log.warning("serviço: vigia da fila falhou (%s)", type(e).__name__)
+        finally:
+            with suppress(Exception):
+                self._rt.store.close_thread()
+
+    def _collect_new_terminal(self, cur_active_ids: set[int]) -> list[Any]:
+        left_ids = self._prev_active_ids - cur_active_ids
+        by_id: dict[int, Any] = {int(j["id"]): j for j in self._rt.store.jobs.get_many(left_ids)}
+        for j in self._rt.store.jobs.terminal_after(self._last_max_id):
+            by_id.setdefault(int(j["id"]), j)
+        self._prev_active_ids = cur_active_ids
+        self._last_max_id = max(self._last_max_id, self._rt.store.jobs.max_id())
+        return [
+            j for jid, j in sorted(by_id.items())
+            if str(j.get("status") or "") in _TERMINAL_STATUSES and (jid, str(j["status"])) not in self._seen_terminal
+        ]
+
+    def _maybe_emit_voices_ready(self, active: list[Any], cur_active_ids: set[int]) -> None:
+        self._voices_ready_notified &= cur_active_ids
+        for j in active:
+            jid = int(j["id"])
+            if jid not in self._voices_ready_notified and _is_post_match_heavy(j):
+                self._voices_ready_notified.add(jid)
+                self._rt.bus.publish("meetings.changed", {
+                    "meeting_id": int(j["meeting_id"]), "job_id": jid,
+                    "kind": str(j.get("kind") or ""), "voices_ready": True,
+                })
 
     def tick(self) -> None:
         stamp = self._rt.store.core.main_stamp()
-        stamp_changed = stamp != self._last_stamp
-        if not stamp_changed and not self._has_active:
+        if stamp == self._last_stamp and not self._has_active:
             return
         self._last_stamp = stamp
         active = self._rt.store.jobs.active()
+        cur_active_ids = {int(j["id"]) for j in active}
         sig = self._active_signature(active)
-        jobs = self._rt.store.jobs.list_jobs(limit=50)
-        new_terminal = [
-            j for j in jobs
-            if str(j.get("status") or "") in _TERMINAL_STATUSES and (int(j["id"]), str(j["status"])) not in self._seen_terminal
-        ]
+        new_terminal = self._collect_new_terminal(cur_active_ids)
         if sig != self._last_sig or new_terminal:
             self._last_sig = sig
             shown_active = [j for j in active if str(j.get("kind") or "") != str(JobKind.INDEX)]
             self._rt.bus.publish("queue.changed", {"active_count": len(shown_active)})
+        self._maybe_emit_voices_ready(active, cur_active_ids)
         self._maybe_emit_progress(active)
-        for j in sorted(new_terminal, key=lambda r: int(r["id"])):
+        for j in new_terminal:
             self._emit_terminal(j)
         self._has_active = bool(active)
         if active:
             kick_workers(self._rt)
 
     def _maybe_emit_progress(self, active: list[Any]) -> None:
-        """Publica `queue.progress` no máximo a cada 2 s enquanto há job ativo com alteração de progresso (F6.3, 1C.1)."""
         current = {int(j["id"]): self._rounded_progress(j) for j in active}
-        for stale_id in list(self._last_progress):
-            if stale_id not in current:
-                del self._last_progress[stale_id]
+        for stale_id in [sid for sid in self._last_progress if sid not in current]:
+            del self._last_progress[stale_id]
         if not active:
             return
         changed = False
@@ -225,7 +332,6 @@ class QueueWatcher:
             prev = self._last_progress.get(jid)
             if prev is None:
                 if prog == 0.0:
-                    # Job recém-enfileirado em 0.0: já gera `queue.changed` e não consome a janela de 2 s.
                     self._last_progress[jid] = 0.0
                 else:
                     changed = True
@@ -238,12 +344,8 @@ class QueueWatcher:
             return
         self._rt.bus.publish("queue.progress", {
             "jobs": [
-                {
-                    "id": int(j["id"]),
-                    "meeting_id": int(j["meeting_id"]),
-                    "step": str(j.get("step") or ""),
-                    "progress": current[int(j["id"])],
-                }
+                {"id": int(j["id"]), "meeting_id": int(j["meeting_id"]),
+                 "step": str(j.get("step") or ""), "progress": current[int(j["id"])]}
                 for j in active
             ],
         })
@@ -251,10 +353,8 @@ class QueueWatcher:
         self._last_progress_at = now
 
     def _emit_terminal(self, job: Any) -> None:
-        jid = int(job["id"])
-        mid = int(job["meeting_id"])
-        kind = str(job.get("kind") or "")
-        st = str(job.get("status") or "")
+        jid, mid = int(job["id"]), int(job["meeting_id"])
+        kind, st = str(job.get("kind") or ""), str(job.get("status") or "")
         self._seen_terminal.add((jid, st))
         if st == str(JobStatus.DONE):
             self._rt.bus.publish("meetings.changed", {"meeting_id": mid, "job_id": jid, "kind": kind})
