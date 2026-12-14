@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type React from "react";
-import { CheckSquare, Edit3, Monitor, Play, RefreshCw, Save, Sparkles, X } from "lucide-react";
+import { CheckSquare, Edit3, Monitor, RefreshCw, Save, Sparkles, X } from "lucide-react";
 import type { ActionItemRow, ActionProposalItem, MeetingDetail, TimelineData } from "../../api/types";
 import { ActionProposalsBanner } from "../../components/ActionProposalsBanner";
 import { MinutesTemplateSelect, minutesTemplateLabel } from "../../components/MinutesTemplateSelect";
@@ -8,9 +8,11 @@ import { Badge, Button, EmptyState, MarkdownView } from "../../components/Primit
 import { TimelineView } from "../../components/TimelineView";
 import { formatShortDate, formatStamp } from "../../lib/format";
 import { MeetingScreenPanel } from "./MeetingScreenPanel";
+import { ProcessingAndVoiceBanner, RequestStatesStack } from "./RequestStateBanner";
+import type { RequestGenOptions } from "./useMeetingActions";
 
 export type MeetingLeftTab = "doc" | "screen" | "timeline";
-export type RequestGenFn = (species: "minutes" | "summary", opts?: { template?: string; include_screen?: boolean }) => void;
+export type RequestGenFn = (species: "minutes" | "summary", opts?: RequestGenOptions) => void;
 
 interface VisualMinutesProps {
   hasScreen: boolean;
@@ -223,14 +225,26 @@ function MeetingMinutesBlock({
   onChangeMinutesDraft: (text: string) => void; onRequestGen: RequestGenFn; onSeek: (tMs: number) => void;
 }) {
   if (!detail.summaries.minutes) {
+    const canWaitNames = detail.pending_voices > 0 && detail.status !== "revisada";
     return (
       <EmptyState
         icon={<Sparkles className="h-5 w-5" />} title="Ata ainda não gerada"
-        description="Atas e ações saem sob demanda para você controlar o custo da IA e esperar a revisão de vozes."
+        description="Atas e ações saem sob demanda para você controlar o custo da IA e decidir se quer esperar os nomes das vozes."
         action={
-          <Button variant="primary" onClick={() => onRequestGen("minutes", minutesGenOpts)}>
-            <Sparkles className="h-4 w-4" /> Gerar ata e ações
-          </Button>
+          canWaitNames ? (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button variant="primary" data-testid="minutes-generate-wait-btn" onClick={() => onRequestGen("minutes", { ...minutesGenOpts, mode: "names" })}>
+                <Sparkles className="h-4 w-4" /> Gerar após nomear vozes
+              </Button>
+              <Button variant="secondary" data-testid="minutes-generate-now-btn" onClick={() => onRequestGen("minutes", { ...minutesGenOpts, mode: "now" })}>
+                Gerar agora mesmo assim
+              </Button>
+            </div>
+          ) : (
+            <Button variant="primary" data-testid="minutes-generate-now-btn" onClick={() => onRequestGen("minutes", { ...minutesGenOpts, mode: "now" })}>
+              <Sparkles className="h-4 w-4" /> Gerar ata e ações
+            </Button>
+          )
         }
       />
     );
@@ -256,18 +270,17 @@ function MeetingMinutesBlock({
 function MeetingDocBody(props: {
   detail: MeetingDetail; transcriptCount: number; editingMinutes: boolean; minutesDraft: string;
   minutesGenOpts: { template: string; include_screen?: boolean };
-  onChangeMinutesDraft: (text: string) => void; onKickQueue: () => void; onRequestGen: RequestGenFn;
+  onChangeMinutesDraft: (text: string) => void; onKickQueue: () => void; onOpenReview?: () => void; onRequestGen: RequestGenFn;
   onAcceptProposal: (p: ActionProposalItem) => Promise<void>; onIgnoreProposal: (p: ActionProposalItem) => Promise<void>;
   onSetActionStatus: (id: number, status: "aberta" | "feita" | "descartada") => void; onSeek: (tMs: number) => void;
 }) {
   return (
     <>
-      {(props.detail.status === "gravada" || props.detail.status === "interrompida") && props.transcriptCount === 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--info-bg)] px-4 py-3 text-xs leading-4">
-          <span className="text-[var(--text)]">Aguardando processamento na fila (diarização, vozes e transcrição).</span>
-          <Button size="sm" variant="primary" onClick={props.onKickQueue}><Play className="h-3.5 w-3.5" /> Processar agora</Button>
-        </div>
-      )}
+      <ProcessingAndVoiceBanner
+        detail={props.detail} transcriptCount={props.transcriptCount}
+        onKickQueue={props.onKickQueue} onOpenReview={props.onOpenReview}
+      />
+      <RequestStatesStack detail={props.detail} minutesOpts={props.minutesGenOpts} onRequestGen={props.onRequestGen} />
       {props.detail.summaries.pre_summary && <SummaryProseCard title="Pré-resumo" text={props.detail.summaries.pre_summary.text} onSeek={props.onSeek} />}
       {props.detail.summaries.executive && <SummaryProseCard title="Resumo executivo" text={props.detail.summaries.executive.text} onSeek={props.onSeek} />}
       <MeetingMinutesBlock
@@ -313,7 +326,7 @@ export function MeetingDocPanel(props: {
   speakerColors: Map<string, string>;
   editingMinutes: boolean; minutesDraft: string; onStartEdit: () => void; onCancelEdit: () => void;
   onChangeMinutesDraft: (text: string) => void; onSaveMinutes: () => void;
-  onRequestGen: RequestGenFn; onKickQueue: () => void;
+  onRequestGen: RequestGenFn; onKickQueue: () => void; onOpenReview?: () => void;
   onAcceptProposal: (p: ActionProposalItem) => Promise<void>; onIgnoreProposal: (p: ActionProposalItem) => Promise<void>;
   onSetActionStatus: (actionId: number, status: "aberta" | "feita" | "descartada") => void; onSeek: (tMs: number) => void;
   onFlash?: (msg: string) => void;
@@ -339,7 +352,7 @@ export function MeetingDocPanel(props: {
             <MeetingDocBody
               detail={props.detail} transcriptCount={props.transcriptCount} editingMinutes={props.editingMinutes}
               minutesDraft={props.minutesDraft} minutesGenOpts={minutesGenOpts} onChangeMinutesDraft={props.onChangeMinutesDraft}
-              onKickQueue={props.onKickQueue} onRequestGen={props.onRequestGen}
+              onKickQueue={props.onKickQueue} onOpenReview={props.onOpenReview} onRequestGen={props.onRequestGen}
               onAcceptProposal={props.onAcceptProposal} onIgnoreProposal={props.onIgnoreProposal}
               onSetActionStatus={props.onSetActionStatus} onSeek={props.onSeek}
             />

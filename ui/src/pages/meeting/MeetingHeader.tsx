@@ -68,10 +68,47 @@ function MoreActionsMenu({
   );
 }
 
+function LanguageMetadataControl({ detail, onSaveLanguage }: {
+  detail: MeetingDetail; onSaveLanguage?: (lang: string) => void;
+}) {
+  const recordingActive = detail.status === "gravando" || detail.status === "pausada";
+  const shownLang = detail.pending_language || detail.language;
+  return (
+    <>
+      {onSaveLanguage ? (
+        <select
+          data-testid="meeting-language-select" aria-label="Idioma da reunião"
+          value={shownLang} disabled={recordingActive} onChange={(e) => onSaveLanguage(e.target.value)}
+          className="h-6 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-1.5 text-xs text-[var(--text)]"
+        >
+          <option value="pt-BR">Português (pt-BR)</option>
+          <option value="en">Inglês (en)</option>
+        </select>
+      ) : (
+        <span>{detail.language}</span>
+      )}
+      {detail.pending_language && detail.pending_language !== detail.language && (
+        <span data-testid="meeting-pending-language" className="inline-flex flex-wrap items-center gap-1.5">
+          <Badge tone="info">reprocessando para {detail.pending_language}…</Badge>
+          {onSaveLanguage && (
+            <button
+              type="button" data-testid="meeting-cancel-language-btn" onClick={() => onSaveLanguage(detail.language)}
+              className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
+            >
+              Cancelar troca
+            </button>
+          )}
+        </span>
+      )}
+    </>
+  );
+}
+
 function HeaderMetadata({
-  detail, series, onSaveSeries, onToggleReview,
+  detail, series, onSaveSeries, onSaveLanguage, onToggleReview,
 }: {
-  detail: MeetingDetail; series: SeriesItem[]; onSaveSeries: (sid: number | null) => void; onToggleReview: () => void;
+  detail: MeetingDetail; series: SeriesItem[];
+  onSaveSeries: (sid: number | null) => void; onSaveLanguage?: (lang: string) => void; onToggleReview: () => void;
 }) {
   return (
     <div className="mt-0.5 flex flex-wrap items-center gap-2 px-1 text-xs leading-4 text-[var(--text-muted)]">
@@ -79,7 +116,7 @@ function HeaderMetadata({
       <span>·</span>
       <span className="tabular-nums">{formatDuration(detail.duration_ms)}</span>
       <span>·</span>
-      <span>{detail.language}</span>
+      <LanguageMetadataControl detail={detail} onSaveLanguage={onSaveLanguage} />
       {detail.cost_usd > 0 && (
         <><span>·</span><span className="tabular-nums">{formatUsd(detail.cost_usd)}</span></>
       )}
@@ -87,10 +124,7 @@ function HeaderMetadata({
         <SeriesSelect
           value={detail.series_id != null ? String(detail.series_id) : ""}
           onChange={(v) => onSaveSeries(v ? Number(v) : null)}
-          series={series}
-          emptyLabel="Sem série"
-          testId="meeting-series-select"
-          ariaLabel="Série da reunião"
+          series={series} emptyLabel="Sem série" testId="meeting-series-select" ariaLabel="Série da reunião"
           className="h-6 rounded-[4px] border border-[var(--stroke-control)] bg-[var(--bg-app)] px-1.5 text-xs text-[var(--text)]"
         />
       )}
@@ -104,10 +138,11 @@ function HeaderMetadata({
 }
 
 function TitleBlock({
-  meetingId, detail, series, onSaveTitle, onSaveSeries, onToggleReview,
+  meetingId, detail, series, onSaveTitle, onSaveSeries, onSaveLanguage, onToggleReview,
 }: {
   meetingId: number; detail: MeetingDetail; series: SeriesItem[];
-  onSaveTitle: (nextTitle: string) => Promise<boolean>; onSaveSeries: (sid: number | null) => void; onToggleReview: () => void;
+  onSaveTitle: (nextTitle: string) => Promise<boolean>; onSaveSeries: (sid: number | null) => void;
+  onSaveLanguage?: (lang: string) => void; onToggleReview: () => void;
 }) {
   const [draft, setDraft] = useState(detail.title);
   const dirtyRef = useRef(false);
@@ -135,7 +170,7 @@ function TitleBlock({
         }}
         className="type-subtitle w-full min-w-0 truncate rounded-[4px] bg-transparent px-1 text-[var(--text)] hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-app)]"
       />
-      <HeaderMetadata detail={detail} series={series} onSaveSeries={onSaveSeries} onToggleReview={onToggleReview} />
+      <HeaderMetadata detail={detail} series={series} onSaveSeries={onSaveSeries} onSaveLanguage={onSaveLanguage} onToggleReview={onToggleReview} />
     </div>
   );
 }
@@ -145,6 +180,7 @@ export function MeetingHeader(props: {
   meetingId: number; detail: MeetingDetail; series?: SeriesItem[]; isCompact: boolean; reviewOpen: boolean; toast: string;
   onBack: () => void; onToggleReview: () => void; onOpenReview: () => void; onFlash: (msg: string) => void;
   onSaveTitle: (nextTitle: string) => Promise<boolean>; onSaveSeries?: (sid: number | null) => void;
+  onSaveLanguage?: (lang: string) => void;
   onOpenEnroll: (startSec: number) => void;
   onReprocess: () => void; onDeleteScreen: () => void; onDeleteMeeting: () => void;
 }) {
@@ -158,7 +194,8 @@ export function MeetingHeader(props: {
         <Button size="icon" variant="ghost" onClick={props.onBack} title="Voltar para reuniões"><ArrowLeft className="h-4 w-4" /></Button>
         <TitleBlock
           meetingId={props.meetingId} detail={props.detail} series={props.series ?? []}
-          onSaveTitle={props.onSaveTitle} onSaveSeries={props.onSaveSeries ?? (() => {})} onToggleReview={props.onToggleReview}
+          onSaveTitle={props.onSaveTitle} onSaveSeries={props.onSaveSeries ?? (() => {})}
+          onSaveLanguage={props.onSaveLanguage} onToggleReview={props.onToggleReview}
         />
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2">

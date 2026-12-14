@@ -77,6 +77,14 @@ export interface MarkerItem {
   created_at?: string;
 }
 
+export interface LlmRequestStateItem {
+  state: string;
+  when: string | null;
+  error: string;
+  reasons: string[];
+  custom?: string[];
+}
+
 export interface MeetingDetail {
   id: number;
   title: string;
@@ -88,6 +96,8 @@ export interface MeetingDetail {
   platform: string | null;
   status: string;
   language: string;
+  pending_language?: string | null;
+  pending_language_job_id?: number | null;
   is_in_room: boolean;
   goal: string | null;
   glossary: string | null;
@@ -106,7 +116,7 @@ export interface MeetingDetail {
   actions: ActionItemRow[];
   action_proposals?: ActionProposalItem[];
   markers: MarkerItem[];
-  request_states: Record<string, { state: string; when: string | null; error: string; reasons: string[] }>;
+  request_states: Record<string, LlmRequestStateItem>;
 }
 
 export interface TranscriptRow {

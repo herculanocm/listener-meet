@@ -11,6 +11,7 @@ import { IntegrationsSection } from "./settings/IntegrationsSection";
 import { KeysSection } from "./settings/KeysSection";
 import { PreferencesCard } from "./settings/PreferencesCard";
 import { PromptsSection } from "./settings/PromptsSection";
+import { RagIndexCard } from "./settings/RagIndexCard";
 import { AboutSection, StorageSection } from "./settings/StorageAboutSection";
 import { useSettingsDraft } from "./settings/useSettingsDraft";
 
@@ -163,6 +164,7 @@ function SettingsContentBody(p: SettingsBodyProps) {
         />
       )}
       {!isSearch && p.cat === "search" && <ModelsCard focus="rag" />}
+      {!isSearch && p.cat === "search" && <RagIndexCard onFlash={p.onFlash} />}
       {!isSearch && p.cat === "search" && <StorageSection storage={p.bundle.storage} />}
       {!isSearch && p.cat === "about" && p.about && <AboutSection about={p.about} />}
       {p.filteredSettings.length > 0 && (isSearch || p.cat !== "integrations") && (

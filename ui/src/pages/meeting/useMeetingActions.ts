@@ -10,10 +10,17 @@ export interface ActionErrorState {
 
 export type ReportActionError = (action: string, err: unknown, retry?: () => void) => void;
 
+export interface RequestGenOptions {
+  template?: string;
+  include_screen?: boolean;
+  mode?: "now" | "names";
+}
+
 function buildGeneratePayload(
-  species: "minutes" | "summary", detail: MeetingDetail | null, opts?: { template?: string; include_screen?: boolean },
+  species: "minutes" | "summary", detail: MeetingDetail | null, opts?: RequestGenOptions,
 ): Record<string, unknown> {
-  const mode = detail && detail.pending_voices > 0 ? "names" : "now";
+  const defaultMode = detail && detail.status !== "revisada" && detail.pending_voices > 0 ? "names" : "now";
+  const mode = opts?.mode ?? defaultMode;
   const payload: Record<string, unknown> = { species, mode };
   if (species === "minutes" && opts?.template) payload.template = opts.template;
   if (species === "minutes" && typeof opts?.include_screen === "boolean") payload.include_screen = opts.include_screen;
@@ -76,7 +83,15 @@ export function useMeetingCrudActions(
     reloadAll(startedAt);
   }, () => void saveSeries(nextSeriesId)), [flash, meetingId, reloadAll, run]);
 
-  const requestGen = useCallback((species: "minutes" | "summary", opts?: { template?: string; include_screen?: boolean }) => run(
+  const saveLanguage = useCallback((nextLang: string) => run("trocar o idioma da reunião", async () => {
+    const startedAt = Date.now();
+    const undoing = Boolean(detail && nextLang === detail.language && detail.pending_language);
+    await api.patch(`/api/meetings/${meetingId}`, { language: nextLang });
+    flash(undoing ? "Troca de idioma cancelada" : `Reprocessamento em ${nextLang} na fila`);
+    reloadAll(startedAt);
+  }, () => void saveLanguage(nextLang)), [detail, flash, meetingId, reloadAll, run]);
+
+  const requestGen = useCallback((species: "minutes" | "summary", opts?: RequestGenOptions) => run(
     species === "minutes" ? "gerar a ata" : "gerar o resumo",
     async () => {
       const startedAt = Date.now();
@@ -87,7 +102,7 @@ export function useMeetingCrudActions(
   ), [detail, flash, meetingId, reloadAll, run]);
 
   const danger = useMeetingDangerActions(meetingId, reloadAll, flash, onDeleted, run);
-  return { saveTitle, saveSeries, requestGen, ...danger };
+  return { saveTitle, saveSeries, saveLanguage, requestGen, ...danger };
 }
 
 // Ações de interação da reunião: tarefas, propostas, chat e marcadores (F6.7)

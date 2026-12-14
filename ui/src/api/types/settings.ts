@@ -11,6 +11,7 @@ export interface QueueJob {
   step: string;
   step_label: string;
   progress: number;
+  cancel_requested?: boolean;
   error: string | null;
   attempts: number;
   created_at: string | null;
@@ -179,4 +180,33 @@ export interface HfTestResult {
   tone: "success" | "warning" | "danger" | "neutral";
   message: string;
   repo: string;
+}
+
+export interface RagIndexStatus {
+  ready: boolean;
+  model_key: string | null;
+  provider_id: string | null;
+  reason: string;
+  auto_index: boolean;
+  eligible_meetings: number;
+  indexed_meetings: number;
+  without_chunks: number;
+  chunks: number;
+  vectors: number;
+  missing_chunks: number;
+  missing_meetings: number;
+  deferred_meetings: number;
+  jobs: { pending: number; running: number; meetings: number; errors: number };
+  estimate: {
+    local: boolean;
+    chunks: number;
+    meetings: number;
+    without_chunks: number;
+    tokens: number;
+    cost_usd: number | null;
+    batches: number;
+    seconds: number;
+    measured: boolean;
+    text: string;
+  };
 }

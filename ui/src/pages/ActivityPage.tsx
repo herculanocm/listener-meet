@@ -145,10 +145,11 @@ interface QueueJobRowProps {
 function QueueJobRow({ job, onOpenMeeting, onKick, onCancel, onRetry }: QueueJobRowProps) {
   const pct = job.status === "concluído" ? 100 : Math.round((job.progress || 0) * 100);
   const active = job.status === "pendente" || job.status === "rodando" || job.status === "pausado";
+  const cancelling = active && Boolean(job.cancel_requested);
   const canRetry = job.status === "erro" || job.status === "cancelado";
 
   return (
-    <tr className="hover:bg-[var(--bg-hover)]">
+    <tr className="hover:bg-[var(--bg-hover)]" data-testid={`queue-job-row-${job.id}`}>
       <td className="py-2.5 pr-3">
         <button type="button" onClick={() => onOpenMeeting(job.meeting_id)} className="font-medium text-[var(--text)] hover:text-[var(--accent)] cursor-pointer">
           {job.meeting_title}
@@ -156,7 +157,11 @@ function QueueJobRow({ job, onOpenMeeting, onKick, onCancel, onRetry }: QueueJob
         {job.error && <div className="mt-0.5 text-xs text-[var(--danger-text)]">{job.error}</div>}
       </td>
       <td className="py-2.5 pr-3 text-[var(--text-secondary)]">{job.kind_label}</td>
-      <td className="py-2.5 pr-3"><Badge tone={JOB_TONE[job.status] || "neutral"}>{job.status}</Badge></td>
+      <td className="py-2.5 pr-3">
+        {cancelling
+          ? <span data-testid={`job-cancelling-${job.id}`}><Badge tone="warning">cancelando…</Badge></span>
+          : <Badge tone={JOB_TONE[job.status] || "neutral"}>{job.status}</Badge>}
+      </td>
       <td className="py-2.5 pr-3 text-[var(--text-secondary)]">{job.step_label || "—"}</td>
       <td className="py-2.5 pr-3">
         <div className="flex items-center gap-2">
@@ -169,9 +174,13 @@ function QueueJobRow({ job, onOpenMeeting, onKick, onCancel, onRetry }: QueueJob
       <td className="py-2.5 pr-3 text-[var(--text-muted)] tabular-nums">{formatDate(job.created_at)}</td>
       <td className="py-2.5 text-right">
         <div className="flex items-center justify-end gap-1">
-          {job.status === "pendente" && <Button size="sm" variant="ghost" onClick={onKick}><Play className="h-4 w-4 text-[var(--accent)]" /> Iniciar</Button>}
-          {active && <Button size="sm" variant="ghost" onClick={() => onCancel(job.id)}><XCircle className="h-4 w-4 text-[var(--danger-text)]" /> Cancelar</Button>}
-          {canRetry && <Button size="sm" variant="ghost" onClick={() => onRetry(job.id)}><RotateCcw className="h-4 w-4" /> Tentar de novo</Button>}
+          {job.status === "pendente" && !cancelling && <Button size="sm" variant="ghost" onClick={onKick}><Play className="h-4 w-4 text-[var(--accent)]" /> Iniciar</Button>}
+          {active && (
+            <Button size="sm" variant="ghost" disabled={cancelling} data-testid={`job-cancel-btn-${job.id}`} onClick={() => onCancel(job.id)}>
+              <XCircle className="h-4 w-4 text-[var(--danger-text)]" /> {cancelling ? "Cancelando…" : "Cancelar"}
+            </Button>
+          )}
+          {canRetry && <Button size="sm" variant="ghost" data-testid={`job-retry-btn-${job.id}`} onClick={() => onRetry(job.id)}><RotateCcw className="h-4 w-4" /> Tentar de novo</Button>}
         </div>
       </td>
     </tr>
