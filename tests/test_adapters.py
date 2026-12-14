@@ -96,7 +96,8 @@ def test_adapter_modules_are_not_imported_by_app_modules_statically():
     import ast
 
     root = Path(__file__).resolve().parent.parent / "listener"
-    app_files = [*(root / "service").glob("*.py"), root / "__main__.py", root / "pipeline" / "runner.py", root / "pipeline" / "worker.py",
+    app_files = [*(root / "service").glob("*.py"), root / "__main__.py", root / "pipeline" / "runner.py",
+                 root / "pipeline" / "runner_reprocess.py", root / "pipeline" / "worker.py", root / "pipeline" / "light_pool.py",
                  root / "pipeline" / "estimate.py", root / "pipeline" / "types.py", root / "pipeline" / "base.py",
                  root / "pipeline" / "windows.py", root / "pipeline" / "align.py", root / "pipeline" / "profiles.py",
                  root / "pipeline" / "stitch.py", *(root / "rag").glob("*.py"), root / "pipeline" / "index_steps.py",
@@ -127,11 +128,13 @@ def test_llm_sdks_are_not_imported_at_module_level_outside_the_adapters():
     root = Path(__file__).resolve().parent.parent / "listener"
     adapters = {"gemini.py", "openai.py", "anthropic.py"}
     files = [p for p in (root / "llm").rglob("*.py") if p.name not in adapters] + list((root / "service").glob("*.py")) + [
-        root / "pipeline" / "runner.py", root / "pipeline" / "worker.py", root / "pipeline" / "jobbase.py", root / "store" / "core.py",
+        root / "pipeline" / "runner.py", root / "pipeline" / "runner_reprocess.py", root / "pipeline" / "worker.py",
+        root / "pipeline" / "light_pool.py", root / "pipeline" / "jobbase.py", root / "store" / "core.py",
         root / "__main__.py", *(root / "rag").glob("*.py"), root / "pipeline" / "index_steps.py"]
-    steps = root / "pipeline" / "llm_steps.py"
-    if steps.exists():
-        files.append(steps)
+    for extra in ("llm_steps.py", "llm_context.py", "llm_tasks.py"):
+        p_extra = root / "pipeline" / extra
+        if p_extra.exists():
+            files.append(p_extra)
     banned = {"google", "openai", "anthropic", "httpx", "httpx2", "truststore", "pydantic", "msgspec", "torch",
               "onnxruntime", "tokenizers", "huggingface_hub"}                  # F5.1 (A-13): o embedder local é preguiçoso
     never = {"pydantic", "msgspec"}                        # nem dentro de função, no projeto e na suíte (contrato "Saída estruturada")

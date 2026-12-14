@@ -83,11 +83,11 @@ def test_title_waits_for_the_minutes_when_they_are_in_the_job(platform, store):
     mid = _ready_meeting(platform, store)
     _run_llm(store, FakeProvider())                                                         # o núcleo automático
     assert llm_steps.enqueue_llm_job(store, mid, ["identify", "minutes", "title", "executive"], requested=True)
-    fake = OrderedFake()
+    fake = OrderedFake(hold_until=(LlmTask.MINUTES,))
     runner, status, _ = _run_llm(store, fake)
     assert status == JobStatus.DONE and runner.auto is False
     order = fake.order
-    assert order.index(f"start:{LlmTask.MINUTES}") > order.index(f"end:{LlmTask.IDENTIFY}")  # a ata, depois da identidade
+    assert order.index(f"start:{LlmTask.MINUTES}") < order.index(f"end:{LlmTask.IDENTIFY}")  # F6.19: ata corre ao lado de identify
     assert order.index(f"start:{LlmTask.EXECUTIVE}") > order.index(f"end:{LlmTask.MINUTES}")  # o executivo, depois da ata
     assert order.index(f"start:{LlmTask.TITLE}") > order.index(f"end:{LlmTask.MINUTES}")     # o título, depois da ata
     assert fake.token_counts == 0                                                           # pedido manual: sem a rede

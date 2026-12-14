@@ -133,9 +133,19 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
     }
 
 
-def update_meeting(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> dict[str, Any]:
+def _apply_language_patch(rt: ServiceRuntime, meeting_id: int, language: str) -> bool:
     from ..pipeline.reprocess import request_reprocess
 
+    res = request_reprocess(rt.store, meeting_id, language=language)
+    if res.job_id is not None:
+        rt.launch_worker(light=False)
+    if res.job_id is not None or res.cancelled is not None or "desfeita" in res.message:
+        rt.bus.publish("queue.changed", {"meeting_id": meeting_id, "job_id": res.job_id})
+        return True
+    return False
+
+
+def update_meeting(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> dict[str, Any]:
     if rt.store.get_meeting(meeting_id) is None:
         raise KeyError(f"reunião {meeting_id} não encontrada")
     changed = False
@@ -154,13 +164,8 @@ def update_meeting(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) ->
         if rt.store.meetings.set_series(meeting_id, sid):
             rt.bus.publish("series.changed", {"meeting_id": meeting_id, "series_id": sid})
             changed = True
-    if body.get("language"):
-        res = request_reprocess(rt.store, meeting_id, language=str(body["language"]))
-        if res.job_id is not None:
-            rt.launch_worker(light=False, force=True)
-        if res.job_id is not None or res.cancelled is not None or "desfeita" in res.message:
-            rt.bus.publish("queue.changed", {"meeting_id": meeting_id, "job_id": res.job_id})
-            changed = True
+    if body.get("language") and _apply_language_patch(rt, meeting_id, str(body["language"])):
+        changed = True
     if changed:
         rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return get_meeting_detail(rt, meeting_id)
@@ -250,7 +255,7 @@ def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]
     res = llm_requests.request(rt.store, meeting_id, tasks, mode, origin="workspace",
                                include_screen=raw_inc if species == "minutes" else None)
     if res.job_id is not None:
-        rt.launch_worker(light=True, force=True)
+        rt.launch_worker(light=True)
         rt.bus.publish("queue.changed", {"meeting_id": meeting_id, "job_id": res.job_id})
     if not res.refused:
         rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})

@@ -49,7 +49,9 @@ function useRagIndexActions(onFlash: (msg: string) => void) {
   useEffect(() => {
     const offQ = onEvent("queue.changed", () => invalidate("settings:rag:status"));
     const offS = onEvent("settings.changed", () => invalidate("settings:rag:status"));
-    return () => { offQ(); offS(); };
+    const offM = onEvent("models.prepare", (d) => { if (!d.running) invalidate("settings:rag:status"); });
+    const offR = onEvent("resync", () => invalidate("settings:rag:status"));
+    return () => { offQ(); offS(); offM(); offR(); };
   }, []);
 
   const runAction = async (kind: "complete" | "reindex") => {

@@ -71,7 +71,9 @@ def test_meeting_edits_publish_meetings_changed_with_meeting_id(tmp_path: Path) 
         assert _drain(q) == [("meetings.changed", {"meeting_id": mid})]
 
         meetings_api.update_meeting(rt, mid, {"language": "en-US"})
-        assert _drain(q) == [("meetings.changed", {"meeting_id": mid})]
+        evs_lang = _drain(q)
+        assert ("meetings.changed", {"meeting_id": mid}) in evs_lang
+        assert any(ev == "queue.changed" and data.get("meeting_id") == mid for ev, data in evs_lang)
 
         meetings_api.update_meeting(rt, mid, {})
         assert _drain(q) == []

@@ -20,6 +20,7 @@ log = get_logger("service.queue")
 
 LEASE_S = 600.0
 WORKER_COOLDOWN_S = 60.0
+LIGHT_WORKER_COOLDOWN_S = 600.0  # F6.19: acompanha LIGHT_IDLE_EXIT_S enquanto o PID leve estiver vivo
 WATCH_ACTIVE_S = 2.0
 WATCH_IDLE_S = 8.0
 PROGRESS_INTERVAL_S = 2.0  # F6.3 (1C.1, contrato 5): intervalo mínimo entre emissões de queue.progress
@@ -91,7 +92,8 @@ def launch_worker(rt: ServiceRuntime, *, light: bool = False, force: bool = Fals
     last = rt._worker_spawned[light]
     last_pid = _WORKER_PIDS.get(rt, {}).get(light, 0)
     pid_alive = bool(last_pid and rt.platform.is_pid_alive(last_pid))
-    if not force and last is not None and pid_alive and time.monotonic() - last < WORKER_COOLDOWN_S:
+    cooldown_s = LIGHT_WORKER_COOLDOWN_S if light else WORKER_COOLDOWN_S
+    if not force and last is not None and pid_alive and time.monotonic() - last < cooldown_s:
         return False
     try:
         pid = rt.platform.spawn_detached(
@@ -161,7 +163,7 @@ def on_llm_provider_ready(rt: ServiceRuntime) -> int:
         if changed:
             touched.append(mid)
     if enqueued or rt.store.jobs.active(kinds=(JobKind.LLM,), due_only=True):
-        launch_worker(rt, light=True, force=True)
+        launch_worker(rt, light=True)
         rt.bus.publish("queue.changed", {"enqueued": enqueued})
     for mid in touched:
         rt.bus.publish("meetings.changed", {"meeting_id": mid})

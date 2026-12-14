@@ -104,11 +104,16 @@ def run_index_job(store: Store, job: Any) -> JobStatus:
     return IndexJobRunner(store, job).run()
 
 
+_DEFAULT_RUN_LLM = run_llm_job
+
+
 def run_light_job(store: Store, job: Any, *, global_sem: Any = None) -> JobStatus:
     """Despacho da classe leve por `kind` (F5A-01): `index` no runner do índice; o resto (`llm`) no da LLM."""
     if str(job.get("kind")) == JobKind.INDEX:
         return run_index_job(store, job)
-    return run_llm_job(store, job, global_sem=global_sem)
+    if global_sem is not None and run_llm_job is _DEFAULT_RUN_LLM:
+        return run_llm_job(store, job, global_sem=global_sem)
+    return run_llm_job(store, job)
 
 
 _DEFAULT_RUN_LIGHT = run_light_job
@@ -334,35 +339,28 @@ def _setup_worker_process(store: Store, light: bool) -> tuple[Any, Any, Any]:
     return memory, spawn, set_priority
 
 
-def _serve(store: Store, once: bool, idle_exit_s: float, poll_s: float, light: bool = False, *,
-           service_alive: Callable[[], bool] | None = None) -> int:
-    memory, spawn, set_priority = _setup_worker_process(store, light)
-    kinds = LIGHT_JOB_KINDS if light else HEAVY_JOB_KINDS
-    held = _Deps(os.environ.get("LISTENER_PIPELINE", "").lower() == "fake")
-    alive_check = service_alive if service_alive is not None else _service_alive_check()
-    if light and not once:
-        from .light_pool import serve_light_pool
-
-        return serve_light_pool(store, idle_exit_s=idle_exit_s, poll_s=poll_s,
-                                snapshot_fn=functools.partial(llm_snapshot, store), execute_fn=_dispatch_light_job,
-                                idle_hook=_light_idle, service_exited_fn=_service_exited, alive_check=alive_check)
+def _serve_serial_loop(
+    store: Store, *, once: bool, idle_exit_s: float, poll_s: float, light: bool,
+    kinds: frozenset[str], held: _Deps, memory: Any, spawn: Any, set_priority: Any,
+    alive_check: Callable[[], bool] | None,
+) -> int:
     idle_since: float | None = None
     released = False
     processed = 0
+    snap_fn = functools.partial(llm_snapshot if light else config_snapshot, store)
     while True:
         # a espera é lida antes do claim para que um `index` que vença no meio não deixe o leve sair ocioso
         waiting = light and bool(store.jobs.delayed(kinds))
-        job = store.jobs.claim(os.getpid(), functools.partial(llm_snapshot if light else config_snapshot, store), kinds=kinds)
+        job = store.jobs.claim(os.getpid(), snap_fn, kinds=kinds)
         if job is not None:
             idle_since, released = None, False
             log.info("job %s (reunião %s, %s) iniciado", job["id"], job["meeting_id"], job.get("kind"))
             status = _guarded(store, job, light=light, once=once, held=held, memory=memory, spawn=spawn, set_priority=set_priority)
-            if status is None:
-                continue
-            log.info("job %s terminou: %s", job["id"], status)
-            processed += 1
-            if once:
-                break
+            if status is not None:
+                log.info("job %s terminou: %s", job["id"], status)
+                processed += 1
+                if once:
+                    break
             continue
         if once or (light and _light_idle(store)):
             break
@@ -383,3 +381,20 @@ def _serve(store: Store, once: bool, idle_exit_s: float, poll_s: float, light: b
             released = True
         time.sleep(poll_s)
     return 0
+
+
+def _serve(store: Store, once: bool, idle_exit_s: float, poll_s: float, light: bool = False, *,
+           service_alive: Callable[[], bool] | None = None) -> int:
+    memory, spawn, set_priority = _setup_worker_process(store, light)
+    kinds = LIGHT_JOB_KINDS if light else HEAVY_JOB_KINDS
+    held = _Deps(os.environ.get("LISTENER_PIPELINE", "").lower() == "fake")
+    alive_check = service_alive if service_alive is not None else _service_alive_check()
+    if light and not once:
+        from .light_pool import serve_light_pool
+
+        return serve_light_pool(store, idle_exit_s=idle_exit_s, poll_s=poll_s,
+                                snapshot_fn=functools.partial(llm_snapshot, store), execute_fn=_dispatch_light_job,
+                                idle_hook=_light_idle, service_exited_fn=_service_exited, alive_check=alive_check)
+    return _serve_serial_loop(store, once=once, idle_exit_s=idle_exit_s, poll_s=poll_s, light=light,
+                              kinds=kinds, held=held, memory=memory, spawn=spawn, set_priority=set_priority,
+                              alive_check=alive_check)

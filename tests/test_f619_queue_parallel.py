@@ -103,7 +103,7 @@ def test_claim_distinct_meeting_allows_parallel_meetings_and_serializes_same_mee
     assert c3 is not None and int(c3["id"]) == j1_b
 
 
-def test_light_worker_runs_distinct_meetings_in_parallel_and_serializes_same_meeting(
+def test_light_worker_runs_distinct_meetings_in_parallel(
     store: Store, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store.set_setting("llm.max_parallel", 3)
@@ -134,7 +134,12 @@ def test_light_worker_runs_distinct_meetings_in_parallel_and_serializes_same_mee
     assert store.jobs.get(j1)["status"] == JobStatus.DONE  # type: ignore[index]
     assert store.jobs.get(j2)["status"] == JobStatus.DONE  # type: ignore[index]
 
-    # Agora 2 jobs LLM da MESMA reunião: overlap estritamente zero
+
+def test_light_worker_serializes_llm_jobs_of_same_meeting(
+    store: Store, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store.set_setting("llm.max_parallel", 3)
+    m1 = _make_meeting(store, "M1")
     ja = store.jobs.enqueue(m1, JobKind.LLM, {"tasks": ["title"]})
     jb = store.jobs.enqueue(m1, JobKind.LLM, {"tasks": ["minutes"]})
     lock = threading.Lock()
@@ -153,6 +158,7 @@ def test_light_worker_runs_distinct_meetings_in_parallel_and_serializes_same_mee
         st.jobs.finish(int(job["id"]), JobStatus.DONE)
         return JobStatus.DONE
 
+    monkeypatch.setattr(worker, "_announce", lambda *_a, **_k: None)
     monkeypatch.setattr(worker, "run_light_job", check_serial)
     assert worker._serve(store, once=False, idle_exit_s=0.05, poll_s=0.01, light=True) == 0
     assert overlaps == 0

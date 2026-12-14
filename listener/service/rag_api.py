@@ -53,7 +53,7 @@ def post_rag_complete(rt: ServiceRuntime) -> dict[str, Any]:
 
     enqueued = rag_index.complete_index(rt.store)
     if enqueued > 0 or rt.store.jobs.active(kinds=(JobKind.INDEX,), due_only=True):
-        rt.launch_worker(light=True, force=True)
+        rt.launch_worker(light=True)
     rt.bus.publish("queue.changed", {"index_enqueued": enqueued})
     return {"enqueued": enqueued, "status": get_rag_status(rt)}
 
@@ -63,7 +63,7 @@ def post_rag_reindex(rt: ServiceRuntime) -> dict[str, Any]:
 
     enqueued = rag_index.reindex_all(rt.store)
     if enqueued > 0 or rt.store.jobs.active(kinds=(JobKind.INDEX,), due_only=True):
-        rt.launch_worker(light=True, force=True)
+        rt.launch_worker(light=True)
     rt.bus.publish("queue.changed", {"index_enqueued": enqueued})
     return {"enqueued": enqueued, "status": get_rag_status(rt)}
 

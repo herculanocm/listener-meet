@@ -66,57 +66,48 @@ def test_atomic_language_change_preserves_language_until_swap_and_supports_undo(
     assert [s["text"] for s in after_segs] == [s["text"] for s in before_segs]
 
 
+def _drain_bus(sub: Any) -> list[tuple[str, dict[str, Any]]]:
+    out: list[tuple[str, dict[str, Any]]] = []
+    while not sub.empty():
+        ev = sub.get_nowait()
+        out.append((ev.event, dict(ev.data)))
+    return out
+
+
 def test_queue_watcher_emits_terminal_events_above_50_active_jobs_and_voices_ready_once(rt: ServiceRuntime) -> None:
-    events: list[tuple[str, dict[str, Any]]] = []
     sub = rt.bus.subscribe()
+    try:
+        m_target = rt.store.create_meeting("Alvo", "teams", None, None)
+        rt.store.finish_meeting(m_target, 5000)
+        target_job = rt.store.jobs.enqueue(m_target, JobKind.MEETING)
+        for i in range(64):  # 65 ativos > antigo limite de 50
+            m = rt.store.create_meeting(f"Extra {i}", "teams", None, None)
+            rt.store.finish_meeting(m, 3000)
+            rt.store.jobs.enqueue(m, JobKind.MEETING)
 
-    def drain_events() -> list[tuple[str, dict[str, Any]]]:
-        out: list[tuple[str, dict[str, Any]]] = []
-        while not sub.empty():
-            ev = sub.get_nowait()
-            out.append((ev.event, dict(ev.data)))
-        events.extend(out)
-        return out
+        rt.queue_watcher._seed_snapshot()
+        _drain_bus(sub)
 
-    m_target = rt.store.create_meeting("Alvo", "teams", None, None)
-    rt.store.finish_meeting(m_target, 5000)
-    target_job = rt.store.jobs.enqueue(m_target, JobKind.MEETING)
+        rt.store.jobs.claim(77, kinds=(JobKind.MEETING,))
+        rt.store.jobs.set_progress(target_job, JobStep.MATCH, 0.5)
+        rt.queue_watcher.tick()
+        assert not [d for e, d in _drain_bus(sub) if e == "meetings.changed" and d.get("voices_ready")]
 
-    # Mais 64 jobs ativos (total 65 ativos > antigo limite de 50!)
-    for i in range(64):
-        m = rt.store.create_meeting(f"Extra {i}", "teams", None, None)
-        rt.store.finish_meeting(m, 3000)
-        rt.store.jobs.enqueue(m, JobKind.MEETING)
+        rt.store.jobs.set_progress(target_job, JobStep.TRANSCRIBE_R, 0.55)
+        rt.queue_watcher.tick()
+        vr = [d for e, d in _drain_bus(sub) if e == "meetings.changed" and d.get("voices_ready")]
+        assert len(vr) == 1 and vr[0]["meeting_id"] == m_target and vr[0]["job_id"] == target_job
 
-    rt.queue_watcher._seed_snapshot()
-    drain_events()
+        rt.store.jobs.set_progress(target_job, JobStep.TRANSCRIBE_L, 0.85)
+        rt.queue_watcher.tick()
+        assert not [d for e, d in _drain_bus(sub) if e == "meetings.changed" and d.get("voices_ready")]
 
-    # Job pesado entra em `match` -> ainda não emite voices_ready
-    rt.store.jobs.claim(77, kinds=(JobKind.MEETING,))
-    rt.store.jobs.set_progress(target_job, JobStep.MATCH, 0.5)
-    rt.queue_watcher.tick()
-    batch1 = drain_events()
-    assert not [d for e, d in batch1 if e == "meetings.changed" and d.get("voices_ready")]
-
-    # Avança para `transcribe_r` -> emite `voices_ready: True` exatamente 1 vez!
-    rt.store.jobs.set_progress(target_job, JobStep.TRANSCRIBE_R, 0.55)
-    rt.queue_watcher.tick()
-    batch2 = drain_events()
-    vr = [d for e, d in batch2 if e == "meetings.changed" and d.get("voices_ready")]
-    assert len(vr) == 1 and vr[0]["meeting_id"] == m_target and vr[0]["job_id"] == target_job
-
-    # Em `transcribe_l` e `segments`, não repete `voices_ready`
-    rt.store.jobs.set_progress(target_job, JobStep.TRANSCRIBE_L, 0.85)
-    rt.queue_watcher.tick()
-    assert not [d for e, d in drain_events() if e == "meetings.changed" and d.get("voices_ready")]
-
-    # Conclui `target_job` enquanto 64 outros jobs continuam ativos -> `meetings.changed` NÃO é perdido!
-    rt.store.jobs.finish(target_job, JobStatus.DONE)
-    rt.queue_watcher.tick()
-    batch_done = drain_events()
-    done_ev = [d for e, d in batch_done if e == "meetings.changed" and d.get("job_id") == target_job]
-    assert len(done_ev) == 1 and done_ev[0]["meeting_id"] == m_target
-    rt.bus.unsubscribe(sub)
+        rt.store.jobs.finish(target_job, JobStatus.DONE)
+        rt.queue_watcher.tick()
+        done_ev = [d for e, d in _drain_bus(sub) if e == "meetings.changed" and d.get("job_id") == target_job]
+        assert len(done_ev) == 1 and done_ev[0]["meeting_id"] == m_target
+    finally:
+        rt.bus.unsubscribe(sub)
 
 
 def test_pid_aware_worker_cooldown_relaunches_immediately_after_worker_exits(rt: ServiceRuntime) -> None:
@@ -129,7 +120,8 @@ def test_pid_aware_worker_cooldown_relaunches_immediately_after_worker_exits(rt:
     assert len(plat.spawned) == 1
     first_pid = plat.next_pid
 
-    # Enquanto o PID segue vivo, o cooldown de 60 s impede segundo spawn sem `force`
+    # Enquanto o PID leve segue vivo, o cooldown de 600 s impede segundo spawn (inclusive após > 60 s)
+    rt._worker_spawned[True] = rt._worker_spawned[True] - 120.0  # type: ignore[operator]
     assert queue_ops.launch_worker(rt, light=True) is False
     assert len(plat.spawned) == 1
 

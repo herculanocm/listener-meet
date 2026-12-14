@@ -304,7 +304,7 @@ def retry_job(rt: ServiceRuntime, job_id: int) -> dict[str, Any]:
     if job is None:
         raise KeyError(f"job {job_id} não encontrado")
     rt.store.jobs.retry(job_id, reset_config=True)
-    rt.launch_worker(light=str(job.get("kind")) in (JobKind.LLM, JobKind.INDEX), force=True)
+    rt.launch_worker(light=str(job.get("kind")) in (JobKind.LLM, JobKind.INDEX))
     snap = get_queue(rt)
     rt.bus.publish("queue.changed", {"active_count": snap["active_count"], "job_id": job_id})
     rt.bus.publish("meetings.changed", {"meeting_id": int(job["meeting_id"]), "job_id": job_id})
@@ -316,7 +316,7 @@ def reprocess_meeting(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
 
     res = request_reprocess(rt.store, meeting_id)
     if res.job_id is not None:
-        rt.launch_worker(light=False, force=True)
+        rt.launch_worker(light=False)
     return {"job_id": res.job_id, "message": res.message, "queue": get_queue(rt)}
 
 

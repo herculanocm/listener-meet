@@ -40,23 +40,25 @@ function FailedRequestRow({
 }
 
 function PendingRequestRow({
-  species, label, pendingVoices, onForceNow,
+  species, label, pendingVoices, canForceNow, waitingTranscription, onForceNow,
 }: {
-  species: "minutes" | "summary"; label: string; pendingVoices: number; onForceNow: () => void;
+  species: "minutes" | "summary"; label: string; pendingVoices: number;
+  canForceNow: boolean; waitingTranscription: boolean; onForceNow: () => void;
 }) {
-  const waitingVoices = pendingVoices > 0;
   return (
     <div data-testid={`request-state-${species}`} className={ROW_CLS}>
       <span className="inline-flex flex-wrap items-center gap-2 text-[var(--text)]">
         <Badge tone="warning"><Clock className="mr-1 inline h-3 w-3" /> Aguardando</Badge>
         <span>
           <strong>{label}:</strong>{" "}
-          {waitingVoices
+          {canForceNow
             ? `pedido aguardando confirmação de ${plural(pendingVoices, "voz pendente", "vozes pendentes")}.`
-            : "pedido registrado na fila."}
+            : waitingTranscription
+              ? "pedido aguardando o término da transcrição na fila."
+              : "pedido registrado na fila."}
         </span>
       </span>
-      {waitingVoices && (
+      {canForceNow && (
         <Button size="sm" variant="secondary" data-testid={`request-force-now-${species}`} onClick={onForceNow}>
           <Sparkles className="h-3.5 w-3.5" /> Gerar agora mesmo assim
         </Button>
@@ -66,9 +68,10 @@ function PendingRequestRow({
 }
 
 function SingleRequestStateRow({
-  species, item, pendingVoices, baseOpts, onRequestGen,
+  species, item, pendingVoices, canForceNow, waitingTranscription, baseOpts, onRequestGen,
 }: {
   species: "minutes" | "summary"; item: LlmRequestStateItem; pendingVoices: number;
+  canForceNow: boolean; waitingTranscription: boolean;
   baseOpts?: RequestGenOptions; onRequestGen: RequestGenWithMode;
 }) {
   const label = SPECIES_LABELS[species];
@@ -85,7 +88,12 @@ function SingleRequestStateRow({
     );
   }
   if (item.state === "pedido") {
-    return <PendingRequestRow species={species} label={label} pendingVoices={pendingVoices} onForceNow={forceNow} />;
+    return (
+      <PendingRequestRow
+        species={species} label={label} pendingVoices={pendingVoices}
+        canForceNow={canForceNow} waitingTranscription={waitingTranscription} onForceNow={forceNow}
+      />
+    );
   }
   if (item.state === "falhou") {
     return <FailedRequestRow species={species} label={label} item={item} onRetry={forceNow} />;
@@ -151,17 +159,22 @@ export function RequestStatesStack({
     return st === "gerando" || st === "pedido" || st === "falhou" || st === "desatualizado";
   });
   if (activeStates.length === 0) return null;
+  const processedReady = (detail.status === "processada" || detail.status === "revisada") && !detail.pending_language;
+  const canForceNow = processedReady && detail.pending_voices > 0;
+  const waitingTranscription = !processedReady;
   return (
     <div className="space-y-2" data-testid="request-states-stack">
       {minState && (
         <SingleRequestStateRow
           species="minutes" item={minState} pendingVoices={detail.pending_voices}
+          canForceNow={canForceNow} waitingTranscription={waitingTranscription}
           baseOpts={minutesOpts} onRequestGen={onRequestGen}
         />
       )}
       {sumState && (
         <SingleRequestStateRow
           species="summary" item={sumState} pendingVoices={detail.pending_voices}
+          canForceNow={canForceNow} waitingTranscription={waitingTranscription}
           onRequestGen={onRequestGen}
         />
       )}

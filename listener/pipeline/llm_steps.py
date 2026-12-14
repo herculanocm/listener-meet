@@ -6,37 +6,89 @@ import asyncio
 import json
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, override
 
-from ..llm import feedback_learn, prompts, redact
+from ..config.defaults import SPECS
+from ..llm import prompts, redact
 from ..llm.aio import watched
 from ..llm.base import LlmError, LLMProvider, ProviderUnavailableError, classify_exception
 from ..llm.costs import cost_usd, fmt_usd
 from ..llm.jobconfig import LlmJobConfig
 from ..llm.registry import build_provider
-from ..llm.schema import schema_hash
-from ..llm.types import TASK_CLASS, TASK_REASONING, Completion, LlmTask, Message, ModelClass, Request
+from ..llm.types import Completion, LlmTask, Message
 from ..log import get_logger
-from ..model import EventType, JobStatus, JobStep, LlmCallStatus, step_task
+from ..model import EventType, JobKind, JobStatus, JobStep
 from ..store import Store
 from ..store.jobs import JobRow
-from ..store.llm_calls import LlmCallInsert
 from . import summary_gate
 from .jobbase import BaseJobRunner, Clock, JobCancelledError, Sleep
 from .llm_context import (BLOCK_SHARE, DATE_RE, ESTIMATE, FIRST_GROUP, IDENTIFY_NEIGHBOURS, MAX_OUTPUT, NO_PROVIDER,
                           NO_SPEECH, OPTIONAL, PARALLEL, PENDING, REQUEST_ONLY, REVISE_BLOCK, REVISE_CONTEXT, SHORT_CHARS,
                           SIM_MIN, SIM_MIN_SHORT, STALE_TRANSCRIPT, STEP_TASK, STOPWORDS, TASK_ORDER, TASKS_AFTER_MEETING,
                           TASKS_AFTER_REPROCESS, WINDOW_SHARE, Context, accept_revision, auto_skip_reason, auto_tasks_for,
-                          build_context, cancel_stale_llm_jobs, enqueue_after_pipeline, enqueue_llm_job, enqueue_test_job,
-                          estimate_meeting_usd, estimate_steps, job_params, llm_config_snapshot, match_person, neighbourhood,
-                          tasks_of)
+                          build_context, cancel_stale_llm_jobs, estimate_meeting_usd, estimate_steps, format_partial_failure,
+                          insert_call_error, insert_call_ok, job_params, llm_config_snapshot, match_person, neighbourhood,
+                          prepare_call_request, run_post_llm_hooks, tasks_of, validate_llm_job)
 from .llm_hierarchical import split_blocks
 from .llm_outcome import TaskOutcome, llm_timings
 from .llm_tasks import _LlmTasksMixin
+from .reprocess import target_language
 
 log = get_logger("pipeline.llm")
+
+
+def enqueue_llm_job(store: Store, meeting_id: int, tasks: Sequence[JobStep | str], parent_job_id: int | None = None,
+                    *, auto: bool = False, requested: bool = False, mode: str | None = None,
+                    include_screen: bool | None = None) -> int | None:
+    """Job `llm` com a lista de tarefas; só com provedor ativo com chave. `parent_job_id` nulo = o vigente."""
+    names = [str(t) for t in tasks]
+    if not requested and {str(t) for t in REQUEST_ONLY} & set(names):
+        log.warning("reunião %s: %s só a pedido (F5.6); nenhum job llm criado", meeting_id, ", ".join(names))
+        return None
+    if store.providers.active_with_key("llm") is None:
+        log.info("reunião %s: sem provedor de LLM ativo com chave; nenhum job llm criado", meeting_id)
+        return None
+    parent = parent_job_id if parent_job_id is not None else store.segments.current_job_id(meeting_id)
+    if parent is None:
+        log.info("reunião %s: sem job de pipeline concluído; nenhum job llm criado", meeting_id)
+        return None
+    params: dict[str, Any] = {"tasks": names, "parent_job_id": int(parent), "auto": bool(auto)} | ({"mode": mode} if mode else {})
+    if include_screen is not None:
+        params["include_screen"] = bool(include_screen)
+    job_id = store.jobs.enqueue_if_meeting(meeting_id, JobKind.LLM, params)
+    log.info("reunião %s: job llm %s (%s)", meeting_id, f"{job_id} enfileirado" if job_id else "não criado: excluída", ", ".join(names))
+    return job_id
+
+
+def enqueue_after_pipeline(store: Store, meeting_id: int, parent_job_id: int, kind: JobKind | str,
+                           carried: Iterable[JobStep] = ()) -> int | None:
+    """O núcleo depois do processamento (F5.6 A-05), conforme `llm.auto_tasks` e o tipo do job pai."""
+    with store.transaction():
+        manual = (cancel_stale_llm_jobs(store, meeting_id, parent_job_id) | set(carried)) - REQUEST_ONLY
+        if target_language(store.jobs.get(parent_job_id)) is not None:
+            manual |= set(TASKS_AFTER_MEETING)
+            auto = False
+            log.info("reunião %s, job %s: troca de idioma; o núcleo da LLM entra como pedido manual (A-06)", meeting_id, parent_job_id)
+        else:
+            auto = bool(store.get(SPECS["llm.auto_tasks"]))
+        if not auto and not manual:
+            return None
+        if store.segments.count_segments(meeting_id, parent_job_id, with_text=True) == 0:
+            log.info("reunião %s, job %s: nenhum job llm criado: %s", meeting_id, parent_job_id, NO_SPEECH)
+            return None
+        chosen = set(auto_tasks_for(store, meeting_id, kind) if auto else ()) | manual
+        return enqueue_llm_job(store, meeting_id, [t for t in TASK_ORDER if t in chosen], parent_job_id, auto=auto)
+
+
+def enqueue_test_job(store: Store, meeting_id: int | None = None) -> int | None:
+    if meeting_id is None:
+        meetings = store.list_meetings()
+        if not meetings:
+            return None
+        meeting_id = int(meetings[0]["id"])
+    return store.jobs.enqueue(meeting_id, JobKind.LLM, {"tasks": [str(JobStep.TEST)], "parent_job_id": None, "auto": False})
 
 
 def _all_cancelled(eg: BaseExceptionGroup[BaseException]) -> bool:
@@ -97,28 +149,10 @@ class LlmJobRunner(_LlmTasksMixin, BaseJobRunner):
 
     @override
     def _execute(self) -> JobStatus:
-        params = job_params(self.job)
-        self.tasks = [t for t in TASK_ORDER if t in tasks_of(self.job)]
-        self.auto = bool(params.get("auto"))
-        parent = params.get("parent_job_id")
-        if parent is None:
-            parent = self.store.segments.current_job_id(self.meeting_id)
-        if any(t != JobStep.TEST for t in self.tasks):
-            if parent is None:
-                raise ProviderUnavailableError("a reunião ainda não foi processada: sem transcrição para a IA")
-            if (int(parent) != self.store.segments.current_job_id(self.meeting_id)
-                    or not self.store.segments.count_segments(self.meeting_id, int(parent), with_text=True)):
-                raise LlmError(STALE_TRANSCRIPT, permanent=True)
-        self.parent_job_id = int(parent or 0)
-        if not self.config.ready:
-            self.config = LlmJobConfig.for_job(self.store, self.job, self.tasks)
-        if not self.config.ready:
-            self.config = LlmJobConfig.from_store(self.store)
-        if not self.config.ready:
-            raise ProviderUnavailableError("nenhum provedor de IA ativo com modelo: escolha um nas Configurações (LLM)")
+        self.tasks, self.auto, self.parent_job_id, self.config = validate_llm_job(
+            self.store, self.meeting_id, self.job, self.config,
+        )
         redact.GLOBAL.add(self.store.providers.key(self.config.provider_id))
-        if not self.tasks:
-            raise ProviderUnavailableError("job llm sem tarefas")
         self.store.add_event(self.meeting_id, None, EventType.JOB_START,
                              {"job_id": self.job_id, "kind": str(self.kind), "tasks": [str(t) for t in self.tasks],
                               "parent_job_id": self.parent_job_id, "provider": self.config.provider_id, "fast": self.config.fast_model,
@@ -143,43 +177,19 @@ class LlmJobRunner(_LlmTasksMixin, BaseJobRunner):
                  f"; puladas: {', '.join(self._skipped)}" if self._skipped else "")
         self.status = JobStatus.DONE
         self._scrub_orphan_people()
-        self._enqueue_index()
-        self._maybe_update_minutes_memo()
+        run_post_llm_hooks(self.store, self.meeting_id, self.job_id, self.outcomes, self._provider_override)
         return JobStatus.DONE
 
-    def _maybe_update_minutes_memo(self) -> None:
-        if JobStep.MINUTES not in self.outcomes or self.store.jobs.cancel_requested(self.job_id):
-            return
-        try:
-            if feedback_learn.minutes_memo_due(self.store):
-                feedback_learn.run_minutes_memo(self.store, provider=self._provider_override)
-        except Exception as e:
-            log.debug("job llm %s: atualização de minutes.memo ignorada (%s)", self.job_id, type(e).__name__)
-
     def _fail_partial(self, failed: list[TaskOutcome]) -> JobStatus:
-        names = [step_task(o.step) for o in failed]
-        first = failed[0].error or "falha"
-        joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " e " + names[-1]
-        message = redact.GLOBAL.redact(f"{joined} falhou: {first}" if len(names) == 1 else f"{joined} falharam: {first}")
-        permanent = all(o.permanent for o in failed)
+        message, permanent = format_partial_failure(failed)
         log.error("job llm %s: %s", self.job_id, message)
         self.store.jobs.finish(self.job_id, JobStatus.ERROR, error=message, timings=self._timings_dict(), count_attempt=not permanent)
         self.store.add_event(self.meeting_id, None, EventType.JOB_ERROR,
                              {"job_id": self.job_id, "kind": str(self.kind), "failed": [str(o.step) for o in failed], "error": message,
                               "permanent": permanent, "cost_usd": round(self.cost_usd, 6)})
         self.status = JobStatus.ERROR
-        self._enqueue_index()
+        run_post_llm_hooks(self.store, self.meeting_id, self.job_id, self.outcomes, self._provider_override)
         return JobStatus.ERROR
-
-    def _enqueue_index(self) -> None:
-        if not any(o.ok and not o.skipped and o.step != JobStep.TEST for o in self.outcomes.values()):
-            return
-        try:
-            from ..rag.index import enqueue_index
-
-            enqueue_index(self.store, self.meeting_id, "llm")
-        except Exception as e:
-            log.warning("job llm %s: não enfileirei o índice da busca: %s", self.job_id, e)
 
     @override
     def _error_text(self, e: BaseException) -> str:
@@ -252,12 +262,12 @@ class LlmJobRunner(_LlmTasksMixin, BaseJobRunner):
             elif JobStep.IDENTIFY not in self.tasks:
                 await self.acheckpoint()
                 await self._run_minutes_branch()
-                await self.acheckpoint()
             else:
                 await self.acheckpoint()
                 async with asyncio.TaskGroup() as tg:
                     tg.create_task(self._run_step(JobStep.IDENTIFY, check=False))
                     tg.create_task(self._run_minutes_branch())
+            if all(o.ok for o in self.outcomes.values()):
                 await self.acheckpoint()
         finally:
             if own:
@@ -270,7 +280,8 @@ class LlmJobRunner(_LlmTasksMixin, BaseJobRunner):
         async with asyncio.TaskGroup() as tg:
             for s in steps:
                 tg.create_task(self._run_step(s, check=False))
-        await self.acheckpoint()
+        if all(o.ok for o in self.outcomes.values()):
+            await self.acheckpoint()
 
     async def _run_step(self, step: JobStep, check: bool = True) -> None:
         if check:
@@ -342,37 +353,23 @@ class LlmJobRunner(_LlmTasksMixin, BaseJobRunner):
         provider = self._provider
         if provider is None:
             raise LlmError("runner sem provedor")
-        strong = TASK_CLASS[task] == ModelClass.STRONG
-        model = self.config.model_for(strong)
-        req = Request(task, model, messages, schema, temperature=0.2, max_output_tokens=MAX_OUTPUT.get(task, 4096),
-                      reasoning=TASK_REASONING[task], timeout_s=240.0 if strong else 120.0, cache_prefix=cache_prefix)
-        payload_req = ([{"role": str(m.role), "text": m.text, "audio": [a.label for a in m.audio],
-                         **({"images": [img.describe() for img in m.images]} if m.images else {})} for m in messages]
-                       if self.config.store_payloads else None)
-        tpl_sfx = self._ctx().template_version_suffix if task == LlmTask.MINUTES and self.ctx is not None else ""
-        version, digest = self.config.version(task) + tpl_sfx, (schema_hash(schema) if schema else None)
+        req, model, version, digest, payload_req = prepare_call_request(
+            self.config, self.ctx, task, messages, schema, cache_prefix=cache_prefix,
+        )
         t0 = time.perf_counter()
         try:
             comp = await provider.complete(req)
         except Exception as e:
             err = classify_exception(e)
-            latency = int((time.perf_counter() - t0) * 1000)
             self.calls += 1
-            self.store.llm_calls.insert(LlmCallInsert(self.meeting_id, self.parent_job_id, str(task), self.config.provider_id, model,
-                                                      version, digest, 0, 0, 0, 0, None, latency, LlmCallStatus.ERROR,
-                                                      redact.GLOBAL.redact(str(err)), strategy, payload_req, None),
-                                        store_payloads=self.config.store_payloads)
+            insert_call_error(self.store, self.meeting_id, self.parent_job_id, self.config, task, model, version,
+                              digest, int((time.perf_counter() - t0) * 1000), err, strategy, payload_req)
             raise err from e
         cost = cost_usd(comp.usage, self._price(comp.model or model))
         self.cost_usd += cost or 0.0
         self.calls += 1
-        payload_resp = ({"text": comp.text, "data": comp.data, "finish": comp.finish, "raw_id": comp.raw_id}
-                        if self.config.store_payloads else None)
-        u = comp.usage
-        call_id = self.store.llm_calls.insert(LlmCallInsert(self.meeting_id, self.parent_job_id, str(task), self.config.provider_id,
-                                                            comp.model or model, version, digest, u.input_tokens, u.output_tokens,
-                                                            u.cached_tokens, u.audio_tokens, cost, comp.latency_ms, LlmCallStatus.OK, None,
-                                                            strategy, payload_req, payload_resp), store_payloads=self.config.store_payloads)
+        call_id = insert_call_ok(self.store, self.meeting_id, self.parent_job_id, self.config, task, model, version,
+                                 digest, comp, cost, strategy, payload_req)
         self._last_call_id = call_id
         return comp, call_id
 
