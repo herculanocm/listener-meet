@@ -240,3 +240,8 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-234 | Nova categoria "Integrações" nas Configurações (Microsoft 365 OAuth no navegador, feed .ics e arquivo local / Power Automate com modelo JSON copiável) | Configurações | F6.18 (D-171) |
 | U-235 | Botão "Importar / Sincronizar" em Pessoas & Vozes abrindo modal com abas Microsoft 365 e Arquivo (CSV/vCard/JSON) e prévia de novos, atualizados e ambíguos antes de aplicar | Pessoas | F6.18 (D-171) |
 | U-236 | Faixa "Agenda de hoje" no Pré-voo sugerindo título e participantes esperados do evento atual (com prioridade sobre o título da janela) e chips para outras reuniões do dia | Pré-voo | F6.18 (D-171) |
+| U-237 | Estado vivo de Ata e Resumo (`request_states`: gerando, aguardando vozes com "Gerar agora mesmo assim", falha com retentativa e aviso de desatualizado) na aba Resumo & Ata, com escolha entre esperar nomes ou gerar na hora | Reunião | F6.19 (D-173) |
+| U-238 | Revisão antecipada de falantes liberada logo após a separação de vozes (`match`), permitindo ouvir trechos de 5 s e nomear vozes enquanto o Whisper ainda transcreve | Reunião | F6.19 (D-173) |
+| U-239 | Seletor compacto de idioma no cabeçalho da reunião aberta para reprocessamento atômico com indicação de troca pendente e opção de cancelar | Reunião | F6.19 (D-173) |
+| U-240 | Selo "cancelando..." imediato ao cancelar job em execução em Atividade e "Tentar de novo" adotando o provedor e modelo ativos atuais | Atividade | F6.19 (D-173) |
+| U-241 | Cartão "Índice da busca" em Configurações -> Busca & Banco com cobertura textual/vetorial, estimativa de tempo/custo e ações "Completar índice" e "Reindexar tudo" | Configurações | F6.19 (D-173) |
