@@ -47,14 +47,59 @@ Tamanho-alvo: 12 KB.
   na `0.33.5`, a suíte inteira roda com **0 falhas** (`1.419 passed, 11 skipped` com `-p no:qt`).
 
 ## Entrega em curso: F6.20 (faixas paralelas no job pesado, D-174)
-Posição:
-- [x] Spec aprovada por delegação e D-174 registrada.
-- [ ] Lote 0: sonda `probe_perf.py concurrency` e medida com a fila real parada (portão `<= 0,75` da série).
-- [ ] Lote 1: `pipeline/lanes.py`, travas do runner e de `PipelineDeps`, `num_workers` do Whisper, `parallel_streams`.
-- [ ] Lote 2: testes com fakes (sobreposição, cancelamento, falha, lease, retomada, série).
-- [ ] Aceites 2 e 3 numa cópia do banco real; revisão do diff; suíte inteira; fechamento `0.40.0`.
-Como retomar: ler a spec F6.20; conferir no banco real (só leitura) que não há gravação nem job pesado rodando antes de
-medir; seguir o primeiro item aberto.
+Handoff de 2026-12-14. A sessão parou esperando a fila real esvaziar e a memória voltar. Leia a spec F6.20 e siga os
+passos abaixo em ordem, registrando cada resultado aqui antes do próximo.
+
+Estado:
+- Em commit: spec aprovada por delegação e D-174 (`409063a`); sonda `probe_perf.py concurrency` (`ecbe6d3`).
+- Na árvore, sem commit (só entra se o lote 0 passar no portão): `listener/pipeline/lanes.py` (novo),
+  `listener/pipeline/{jobbase,runner,base,whisper,models,types}.py`, `listener/config/defaults.py`
+  (`pipeline.parallel_streams`), `tests/test_f620_lanes.py` (novo, 20 testes), contratos ajustados em
+  `tests/{test_runner,test_profiles,test_llm_chat_audio}.py`, `ARCHITECTURE.md` (processos e lease) e esta seção.
+- Verificado: os 20 testes estáveis em rodadas repetidas; 108 testes vizinhos (runner, worker, filas, perfis) passam;
+  `ruff check .` e `mypy` win32/linux limpos (433 arquivos). Revisão independente do diff sem bloqueio, achados baixos
+  tratados: etapa de V na coluna `step` até os clusters gravados; etapa da faixa que falhou no log e no `job_error`;
+  faixas vivas antes da largada; modelos carregados na thread do job antes das faixas; faixa parada no motivo do vigia.
+- Sem número real ainda: a sonda do lote 0 só rodou uma fumaça de 15 s; aceites 2 e 3 não rodaram.
+
+Passos:
+1. Antes de medir, no banco real e só em leitura (`mode=ro`): nenhuma `meetings.status = 'gravando'`, nenhum job
+   `pendente`, `rodando` ou `pausado` em `processing_jobs` (pesado nem leve) e pelo menos 8 GB de RAM livres. A sessão
+   parou com 1,4 GB livres e o job 495 parado em 66 % do `transcribe_r`. Nunca pausar nem escrever no banco real.
+2. Lote 0, o portão: `.venv/Scripts/python.exe -u scripts/probe_perf.py concurrency --meeting 91 --offset-min 10
+   --minutes 5 --runs 3 > <arquivo> 2>&1`, em segundo plano e sem `timeout` (~40 min). O JSON sai em
+   `%LOCALAPPDATA%/listener-meet/perf-out/concurrency-*.json`. Passa se a melhor variante (`thr444`, `thr444k0` ou
+   `proc444`) fizer wall `<= 0,75` do `serie12`, com similaridade de palavras perto de 1. Se só a `k0` passar, propor
+   `KMP_BLOCKTIME=0` no ambiente do worker como decisão nova (não está no código).
+   - Passou: commit do lote 1 e do lote 2 (arquivos acima), mensagem em PT-BR citando F6.20 e D-174.
+   - Não passou: perguntar ao dono antes de descartar a árvore (é irreversível) e registrar a medida na spec e aqui.
+3. Aceites 2 e 3 numa cópia. O roteiro fica fora do repositório, em
+   `%LOCALAPPDATA%/listener-meet/perf-out/f620/accept.py`; rode-o da raiz do checkout. Ele acha o banco real pelo
+   ponteiro `db-location.json`, copia por backup SQLite em `mode=ro` e recusa rodar sobre o banco real.
+   - `accept.py copy` cria `perf-out/f620/dbcopy` em segundos.
+   - Aceite 2, reunião 91 (30 min): `run --meeting 91 --streams 1 --threads 12 --out <s1.json>`, depois o mesmo com
+     `--streams 3`; `cmp <s1.json> <s3.json>` dá a razão do wall, que precisa ser `<= 0,75`.
+   - Aceite 3, reunião 89 (6 min), mesmas threads por motor: `--streams 1 --threads 4` contra `--streams 3 --threads
+     12` (plano: 4 no torch, 4 x 2 no Whisper); o `cmp` precisa dar palavras e turnos iguais.
+   - Uma medida por vez, com o worker real parado. No fim, apagar `perf-out/f620/dbcopy` com OK do dono (é banco).
+4. Suíte inteira uma vez, com a fila parada e sem gravação:
+   `python -m pytest -q --tudo -n 4 --dist loadgroup > <arquivo> 2>&1`.
+5. Fechamento `0.40.0`, como o `AGENTS.md` manda ao fechar:
+   - Condensar a spec F6.20 para implementada, com os números dos aceites. Em Dados, o formato real é
+     `timings_json.lanes = {streams, torch_threads, whisper_threads, whisper_workers}`.
+   - Na F6.19, o invariante "1 job por vez" ganha a nota de que as faixas ficam dentro do job e dividem
+     `pipeline.torch_threads`.
+   - Aqui: estado, tirar esta seção, registrar as dívidas abaixo e um item em "Verificar no Windows" (primeiro job de um
+     worker recém-aberto com faixas: carga dos modelos e memória de pico).
+   - `CHANGELOG.md` e `listener/__init__.py` em `0.40.0`; commit. Sem push e sem gerar o exe.
+6. Antes de declarar pronto: revisão final e relatório curto ao dono.
+
+Dívidas a registrar no fechamento:
+- `pipeline/estimate.py` só tem chamadores nos testes (o serviço não estima), e o `rtf_json` guarda um valor fora da
+  curva do job 472 (o sistema suspendeu no meio do job).
+- `pipeline/jobbase.py` está no teto de 400 linhas: dividir na próxima mexida.
+- O padrão de `pipeline.parallel_streams` é por fórmula (3 com 8 ou mais CPUs lógicas). Um job cujo `config_json` é de
+  antes da chave pega esse padrão ao ser retomado, e a retomada pelos artefatos vale por faixa.
 
 ## Próximos passos
 1. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), validar e empacotar após OK explícito do dono
