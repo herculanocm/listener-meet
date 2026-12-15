@@ -71,6 +71,13 @@ Passos:
    `%LOCALAPPDATA%/listener-meet/perf-out/concurrency-*.json`. Passa se a melhor variante (`thr444`, `thr444k0` ou
    `proc444`) fizer wall `<= 0,75` do `serie12`, com similaridade de palavras perto de 1. Se só a `k0` passar, propor
    `KMP_BLOCKTIME=0` no ambiente do worker como decisão nova (não está no código).
+   - Rodada 1 (2026-12-14, 5 min da reunião 91, `perf-out/f620/lote0-rodada1.jsonl`): `serie12` 313 s; `thr444`
+     234 s (0,748); `thr444k0` 347 s (1,11); `proc444` 298 s (0,95). As duas últimas saem; as rodadas 2 e 3 medem só
+     `serie12,thr444` (`--runs 1` cada, um JSON por rodada) e o portão é a mediana das três razões. A cauda da sonda é
+     a diarização (2,0x mais lenta em faixas que na série); não reajustar `plan_lanes` pela sonda, só pelo aceite 2.
+   - Regra fixada antes dos dados (por delegação): o aceite 2 roda mesmo com a mediana entre 0,75 e 0,85. Aceite 2
+     `<= 0,75`: commit e padrão 3. Entre 0,75 e 0,85, com equivalência no ruído e RSS de pico até ~1 GB acima da série:
+     entrega ligada com D-175 dizendo que o portão não foi atingido e qual foi o ganho. Acima de 0,85: perguntar ao dono.
    - Passou: commit do lote 1 e do lote 2 (arquivos acima), mensagem em PT-BR citando F6.20 e D-174.
    - Não passou: perguntar ao dono antes de descartar a árvore (é irreversível) e registrar a medida na spec e aqui.
 3. Aceites 2 e 3 numa cópia. O roteiro fica fora do repositório, em
