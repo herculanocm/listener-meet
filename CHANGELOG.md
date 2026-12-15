@@ -3,6 +3,15 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.40.0 (2026-12-15)
+- `F6.20` (`D-174`, `D-175`): faixas paralelas no job pesado como opção avançada, com o padrão em série (esquema SQLite `v16` mantido, zero dependências novas):
+  - Fila, Workers & Pipeline (`listener/pipeline/{lanes,jobbase,runner,base,models,whisper,types}.py`, `listener/config/defaults.py`):
+    - `pipeline.parallel_streams` (1 a 3, padrão `1`): com `> 1`, vozes (diarizar, casar, vetor do usuário), Whisper do R e Whisper do L rodam em faixas dentro do mesmo job, dividindo `pipeline.torch_threads` por `plan_lanes` (12 dá `4/4/4`, Whisper com `num_workers = 2`); com o transcritor pela LLM, uma faixa de transcrição em paralelo às vozes; sem token do Hugging Face, R e L em paralelo.
+    - `LaneState`: conexão SQLite por faixa, coluna `step` com a transcrição só depois dos clusters gravados (o `voices_ready` segue valendo), lease com uma faixa só calculando, pausa manual e `pause_on_record` em todas, falha e cancelamento derrubando as irmãs no gancho seguinte e vigia de progresso por faixa; fábricas de `PipelineDeps` e carga do Whisper com trava, modelos aquecidos na thread do job e `timings_json.lanes` só em faixas.
+    - Sonda `probe_perf.py concurrency` (`scripts/perf/m_concurrency.py`) para o lote 0.
+  - Medida (máquina alvo, cópia do banco, `[fato]`): na reunião de 30 min, faixas `1.260 s` contra `1.319 s` em série (razão `0,955`, portão `<= 0,75` não atingido), RSS de pico `3.789` contra `4.074` MB; com as mesmas threads por modelo, as faixas dão a mesma saída de uma das execuções em série; a disputa por núcleo (2 P-cores) come o ganho. Por isso o padrão é `1` (`D-175`); medidas completas na spec.
+  - Verificação (`0.40.0`, Windows 11 `[fato]`): revisão independente com `0` bloqueios, `ruff check .` 0, `mypy` win/linux 0 (`433` arquivos), `20` testes novos em `tests/test_f620_lanes.py` e suíte completa `1.557 passed, 9 skipped` e `1` falha (`deps_key` desatualizado em `tests/test_worker.py`, corrigido e rerodado com `--tudo`: `11 passed`).
+
 ## 0.39.0 (2026-12-14)
 - `F6.19` (`D-173`, `U-237` a `U-241`): filas paralelas no worker leve, faixa rápida `embed_range`, vigia de progresso no worker pesado e transições explícitas de estado da reunião, da fila e do índice RAG (esquema SQLite `v16` mantido, zero dependências novas):
   - Fila, Workers & Pipeline (`listener/store/{jobs,jobs_sql}.py`, `listener/pipeline/{light_pool,worker,index_steps,llm_steps,llm_context,llm_tasks,llm_audio,jobbase,runner,runner_reprocess}.py`, `listener/platform/{base.py,common/process.py,win32/processes.py}`):

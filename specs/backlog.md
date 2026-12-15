@@ -3,8 +3,8 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-12-14)
-- Versão 0.39.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+## Estado (2026-12-15)
+- Versão 0.40.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -27,8 +27,10 @@ Tamanho-alvo: 12 KB.
   [F6.15-acoes-em-massa-e-exclusao-reunioes.md](features/F6.15-acoes-em-massa-e-exclusao-reunioes.md)), F6.16 (`0.36.0`,
   `D-169`, [F6.16-otimizacao-build-windows.md](features/F6.16-otimizacao-build-windows.md)), F6.17 (`0.37.0`, `D-170`,
   `U-233`, [F6.17-titulo-janela-teams.md](features/F6.17-titulo-janela-teams.md)), F6.18 (`0.38.0`, `D-171`, `U-234` a
-  `U-236`, [F6.18-contatos-e-agenda-m365.md](features/F6.18-contatos-e-agenda-m365.md)) e F6.19 (`0.39.0`, `D-173`,
-  `U-237` a `U-241`, [F6.19-filas-paralelas-e-estados.md](features/F6.19-filas-paralelas-e-estados.md)) implementadas
+  `U-236`, [F6.18-contatos-e-agenda-m365.md](features/F6.18-contatos-e-agenda-m365.md)), F6.19 (`0.39.0`, `D-173`,
+  `U-237` a `U-241`, [F6.19-filas-paralelas-e-estados.md](features/F6.19-filas-paralelas-e-estados.md)) e F6.20
+  (`0.40.0`, `D-174`, `D-175`, faixas como opção com padrão em série,
+  [F6.20-faixas-paralelas-no-job-pesado.md](features/F6.20-faixas-paralelas-no-job-pesado.md)) implementadas
   (`CHANGELOG.md`).
   Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na
   `0.27.0` (`D-157`), preservando o esquema SQLite (`CP3`); F7 é futuro.
@@ -46,73 +48,6 @@ Tamanho-alvo: 12 KB.
 - Na segunda máquina dev (i7-8565U, `memory/maquina.md`), sem modelos, sem chaves, sem Rust/`cargo` e sem PyInstaller:
   na `0.33.5`, a suíte inteira roda com **0 falhas** (`1.419 passed, 11 skipped` com `-p no:qt`).
 
-## Entrega em curso: F6.20 (faixas paralelas no job pesado, D-174)
-Handoff de 2026-12-14. A sessão parou esperando a fila real esvaziar e a memória voltar. Leia a spec F6.20 e siga os
-passos abaixo em ordem, registrando cada resultado aqui antes do próximo.
-
-Estado:
-- Em commit: spec aprovada por delegação e D-174 (`409063a`); sonda `probe_perf.py concurrency` (`ecbe6d3`).
-- Na árvore, sem commit (só entra se o lote 0 passar no portão): `listener/pipeline/lanes.py` (novo),
-  `listener/pipeline/{jobbase,runner,base,whisper,models,types}.py`, `listener/config/defaults.py`
-  (`pipeline.parallel_streams`), `tests/test_f620_lanes.py` (novo, 20 testes), contratos ajustados em
-  `tests/{test_runner,test_profiles,test_llm_chat_audio}.py`, `ARCHITECTURE.md` (processos e lease) e esta seção.
-- Verificado: os 20 testes estáveis em rodadas repetidas; 108 testes vizinhos (runner, worker, filas, perfis) passam;
-  `ruff check .` e `mypy` win32/linux limpos (433 arquivos). Revisão independente do diff sem bloqueio, achados baixos
-  tratados: etapa de V na coluna `step` até os clusters gravados; etapa da faixa que falhou no log e no `job_error`;
-  faixas vivas antes da largada; modelos carregados na thread do job antes das faixas; faixa parada no motivo do vigia.
-- Sem número real ainda: a sonda do lote 0 só rodou uma fumaça de 15 s; aceites 2 e 3 não rodaram.
-
-Passos:
-1. Antes de medir, no banco real e só em leitura (`mode=ro`): nenhuma `meetings.status = 'gravando'`, nenhum job
-   `pendente`, `rodando` ou `pausado` em `processing_jobs` (pesado nem leve) e pelo menos 8 GB de RAM livres. A sessão
-   parou com 1,4 GB livres e o job 495 parado em 66 % do `transcribe_r`. Nunca pausar nem escrever no banco real.
-2. Lote 0, o portão: `.venv/Scripts/python.exe -u scripts/probe_perf.py concurrency --meeting 91 --offset-min 10
-   --minutes 5 --runs 3 > <arquivo> 2>&1`, em segundo plano e sem `timeout` (~40 min). O JSON sai em
-   `%LOCALAPPDATA%/listener-meet/perf-out/concurrency-*.json`. Passa se a melhor variante (`thr444`, `thr444k0` ou
-   `proc444`) fizer wall `<= 0,75` do `serie12`, com similaridade de palavras perto de 1. Se só a `k0` passar, propor
-   `KMP_BLOCKTIME=0` no ambiente do worker como decisão nova (não está no código).
-   - Rodada 1 (2026-12-14, 5 min da reunião 91, `perf-out/f620/lote0-rodada1.jsonl`): `serie12` 313 s; `thr444`
-     234 s (0,748); `thr444k0` 347 s (1,11); `proc444` 298 s (0,95). As duas últimas saem; as rodadas 2 e 3 medem só
-     `serie12,thr444` (`--runs 1` cada, um JSON por rodada) e o portão é a mediana das três razões. A cauda da sonda é
-     a diarização (2,0x mais lenta em faixas que na série); não reajustar `plan_lanes` pela sonda, só pelo aceite 2.
-   - Regra fixada antes dos dados (por delegação): o aceite 2 roda mesmo com a mediana entre 0,75 e 0,85. Aceite 2
-     `<= 0,75`: commit e padrão 3. Entre 0,75 e 0,85, com equivalência no ruído e RSS de pico até ~1 GB acima da série:
-     entrega ligada com D-175 dizendo que o portão não foi atingido e qual foi o ganho. Acima de 0,85: perguntar ao
-     dono.
-   - Em curso desde 2026-12-14 22:56: `perf-out/f620/chain.py`, solto da sessão, roda em série as rodadas 2 e 3, a
-     cópia e os aceites 2 e 3 (o 3 com a série duas vezes como controle do ruído). É retomável pelos `<passo>.ok`, espera
-     sem app nem gravação e marca no `chain.log` o passo contaminado. Ao retomar, ler `chain.log` e os JSON antes de
-     medir de novo. A rodada 1 de `thr444k0` e `proc444` coincidiu com o worker real voltando (não vale).
-   - Passou: commit do lote 1 e do lote 2 (arquivos acima), mensagem em PT-BR citando F6.20 e D-174.
-   - Não passou: perguntar ao dono antes de descartar a árvore (é irreversível) e registrar a medida na spec e aqui.
-3. Aceites 2 e 3 numa cópia. O roteiro fica fora do repositório, em
-   `%LOCALAPPDATA%/listener-meet/perf-out/f620/accept.py`; rode-o da raiz do checkout. Ele acha o banco real pelo
-   ponteiro `db-location.json`, copia por backup SQLite em `mode=ro` e recusa rodar sobre o banco real.
-   - `accept.py copy` cria `perf-out/f620/dbcopy` em segundos.
-   - Aceite 2, reunião 91 (30 min): `run --meeting 91 --streams 1 --threads 12 --out <s1.json>`, depois o mesmo com
-     `--streams 3`; `cmp <s1.json> <s3.json>` dá a razão do wall, que precisa ser `<= 0,75`.
-   - Aceite 3, reunião 89 (6 min), mesmas threads por motor: `--streams 1 --threads 4` contra `--streams 3 --threads
-     12` (plano: 4 no torch, 4 x 2 no Whisper); o `cmp` precisa dar palavras e turnos iguais.
-   - Uma medida por vez, com o worker real parado. No fim, apagar `perf-out/f620/dbcopy` com OK do dono (é banco).
-4. Suíte inteira uma vez, com a fila parada e sem gravação:
-   `python -m pytest -q --tudo -n 4 --dist loadgroup > <arquivo> 2>&1`.
-5. Fechamento `0.40.0`, como o `AGENTS.md` manda ao fechar:
-   - Condensar a spec F6.20 para implementada, com os números dos aceites. Em Dados, o formato real é
-     `timings_json.lanes = {streams, torch_threads, whisper_threads, whisper_workers}`.
-   - Na F6.19, o invariante "1 job por vez" ganha a nota de que as faixas ficam dentro do job e dividem
-     `pipeline.torch_threads`.
-   - Aqui: estado, tirar esta seção, registrar as dívidas abaixo e um item em "Verificar no Windows" (primeiro job de um
-     worker recém-aberto com faixas: carga dos modelos e memória de pico).
-   - `CHANGELOG.md` e `listener/__init__.py` em `0.40.0`; commit. Sem push e sem gerar o exe.
-6. Antes de declarar pronto: revisão final e relatório curto ao dono.
-
-Dívidas a registrar no fechamento:
-- `pipeline/estimate.py` só tem chamadores nos testes (o serviço não estima), e o `rtf_json` guarda um valor fora da
-  curva do job 472 (o sistema suspendeu no meio do job).
-- `pipeline/jobbase.py` está no teto de 400 linhas: dividir na próxima mexida.
-- O padrão de `pipeline.parallel_streams` é por fórmula (3 com 8 ou mais CPUs lógicas). Um job cujo `config_json` é de
-  antes da chave pega esse padrão ao ser retomado, e a retomada pelos artefatos vale por faixa.
-
 ## Próximos passos
 1. Na máquina alvo (Windows 11, Core Ultra 5 235U — `memory/maquina.md`), validar e empacotar após OK explícito do dono
    (`CP13`, roteiro em [F6-playbook-windows.md](features/F6-playbook-windows.md)):
@@ -129,6 +64,10 @@ Dívidas a registrar no fechamento:
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.20 (`0.40.0`, `D-174`, `D-175` — faixas paralelas no job pesado, só com `pipeline.parallel_streams > 1`)**:
+  o padrão é `1` (em série). Antes de mudar o padrão, medir as faixas nas condições de produção (worker em prioridade
+  abaixo do normal, app aberto) contra o job 489 (`2.035 s` em série), e o primeiro job de um worker recém-aberto com
+  faixas (carga dos modelos e memória de pico). Medidas e motivo na spec e na D-175.
 - **F6.19 (`0.39.0`, `D-173`, `U-237` a `U-241` — filas paralelas, vigia de progresso e transições de estado)**:
   gates automatizados confirmados no Windows 11 (2026-12-14) `[fato]`: revisão independente (`research`) com `0`
   pendências após correções `423f32a`, `ruff check .` 0 (incluindo `C901` nos módulos tocados), `mypy` win/linux 0
@@ -326,6 +265,9 @@ Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparece
 - Dois dispositivos com o mesmo nome caem no índice, com aviso.
 
 **Processamento e perfis de voz**
+- `pipeline/estimate.py` só tem chamadores nos testes (o serviço não estima), e o `pipeline.rtf_json` guarda um valor
+  fora da curva do job 472 (o sistema suspendeu no meio do job).
+- `pipeline/jobbase.py` está no teto de 400 linhas: dividir na próxima mexida.
 - O worker pesado carrega o CTranslate2 antes do torch; se aparecer "OMP: Error #15", importar o torch antes.
 - Durante um reprocessamento, a revisão mostra o job concluído anterior.
 - Dois workers leves podem nascer no mesmo segundo (D-056): o segundo não acha job e sai. Inofensivo.
