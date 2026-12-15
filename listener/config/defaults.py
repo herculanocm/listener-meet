@@ -81,6 +81,11 @@ def _default_threads() -> int:
     return max(1, (os.cpu_count() or 2) - 2)
 
 
+def _default_streams() -> int:
+    """F6.20 (D-174): faixas paralelas do job pesado; 3 com 8 CPUs lógicas ou mais, senão o job em série."""
+    return 3 if (os.cpu_count() or 1) >= 8 else 1
+
+
 _NOW, _NEXT = SettingScope.NOW, SettingScope.NEXT_RECORDING
 _RATES = frozenset({8000, 16000, 22050, 24000, 32000, 44100, 48000})
 _MIC_RATES = frozenset({8000, 16000, 32000, 44100, 48000})
@@ -153,6 +158,8 @@ SPECS: dict[str, SettingSpec] = {s.key: s for s in (
                 advanced=True),
     SettingSpec("pipeline.torch_threads", _default_threads(), _NOW, "Threads de CPU do processamento", int, low=1, high=64, phase="F2",
                 advanced=True),
+    SettingSpec("pipeline.parallel_streams", _default_streams(), _NOW, "Etapas do processamento em paralelo (1 = em série)", int,
+                low=1, high=3, phase="F6.20", advanced=True),
     SettingSpec("pipeline.auto_start", True, _NOW, "Processar sozinho ao parar a gravação", _bool, phase="F2"),
     SettingSpec("pipeline.pause_on_record", False, _NOW, "Pausar a fila enquanto grava", _bool, phase="F2"),
     SettingSpec("pipeline.diar_window_s", 1200, _NOW, "Janela da separação de vozes (s)", int, low=300, high=7200, phase="F2",

@@ -5,7 +5,8 @@ respeita a lease da gravação (`respects_lease`) e o que acontece ao concluir, 
 F5.18 (PF-01, PF-02): `in_window_checkpoint()` é o checkpoint de dentro da janela, chamado pelo gancho do pyannote, pelo
 gerador do Whisper e pelos laços do embedder (`WindowHook`): o cancelamento em toda chamada, a lease e a pausa manual a cada
 `lease_poll_s`; os dois checkpoints devolvem os segundos em pausa, que o runner tira do `wall_s` da etapa. A thread do
-heartbeat segue a lease com a prioridade do processo (`set_priority`): ociosa durante a gravação, abaixo do normal fora dela."""
+heartbeat segue a lease com a prioridade do processo (`set_priority`): ociosa durante a gravação, abaixo do normal fora dela.
+F6.20: com `_lanes` (`pipeline/lanes.py`), progresso, espera, vigia e aborto passam pelas faixas; `timings` fica sob trava."""
 from __future__ import annotations
 
 import asyncio
@@ -18,13 +19,16 @@ import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..config.defaults import SPECS
 from ..log import get_logger
 from ..model import EventType, JobKind, JobStatus, JobStep
 from ..store import Store
 from ..store.jobs import JobRow
+
+if TYPE_CHECKING:
+    from .lanes import LaneState
 
 log = get_logger("pipeline.jobbase")
 
@@ -82,7 +86,9 @@ class BaseJobRunner:
         self.on_stall = on_stall
         self._last_activity_at = time.monotonic()
         self._stalled = False
-        self._lease_read_at = -math.inf                  # `time.monotonic()` da última leitura dentro da janela
+        self._tl = threading.local()                     # F6.20: a última leitura da lease dentro da janela, por thread (faixa)
+        self._lock = threading.RLock()                   # F6.20: `timings` partilhado entre as faixas
+        self._lanes: LaneState | None = None
         self._idle = False                               # a prioridade está na classe ociosa (só a thread do heartbeat a muda)
         self.timings: dict[str, StepTiming] = {}
         self._done_weight = 0.0
@@ -154,6 +160,8 @@ class BaseJobRunner:
     # ---------------------------------------------------------------- heartbeat, pausa, cancelamento
     def _touch_activity(self) -> None:
         self._last_activity_at = time.monotonic()
+        if (lanes := self._lanes) is not None:          # lido uma vez: o job zera `_lanes` ao fim das faixas
+            lanes.touch()
 
     def _check_stall(self) -> bool:
         """F6.19: interrompe o heartbeat quando o job fica sem progresso fora de pausa por `>= stall_timeout_s`."""
@@ -162,11 +170,13 @@ class BaseJobRunner:
         if self._paused():
             self._touch_activity()
             return False
-        idle_s = time.monotonic() - self._last_activity_at
+        idle = state.max_idle() if (state := self._lanes) is not None else None
+        idle_s = idle[1] if idle is not None else time.monotonic() - self._last_activity_at
         if idle_s < self.stall_timeout_s:
             return False
         self._stalled = True
-        reason = f"job {self.job_id} (reunião {self.meeting_id}, etapa {self._step or '-'}) sem progresso há {idle_s:.1f} s"
+        where = f"faixa {idle[0]}, " if idle is not None else ""
+        reason = f"job {self.job_id} (reunião {self.meeting_id}, {where}etapa {self._step or '-'}) sem progresso há {idle_s:.1f} s"
         log.error("vigia de progresso: %s; interrompendo heartbeat", reason)
         if self.on_stall is not None:
             self.on_stall(reason)
@@ -203,8 +213,7 @@ class BaseJobRunner:
         if idle != self._idle:
             applied = self.set_priority(idle)                # levantou: o estado fica e a batida seguinte tenta de novo (R-03)
             self._idle = idle
-            log.info("job %s: prioridade %s%s", self.job_id,
-                     "ociosa (gravação em curso ou pausa manual)" if idle else "abaixo do normal",
+            log.info("job %s: prioridade %s%s", self.job_id, "ociosa (gravação em curso ou pausa manual)" if idle else "abaixo do normal",
                      "" if applied else " (pedido não aplicado)")
 
     def _stop_heartbeat(self) -> None:
@@ -233,15 +242,17 @@ class BaseJobRunner:
         chamada; a lease e a pausa manual só quando passaram `lease_poll_s` ou mais desde a última leitura. Pausa como o
         `checkpoint()`, com o lote parcial em memória, e devolve os segundos esperados (o runner os tira do `wall_s`)."""
         self._touch_activity()
+        if self._lanes is not None:
+            self._lanes.check_abort()
         if self.store.jobs.cancel_requested(self.job_id):
             raise JobCancelledError
         now = time.monotonic()
-        if now - self._lease_read_at < self.lease_poll_s:
+        if now - getattr(self._tl, "lease_read_at", -math.inf) < self.lease_poll_s:
             return 0.0
-        self._lease_read_at = now
+        self._tl.lease_read_at = now
         waited_s = self._wait_while_paused(in_window=True)
         if waited_s:
-            self._lease_read_at = time.monotonic()
+            self._tl.lease_read_at = time.monotonic()
         return waited_s
 
     def window_hook(self) -> WindowHook:
@@ -253,6 +264,8 @@ class BaseJobRunner:
         """O laço da pausa: `pausado`/WAITING, dorme em passos de `wait_poll_s` batendo o heartbeat (que também atende o
         cancelamento) e volta a RUNNING; devolve os segundos esperados (0.0 sem pausa), pelo `perf_counter`, o mesmo relógio
         do `wall_s` de que o runner os tira (o `monotonic` do Windows anda em passos de ~16 ms e deixaria um resto negativo)."""
+        if self._lanes is not None and self._lanes.current() is not None:
+            return self._lanes.wait(in_window)
         t0 = time.perf_counter()
         waited = False
         while self._paused():
@@ -283,6 +296,8 @@ class BaseJobRunner:
 
     def _beat(self) -> None:
         self._touch_activity()
+        if self._lanes is not None:
+            self._lanes.check_abort()
         self.store.jobs.heartbeat(self.job_id)
         if self.store.jobs.cancel_requested(self.job_id):
             raise JobCancelledError
@@ -315,6 +330,10 @@ class BaseJobRunner:
     # ---------------------------------------------------------------- progresso e tempos
     def _begin_step(self, step: JobStep, share: float = 1.0) -> None:
         self._touch_activity()
+        if self._lanes is not None and self._lanes.current() is not None:
+            if self._lanes.begin(step, share):
+                self._event(EventType.JOB_STEP, {"job_id": self.job_id, "step": str(step)})
+            return
         self._share = share
         if self._step != step:
             self._step = step
@@ -323,12 +342,17 @@ class BaseJobRunner:
 
     def _progress(self, step: JobStep, fraction: float) -> None:
         self._touch_activity()
+        if self._lanes is not None and self._lanes.current() is not None:
+            self._lanes.progress(fraction)
+            return
         self.store.jobs.set_progress(self.job_id, step, self._fraction(fraction), self._timings_dict())
 
     def _end_step(self, step: JobStep, share: float = 1.0) -> None:
         self._touch_activity()
-        self._done_weight += self.step_weights.get(step, 0.0) * share
-        self._done_weight = min(1.0, self._done_weight)
+        if self._lanes is not None and self._lanes.current() is not None:
+            self._lanes.end(share, self.step_weights.get(step, 0.0))
+        else:
+            self._done_weight = min(1.0, self._done_weight + self.step_weights.get(step, 0.0) * share)
         rss = self.memory_rss() if self.memory_rss is not None else None
         t = self.timings.get(step)
         log.info("job %s etapa %s: %s%s", self.job_id, step, t.as_dict() if t else "nada a fazer",
@@ -339,17 +363,19 @@ class BaseJobRunner:
         return round(min(1.0, self._done_weight + weight * max(0.0, min(1.0, step_fraction))), 4)
 
     def _timing(self, step: JobStep | str, model: str = "", prompt: str = "") -> StepTiming:
-        t = self.timings.get(str(step))
-        if t is None:
-            t = self.timings[str(step)] = StepTiming(model=model)
-        if model and not t.model:
-            t.model = model
-        if prompt and not t.prompt:
-            t.prompt = prompt
-        return t
+        with self._lock:
+            t = self.timings.get(str(step))
+            if t is None:
+                t = self.timings[str(step)] = StepTiming(model=model)
+            if model and not t.model:
+                t.model = model
+            if prompt and not t.prompt:
+                t.prompt = prompt
+            return t
 
     def _timings_dict(self) -> dict[str, Any]:
-        return {k: v.as_dict() for k, v in self.timings.items()}
+        with self._lock:
+            return {k: v.as_dict() for k, v in self.timings.items()}
 
     def _load_timings(self, text: str | None) -> None:
         try:

@@ -112,6 +112,7 @@ class JobConfig:
     max_refs: int = MAX_REFS
     models_dir: str = ""
     torch_threads: int = 4
+    parallel_streams: int = 1             # F6.20: faixas paralelas do job pesado (1 = em série); o padrão da tabela é por fórmula
     diar_window_s: int = 1200             # R2-15: 3 emendas por hora; a janela corrente termina em ~16 min a 0,8x
     whisper_window_s: int = 600
     pause_on_record: bool = False
@@ -136,6 +137,7 @@ class JobConfig:
                    whisper_hq=get("pipeline.whisper_hq"), glossary=get("pipeline.glossary"), threshold=get("pipeline.threshold"),
                    margin=get("pipeline.margin"), ref_cos=get("pipeline.ref_cos"), max_refs=get("pipeline.max_refs"),
                    models_dir=get("pipeline.models_dir"), torch_threads=get("pipeline.torch_threads"),
+                   parallel_streams=get("pipeline.parallel_streams"),
                    diar_window_s=get("pipeline.diar_window_s"), whisper_window_s=get("pipeline.whisper_window_s"),
                    pause_on_record=get("pipeline.pause_on_record"), embedding_batch=get("pipeline.embedding_batch"),
                    silence_rms=get("capture.silence_rms"), echo_gate=get("pipeline.echo_gate"), echo_corr_min=get("capture.echo_corr_min"))

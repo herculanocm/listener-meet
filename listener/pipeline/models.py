@@ -158,6 +158,9 @@ def real_deps(config: JobConfig, token: str, store: Any = None) -> PipelineDeps:
     """Fábricas preguiçosas dos adaptadores reais; nada é importado até a etapa que precisa. Com `transcriber = llm` o
     transcritor é o `LLMAudioTranscriber` (D-020), lendo o provedor ativo do `store`."""
     apply_environment(config)
+    from .lanes import plan_lanes
+
+    plan = plan_lanes(config, diarization=bool(token))      # F6.20: as threads de cada motor no job em faixas
 
     def transcriber() -> Any:
         if config.transcriber == "llm":
@@ -167,24 +170,26 @@ def real_deps(config: JobConfig, token: str, store: Any = None) -> PipelineDeps:
 
             return llm_transcriber(store)
         cls = _adapter("whisper", "FasterWhisperTranscriber")
-        return cls(whisper_dir(config), config.whisper_model, cpu_threads=config.torch_threads, hq=config.whisper_hq)
+        return cls(whisper_dir(config), config.whisper_model, cpu_threads=plan.whisper_threads, hq=config.whisper_hq,
+                   num_workers=plan.whisper_workers)
 
     def diarizer() -> Any:
-        return _adapter("pyannote", "PyannoteDiarizer")(token, torch_threads=config.torch_threads, embedding_batch=config.embedding_batch)
+        return _adapter("pyannote", "PyannoteDiarizer")(token, torch_threads=plan.torch_threads, embedding_batch=config.embedding_batch)
 
     def embedder() -> Any:
-        return _adapter("pyannote", "PyannoteEmbedder")(token, torch_threads=config.torch_threads)
+        return _adapter("pyannote", "PyannoteEmbedder")(token, torch_threads=plan.torch_threads)
 
     prepare: Callable[[ProgressFn], None] = lambda progress: prepare_models(config, token, progress)  # noqa: E731
     return PipelineDeps(transcriber, diarizer, embedder, prepare, name="real", diarization=bool(token))   # F5.16
 
 
-def deps_key(config: JobConfig, token: str = "", llm: tuple[str, str] = ("", "")) -> tuple[str, bool, int, str, str, str, str, str]:
+def deps_key(config: JobConfig, token: str = "", llm: tuple[str, str] = ("", "")) -> tuple[str, bool, int, int, str, str, str, str, str]:
     """Muda -> o worker reconstrói as dependências (modelo escolhido vale para o próximo job, CP8; token novo colado nas
     Configurações vale para a próxima tentativa, R2-13). O token entra por hash: nunca em log. F3: inclui o transcritor e,
-    no modo `llm`, o provedor e o modelo rápido (F3A-20)."""
+    no modo `llm`, o provedor e o modelo rápido (F3A-20). F6.20: as faixas mudam as threads de cada motor."""
     import hashlib
 
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:12] if token else ""
     provider, model = llm if config.transcriber == "llm" else ("", "")
-    return (config.whisper_model, config.whisper_hq, config.torch_threads, config.models_dir, digest, config.transcriber, provider, model)
+    return (config.whisper_model, config.whisper_hq, config.torch_threads, config.parallel_streams, config.models_dir, digest,
+            config.transcriber, provider, model)

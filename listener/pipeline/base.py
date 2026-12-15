@@ -4,6 +4,7 @@ ocioso. A F3 implementa `Transcriber` com um provedor de LLM (`name` começa por
 `PermanentError` marca falhas que não contam tentativa (token ausente, termos não aceitos, extra ausente, sem rede)."""
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from typing import Protocol
 
@@ -58,6 +59,7 @@ class PipelineDeps:
         self._transcriber: Transcriber | None = None
         self._diarizer: Diarizer | None = None
         self._embedder: Embedder | None = None
+        self._locks = (threading.Lock(), threading.Lock(), threading.Lock())   # F6.20: faixas pedem modelos ao mesmo tempo
         self.prepared = False
 
     def prepare(self, progress: ProgressFn) -> None:
@@ -67,17 +69,23 @@ class PipelineDeps:
 
     def transcriber(self) -> Transcriber:
         if self._transcriber is None:
-            self._transcriber = self._transcriber_factory()
+            with self._locks[0]:
+                if self._transcriber is None:
+                    self._transcriber = self._transcriber_factory()
         return self._transcriber
 
     def diarizer(self) -> Diarizer:
         if self._diarizer is None:
-            self._diarizer = self._diarizer_factory()
+            with self._locks[1]:
+                if self._diarizer is None:
+                    self._diarizer = self._diarizer_factory()
         return self._diarizer
 
     def embedder(self) -> Embedder:
         if self._embedder is None:
-            self._embedder = self._embedder_factory()
+            with self._locks[2]:
+                if self._embedder is None:
+                    self._embedder = self._embedder_factory()
         return self._embedder
 
     def release(self) -> None:

@@ -198,7 +198,7 @@ def test_runner_waits_for_recording_lease_and_manual_pause(platform, store):
         live_polls.append(1)
         store.set_setting("pipeline.pause_on_record", False)
 
-    claimed4 = store.jobs.claim(pid=1, config_json=json.dumps({**CFG.to_dict(), "pause_on_record": True}))
+    claimed4 = store.jobs.claim(pid=1, config_json=json.dumps({**CFG.to_dict(), "pause_on_record": True, "pipeline.parallel_streams": 1}))
     assert claimed4 is not None and int(claimed4["id"]) == job4
     runner4 = JobRunner(store, FakeDeps(SCRIPT), claimed4, now=lambda: clock["now"], sleep=disable_live, heartbeat_thread=False)
     assert runner4.run() == JobStatus.DONE and live_polls == [1]

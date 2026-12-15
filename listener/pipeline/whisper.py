@@ -8,6 +8,7 @@ das reuniões seguintes do mesmo worker). Importações preguiçosas: o módulo 
 Verificado no Windows com os modelos (B4)."""
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -28,10 +29,13 @@ ALIGN_MODELS = {"pt": "jonatasgrosman/wav2vec2-large-xlsr-53-portuguese"}      #
 
 
 class FasterWhisperTranscriber:
-    def __init__(self, model_dir: Path, model_name: str, *, cpu_threads: int = 4, hq: bool = False, compute_type: str = "int8"):
+    def __init__(self, model_dir: Path, model_name: str, *, cpu_threads: int = 4, hq: bool = False, compute_type: str = "int8",
+                 num_workers: int = 1):
         self.model_dir = Path(model_dir)
         self.model_name = model_name
         self.cpu_threads = max(1, int(cpu_threads))
+        self.num_workers = max(1, int(num_workers))      # F6.20: R e L transcritos ao mesmo tempo (um trabalhador por faixa)
+        self._load_lock = threading.Lock()
         self.hq = hq
         self.compute_type = compute_type
         self.name = f"faster-whisper:{model_name}:{compute_type}" + (":hq" if hq else "")
@@ -45,6 +49,12 @@ class FasterWhisperTranscriber:
     def _load(self) -> Any:
         if self._model is not None:
             return self._model
+        with self._load_lock:                            # F6.20: as duas faixas do Whisper não carregam o modelo duas vezes
+            if self._model is None:
+                self._model = self._create()
+        return self._model
+
+    def _create(self) -> Any:
         try:
             from faster_whisper import WhisperModel
         except ImportError as e:
@@ -53,7 +63,8 @@ class FasterWhisperTranscriber:
             raise PermanentError(f"{INSTALL_HINT} ({e})") from e
         source = str(self.model_dir) if (self.model_dir / "model.bin").exists() else self.model_name
         try:
-            self._model = WhisperModel(source, device="cpu", compute_type=self.compute_type, cpu_threads=self.cpu_threads, num_workers=1)
+            model = WhisperModel(source, device="cpu", compute_type=self.compute_type, cpu_threads=self.cpu_threads,
+                                 num_workers=self.num_workers)
         except Exception as e:
             from .models import classify_error
 
@@ -61,8 +72,9 @@ class FasterWhisperTranscriber:
             if err is not None:
                 raise err from e
             raise
-        log.info("faster-whisper %s carregado de %s (%s, %d threads)", self.model_name, source, self.compute_type, self.cpu_threads)
-        return self._model
+        log.info("faster-whisper %s carregado (%s, %d threads x %d trabalhador(es))", self.model_name, self.compute_type,
+                 self.cpu_threads, self.num_workers)
+        return model
 
     # ---------------------------------------------------------------- transcrição
     def transcribe(self, window: AudioWindow, *, language: str | None, initial_prompt: str,
@@ -131,10 +143,11 @@ class FasterWhisperTranscriber:
         try:
             import whisperx
 
-            if language not in self._align:
-                local = self.model_dir.parent / ALIGN_MODELS[language].rsplit("/", 1)[-1]
-                kw = {"model_name": str(local)} if local.exists() else {}
-                self._align[language] = whisperx.load_align_model(language_code=language, device="cpu", **kw)
+            with self._load_lock:                        # F6.20: R e L em faixas não carregam o wav2vec2 duas vezes
+                if language not in self._align:
+                    local = self.model_dir.parent / ALIGN_MODELS[language].rsplit("/", 1)[-1]
+                    kw = {"model_name": str(local)} if local.exists() else {}
+                    self._align[language] = whisperx.load_align_model(language_code=language, device="cpu", **kw)
             model, meta = self._align[language]
             segs = [{"start": float(s.start), "end": float(s.end), "text": str(s.text)} for s in segments]
             aligned = whisperx.align(segs, model, meta, samples, "cpu", return_char_alignments=False)

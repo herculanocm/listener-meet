@@ -5,6 +5,8 @@ transcrever R -> transcrever L -> segmentos. Cada janela vira um artefato logo d
 pulados (perda máxima: uma janela). Entre janelas e dentro delas (`window_hook`, PF-01): heartbeat, vigia de progresso (F6.19),
 cancelamento cooperativo e lease da gravação, com a pausa fora do `wall_s`. Nunca há transação em volta de computação. As etapas de
 áudio, alinhamento e transporte de decisões moram em `runner_reprocess.py` (F6.19: `<= 400` L).
+F6.20: com `pipeline.parallel_streams > 1`, vozes (diarizar, casar, vetor do usuário), Whisper do R e Whisper do L rodam em
+faixas paralelas (`pipeline/lanes.py`) e os segmentos esperam as três; com `1`, a ordem acima, em série.
 """
 from __future__ import annotations
 
@@ -24,6 +26,7 @@ from .base import PermanentError, PipelineDeps
 from .echo_gate import EchoGate, EchoStats, describe, merge_stats, stats_from_json
 from .jobbase import (DEFAULT_STALL_TIMEOUT_S, LEASE_POLL_S, BaseJobRunner, Clock, JobCancelledError,
                       SetPriority, Sleep, StepTiming)
+from .lanes import LANE_L, LANE_R, LANE_T, VOICES, LanePlan, LaneState, lane_order, plan_lanes
 from .reprocess import target_language
 from .runner_reprocess import (EMBED_L_ARTIFACT, HOOK_EVERY_TURNS, STITCH_ARTIFACT, TRANSPORT_MIN_COS,
                                USER_CLUSTER, _RunnerStepsMixin)
@@ -37,6 +40,7 @@ RTF_SEEDS: dict[str, float] = {JobStep.DIARIZE: 0.8, JobStep.EMBED: 0.05, JobSte
 EMA_ALPHA = 0.3
 PROMPT_WORDS_FIXED = 110          # ~150 tokens: sobra espaço para o contexto da janela anterior (o Whisper guarda 224)
 PROMPT_WORDS_CONTEXT = 60
+LANES_KEY = "lanes"               # F6.20: o plano das faixas no `timings_json` (não é etapa)
 __all__ = [
     "EMBED_L_ARTIFACT", "HOOK_EVERY_TURNS", "STITCH_ARTIFACT", "TRANSPORT_MIN_COS", "USER_CLUSTER",
     "JobCancelledError", "JobRunner", "StepTiming", "build_prompt", "update_rtf",
@@ -94,6 +98,7 @@ class JobRunner(_RunnerStepsMixin, BaseJobRunner):
         self.language: str | None = None                 # código do Whisper deste job (A-01)
         self.target_language = target_language(job)      # A-05: a troca de idioma pedida na reunião aberta
         self._on_llm_enqueued = on_llm_enqueued          # F5.28: lança o worker leve antes do `sync_text`
+        self._plan: LanePlan | None = None               # F6.20: as faixas do job (None = em série)
 
     @property
     @override
@@ -118,13 +123,18 @@ class JobRunner(_RunnerStepsMixin, BaseJobRunner):
         deps = getattr(self, "deps", None)                       # a base grava antes de `deps` existir
         if deps is not None and not deps.diarization:
             out[no_diarization.KEY] = no_diarization.mark()
-        merge_stats(self._echo_stats, out)                       # PF-07: os blocos do gate de eco do L, por etapa
+        with self._lock:
+            merge_stats(self._echo_stats, out)                   # PF-07: os blocos do gate de eco do L, por etapa
+        plan = getattr(self, "_plan", None)
+        if plan is not None:
+            out[LANES_KEY] = plan.as_dict()
         return out
 
     @override
     def _load_timings(self, text: str | None) -> None:
         super()._load_timings(text)
         self.timings.pop(no_diarization.KEY, None)               # a marca não é etapa: a retomada a refaz pelas dependências
+        self.timings.pop(LANES_KEY, None)
         self._echo_stats: dict[str, EchoStats] = stats_from_json(text)      # PF-07: a retomada soma em cima das contagens gravadas
 
     @override
@@ -169,10 +179,24 @@ class JobRunner(_RunnerStepsMixin, BaseJobRunner):
             raise PermanentError(no_diarization.REPROCESS_REFUSED)
         self._prepare()
         channels = ["R", "L"] if self.meeting.get("is_in_room") else ["R"]
+        plan = plan_lanes(self.config, diarization=self.deps.diarization)
+        if plan.parallel:
+            clusters_by_channel, transcripts = self._run_lanes(plan, channels)
+        else:
+            clusters_by_channel = self._voices(channels)
+            transcripts = {"R": self._transcribe("R", JobStep.TRANSCRIBE_R), "L": self._transcribe("L", JobStep.TRANSCRIBE_L)}
+        self._segments(transcripts, clusters_by_channel, frozenset() if self.deps.diarization else frozenset(channels))
+        return self._finish_ok()
+
+    def _voices(self, channels: list[str], lanes: LaneState | None = None) -> dict[str, tuple[tuple[Turn, ...], dict[str, int],
+                                                                                         list[ClusterRow]]]:
+        """Diarizar e casar cada canal (clusters gravados: a revisão abre), depois o vetor do usuário no L."""
         clusters_by_channel: dict[str, tuple[tuple[Turn, ...], dict[str, int], list[ClusterRow]]] = {}
         for ch in channels if self.deps.diarization else ():                # F5.16: sem o token, sem diarização
             windows = self._diarize(ch, share=1.0 / len(channels))          # preset sala: o peso da etapa se divide (R2-20)
             clusters_by_channel[ch] = self._match(ch, windows)
+        if lanes is not None:
+            lanes.mark_voices_ready()
         if not self.deps.diarization:
             self._end_step(JobStep.DIARIZE)
             log.info("job %s: sem diarização (falta o token do Hugging Face): %s sem quem falou", self.job_id, "/".join(channels))
@@ -180,9 +204,40 @@ class JobRunner(_RunnerStepsMixin, BaseJobRunner):
             self._embed_user_channel()
         self._end_step(JobStep.EMBED)
         self._end_step(JobStep.MATCH)
-        transcripts = {"R": self._transcribe("R", JobStep.TRANSCRIBE_R), "L": self._transcribe("L", JobStep.TRANSCRIBE_L)}
-        self._segments(transcripts, clusters_by_channel, frozenset() if self.deps.diarization else frozenset(channels))
-        return self._finish_ok()
+        return clusters_by_channel
+
+    def _run_lanes(self, plan: LanePlan, channels: list[str]) -> tuple[dict[str, tuple[tuple[Turn, ...], dict[str, int],
+                                                                                        list[ClusterRow]]], dict[str, list[Any]]]:
+        """F6.20: as faixas do plano em threads próprias; sem diarização, as marcas de V saem antes, na thread do job."""
+        self._plan = plan
+        order = lane_order(plan, diarization=self.deps.diarization)
+        if not self.deps.diarization:
+            self._voices(channels)
+        self._warm(order)
+        state = LaneState(self, order)
+        work: dict[str, Callable[[], Any]] = {
+            VOICES: lambda: self._voices(channels, state),
+            LANE_R: lambda: self._transcribe("R", JobStep.TRANSCRIBE_R),
+            LANE_L: lambda: self._transcribe("L", JobStep.TRANSCRIBE_L),
+            LANE_T: lambda: (self._transcribe("R", JobStep.TRANSCRIBE_R), self._transcribe("L", JobStep.TRANSCRIBE_L)),
+        }
+        log.info("job %s: faixas %s %s", self.job_id, "+".join(order), plan.as_dict())
+        self._lanes = state
+        try:
+            out = state.run([(name, work[name]) for name in order])
+        finally:
+            self._done_weight = state.done_weight()
+            self._lanes = None
+        r, l_ = out[LANE_T] if LANE_T in out else (out[LANE_R], out[LANE_L])
+        return out.get(VOICES, {}), {"R": r, "L": l_}
+
+    def _warm(self, order: tuple[str, ...]) -> None:
+        """F6.20: carrega os modelos na thread do job antes das faixas (torch e CTranslate2 sem import concorrente)."""
+        adapters = [self.deps.diarizer(), self.deps.embedder()] if VOICES in order else []
+        for adapter in [*adapters, self.deps.transcriber()]:
+            load = getattr(adapter, "_load", None)
+            if callable(load):
+                load()
 
     def _log_language(self) -> None:
         if self.target_language is not None:
@@ -289,7 +344,8 @@ class JobRunner(_RunnerStepsMixin, BaseJobRunner):
         if channel != "L" or self.meeting.get("is_in_room") or not self.config.echo_gate:
             return None
         self._timing(step)
-        stats = self._echo_stats.setdefault(str(step), EchoStats())
+        with self._lock:                                         # F6.20: V (embeddings) e L (Whisper) ao mesmo tempo
+            stats = self._echo_stats.setdefault(str(step), EchoStats())
         return EchoGate(self.store, self.meeting_id, corr_min=self.config.echo_corr_min, silence_rms=self.config.silence_rms, stats=stats)
 
     def _prepare(self) -> None:

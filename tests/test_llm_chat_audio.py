@@ -127,8 +127,8 @@ def test_llm_audio_transcriber_interpolates_words_and_models_skip_whisper(tmp_pa
     for k in ("HF_HOME", "HF_HUB_OFFLINE", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "CT2_VERBOSE", "TOKENIZERS_PARALLELISM"):
         monkeypatch.delenv(k, raising=False)
     k1 = models.deps_key(cfg, "hf", ("gemini", "fake-fast"))
-    assert k1[5:] == ("llm", "gemini", "fake-fast") and models.deps_key(cfg, "hf", ("gemini", "outro")) != k1
-    assert models.deps_key(JobConfig(), "hf", ("gemini", "fake-fast"))[5:] == ("whisper", "", "")
+    assert k1[6:] == ("llm", "gemini", "fake-fast") and models.deps_key(cfg, "hf", ("gemini", "outro")) != k1
+    assert models.deps_key(JobConfig(), "hf", ("gemini", "fake-fast"))[6:] == ("whisper", "", "")
     assert worker.llm_transcriber_key(store, JobConfig()) == ("", "")
     store.providers.update_provider("gemini", api_key=KEY, fast_model="fake-fast")
     assert worker.llm_transcriber_key(store, cfg) == ("gemini", "fake-fast")
