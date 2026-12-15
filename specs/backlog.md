@@ -77,7 +77,12 @@ Passos:
      a diarização (2,0x mais lenta em faixas que na série); não reajustar `plan_lanes` pela sonda, só pelo aceite 2.
    - Regra fixada antes dos dados (por delegação): o aceite 2 roda mesmo com a mediana entre 0,75 e 0,85. Aceite 2
      `<= 0,75`: commit e padrão 3. Entre 0,75 e 0,85, com equivalência no ruído e RSS de pico até ~1 GB acima da série:
-     entrega ligada com D-175 dizendo que o portão não foi atingido e qual foi o ganho. Acima de 0,85: perguntar ao dono.
+     entrega ligada com D-175 dizendo que o portão não foi atingido e qual foi o ganho. Acima de 0,85: perguntar ao
+     dono.
+   - Em curso desde 2026-12-14 22:56: `perf-out/f620/chain.py`, solto da sessão, roda em série as rodadas 2 e 3, a
+     cópia e os aceites 2 e 3 (o 3 com a série duas vezes como controle do ruído). É retomável pelos `<passo>.ok`, espera
+     sem app nem gravação e marca no `chain.log` o passo contaminado. Ao retomar, ler `chain.log` e os JSON antes de
+     medir de novo. A rodada 1 de `thr444k0` e `proc444` coincidiu com o worker real voltando (não vale).
    - Passou: commit do lote 1 e do lote 2 (arquivos acima), mensagem em PT-BR citando F6.20 e D-174.
    - Não passou: perguntar ao dono antes de descartar a árvore (é irreversível) e registrar a medida na spec e aqui.
 3. Aceites 2 e 3 numa cópia. O roteiro fica fora do repositório, em
