@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 log = get_logger("pipeline.lanes")
 
 VOICES, LANE_R, LANE_L, LANE_T = "V", "R", "L", "T"      # T: R e depois L numa faixa só (transcritor pela LLM)
-MAX_STREAMS = 3                                          # o padrão por fórmula mora em `config/defaults.py` (`_default_streams`)
+MAX_STREAMS = 3                                          # o padrão (1, D-175) mora em `config/defaults.py`
 
 
 class LaneAbortedError(Exception):
