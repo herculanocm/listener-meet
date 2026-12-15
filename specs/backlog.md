@@ -67,7 +67,8 @@ só o Windows confirma.
 - **F6.20 (`0.40.0`, `D-174`, `D-175` — faixas paralelas no job pesado, só com `pipeline.parallel_streams > 1`)**:
   o padrão é `1` (em série). Antes de mudar o padrão, medir as faixas nas condições de produção (worker em prioridade
   abaixo do normal, app aberto) contra o job 489 (`2.035 s` em série), e o primeiro job de um worker recém-aberto com
-  faixas (carga dos modelos e memória de pico). Medidas e motivo na spec e na D-175. O job 495 (reunião de 63 min)
+  faixas (carga dos modelos e memória de pico). Medidas e motivo na spec e na D-175; os JSON das medidas ficam em
+  `%LOCALAPPDATA%/listener-meet/perf-out/f620/`. O job 495 (reunião de 63 min)
   rodou em faixas no banco real antes da D-175 (diarização `1.726 s`, R `3.135 s`, L `311 s`); atravessou fechamentos
   do app, e o wall dele não serve de medida.
 - **F6.19 (`0.39.0`, `D-173`, `U-237` a `U-241` — filas paralelas, vigia de progresso e transições de estado)**:
@@ -251,11 +252,6 @@ só o Windows confirma.
 - F5.19: o .docx loga o caminho inteiro do arquivo salvo, contra a regra de privacidade do log (D-053); o .md e a
   exportação de mídia logam só a pasta (padrão: alinhar o .docx).
 - Limpeza: apagar o venv antigo do preparo (F0) e as duas entradas vazias no cache do Hugging Face (padrão: apagar).
-- F6.20: o padrão de `pipeline.parallel_streams` (D-175): manter em série, ligar as faixas por padrão ou remover o
-  código (padrão: manter em série). As medidas ficam em `%LOCALAPPDATA%/listener-meet/perf-out/f620/` (`chain.log`,
-  `a2_*.json`, `a3_*.json`, `concurrency-*.json`).
-- F6.20: apagar as duas cópias do banco real das medidas (`perf-out/f620/dbcopy` e a do scratchpad da sessão), que
-  guardam reuniões reais (padrão: apagar).
 
 ## Dívidas técnicas
 Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparecerem no uso.
