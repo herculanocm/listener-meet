@@ -3,10 +3,12 @@ export type AutoTitleSource = "window" | "calendar";
 
 export interface PreflightDraftState {
   title: string;
+  clearedFor: string | null;
   titleAutoValue: string | null;
   titleAutoSource: AutoTitleSource | null;
   participants: string;
-  participantsAutoValue: string | null;
+  participantsAutoIds: number[] | null;
+  participantsEdited: boolean;
   goal: string;
   glossary: string;
   language: string;
@@ -25,10 +27,12 @@ export interface PreflightDraftState {
 function emptyDraft(): PreflightDraftState {
   return {
     title: "",
+    clearedFor: null,
     titleAutoValue: null,
     titleAutoSource: null,
     participants: "",
-    participantsAutoValue: null,
+    participantsAutoIds: null,
+    participantsEdited: false,
     goal: "",
     glossary: "",
     language: "pt-BR",

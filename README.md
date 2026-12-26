@@ -8,7 +8,15 @@ num banco SQLite local no seu computador.
 
 ![Workspace do listener-meet v0.33: ata por modelo técnico com citações clicáveis, série vinculada, opção Incluir telas, ações, transcrição por falante e player com forma de onda](docs/tela-ata.png)
 
-## Novidades da versão 0.33.0
+## Título e horário das reuniões do Teams
+
+Ao abrir o Pré-voo pelo aviso de chamada ou selecionar o Teams, o app sugere o assunto da janela. Com uma agenda
+configurada em **Configurações → Integrações** (Microsoft 365, link .ics ou JSON local), ele procura o compromisso
+correspondente e acrescenta o início marcado no fuso local. Por exemplo, **Planejamento — 26/12/2026 14:30**,
+mesmo se você começar a gravar às 14:37. Sem correspondência segura, fica só o assunto da janela. Você pode
+escolher outro compromisso em **Agenda de hoje** ou editar o título antes de gravar.
+
+## Recursos do Workspace
 
 - **Workspace moderno (Tauri v2 + React):** temas claro e escuro, Split View redimensionável, paleta de comandos
   (`Ctrl+K`), revisão de vozes inline, abertura de reuniões em janela avulsa e ilha flutuante fora da captura de tela.

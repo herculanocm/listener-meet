@@ -108,8 +108,8 @@ async function fetchGlossarySuggestion(opts: {
   if (res.call_id != null) {
     opts.setGlossaryCallIds((prev) => (prev.includes(res.call_id!) ? prev : [...prev, res.call_id!]));
   }
+  opts.setExpectedPeopleIds(res.expected_people_ids);
   if (res.expected_people_ids.length > 0) {
-    opts.setExpectedPeopleIds(res.expected_people_ids);
     refreshBriefingWithIds(opts.participants, res.expected_people_ids, opts.seriesId, opts.signal, opts.setBriefing);
   }
   opts.setGlossaryStatus(formatGlossaryStatus(res));
@@ -136,12 +136,10 @@ export function useGlossarySuggest({ title, participants, language, glossary, se
   useEffect(() => {
     const t = title.trim();
     const p = participants.trim();
-    if (!t && !p && seriesId == null) {
-      setGlossaryStatus("");
-      setGlossaryBusy(false);
-      setExpectedPeopleIds([]);
-      return;
-    }
+    setGlossaryStatus("");
+    setGlossaryBusy(false);
+    setExpectedPeopleIds([]);
+    if (!t && !p && seriesId == null) return;
     const ctrl = new AbortController();
     const timer = window.setTimeout(async () => {
       setGlossaryBusy(true);
