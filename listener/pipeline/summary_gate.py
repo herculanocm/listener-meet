@@ -119,6 +119,11 @@ def record(store: Store, meeting_id: int, parent_job_id: int, tasks: Iterable[st
              pending, parent_job_id, ", ".join(names))
 
 
+def screen_choice(values: Iterable[object]) -> bool | None:
+    """F6.20. Um veto explícito vale para todo o pedido agrupado, inclusive na liberação após revisão."""
+    return min((v for v in values if isinstance(v, bool)), default=None)
+
+
 def deferred(store: Store, meeting_id: int, led: Ledger | None = None) -> Deferral | None:
     """Os pedidos adiados do job pai atual, ainda não liberados, juntos; None quando não há (A-03: só os pedidos)."""
     parent = store.segments.current_job_id(meeting_id)
@@ -128,7 +133,7 @@ def deferred(store: Store, meeting_id: int, led: Ledger | None = None) -> Deferr
     if not opened:
         return None
     tasks = tuple(dict.fromkeys(str(t) for _rid, d in opened for t in d.get("tasks") or ()))
-    inc = next((d["include_screen"] for _rid, d in reversed(opened) if isinstance(d.get("include_screen"), bool)), None)
+    inc = screen_choice(d.get("include_screen") for _rid, d in opened)
     return Deferral(parent, tasks, pending_voices(store, meeting_id), tuple(rid for rid, _d in opened), inc)
 
 

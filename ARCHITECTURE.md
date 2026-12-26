@@ -56,7 +56,8 @@ Regras dos processos:
   worker faz o claim atômico (`embed_range` na faixa rápida do pesado), bate o heartbeat numa thread própria com vigia
   de progresso de `300 s` no pesado (F6.19) e grava um artefato por janela. O Workspace recebe o andamento da fila por
   SSE (`QueueWatcher`, `queue.progress`, `queue.changed` e `voices_ready` pós-`match`).
-- **Lease da gravação.** Enquanto há gravação, o worker pesado pausa. Ele confere a lease, a pausa manual e o
+- **Lease da gravação.** Na gravação, o worker pesado passa à prioridade ociosa. A pausa é opcional (D-164).
+  Ele confere a lease, a pausa manual e o
   cancelamento dentro da janela (`in_window_checkpoint`, chamado pelo gancho do pyannote a cada lote, pelo gerador do
   Whisper a cada segmento e em fatias cooperativas pelo transcritor de áudio via LLM) e cai para a classe ociosa
   enquanto a lease vale (F5.18, F6.19).

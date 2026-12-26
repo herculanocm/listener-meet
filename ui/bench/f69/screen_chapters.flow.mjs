@@ -68,6 +68,10 @@ function handlePaused(cdp, sessionId, mid, state, baseDetail, params) {
   if (method === "GET" && handleScreenRoute(cdp, sessionId, mid, reqUrl, requestId)) return;
   if (method === "POST" && reqUrl.includes(`/api/meetings/${mid}/generate`)) {
     state.genBodies.push(JSON.parse(request?.postData || "{}"));
+    if (state.failNext) {
+      state.failNext = false;
+      return void cdp.send("Fetch.failRequest", { requestId, errorReason: "Failed" }, sessionId);
+    }
     return void fulfillJson(cdp, sessionId, requestId, { request_id: 1, job_id: 1, waiting: false, outcome: "na fila", refused: "" });
   }
   void cdp.send("Fetch.continueRequest", { requestId }, sessionId).catch(() => {});
@@ -82,11 +86,23 @@ async function verifyVisualToggle(cdp, sessionId, state) {
   await cdp.evalJs(sessionId, `document.querySelector('[data-testid="minutes-generate-btn"]').click()`);
   await waitFor(() => state.genBodies.length >= 1, 5000, "POST /generate false");
   if (state.genBodies[0].include_screen !== false) throw new Error(`Esperava include_screen=false: ${JSON.stringify(state.genBodies[0])}`);
+  await cdp.evalJs(sessionId, `document.querySelector('[data-testid="summary-generate-btn"]').click()`);
+  await waitFor(() => state.genBodies.length >= 2, 5000, "POST resumo sem telas");
+  if (state.genBodies[1].species !== "summary" || state.genBodies[1].include_screen !== false) throw new Error("Resumo perdeu veto de tela");
 
   await cdp.evalJs(sessionId, `document.querySelector('[data-testid="minutes-include-screen"]').click()`);
   await cdp.evalJs(sessionId, `document.querySelector('[data-testid="minutes-generate-btn"]').click()`);
-  await waitFor(() => state.genBodies.length >= 2, 5000, "POST /generate true");
-  if (state.genBodies[1].include_screen !== true) throw new Error(`Esperava include_screen=true: ${JSON.stringify(state.genBodies[1])}`);
+  await waitFor(() => state.genBodies.length >= 3, 5000, "POST /generate true");
+  if (state.genBodies[2].include_screen !== true) throw new Error(`Esperava include_screen=true: ${JSON.stringify(state.genBodies[2])}`);
+
+  state.failNext = true;
+  await cdp.evalJs(sessionId, `document.querySelector('[data-testid="summary-generate-btn"]').click()`);
+  const retry = '[data-testid="meeting-action-error"] button';
+  await waitFor(() => cdp.evalJs(sessionId, `Boolean(document.querySelector('${retry}'))`), 5000, "retentativa disponível");
+  await cdp.evalJs(sessionId, `document.querySelector('[data-testid="minutes-include-screen"]').click()`);
+  await cdp.evalJs(sessionId, `document.querySelector('${retry}').click()`);
+  await waitFor(() => state.genBodies.length >= 5, 5000, "retentativa do resumo");
+  if (!state.genBodies[3].include_screen || state.genBodies[4].include_screen !== false) throw new Error("Retentativa perdeu veto");
 }
 
 async function verifyChaptersStrip(cdp, sessionId) {
@@ -125,7 +141,7 @@ export default async function run(cdp, ctx) {
   });
 
   try {
-    await cdp.send("Page.navigate", { url: `${ctx.url}/?token=${encodeURIComponent(ctx.token)}#/meeting/${mid}` }, sessionId);
+    await cdp.send("Page.navigate", { url: `${ctx.url}/#/meeting/${mid}?token=${encodeURIComponent(ctx.token)}` }, sessionId);
     await verifyVisualToggle(cdp, sessionId, state);
     const strip = await verifyChaptersStrip(cdp, sessionId);
 

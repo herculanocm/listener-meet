@@ -253,7 +253,7 @@ def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]
         rt.store.meetings.set_minutes_template(meeting_id, str(body.get("template") or ""))
     tasks = (JobStep.MINUTES,) if species == "minutes" else (JobStep.EXECUTIVE, JobStep.PRE_SUMMARY)
     res = llm_requests.request(rt.store, meeting_id, tasks, mode, origin="workspace",
-                               include_screen=raw_inc if species == "minutes" else None)
+                               include_screen=raw_inc)
     if res.job_id is not None:
         rt.launch_worker(light=True)
         rt.bus.publish("queue.changed", {"meeting_id": meeting_id, "job_id": res.job_id})

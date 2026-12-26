@@ -67,7 +67,7 @@ discrepantes (**amostra suspeita**) e permite reaplicar novos perfis em reuniõe
 - **Identificação por voz local.** Diarização com pyannote em CPU pura, revisão guiada inline com atalhos de teclado,
   re-identificação retroativa em reuniões antigas e diagnóstico de saúde das amostras.
 - **Transcrição local.** Whisper (`faster-whisper` `int8`) só com CPU, sem placa de vídeo, processando na fila em
-  segundo plano ao fim da reunião (pausando automaticamente se outra gravação começar).
+  segundo plano ao fim da reunião, com prioridade ociosa durante outra gravação e pausa opcional.
 - **Atas com evidência e modelos.** Decisões, ações (com dono, prazo e reconciliação entre reuniões) e resumos por
   modelo editável. Cada item aponta o minuto exato da fala que o sustenta e pode usar quadros da tela gravada.
 - **Séries e Perguntar à base.** Organize reuniões recorrentes com briefing e glossário histórico local, e faça
@@ -93,8 +93,9 @@ a quem vive em reunião também ajudam. Obrigado de verdade!
 
 - Áudio (FLAC por mês), tela gravada opcional (pedaços MP4 no SQLite), transcrições, capítulos, perfis de voz e
   configurações ficam no SQLite local, numa pasta que você escolhe.
-- Por padrão, só o texto da reunião vai para a LLM escolhida; quadros-chave da tela só são enviados quando a opção
-  **Incluir telas** está ativa, e áudio bruto só sai se você habilitar explicitamente.
+- Se houver tela gravada e o modelo aceitar imagens, **Incluir telas** vem marcado com limite de oito quadros.
+  Desmarque para gerar a ata só com texto. A escolha também vale quando gerar o resumo exige uma nova ata.
+  O áudio bruto só sai se você habilitar explicitamente.
 - Nada é apagado sozinho: só você apaga (inclusive é possível apagar só a tela de uma reunião mantendo áudio e ata).
 - As respostas de mídia e prints do serviço local usam `Cache-Control: no-store`, e arquivos temporários de recorte são
   removidos imediatamente após a exportação.

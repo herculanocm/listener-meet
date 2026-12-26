@@ -242,16 +242,23 @@ def _apply(store: Store, meeting_id: int, parent: int, asks: Sequence[Asked], re
     now = [a for a in asks if a.request_id not in held]
     if not now:
         return None, bool(waiting)
-    tasks = resolve(store, meeting_id, [t for a in now for t in a.tasks])
+    asked = {t for a in now for t in a.tasks}
+    tasks = resolve(store, meeting_id, asked)
     mode = Mode.NOW if any(a.mode == Mode.NOW for a in now) else Mode.NAMES
-    inc = next((a.include_screen for a in reversed(now) if a.include_screen is not None), None)
+    inc = summary_gate.screen_choice(a.include_screen for a in now)
+    # O mesmo job atende também os pedidos adiados absorvidos por _trim.
+    for _, deferred in summary_gate.ledger(store, meeting_id).open():
+        if (deferred.get("include_screen") is False and deferred.get("parent_job_id") == parent
+                and asked.intersection(deferred.get("tasks") or ())):
+            inc = False
+            break
     job_id = _enqueue_or_join(store, meeting_id, tasks, parent, mode, include_screen=inc)
     if job_id is None:
         log.info("reunião %s: %d pedido(s) sem job agora (sem provedor de LLM com chave); seguem pedidos", meeting_id, len(now))
         return None, bool(waiting)
     for a in now:
         _released(store, meeting_id, parent, a.request_id, [str(t) for t in tasks], job_id, reason)
-    _trim(store, meeting_id, parent, {t for a in now for t in a.tasks}, job_id)
+    _trim(store, meeting_id, parent, asked, job_id)
     return job_id, bool(waiting)
 
 
@@ -321,6 +328,8 @@ def _enqueue_or_join(store: Store, meeting_id: int, tasks: Sequence[JobStep], pa
     for job in active_llm(store, meeting_id):
         params = job_params(job)
         if int(params.get("parent_job_id") or 0) != parent or not want <= {str(t) for t in tasks_of(job)}:
+            continue
+        if include_screen is False and JobStep.MINUTES in tasks_of(job) and params.get("include_screen") is not False:
             continue
         if want_visual is not None and _effective_visual(store, params.get("include_screen")) != want_visual:
             continue

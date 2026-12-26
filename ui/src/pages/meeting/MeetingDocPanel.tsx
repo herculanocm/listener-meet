@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type React from "react";
 import { CheckSquare, Edit3, Monitor, RefreshCw, Save, Sparkles, X } from "lucide-react";
 import type { ActionItemRow, ActionProposalItem, MeetingDetail, TimelineData } from "../../api/types";
@@ -98,7 +98,7 @@ function MinutesControls({
           <Sparkles className="h-3.5 w-3.5" /> Gerar ata e ações
         </Button>
       )}
-      {!hasExecutive && <Button size="sm" variant="ghost" onClick={() => onRequestGen("summary")}>Gerar resumo</Button>}
+      {!hasExecutive && <Button size="sm" variant="ghost" data-testid="summary-generate-btn" onClick={() => onRequestGen("summary", genOpts)}>Gerar resumo</Button>}
     </div>
   );
 }
@@ -332,6 +332,12 @@ export function MeetingDocPanel(props: {
   onFlash?: (msg: string) => void;
 }) {
   const { selectedTemplate, setSelectedTemplate, visual, minutesGenOpts } = useMinutesVisualState(props.meetingId, props.detail);
+  const allowed = useRef(false);
+  useLayoutEffect(() => {
+    allowed.current = minutesGenOpts.include_screen === true;
+    return () => { allowed.current = false; };
+  }, [minutesGenOpts.include_screen]);
+  const generate: RequestGenFn = (species, opts) => props.onRequestGen(species, { ...opts, canRetryWithScreen: () => allowed.current });
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-[var(--bg-layer)]">
@@ -340,7 +346,7 @@ export function MeetingDocPanel(props: {
         editingMinutes={props.editingMinutes} selectedTemplate={selectedTemplate} onChangeTemplate={setSelectedTemplate}
         visual={visual}
         onStartEdit={props.onStartEdit} onCancelEdit={props.onCancelEdit}
-        onSaveMinutes={props.onSaveMinutes} onRequestGen={props.onRequestGen}
+        onSaveMinutes={props.onSaveMinutes} onRequestGen={generate}
       />
       {props.leftTab === "screen" ? (
         <div className="flex min-h-0 flex-1 flex-col">
@@ -352,7 +358,7 @@ export function MeetingDocPanel(props: {
             <MeetingDocBody
               detail={props.detail} transcriptCount={props.transcriptCount} editingMinutes={props.editingMinutes}
               minutesDraft={props.minutesDraft} minutesGenOpts={minutesGenOpts} onChangeMinutesDraft={props.onChangeMinutesDraft}
-              onKickQueue={props.onKickQueue} onOpenReview={props.onOpenReview} onRequestGen={props.onRequestGen}
+              onKickQueue={props.onKickQueue} onOpenReview={props.onOpenReview} onRequestGen={generate}
               onAcceptProposal={props.onAcceptProposal} onIgnoreProposal={props.onIgnoreProposal}
               onSetActionStatus={props.onSetActionStatus} onSeek={props.onSeek}
             />
