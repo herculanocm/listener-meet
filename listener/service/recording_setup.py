@@ -12,7 +12,7 @@ from .series_api import parse_optional_series_id
 
 if TYPE_CHECKING:
     from ..platform.base import AudioDevice
-    from .runtime import ServiceRuntime
+    from .runtime import ActiveSession, ServiceRuntime
 
 
 def build_record_config(rt: ServiceRuntime, payload: dict[str, Any]) -> tuple[AudioDevice | None, Any, str, str | None, Any]:
@@ -76,3 +76,15 @@ def create_session_meeting(rt: ServiceRuntime, payload: dict[str, Any], src: Any
                 with suppress(Exception):
                     rt.store.llm_calls.set_meeting(raw_cid, mid)
     return mid
+
+
+def rec_fields(sess: ActiveSession) -> dict[str, Any]:
+    rec = sess.recorder
+    return {
+        "meeting_id": sess.meeting_id, "elapsed_s": round(rec.elapsed(), 2),
+        "levels": {k: round(float(v), 4) for k, v in rec.levels().items()},
+        "health": {k: str(v) for k, v in rec.health().items()},
+        "lost_channels": sorted(rec.snapshot.lost),
+        "paused": bool(rec.paused), "muted": sess.mute.confirmed is True,
+        "mute_warning": sess.mute.warning, "retry_unmute": sess.mute.pending is False, "markers": int(rec.markers),
+    }

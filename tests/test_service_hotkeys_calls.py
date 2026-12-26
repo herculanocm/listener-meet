@@ -156,6 +156,8 @@ def test_system_mic_mute_poller_syncs_and_skips_after_mic_switch(svc_calls: Any)
     orig_get = plat._mute.get
 
     def scripted_get() -> bool | None:
+        if threading.current_thread().name != "service-mute-poll":
+            return orig_get()
         gate.wait(2.0)
         reads["n"] += 1
         if reads["n"] >= 2:
@@ -265,3 +267,105 @@ def test_call_and_hotkey_modules_respect_log_privacy() -> None:
         root / "listener" / "service" / "hotkeys_controller.py",
     )
     assert {str(p.name): leaks(p) for p in targets} == {str(p.name): [] for p in targets}
+
+
+@pytest.mark.parametrize("failure", ["false", "raise", "unknown", "mismatch"])
+def test_unconfirmed_system_mute_keeps_local_silence_and_warns(svc_calls: Any, monkeypatch: Any, failure: str) -> None:
+    server, rt, plat, _ = svc_calls
+    assert _req(server, "POST", "/api/recording/start", {"source_kind": "system"})[0] == 200
+
+    def fail_set(_: bool) -> bool:
+        if failure == "raise":
+            raise RuntimeError("erro simulado")
+        return failure != "false"
+
+    original = plat._mute.set
+    monkeypatch.setattr(plat._mute, "set", fail_set)
+    if failure == "unknown":
+        monkeypatch.setattr(plat._mute, "get", lambda: None)
+    code, snap = _req(server, "POST", "/api/recording/mute")
+    assert code == 200 and not snap["muted"] and snap["mute_warning"]
+    assert rt.active_session().recorder.muted
+    monkeypatch.undo()
+    assert plat._mute.set == original
+    assert _req(server, "POST", "/api/recording/mute")[1]["muted"]
+    assert plat._mute.muted
+
+
+@pytest.mark.parametrize("finish", ["stop", "cancel"])
+def test_stop_preserves_external_mute(svc_calls: Any, finish: str) -> None:
+    server, rt, plat, _ = svc_calls
+    assert _req(server, "POST", "/api/recording/start", {"source_kind": "system"})[0] == 200
+    plat._mute.muted = True
+    rt.sync_system_mute(True)
+    endpoint = rt.active_session().recorder.mic_open_id
+    assert _req(server, "POST", f"/api/recording/{finish}")[0] == 200
+    assert plat._mute.by_device[endpoint] and rt.recording_snapshot()["active"] is False
+
+
+def test_mute_before_start_and_after_device_switch_is_not_undone(svc_calls: Any) -> None:
+    server, rt, plat, _ = svc_calls
+    mic = plat.devices[0]
+    plat._mute.by_device[mic.id] = True
+    plat.devices.append(AudioDevice("mic2", "USB", "fake", 1, 16000, index=1))
+    _, start = _req(server, "POST", "/api/recording/start", {"source_kind": "system", "mic_device_id": mic.id})
+    assert start["muted"] and not start["mute_warning"]
+    mute = rt.active_session().mute
+    token = (mute, mute.generation)
+    _, res = _req(server, "POST", "/api/recording/devices", {"mic_device_id": "mic2"})
+    assert res["ok"] and res["recording"]["muted"]
+    rt.sync_system_mute(False, token)
+    assert rt.recording_snapshot()["muted"]
+    assert _req(server, "POST", "/api/recording/stop")[0] == 200
+    assert plat._mute.by_device[mic.id] and not plat._mute.by_device["mic2"]
+
+
+def test_failed_unmute_keeps_local_protection_and_offers_retry(svc_calls: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    server, rt, plat, _ = svc_calls
+    assert _req(server, "POST", "/api/recording/start", {"source_kind": "system"})[0] == 200
+    assert _req(server, "POST", "/api/recording/mute")[1]["muted"]
+    with monkeypatch.context() as mp:
+        mp.setattr(plat._mute, "set", lambda target: False)
+        _, snap = _req(server, "POST", "/api/recording/mute")
+        assert snap["retry_unmute"] and snap["mute_warning"] and rt.active_session().recorder.muted
+    _, snap = _req(server, "POST", "/api/recording/mute")
+    assert not snap["retry_unmute"] and not snap["mute_warning"] and not rt.active_session().recorder.muted
+
+
+def test_retry_binding_and_restore_only_own_mute_on_switch(svc_calls: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    server, rt, plat, _ = svc_calls
+    mic = plat.devices[0]
+    plat.devices.append(AudioDevice("mic2", "USB", "fake", 1, 16000, index=1))
+    with monkeypatch.context() as mp:
+        mp.setattr(plat._mute, "set_device", lambda device: False)
+        _, snap = _req(server, "POST", "/api/recording/start", {"source_kind": "system", "mic_device_id": mic.id})
+        assert snap["mute_warning"]
+    assert _req(server, "POST", "/api/recording/mute")[1]["muted"]
+    sess = rt.active_session()
+    sess.mute.bind(sess.recorder)
+    assert sess.mute.owned
+    assert _req(server, "POST", "/api/recording/devices", {"mic_device_id": "mic2"})[1]["ok"]
+    assert not plat._mute.by_device[mic.id] and plat._mute.by_device["mic2"]
+    rt.sync_system_mute(False, (sess.mute, sess.mute.generation), skip=True)
+    assert _req(server, "POST", "/api/recording/stop")[0] == 200
+    assert plat._mute.by_device["mic2"]
+
+
+@pytest.mark.parametrize("finish", ["stop", "cancel"])
+def test_external_unmute_while_saving_invalidates_ownership(svc_calls: Any, monkeypatch: pytest.MonkeyPatch, finish: str) -> None:
+    server, rt, plat, _ = svc_calls
+    assert _req(server, "POST", "/api/recording/start", {"source_kind": "system"})[0] == 200
+    assert _req(server, "POST", "/api/recording/mute")[1]["muted"]
+    sess = rt.active_session()
+    endpoint = sess.recorder.mic_open_id
+    original = rt._release_controls
+
+    def before_release(mute: Any) -> None:
+        assert rt.state == AppState.SAVING
+        rt.sync_system_mute(False, (mute, mute.generation))
+        plat._mute.muted = True
+        original(mute)
+
+    monkeypatch.setattr(rt, "_release_controls", before_release)
+    assert _req(server, "POST", f"/api/recording/{finish}")[0] == 200
+    assert plat._mute.by_device[endpoint]

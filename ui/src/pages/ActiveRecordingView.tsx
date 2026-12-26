@@ -47,7 +47,7 @@ function ChannelMeters({ recording }: { recording: RecordingState }) {
         <div className="mb-1.5 flex items-center justify-between gap-2 text-xs leading-4">
           <span className="truncate font-medium text-[var(--text)]">Microfone ({recording.mic_label || "você"})</span>
           <Badge tone={healthTone(recording.health?.L, recording.muted)}>
-            {recording.muted ? "Mudo" : recording.health?.L || "ok"}
+            {recording.mute_warning ? "Verificar mudo" : recording.muted ? "Mudo" : recording.health?.L || "ok"}
           </Badge>
         </div>
         <LevelMeter value={recording.levels?.L || 0} height={8} />
@@ -200,7 +200,7 @@ function RecordingActions({
         {recording.paused ? "Retomar" : "Pausar"}
       </Button>
       <Button onClick={() => onAction("alternar o microfone", () => api.post("/api/recording/mute"))}>
-        {recording.muted ? "Desmutar microfone" : "Silenciar microfone"}
+        {recording.retry_unmute ? "Tentar reativar o microfone" : recording.muted ? "Desmutar microfone" : "Silenciar microfone"}
       </Button>
       <Button onClick={() => onAction("criar o marcador", () => api.post("/api/recording/mark", { note: "Marcador rápido" }))}>
         Criar marcador ({recording.markers || 0})
@@ -292,6 +292,7 @@ export function ActiveRecordingView({ recording, devices, onRecordingChange, onR
               {recording.screen_alert}
             </div>
           )}
+          {recording.mute_warning && <p role="alert" className="text-sm text-[var(--danger-text)]">{recording.mute_warning}</p>}
           <ChannelMeters recording={recording} />
           <DeviceSwitchers
             recording={recording} devices={devices} switching={switching}

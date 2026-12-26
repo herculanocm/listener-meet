@@ -42,6 +42,8 @@ export interface RecordingState {
   lost_channels?: string[];
   paused?: boolean;
   muted?: boolean;
+  mute_warning?: string;
+  retry_unmute?: boolean;
   markers?: number;
   mic_device_id?: string;
   mic_open_id?: string;

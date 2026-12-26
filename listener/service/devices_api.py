@@ -101,12 +101,12 @@ def find_mic(rt: ServiceRuntime, device_id: str | None, *, allow_follow_none: bo
 
 def on_auto_mic_switched(rt: ServiceRuntime, rec: Any, endpoint_id: str) -> None:
     """Atualiza o endpoint de mudo global após troca automática de microfone (na thread dos aparelhos, A-18)."""
-    from ..platform.base import AudioDevice
-
-    with suppress(Exception):
-        mute_dev = None if rec.mic_device is None else (AudioDevice(endpoint_id, "", "", 1, 0) if endpoint_id else rec.mic_device)
-        rt.platform.mic_mute().set_device(mute_dev, rec.muted)
-    rt.hotkeys.skip_next_mute_read()
+    with rt._lock:
+        sess = rt._session
+        if sess is None or sess.recorder is not rec or rec.stopped or rec.mic_open_id != endpoint_id:
+            return
+        sess.mute.bind(rec)
+        rt.hotkeys.skip_next_mute_read()
 
 
 def on_device_state_changed(rt: ServiceRuntime, rec: Any) -> None:
@@ -297,10 +297,7 @@ def _apply_recording_device_switch(rt: ServiceRuntime, rec: Any, body: dict[str,
             dev = AudioDevice(str(raw_id), "", "", 1, 0)
         sw = rec.switch_mic(dev, reason=DeviceReason.USER, strict=False)
         if sw.ok:
-            with suppress(Exception):
-                mute_dev = None if dev is None else (AudioDevice(sw.endpoint_id, "", "", 1, 0) if sw.endpoint_id else dev)
-                rt.platform.mic_mute().set_device(mute_dev, rec.muted)
-            rt.hotkeys.skip_next_mute_read()
+            on_auto_mic_switched(rt, rec, sw.endpoint_id)
         rt.set_session_mic_label(resolve_mic_label(rt, rec))
         mic_res = {"ok": sw.ok, "endpoint_id": sw.endpoint_id, "message": sw.message}
     if "source_kind" in body or "output_id" in body:

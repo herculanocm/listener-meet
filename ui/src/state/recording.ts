@@ -120,7 +120,7 @@ function applyDeviceEvent(cur: RecordingState, data: Record<string, unknown>): R
 function applyTickPatch(cur: RecordingState, patch: Partial<RecordingState>): RecordingState {
   const next: RecordingState = { ...cur, active: patch.active ?? true };
   let changed = !Object.is(cur.active, next.active);
-  for (const k of ["meeting_id", "elapsed_s", "paused", "muted", "markers"] as const) {
+  for (const k of ["meeting_id", "elapsed_s", "paused", "muted", "mute_warning", "retry_unmute", "markers"] as const) {
     if (k in patch && !Object.is(cur[k], patch[k])) {
       (next as unknown as Record<string, unknown>)[k] = patch[k];
       changed = true;

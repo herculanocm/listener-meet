@@ -138,19 +138,17 @@ class HotkeysController:
 
     def _mute_loop(self) -> None:
         while not self._mute_stop.wait(self.mute_poll_s):
-            mute_fn = getattr(self._rt.platform, "mic_mute", None)
-            if not callable(mute_fn):
-                return
-            os_muted = None
-            with suppress(Exception):
-                ctl: Any = mute_fn()
-                os_muted = ctl.get()
+            with self._rt._lock:
+                sess = self._rt._session
+                if sess is None:
+                    return
+                token = (sess.mute, sess.mute.generation)
+            os_muted = sess.mute.read()
             with self._lock:
-                if self._mute_skip > 0:
+                skip = self._mute_skip > 0
+                if skip:
                     self._mute_skip -= 1
-                    continue
-            if os_muted is not None:
-                self._rt.sync_system_mute(bool(os_muted))
+            self._rt.sync_system_mute(os_muted, token, skip=skip)
 
     def shutdown(self) -> None:
         self.stop_mute_poller()

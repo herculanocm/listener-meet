@@ -70,16 +70,16 @@ class _Win32MicMute(MicMute):
             return self._ep
         self._lookup_done = True
         for name, dev_id, dev in endpoints.capture_endpoints():
-            if dev_id == self._device.id or _names_match(name, self._device.name):
+            if dev_id == self._device.id or (self._device.name and _names_match(name, self._device.name)):
                 try:
                     ep = _endpoint_volume(dev)
                 except Exception as e:
-                    log.debug("EndpointVolume de %s: %s", log_id(dev_id), e)
+                    log.debug("EndpointVolume de %s: %s", log_id(dev_id), type(e).__name__)
                 else:
                     self._ep, self.resolved, self._ep_thread = ep, dev_id, threading.get_ident()
                     return ep
         self._retry_after = time.monotonic() + MUTE_RETRY_S
-        log.warning("endpoint de captura %s não encontrado; o mudo global vai no microfone padrão", log_id(self._device.id))
+        log.warning("endpoint de captura %s não encontrado", log_id(self._device.id))
         return None
 
     def _default(self) -> Any:
@@ -92,8 +92,7 @@ class _Win32MicMute(MicMute):
         if self._ep is not None and self._ep_thread != threading.get_ident():
             _com_init()
             self._ep, self._lookup_done = None, False      # ponteiro COM de outra thread: refaz nesta
-        ep = self._lookup() if self._device is not None else None
-        return ep if ep is not None else self._default()
+        return self._lookup() if self._device is not None else self._default()
 
     @override
     def get(self) -> bool | None:
@@ -102,7 +101,7 @@ class _Win32MicMute(MicMute):
                 ep = self._endpoint()
                 return bool(ep.GetMute()) if ep is not None else None
             except Exception as e:
-                log.debug("ler mudo: %s", e)
+                log.debug("ler mudo: %s", type(e).__name__)
                 self._ep, self._retry_after = None, time.monotonic() + MUTE_RETRY_S
                 return None
 
@@ -115,7 +114,7 @@ class _Win32MicMute(MicMute):
                     return False
                 ep.SetMute(1 if muted else 0, None)
             except Exception as e:
-                log.warning("mutar microfone: %s", e)
+                log.warning("mutar microfone: %s", type(e).__name__)
                 self._ep, self._retry_after = None, time.monotonic() + MUTE_RETRY_S
                 return False
             else:
