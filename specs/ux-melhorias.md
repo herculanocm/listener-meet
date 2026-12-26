@@ -257,3 +257,4 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-251 | Em Resumo & Ata e antes de compartilhar, ouvir, corrigir, confirmar manualmente ou deixar pendente. | Workspace | F6.27 (D-174) |
 | U-252 | Em Atividade, painel local com filtros, denominadores, dados ausentes e acesso às reuniões de origem. | Workspace | F6.28 (D-174) |
 | U-253 | Em Resumo & Ata, abrir prévia local, retirar quadros, enviar só texto ou cancelar. | Workspace | F6.29 (D-174) |
+| U-254 | Título da gravação do Teams com início local agendado e edição manual | Pré-voo | F6.30 (D-175) |

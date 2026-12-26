@@ -56,7 +56,7 @@ Tamanho-alvo: 12 KB.
    - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
      `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
      subida isolada sem `.venv`.
-2. D-174 (26/12). F6.20 a F6.29 aprovadas. Começar pela F6.20, seguir com revisões da ata e backup.
+2. D-174 (26/12). F6.20 a F6.29 aprovadas. F6.30 (D-175) junto ao Pré-voo da F6.20.
    Ordem e critérios no [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
