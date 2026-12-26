@@ -3,6 +3,17 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.40.0 (2026-12-26)
+
+- F6.30, D-175. O Pré-voo do Teams sugere o assunto e o início agendado no horário local, por exemplo
+  **Planejamento — 26/12/2026 14:30**. Sem correspondência segura, mantém o assunto da janela.
+- F6.20, D-174 e D-176. O Pré-voo usa os convidados do evento selecionado mesmo ao gravar imediatamente.
+  **Incluir telas** também vale para a ata necessária ao resumo, inclusive após adiamento ou nova tentativa.
+- A gravação confirma o mudo no microfone aberto, preserva o mudo externo e avisa se passar a captar o sistema
+  inteiro. O Workspace exibe o progresso do áudio processado e salvo por canal.
+- Uma falha fatal de captura gera aviso e marca a reunião como interrompida ao parar. Os trechos já codificados
+  e pendentes têm nova tentativa de gravação. Sem migração de banco ou dependência nova.
+
 ## 0.39.0 (2026-12-14)
 - `F6.19` (`D-173`, `U-237` a `U-241`): filas paralelas no worker leve, faixa rápida `embed_range`, vigia de progresso no worker pesado e transições explícitas de estado da reunião, da fila e do índice RAG (esquema SQLite `v16` mantido, zero dependências novas):
   - Fila, Workers & Pipeline (`listener/store/{jobs,jobs_sql}.py`, `listener/pipeline/{light_pool,worker,index_steps,llm_steps,llm_context,llm_tasks,llm_audio,jobbase,runner,runner_reprocess}.py`, `listener/platform/{base.py,common/process.py,win32/processes.py}`):

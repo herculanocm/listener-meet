@@ -34,7 +34,10 @@ Princípios de produto:
 1. **Antes de gravar.** Microfone, fonte (um app tocando ou o sistema), medidores e teste; título, participantes e
    objetivo opcionais; a LLM monta o glossário.
 2. **Gravação.** Ilha flutuante com tempo, medidores, saúde dos canais, pausar, marcador com nota, mudo global
-   (D-004), gravação opcional da tela (F5.27), parar e cancelar.
+   (D-004), gravação opcional da tela (F5.27), parar e cancelar. O Pré-voo vincula o assunto do Teams ao
+   início agendado pela F6.30. A F6.20 separa o progresso do áudio processado e salvo. A falha fatal do
+   consumidor de áudio chega pelo estado e pelo evento de parada. A D-176 confere o isolamento de cada
+   processo no adaptador antes de somar o áudio ao canal R.
 3. **Processamento.** Começa sozinho ao parar (D-014), num subprocesso: diarização e identificação do R, Whisper em L
    e R. Acima do limiar, o nome é direto; abaixo, a LLM propõe por contexto; sem pista, a voz fica sem nome.
 4. **Revisão.** O usuário confirma as vozes de baixa confiança ouvindo um trecho; cada confirmação reforça o perfil.

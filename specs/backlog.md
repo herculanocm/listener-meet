@@ -4,7 +4,14 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-26)
-- Versão 0.39.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+- Versão 0.40.0, esquema do banco v16. Implementadas
+  [F6.20](features/F6.20-confianca-na-gravacao.md) e [F6.30](features/F6.30-titulo-horario-teams.md)
+  (D-174 a D-176, U-242 a U-244 e U-254).
+- Em 26/12, com os simuladores, 1.491 testes passaram e 83 foram pulados. As 2 falhas de processos reais
+  (`test_is_pid_alive_detects_running_and_exited_subprocess` e
+  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) também ocorrem na 0.39.0 neste Linux.
+  Ruff, mypy nos dois modos, TypeScript e sondas f66, f69, f617 e f618 passaram.
+- F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -56,12 +63,22 @@ Tamanho-alvo: 12 KB.
    - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
      `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
      subida isolada sem `.venv`.
-2. D-174 (26/12). F6.20 a F6.29 aprovadas. F6.30 (D-175) junto ao Pré-voo da F6.20.
+2. D-174 (26/12). F6.21 a F6.29 aprovadas. Começar pela propagação das correções da ata na F6.21
+   e pela verificação de backup e restauração na F6.22.
    Ordem e critérios no [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.20 e F6.30 (0.40.0)**. Rodar a suíte completa no Windows 11, incluindo processos reais e testes do
+  Core Audio. Validar os seguintes casos com o app nativo.
+  - Abrir pelo aviso do Teams 7 minutos após o início marcado, com agenda configurada. Conferir o título ao iniciar,
+    no histórico reaberto e após processar. Repetir com janela no navegador, sem agenda e com 2 eventos simultâneos.
+  - Confirmar mudo externo e do app em 2 microfones, incluindo troca, falha de seleção, pausa, parada e descarte.
+  - Forçar a troca do áudio do app para o sistema e a volta. Confirmar na ilha e no Workspace a retirada do aviso,
+    o isolamento da raiz e dos processos auxiliares no proc-tap e os tempos de áudio processado e salvo.
+  - Usar tela sintética e provedor de teste para conferir que o resumo com geração de ata e telas desmarcadas
+    envia 0 imagens, inclusive na retentativa.
 - **F6.19 (`0.39.0`, `D-173`, `U-237` a `U-241` — filas paralelas, vigia de progresso e transições de estado)**:
   gates automatizados confirmados no Windows 11 (2026-12-14) `[fato]`: revisão independente (`research`) com `0`
   pendências após correções `423f32a`, `ruff check .` 0 (incluindo `C901` nos módulos tocados), `mypy` win/linux 0
@@ -248,13 +265,11 @@ só o Windows confirma.
 Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparecerem no uso.
 
 **Captura e áudio**
-- A morte da thread de trabalho da captura não marca a reunião.
 - A saúde dos canais começa "ok" por até 10 s sem sinal, e o R não avisa antes (D-050).
 - A deriva de relógio entre os canais só é medida (P22).
 - O eco é medido no "Testar 3 s" e depois de trocar o microfone, não de forma contínua.
-- O loopback por processo cai calado no sistema inteiro em caminhos de falha (`is_process_specific()` diz quando) e
-  somaria o sistema inteiro no canal do app sem aviso; o pedido de saída ambíguo (nome repetido no loopback) não fica
-  no handle; a vigia pode pedir a volta ao app de novo a cada mudança de assinatura dos aparelhos.
+- O pedido de saída ambíguo (nome repetido no loopback) não fica no handle. A vigia pode pedir a volta ao app
+  de novo a cada mudança de assinatura dos aparelhos.
 - Um consumidor do desvio de áudio que lança exceção tira o bloco do consumidor seguinte.
 - Dois dispositivos com o mesmo nome caem no índice, com aviso.
 
