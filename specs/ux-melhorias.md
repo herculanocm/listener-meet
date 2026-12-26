@@ -245,3 +245,15 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-239 | Seletor compacto de idioma no cabeçalho da reunião aberta para reprocessamento atômico com indicação de troca pendente e opção de cancelar | Reunião | F6.19 (D-173) |
 | U-240 | Selo "cancelando..." imediato ao cancelar job em execução em Atividade e "Tentar de novo" adotando o provedor e modelo ativos atuais | Atividade | F6.19 (D-173) |
 | U-241 | Cartão "Índice da busca" em Configurações -> Busca & Banco com cobertura textual/vetorial, estimativa de tempo/custo e ações "Completar índice" e "Reindexar tudo" | Configurações | F6.19 (D-173) |
+| U-242 | Em Resumo & Ata, a mesma opção de telas vale para as duas ações e seus avisos de estado. | Workspace | F6.20 (D-174) |
+| U-243 | No Workspace e na ilha, avisar se o mudo global falhar e se a captura parar ou passar ao sistema. | Workspace | F6.20 (D-174) |
+| U-244 | No Pré-voo, a escolha de evento vale imediatamente, inclusive ao gravar antes da resposta do glossário. | Workspace | F6.20 (D-174) |
+| U-245 | Ao salvar a ata, indicar os derivados desatualizados, permitir comparar e confirmar por item. | Workspace | F6.21 (D-174) |
+| U-246 | Em Armazenamento, escolher pasta externa à origem, acompanhar progresso, cancelar e ver resultado por arquivo. | Workspace | F6.22 (D-174) |
+| U-247 | Cartão recolhível no Pré-voo com mudanças, histórico e dois atalhos de áudio por alteração. | Workspace | F6.23 (D-174) |
+| U-248 | Em Resumo & Ata, ouvir os dois trechos e escolher entre mudança, decisões distintas e revisar depois. | Workspace | F6.24 (D-174) |
+| U-249 | Em Ações, filtros e contagens com acesso às falas e confirmação das propostas já existentes. | Workspace | F6.25 (D-174) |
+| U-250 | Em Perguntar à base, mostrar cobertura e lacunas junto à resposta e detalhes em Ver dados. | Workspace | F6.26 (D-174) |
+| U-251 | Em Resumo & Ata e antes de compartilhar, ouvir, corrigir, confirmar manualmente ou deixar pendente. | Workspace | F6.27 (D-174) |
+| U-252 | Em Atividade, painel local com filtros, denominadores, dados ausentes e acesso às reuniões de origem. | Workspace | F6.28 (D-174) |
+| U-253 | Em Resumo & Ata, abrir prévia local, retirar quadros, enviar só texto ou cancelar. | Workspace | F6.29 (D-174) |

@@ -1,27 +1,29 @@
-# Roadmap — o que vem pela frente
+# Roadmap do Listener Meet
 
-Quando ler: ao planejar a próxima entrega. O que já foi entregue está no `CHANGELOG.md`, e o contrato de cada feature,
-em `features/`. O estado de cada item está no `backlog.md`. Esforço em dias de foco é [chute]. Tamanho-alvo: 3 KB.
+Quando ler: ao planejar uma entrega. Tamanho-alvo: 4 KB. Estado em [backlog.md](backlog.md).
+Histórico em [CHANGELOG.md](../CHANGELOG.md), incluindo a migração para React e Tauri e a retirada do ao vivo.
 
-## Entregue
-F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (100 % Tauri v2 + React + serviço local após Lote W3, `D-155`) e
-F6.1 a F6.7 estão implementadas (versão `0.27.0`; legenda ao vivo, resumo parcial e sugestões ao vivo removidos por
-decisão do dono em `D-157`). Até a F5.15, os gates foram dados por cumpridos pelo uso real do app no Windows, sem os
-números (D-090). Da F5.16 em diante, o aceite de cada spec é conferido no uso, e o que falta está em "Verificar no
-Windows", no backlog.
+## Entregas aprovadas para Windows (D-174)
 
-## Próximas entregas
-| Fase | Entrega | Gate, medido em uso real | Esforço |
-| --- | --- | --- | --- |
-| Pacote 0.27.0 e verificação na máquina alvo | limpar `.venv` sem PySide6, rodar `cargo test` + `tauri_probe.py`, testar `--prepare-rag`, gerar pacote `--zip` após OK do dono e validar `--probe` + uso real (`backlog.md`) | `probe` (`pyside6_in_build: false`) e uso real | 1 d |
-| F7 Linux e macOS | adaptadores em `listener/platform/linux/` e `macos/` e empacotamento por sistema (CP15) | G7: testes de plataforma simulada nos 3 sistemas; 1 reunião real cada | sem estimativa |
+| Spec | Entrega | Resultado esperado |
+| --- | --- | --- |
+| [F6.20](features/F6.20-confianca-na-gravacao.md) | Confiança na gravação, no Pré-voo e no envio de telas | Garantir que a fonte, as pessoas, o mudo e o envio de imagens correspondam à escolha do usuário. |
+| [F6.21](features/F6.21-revisoes-da-ata.md) | Correções humanas na memória da reunião | Fazer uma decisão corrigida valer no próximo resumo, no briefing e nas buscas. |
+| [F6.22](features/F6.22-backup-verificavel.md) | Backup verificável | Criar uma cópia recuperável e conferir reuniões sem substituir a base ativa. |
+| [F6.23](features/F6.23-memoria-de-projetos.md) | Memória evolutiva de projetos | Entender o que mudou desde a reunião anterior, com acesso às falas. |
+| [F6.24](features/F6.24-contradicoes.md) | Mudanças e contradições entre decisões | Conferir se uma decisão anterior foi alterada e localizar as duas evidências. |
+| [F6.25](features/F6.25-radar-de-compromissos.md) | Radar de compromissos | Separar o que devo fazer do que espero dos outros e identificar pendências repetidas. |
+| [F6.26](features/F6.26-cobertura-da-busca.md) | Cobertura por pergunta | Saber quais reuniões estavam acessíveis no recorte de uma resposta. |
+| [F6.27](features/F6.27-revisao-da-ata.md) | Revisão inteligente da ata | Revisar os pontos com incerteza antes de compartilhar uma ata. |
+| [F6.28](features/F6.28-produtividade.md) | Painel pessoal de produtividade e qualidade | Consultar tempo, pendências, custo e correções por série, período e modelo. |
+| [F6.29](features/F6.29-previa-de-envio.md) | Prévia do envio à IA | Conferir e excluir quadros e verificar modalidade, modelo e estimativa antes do envio. |
 
-## Ideias avaliadas, sem spec
-- Saúde da captura: a morte da thread de trabalho marcar a reunião e avisar na ilha (hoje é dívida).
-- Batida de coração entre a casca e o serviço, para o serviço que trava sem sair. Só se o G6 mostrar o caso.
-- Refazer a sugestão das vozes pendentes também nas reuniões antigas quando uma pessoa ganha uma referência nova, e
-  apontar a referência de voz que parece confirmação errada, sem apagar nada. Só se o uso mostrar gente conhecida
-  caindo em pendente ou com o nome errado.
-- Tradução da interface: os textos são fixos em pt-BR; no Workspace, um dicionário próprio, sem dependência (CP15).
-- Correção da deriva de relógio entre os canais: hoje só é medida; vira spec se uma reunião mostrar mais de 100 ms por
-  hora no `--check` (P22).
+Os critérios mensuráveis estão no Aceite de cada spec. Corrigir primeiro envio de imagens, mudo, captura e convidados.
+Priorizar em seguida a consistência das revisões e a recuperação dos dados. Aplicar a divisão gradual de módulos
+grandes ao tocar a área. Para o pacote do Windows, seguir o [roteiro](features/F6-playbook-windows.md) com OK do dono.
+
+## Futuro
+
+- [F7](features/F7-linux-macos.md) adiada por decisão do dono. Sem desenvolvimento para Linux ou macOS nesta frente.
+- Monitorar travamento do serviço sem queda se o uso real mostrar o caso.
+- Avaliar tradução da interface e correção de deriva se passar de 100 ms por hora no diagnóstico (P22).

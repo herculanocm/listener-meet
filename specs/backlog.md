@@ -3,7 +3,7 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-12-14)
+## Estado (2026-12-26)
 - Versão 0.39.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
@@ -34,8 +34,8 @@ Tamanho-alvo: 12 KB.
   `0.27.0` (`D-157`), preservando o esquema SQLite (`CP3`); F7 é futuro.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.2+33991d0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
-  `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`). A `origin/main` recebeu
-  tudo até a `0.33.5` (`D-164`, fila paralela em prioridade `IDLE`, bootstrap completo em `gerar-exe.bat` com
+  `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`). Histórico de publicação até a versão
+  `0.33.5` (`D-164`, fila paralela em prioridade `IDLE`, bootstrap completo em `gerar-exe.bat` com
   `--locked` e `Cargo.lock` íntegro, atualização automática após confirmar vozes e atribuição/reidentificação direta na transcrição).
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
@@ -56,8 +56,8 @@ Tamanho-alvo: 12 KB.
    - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
      `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
      subida isolada sem `.venv`.
-2. **Próxima fase (`specs/roadmap.md`)**: `F7` (Linux e macOS — adaptadores em `listener/platform/linux/` e `macos/` e
-   empacotamento por sistema, `CP15`), após validar no uso real os itens pendentes em "Verificar no Windows" abaixo.
+2. D-174 (26/12). F6.20 a F6.29 aprovadas. Começar pela F6.20, seguir com revisões da ata e backup.
+   Ordem e critérios no [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
