@@ -201,3 +201,21 @@ def test_the_app_loopback_handle_runs_the_watch_between_start_and_stop(monkeypat
     assert fake.calls.count(("stop", 20)) == 1 and fake.calls.count(("stop", 22)) == 1 and outputs.alive() == 0
     h.stop()
     assert fake.calls.count(("stop", 20)) == 1
+
+
+@pytest.mark.parametrize("isolated", [True, False, None])
+def test_only_process_specific_taps_can_enter_mixer(isolated: bool | None) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from listener.platform.win32.app_loopback import _require_process_audio
+
+    native = SimpleNamespace(is_process_specific=lambda: isolated) if isolated is not None else None
+    tap = SimpleNamespace(_backend=SimpleNamespace(_native=native), close=Mock())
+    if isolated:
+        _require_process_audio(tap)
+        tap.close.assert_not_called()
+    else:
+        with pytest.raises(RuntimeError):
+            _require_process_audio(tap)
+        tap.close.assert_called_once()

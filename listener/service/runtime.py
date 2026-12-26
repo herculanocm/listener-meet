@@ -48,6 +48,7 @@ class ActiveSession:
     goal: str = ""
     mic_label: str = ""
     mute: RecordingMute = field(init=False)
+    failure_reported: bool = False
 
 
 class ServiceRuntime:
@@ -140,7 +141,7 @@ class ServiceRuntime:
             return {"state": str(st), "active": False, "lost_channels": [], "last_summary": last}
         return {
             "state": str(st), "active": True, **recording_setup.rec_fields(sess),
-            "title": sess.title, "source_label": sess.recorder.source.label,
+            "title": sess.title,
             **recording_setup.device_snapshot_fields(sess.recorder, sess.mic_label),
             "goal": sess.goal,
             **self.screen.snapshot(),
@@ -157,12 +158,6 @@ class ServiceRuntime:
         return devices_api.find_mic(self, device_id, allow_follow_none=allow_follow_none)
 
     # ---------------------------------------------------------------- gravação
-    def _build_record_config(self, payload: dict[str, Any]) -> tuple[AudioDevice | None, Any, str, str | None, Any]:
-        return recording_setup.build_record_config(self, payload)
-
-    def _create_session_meeting(self, payload: dict[str, Any], src: Any, lang: str, title: str | None) -> int:
-        return recording_setup.create_session_meeting(self, payload, src, lang, title)
-
     def _run_device_step(self, fn: Callable[[], Any]) -> Any:
         return self.device_queue.call(fn, timeout_s=ACTION_TIMEOUT_S, label="vida dos canais")
 
@@ -180,8 +175,8 @@ class ServiceRuntime:
                 raise ValueError("já existe uma gravação em andamento")
             if self.models.is_running:
                 self.models.cancel_prepare(PREPARE_INTERRUPTED)
-            _mic, src, lang, title, cfg = self._build_record_config(payload)
-            mid = self._create_session_meeting(payload, src, lang, title)
+            _mic, src, lang, title, cfg = recording_setup.build_record_config(self, payload)
+            mid = recording_setup.create_session_meeting(self, payload, src, lang, title)
             self.platform.keep_awake(True)
             try:
                 rec = Recorder(self.platform, self.store, mid, cfg, clock=getattr(self.platform, "clock", None))
@@ -270,11 +265,14 @@ class ServiceRuntime:
         self._stop_tick_loop()
         self.screen.stop()
         stats = sess.recorder.stop()
+        if stats["capture_failed"] and not sess.failure_reported:
+            self.bus.publish("toast", {"kind": "error", "text": "A captura de áudio foi interrompida."})
         self.screen.wait_closed()
         self._release_controls(sess.mute)
         job_id = queue_ops.enqueue_processing(self, sess.meeting_id, launch=False)
         summary = {"meeting_id": sess.meeting_id, "title": sess.title, "duration_ms": int(sess.recorder.elapsed() * 1000),
                    "markers": int(sess.recorder.markers), "job_id": job_id, "warnings": list(stats.get("warnings") or []),
+                   "capture_failed": stats["capture_failed"],
                    "has_llm_key": self.store.providers.active_with_key("llm") is not None}
         with self._lock:
             self._session = None
@@ -340,9 +338,12 @@ class ServiceRuntime:
             with self._lock:
                 sess = self._session
                 tick = recording_setup.rec_fields(sess) if sess is not None else None
-            if tick is None:
+            if tick is None or sess is None:
                 break
             self.bus.publish("recording.tick", tick)
+            if tick["capture_failed"] and not sess.failure_reported:
+                sess.failure_reported = True
+                self.bus.publish("toast", {"kind": "error", "text": tick["capture_warning"]})
             if time.monotonic() - lease_at >= 60.0:
                 self._write_lease()
                 lease_at = time.monotonic()

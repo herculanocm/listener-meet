@@ -23,6 +23,8 @@ function selectIslandState(s: RecordingState): IslandViewState {
     paused: Boolean(s.paused),
     muted: Boolean(s.muted),
     retry_unmute: Boolean(s.retry_unmute),
+    capture_failed: Boolean(s.capture_failed),
+    capture_warning: s.capture_warning || "",
     mute_warning: s.mute_warning || "",
     markers: s.markers || 0,
     screen_state: s.screen_state || "",
@@ -41,6 +43,7 @@ function selectIslandState(s: RecordingState): IslandViewState {
 function sameIslandState(a: IslandViewState, b: IslandViewState): boolean {
   return (
     a.state === b.state && a.active === b.active && a.paused === b.paused && a.muted === b.muted &&
+    a.capture_failed === b.capture_failed && a.capture_warning === b.capture_warning &&
     a.retry_unmute === b.retry_unmute && a.mute_warning === b.mute_warning &&
     a.markers === b.markers && a.screen_state === b.screen_state && a.screen_label === b.screen_label &&
     a.screen_monitor === b.screen_monitor && a.mic_device_id === b.mic_device_id && a.mic_label === b.mic_label &&
@@ -66,7 +69,7 @@ function IslandHeader({ rec, clockRef, screenActive }: {
 }) {
   const screenWarn = rec.screen_state === "lost" || rec.screen_state === "failing";
   const dotClass = rec.paused ? "bg-[var(--status-paused)]" : rec.active ? "bg-[var(--status-recording)]" : "bg-[var(--status-done)]";
-  const statusLabel = rec.state === "saving" ? "salvando…" : rec.paused ? "pausado" : rec.active ? "gravando" : "pronto";
+  const statusLabel = rec.state === "saving" ? "salvando…" : rec.capture_failed ? "interrompida" : rec.paused ? "pausado" : rec.active ? "gravando" : "pronto";
 
   return (
     <div data-tauri-drag-region className="flex cursor-grab items-center justify-between gap-2 active:cursor-grabbing">
@@ -372,6 +375,7 @@ export function RecordingIslandOverlay() {
         <IslandMeters micBarRef={micBarRef} meetBarRef={meetBarRef} muted={rec.muted} />
         <IslandControls rec={rec} panel={panel} screenActive={screenActive} onTogglePanel={togglePanel} onRunAction={act.runAction} />
         <IslandActionError error={act.actionError} onDismiss={act.clearError} />
+        {rec.capture_warning && <p role="alert" className="mt-2 text-xs text-[var(--danger-text)]">{rec.capture_warning}</p>}
         {rec.mute_warning && <p role="alert" className="mt-2 text-xs text-[var(--danger-text)]">{rec.mute_warning}</p>}
         <IslandDeviceAlert lostChannels={rec.lost_channels} />
         <IslandSubPanel

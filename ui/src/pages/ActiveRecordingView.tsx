@@ -40,6 +40,17 @@ function assertDeviceSwitchOk(res: DeviceSwitchResult, fallback: string): void {
   }
 }
 
+function ChannelProgress({ recording, channel }: { recording: RecordingState; channel: "L" | "R" }) {
+  const processed = recording.processed_ms?.[channel];
+  const saved = recording.persisted_ms?.[channel];
+  if (processed == null || saved == null) return null;
+  return (
+    <div className="mt-1 text-xs tabular-nums text-[var(--text-muted)]">
+      Processado até {formatSeconds(processed / 1000)} · Salvo até {formatSeconds(saved / 1000)}
+    </div>
+  );
+}
+
 function ChannelMeters({ recording }: { recording: RecordingState }) {
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -51,6 +62,7 @@ function ChannelMeters({ recording }: { recording: RecordingState }) {
           </Badge>
         </div>
         <LevelMeter value={recording.levels?.L || 0} height={8} />
+        <ChannelProgress recording={recording} channel="L" />
       </div>
       <div className="rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-app)] p-3">
         <div className="mb-1.5 flex items-center justify-between gap-2 text-xs leading-4">
@@ -58,6 +70,7 @@ function ChannelMeters({ recording }: { recording: RecordingState }) {
           <Badge tone={healthTone(recording.health?.R)}>{recording.health?.R || "ok"}</Badge>
         </div>
         <LevelMeter value={recording.levels?.R || 0} height={8} />
+        <ChannelProgress recording={recording} channel="R" />
       </div>
     </div>
   );
@@ -283,7 +296,7 @@ export function ActiveRecordingView({ recording, devices, onRecordingChange, onR
       <Card
         title="Gravação em andamento"
         subtitle={recording.title || `Reunião #${recording.meeting_id}`}
-        action={<Badge tone="danger" className="tabular-nums">Ao vivo · {formatSeconds(recording.elapsed_s)}</Badge>}
+        action={<Badge tone="danger" className="tabular-nums">{recording.capture_failed ? "Interrompida" : "Ao vivo"} · {formatSeconds(recording.elapsed_s)}</Badge>}
       >
         <div className="space-y-4">
           {errorState && <InlineError message={errorState.message} onRetry={errorState.retry} />}
@@ -292,6 +305,7 @@ export function ActiveRecordingView({ recording, devices, onRecordingChange, onR
               {recording.screen_alert}
             </div>
           )}
+          {recording.capture_warning && <p role="alert" className="text-sm text-[var(--danger-text)]">{recording.capture_warning}</p>}
           {recording.mute_warning && <p role="alert" className="text-sm text-[var(--danger-text)]">{recording.mute_warning}</p>}
           <ChannelMeters recording={recording} />
           <DeviceSwitchers

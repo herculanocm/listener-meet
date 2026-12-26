@@ -18,7 +18,7 @@ from .clock import Clock
 from .sinks import RecorderSink
 
 if TYPE_CHECKING:
-    from .recorder import CaptureSnapshot, ChannelState, SourceSpec, _Msg
+    from .recording_types import CaptureSnapshot, ChannelState, SourceSpec, _Msg
 
 log = get_logger("capture")
 
@@ -175,7 +175,7 @@ class ReopenMixin:
             return None
         self._fallback_pid = pid
         return replace(self.source, kind=SourceKind.APP, pid=pid, exe=exe, label=exe.removesuffix(".exe"), output_id="",
-                       fallback_exe="")
+                       fallback_exe="", system_fallback=False)
 
     def _check_fallback(self, now: float) -> None:
         """F5.9 (item 4, pergunta 1): a cada 5 s procura a raiz nova do app; achou, volta ao app com `source_change{back}`

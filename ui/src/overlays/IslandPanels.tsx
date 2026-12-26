@@ -9,6 +9,8 @@ export interface IslandViewState {
   active: boolean;
   paused: boolean;
   muted: boolean;
+  capture_failed: boolean;
+  capture_warning: string;
   mute_warning: string;
   retry_unmute: boolean;
   markers: number;

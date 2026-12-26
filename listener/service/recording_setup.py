@@ -80,11 +80,20 @@ def create_session_meeting(rt: ServiceRuntime, payload: dict[str, Any], src: Any
 
 def rec_fields(sess: ActiveSession) -> dict[str, Any]:
     rec = sess.recorder
+    snap = rec.snapshot
+    source = rec.source
+    warning = ""
+    if snap.worker_failed:
+        warning = "A captura de áudio parou. Encerre a gravação para manter os trechos salvos."
+    elif source.system_fallback and "R" not in snap.lost:
+        warning = "O áudio do aplicativo ficou indisponível. A saída agora inclui o sistema inteiro."
     return {
+        **snap.progress(), "capture_warning": warning, "source_kind": str(source.kind),
+        "source_pid": source.pid, "source_label": source.label,
         "meeting_id": sess.meeting_id, "elapsed_s": round(rec.elapsed(), 2),
         "levels": {k: round(float(v), 4) for k, v in rec.levels().items()},
         "health": {k: str(v) for k, v in rec.health().items()},
-        "lost_channels": sorted(rec.snapshot.lost),
+        "lost_channels": sorted(snap.lost),
         "paused": bool(rec.paused), "muted": sess.mute.confirmed is True,
         "mute_warning": sess.mute.warning, "retry_unmute": sess.mute.pending is False, "markers": int(rec.markers),
     }
