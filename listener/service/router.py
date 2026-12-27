@@ -266,14 +266,15 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
 
 
 def _dispatch_actions(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
+    from . import meetings_api, search_queue_api
+
     if not rest and method == "GET":
-        from . import search_queue_api
-
         return search_queue_api.list_open_actions(rt, query)
+    if rest == ["radar"] and method == "GET":
+        return search_queue_api.action_radar(rt, query)
     if len(rest) == 1 and method == "PATCH":
-        from . import meetings_api
-
-        return meetings_api.update_action(rt, _parse_int(rest[0]), body)
+        update = search_queue_api.update_radar if "awaiting" in body or "radar_version" in body else meetings_api.update_action
+        return update(rt, _parse_int(rest[0]), body)
     raise KeyError("rota de ações inválida")
 
 

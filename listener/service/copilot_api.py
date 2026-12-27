@@ -144,15 +144,20 @@ def accept_action_proposal(rt: ServiceRuntime, meeting_id: int, action_id: int, 
     from ..pipeline.action_reconcile import RESOLVED_STATUSES, pending_proposals
 
     _require_meeting(rt, meeting_id)
-    proposals = pending_proposals(rt.store, meeting_id)
-    proposal = next((p for p in proposals if int(p["action_id"]) == action_id), None)
-    if proposal is None:
-        raise KeyError(f"proposta para ação {action_id} não encontrada")
-    raw_status = str(body.get("status") or proposal.get("status") or ActionStatus.DONE).strip()
-    if raw_status not in RESOLVED_STATUSES:
-        raise ValueError("estado inválido para reconciliação")
-    action = rt.store.actions.get(action_id)
-    written = rt.store.actions.set_status(action_id, ActionStatus(raw_status))
+    with rt.store.transaction():
+        if "radar_version" in body:
+            from ..store.action_radar import check_proposal
+
+            check_proposal(rt.store, meeting_id, action_id, body["radar_version"], body.get("status", ""))
+        proposals = pending_proposals(rt.store, meeting_id)
+        proposal = next((p for p in proposals if int(p["action_id"]) == action_id), None)
+        if proposal is None:
+            raise KeyError(f"proposta para ação {action_id} não encontrada")
+        raw_status = str(body.get("status") or proposal.get("status") or ActionStatus.DONE).strip()
+        if raw_status not in RESOLVED_STATUSES:
+            raise ValueError("estado inválido para reconciliação")
+        action = rt.store.actions.get(action_id)
+        written = rt.store.actions.set_status(action_id, ActionStatus(raw_status))
     if written and action is not None:
         origin_mid = int(action["meeting_id"])
         rt.enqueue_index(origin_mid, "edit")

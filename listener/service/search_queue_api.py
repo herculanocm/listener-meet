@@ -77,6 +77,41 @@ def _index_coverage(rt: ServiceRuntime) -> dict[str, Any]:
     }
 
 
+def action_radar(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any]:
+    from ..store.action_radar import radar
+    from .meetings_list import PERIOD_DAYS, period_dates
+
+    def identifier(name: str) -> int | None:
+        raw = params.get(name)
+        if raw is None:
+            return None
+        if not raw.isdecimal() or not 0 < int(raw) < 2**63:
+            raise ValueError("Filtro do radar inválido.")
+        return int(raw)
+
+    if params.get("period", "all") not in (*PERIOD_DAYS, "all"):
+        raise ValueError("Período inválido.")
+    start, end = period_dates(params.get("period"))
+    return radar(rt.store, series_id=identifier("series_id"), person_id=identifier("person_id"), date_from=start, date_to=end)
+
+
+def update_radar(rt: ServiceRuntime, aid: int, body: dict[str, Any]) -> dict[str, Any]:
+    from ..store.action_radar import update
+
+    version = body.get("radar_version")
+    if not isinstance(version, str) or not version:
+        raise ValueError("Informe a versão da ação.")
+    if set(body) == {"radar_version", "awaiting"} and type(body["awaiting"]) is bool:
+        mid = update(rt.store, aid, version, body["awaiting"])
+    elif set(body) == {"radar_version", "status"} and body["status"] == "feita":
+        mid = update(rt.store, aid, version, None)
+        rt.enqueue_index(mid, "edit")
+    else:
+        raise ValueError("Escolha aguardar uma entrega ou concluir a ação.")
+    rt.bus.publish("meetings.changed", {"meeting_id": mid})
+    return {"id": aid, "ok": True}
+
+
 def list_open_actions(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any]:
     from .meetings_api import is_overdue, period_dates
 

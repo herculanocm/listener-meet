@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..config.language import meeting_language, output_code
@@ -326,12 +326,10 @@ def update_action(rt: ServiceRuntime, action_id: int, body: dict[str, Any]) -> d
 
 
 def is_overdue(due: str | None) -> bool:
-    if not due:
-        return False
-    try:
-        return date.fromisoformat(due[:10]) < datetime.now().astimezone().date()
-    except ValueError:
-        return False
+    from ..store.action_radar import valid_date
+
+    day = valid_date(due)
+    return bool(day and day < datetime.now(UTC).astimezone().date().isoformat())
 
 
 def _parse_json(raw: Any, fallback: Any) -> Any:
