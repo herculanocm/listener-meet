@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { MinutesReviewItem, SummaryDoc } from "../../api/types";
+import { MinutesChecks } from "../../components/MinutesChecks";
 import { Button } from "../../components/Primitives";
 
 export function useMinutesEditor(meetingId: number, server?: SummaryDoc) {
@@ -52,10 +53,11 @@ const field = "w-full rounded border border-[var(--border)] bg-[var(--bg-app)] p
 function ReviewRow({ item, original, change }: {
   item: MinutesReviewItem; original: MinutesReviewItem; change: (next: MinutesReviewItem) => void;
 }) {
-  const label = item.key.startsWith("actions:") ? "Ação" : item.key.startsWith("decisions:") ? "Decisão" : "Pendência";
+  const names: Record<string, string> = { actions: "Ação", decisions: "Decisão", highlights: "Destaque", next_steps: "Próximo passo" };
+  const label = names[item.key.split(":")[0]] ?? "Pendência";
   const edit = (patch: Partial<MinutesReviewItem>) => change({ ...item, ...patch, confirmed: false });
   return (
-    <div className="space-y-2 border-t border-[var(--border)] pt-2">
+    <div data-item-key={item.key} className="space-y-2 border-t border-[var(--border)] pt-2">
       <p className="break-words text-[var(--text-muted)]">{[label, original.text, original.owner, original.due].filter(Boolean).join(" · ")}</p>
       <input className={field} aria-label={label} value={item.text} onChange={(e) => edit({ text: e.target.value })} />
       {item.owner !== undefined && (
@@ -72,9 +74,20 @@ function ReviewRow({ item, original, change }: {
   );
 }
 
-export function MinutesReview({ editor }: { editor: Editor }) {
+export function MinutesReview({ editor, mid, onVoice, reveal }: { editor: Editor; reveal: number; mid: number; onVoice: (id: number) => void }) {
   const { server, base, items, setItems } = editor;
-  if (!base && !server?.pending_review) return null;
+  const correct = (key: string) => {
+    editor.startEdit();
+    setItems(server?.items ?? []);
+    requestAnimationFrame(() => {
+      const row = Array.from(document.querySelectorAll<HTMLElement>("[data-item-key]")).find((el) => el.dataset.itemKey === key);
+      row?.querySelector("input")?.focus();
+    });
+  };
+  if (!base && !server?.pending_review) {
+    return server?.version ? <MinutesChecks key={`${mid}-${server.version}`} mid={mid} version={server.version}
+      onCorrect={correct} onVoice={onVoice} reveal={reveal} /> : null;
+  }
   const originals = base?.items ?? [];
   return (
     <fieldset disabled={editor.saving} className="min-w-0 space-y-3 rounded-lg border border-[var(--border)] p-3 text-xs leading-5">

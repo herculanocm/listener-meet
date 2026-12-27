@@ -177,7 +177,7 @@ def _seed_radar(store: Store, mids: list[int], me: int) -> None:
 
 def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, total_segments: int = 90_000,
                   pending_jobs: int = 0, pause_queue: bool = False, recording_meetings: int = 0,
-                  series_change: bool = False, radar: bool = False) -> dict[str, Any]:
+                  series_change: bool = False, radar: bool = False, checks: bool = False) -> dict[str, Any]:
     """Popula o banco em `db_dir` pelas APIs de `Store` (F6.3, Aceite; F6.4, C3; F6.5, critério 8)."""
     statuses = (MeetingStatus.PROCESSED, MeetingStatus.REVIEWED, MeetingStatus.PROCESSED, MeetingStatus.RECORDED,
                 MeetingStatus.INTERRUPTED)
@@ -216,6 +216,8 @@ def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, tot
             _seed_change(store, mids)
         if radar:
             _seed_radar(store, mids, me_id)
+        if checks:
+            _seed_checks(store, mids)
         recording_ids = _seed_recording_meetings(store, recording_meetings)
         if pause_queue:
             store.set_setting("pipeline.paused_manual", "1")
@@ -248,6 +250,31 @@ def _seed_coverage(store: Store) -> None:
                        citations=[{"meeting_id": 1, "alias": "R1", "t_ms": None}])
 
 
+def _seed_checks(store: Store, mids: list[int]) -> None:
+    """F6.27. Uma origem, dez atas com alertas e as cinco categorias na segunda reunião."""
+    from listener.store import series_changes
+
+    series = store.series.create("Revisão")
+    for day, mid in enumerate(mids, 1):
+        store.core.execute("UPDATE meetings SET started_at=? WHERE id=?", (f"2026-02-{day:02}T08:00:00Z", mid))
+        if day <= 2:
+            store.meetings.set_series(mid, series)
+        job = store.segments.current_job_id(mid)
+        first, _, third = store.segments.list_segments_light(mid, job)[:3]
+        decision = "Publicar" if day == 1 else "Adiar"
+        data = {"decisions": [{"text": decision, "segment_ids": [first["id"]]}],
+                "open_points": [{"text": "Conferir", "segment_ids": [third["id"]]}],
+                "next_steps": [{"text": "Telefonar", "segment_ids": []}]}
+        text = f"- {decision} [00:00]\n- Conferir [00:10]\n- Telefonar _(sem evidência)_\n- Agendar"
+        sid = store.summaries.insert(SummaryInsert(mid, SummaryKind.MINUTES, json.dumps(data), text, "fake", "x", "1", job, None, "pt"))
+        store.actions.insert_many([ActionInsert(mid, sid, "Agendar", "Equipe", None, None, 0, first["id"], job)])
+        if day == 2:
+            _seed_audio(store, mid, 1)
+            sent = series_changes.candidates(store, mid)
+            proposal = {"candidate_id": 1, "current_index": 0, "kind": "decision", "segment_id": first["id"]}
+            series_changes.record(store, mid, sent, [proposal], {})
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Gera banco fictício para sondas da F6.3")
     ap.add_argument("--db", required=True, help="Pasta do banco SQLite")
@@ -260,7 +287,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--series-change", action="store_true", help="Incluir um par de prazos para revisão (F6.24)")
     ap.add_argument("--radar", action="store_true", help="Preparar o radar de compromissos (F6.25)")
     ap.add_argument("--coverage", action="store_true", help="Preparar respostas históricas da busca (F6.26)")
+    ap.add_argument("--checks", action="store_true", help="Preparar alertas da ata (F6.27)")
     args = ap.parse_args(argv)
+    if args.checks and args.meetings != 11:
+        ap.error("A revisão de atas usa onze reuniões.")
     if args.radar and (args.meetings != 5 or args.series_change):
         ap.error("A sonda de radar usa cinco reuniões e não combina com --series-change")
     if args.series_change and args.meetings < 3:
@@ -272,12 +302,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     summary = seed_database(
         Path(args.db),
-        meetings=args.meetings,
+        meetings=args.meetings, total_segments=132 if args.checks else 90_000,
         audio_min=args.audio_min,
         pending_jobs=args.pending_jobs,
         pause_queue=args.pause_queue,
         recording_meetings=args.recording_meetings,
-        series_change=args.series_change, radar=args.radar,
+        series_change=args.series_change, radar=args.radar, checks=args.checks,
     )
     if args.coverage:
         with Store(Path(args.db)) as store:

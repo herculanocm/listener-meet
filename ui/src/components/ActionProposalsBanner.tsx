@@ -24,6 +24,7 @@ function ProposalRow({ proposal: p, disabled, onAccept, onIgnore, onSeek }: Prop
           {meta && <span className="ml-1.5 text-xs font-normal text-[var(--text-muted)]">({meta})</span>}
         </div>
         <p className="m-0 text-xs text-[var(--text-secondary)]">{p.reason}</p>
+        {!p.segments?.length && <p className="text-xs text-[var(--warning)]">Sem evidência válida. A confirmação será manual.</p>}
         {p.segments && p.segments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 pt-0.5">
             {p.segments.map((seg) => (

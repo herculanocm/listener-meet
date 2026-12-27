@@ -163,6 +163,16 @@ interface MeetingLoadedShellProps {
 function useMeetingShellState(meetingId: number, hasScreen: boolean) {
   const [leftTab, setLeftTab] = useState<MeetingLeftTab>("doc");
   const [rightTab, setRightTab] = useState<"transcript" | "chat" | "markers">("transcript");
+  const reviewRef = useRef<HTMLDivElement>(null);
+  const [reveal, setReveal] = useState(0);
+  const openChecks = () => {
+    setLeftTab("doc");
+    setReveal((n) => n + 1);
+    requestAnimationFrame(() => {
+      reviewRef.current?.scrollIntoView({ block: "nearest" });
+      reviewRef.current?.querySelector<HTMLElement>("summary, input, button")?.focus();
+    });
+  };
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewFocus, setReviewFocus] = useState<ReviewFocusState | null>(null);
   const [enrollDraft, setEnrollDraft] = useState<EnrollDraft | null>(null);
@@ -177,7 +187,7 @@ function useMeetingShellState(meetingId: number, hasScreen: boolean) {
   }, []);
   const closeReview = useCallback(() => { setReviewOpen(false); setReviewFocus(null); }, []);
   return {
-    leftTab, setLeftTab, rightTab, setRightTab, reviewOpen, setReviewOpen, reviewFocus,
+    leftTab, setLeftTab, reviewRef, reveal, openChecks, rightTab, setRightTab, reviewOpen, setReviewOpen, reviewFocus,
     openReviewForCluster, closeReview, enrollDraft, setEnrollDraft, clipDraft, setClipDraft,
     confirmDeleteOpen, setConfirmDeleteOpen, deleting, setDeleting,
   };
@@ -198,15 +208,14 @@ function MeetingDeleteModal({
   );
 }
 
-function MeetingLoadedShell(p: MeetingLoadedShellProps) {
+function MeetingDocument({ p, st }: { p: MeetingLoadedShellProps; st: ReturnType<typeof useMeetingShellState> }) {
   const detail = p.data.detail!;
-  const st = useMeetingShellState(p.meetingId, detail.has_screen);
-  const reviewableClusterIds = useMemo(() => new Set(p.data.reviewItems.map((i) => i.cluster_id)), [p.data.reviewItems]);
-  const leftPane = (
+  return (
     <MeetingDocPanel
       meetingId={p.meetingId} playbackRate={p.playbackRate} leftTab={st.leftTab} onTabChange={st.setLeftTab} detail={detail}
       transcriptCount={p.data.transcript.length} timeline={p.data.timeline} speakerColors={p.data.speakerColors}
-      reviewPanel={<MinutesReview editor={p.minutes} />}
+      reviewPanel={<div ref={st.reviewRef} className="empty:hidden"><MinutesReview mid={p.meetingId} editor={p.minutes} reveal={st.reveal}
+        onVoice={(id) => st.openReviewForCluster(id, true)} /></div>}
       editingMinutes={p.minutes.editing} minutesDraft={p.minutes.draft} onStartEdit={p.minutes.startEdit}
       onCancelEdit={() => { p.minutes.cancelEdit(); p.onClearError(); }} onChangeMinutesDraft={p.minutes.changeDraft} onSaveMinutes={() => void p.saveMinutes()}
       onRequestGen={(sp, opts) => void p.crud.requestGen(sp, opts)} onKickQueue={() => void p.kickQueue()}
@@ -214,6 +223,13 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
       onIgnoreProposal={p.inter.ignoreProposal} onSetActionStatus={(id, s) => void p.inter.setActionStatus(id, s)} onSeek={p.seek} onFlash={p.flash}
     />
   );
+}
+
+function MeetingLoadedShell(p: MeetingLoadedShellProps) {
+  const detail = p.data.detail!;
+  const st = useMeetingShellState(p.meetingId, detail.has_screen);
+  const reviewableClusterIds = useMemo(() => new Set(p.data.reviewItems.map((i) => i.cluster_id)), [p.data.reviewItems]);
+  const leftPane = <MeetingDocument p={p} st={st} />;
   const rightPane = (
     <MeetingRightPane
       rightTab={st.rightTab} transcriptMode={p.transcriptMode} data={p.data} chatBusy={p.inter.chatBusy} reviewableClusterIds={reviewableClusterIds}
@@ -225,6 +241,13 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
     <div ref={p.onRootEl} className="flex h-full min-w-0 flex-col overflow-hidden">
       <MeetingHeader
         meetingId={p.meetingId} detail={detail} series={p.series} isCompact={p.isCompact} reviewOpen={st.reviewOpen} toast={p.toast}
+        onReviewMinutes={() => {
+          if (!p.minutes.editing && p.minutes.server?.pending_review) {
+            p.minutes.startEdit();
+            p.minutes.setItems(p.minutes.server.items ?? []);
+          }
+          st.openChecks();
+        }} editing={p.minutes.editing}
         onBack={p.onBack} onToggleReview={() => st.setReviewOpen((v) => !v)} onOpenReview={() => st.setReviewOpen(true)}
         onFlash={p.flash} onSaveTitle={p.crud.saveTitle} onSaveSeries={(sid) => void p.crud.saveSeries(sid)} onSaveLanguage={(lang) => void p.crud.saveLanguage(lang)}
         onOpenEnroll={(startSec) => st.setEnrollDraft({ startSec, endSec: startSec + 5, channel: "R" })}

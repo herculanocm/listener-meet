@@ -3,6 +3,8 @@ import { AlertTriangle, ChevronDown, Download, Film, FileText, Music, X } from "
 import { api, authMediaUrl, subscribeEvents } from "../api/client";
 import type { ExportOptions, ExportProgressState } from "../api/types";
 import { classifyMeetingsChanged } from "../lib/meetingEvents";
+import { checksPath, type Checks } from "./MinutesChecks";
+import { MinutesExportReview } from "./MinutesExportReview";
 import { plural } from "../lib/format";
 import { Button, InlineError } from "./Primitives";
 
@@ -130,8 +132,10 @@ function ExportRunningPill({ job, onCancel }: { job: ExportProgressState; onCanc
   );
 }
 
-async function runDocExport(meetingId: number, format: "md" | "minutes_md" | "transcript_txt" | "docx"): Promise<string> {
-  const res = await api.post<{ filename: string; mime: string; content?: string; content_b64?: string }>(`/api/meetings/${meetingId}/export`, { format });
+type DocFormat = "md" | "minutes_md" | "transcript_txt" | "docx";
+
+async function runDocExport(meetingId: number, format: DocFormat, version?: string): Promise<string> {
+  const res = await api.post<{ filename: string; mime: string; content?: string; content_b64?: string }>(`/api/meetings/${meetingId}/export`, { format, review_version: version });
   const bytes = res.content_b64 ? Uint8Array.from(atob(res.content_b64), (c) => c.charCodeAt(0)) : (res.content ?? "");
   const url = URL.createObjectURL(new Blob([bytes], { type: res.mime }));
   triggerDownloadUrl(url, res.filename);
@@ -140,25 +144,57 @@ async function runDocExport(meetingId: number, format: "md" | "minutes_md" | "tr
 }
 
 interface MeetingExportMenuProps {
+  editing: boolean;
+  onReviewMinutes: () => void;
   meetingId: number;
   onOpenReview: () => void;
   onFlash: (msg: string) => void;
 }
 
+function useDocumentExport({ meetingId, editing, onFlash, onReviewMinutes }: MeetingExportMenuProps) {
+  const [preview, setPreview] = useState<{ format: DocFormat; report: Checks | null }>();
+  const [busy, setBusy] = useState(false);
+  const ctrl = useRef<AbortController | null>(null);
+  useEffect(() => () => ctrl.current?.abort(), []);
+  const download = async (format: DocFormat, version?: string) => {
+    setPreview(undefined);
+    setBusy(true);
+    try { onFlash(await runDocExport(meetingId, format, version)); }
+    catch (e) { onFlash(e instanceof Error ? e.message : "Falha ao exportar"); }
+    finally { setBusy(false); }
+  };
+  const prepare = async (format: DocFormat) => {
+    if (format === "transcript_txt") return download(format);
+    const request = new AbortController();
+    ctrl.current = request;
+    setBusy(true);
+    try {
+      const report = await api.get<Checks>(checksPath(meetingId), { signal: request.signal });
+      if (request.signal.aborted) return;
+      if (editing || report.pending_review || report.alerts.some((a) => !a.confirmed)) setPreview({ format, report });
+      else await download(format, report.version);
+    } catch {
+      if (!request.signal.aborted) setPreview({ format, report: null });
+    } finally { setBusy(false); }
+  };
+  const dialog = preview && (
+    <MinutesExportReview report={preview.report} editing={editing} cancel={() => setPreview(undefined)}
+      review={() => { setPreview(undefined); onReviewMinutes(); }}
+      proceed={() => void download(preview.format, preview.report?.version)} />
+  );
+  return { prepare, dialog, busy };
+}
+
 // Menu de exportação de documentos, áudio e vídeo (F6.3, 1G, U-214)
-export function MeetingExportMenu({ meetingId, onOpenReview, onFlash }: MeetingExportMenuProps) {
+export function MeetingExportMenu(props: MeetingExportMenuProps) {
+  const { meetingId, onOpenReview, onFlash } = props;
+  const docs = useDocumentExport(props);
   const [open, setOpen] = useState(false);
   const [preferLlm, setPreferLlm] = useState(true);
   const [withTrack, setWithTrack] = useState(true);
   const [withScreen, setWithScreen] = useState(true);
   const { opts, optsErr, job, setJob, loadOptions } = useExportState(meetingId, onFlash);
   const running = job?.state === "running";
-
-  const exportDoc = async (format: "md" | "minutes_md" | "transcript_txt" | "docx") => {
-    setOpen(false);
-    try { onFlash(await runDocExport(meetingId, format)); }
-    catch (e) { onFlash(e instanceof Error ? e.message : "Falha ao exportar"); }
-  };
 
   const startMedia = async (kind: "audio" | "video", format?: string) => {
     setOpen(false);
@@ -172,14 +208,15 @@ export function MeetingExportMenu({ meetingId, onOpenReview, onFlash }: MeetingE
 
   return (
     <div className="relative flex items-center gap-2">
+      {docs.dialog}
       {running && job && <ExportRunningPill job={job} onCancel={() => api.post(`/api/exports/${job.export_id}/cancel`).catch((e) => onFlash(e instanceof Error ? e.message : "Falha ao cancelar"))} />}
-      <Button size="sm" onClick={() => { if (!open) loadOptions(); setOpen((v) => !v); }}>
+      <Button size="sm" disabled={docs.busy} onClick={() => { if (!open) loadOptions(); setOpen((v) => !v); }}>
         <Download className="h-4 w-4" /> Exportar <ChevronDown className="h-4 w-4" />
       </Button>
       {open && (
         <div className="absolute right-0 top-10 z-40 w-72 space-y-2 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--bg-elevated)] p-2 text-xs shadow-[var(--shadow-md)]">
           {optsErr && <InlineError message={optsErr} onRetry={loadOptions} />}
-          <DocExportSection docxAvailable={opts ? opts.docx_available : true} onExportDoc={exportDoc} />
+          <DocExportSection docxAvailable={opts ? opts.docx_available : true} onExportDoc={(format) => { setOpen(false); void docs.prepare(format); }} />
           {opts && (
             <div className="space-y-1 border-t border-[var(--border)] pt-1.5">
               <div className="px-2 py-0.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">Áudio</div>
