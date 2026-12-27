@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Activity, DollarSign, Pause, Play, RefreshCw, RotateCcw, XCircle } from "lucide-react";
 import { api, onEvent } from "../api/client";
 import type { CostsSnapshot, QueueJob, QueueSnapshot } from "../api/types";
@@ -280,21 +280,40 @@ async function execQueueOp(
 }
 
 // Atividade, Fila & Custos sem polling de 3 s, reagindo a queue.changed e queue.progress em memória (F6.3, 1J.1, U-213, U-214)
-export function ActivityPage({
-  queue,
-  onOpenMeeting,
-  onRefresh,
-}: {
+interface ActivityProps {
   queue: QueueSnapshot;
   onOpenMeeting: (meetingId: number) => void;
   onRefresh: () => void;
-}) {
+}
+
+const ProductivityPanel = lazy(() => import("./ProductivityPanel"));
+
+export function ActivityPage(props: ActivityProps) {
+  const [personal, setPersonal] = useState(false);
+  return (
+    <div className="mx-auto w-full max-w-[1200px] space-y-4 p-4">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Atividade">
+        <Button variant={personal ? "secondary" : "primary"} aria-pressed={!personal} onClick={() => setPersonal(false)}>
+          Fila e custos
+        </Button>
+        <Button variant={personal ? "primary" : "secondary"} aria-pressed={personal} onClick={() => setPersonal(true)}>
+          Produtividade
+        </Button>
+      </div>
+      {personal ? (
+        <Suspense fallback={<Skeleton lines={4} />}><ProductivityPanel open={props.onOpenMeeting} /></Suspense>
+      ) : <QueueView {...props} />}
+    </div>
+  );
+}
+
+function QueueView({ queue, onOpenMeeting, onRefresh }: ActivityProps) {
   const [actionError, setActionError] = useState("");
   const st = useActivityData(queue);
   const op = (fn: () => Promise<unknown>, msg: string) => void execQueueOp(fn, msg, onRefresh, setActionError);
 
   return (
-    <div className="mx-auto w-full max-w-[1200px] space-y-4 p-4">
+    <div className="space-y-4">
       <ActivityHeader
         pausedManual={st.queue.paused_manual}
         onKick={() => op(() => api.post("/api/queue/kick"), "Erro ao iniciar fila")}

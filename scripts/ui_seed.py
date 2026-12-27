@@ -19,7 +19,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from listener.capture.audio import encode_flac  # noqa: E402
-from listener.model import (ActionStatus, Attribution, ClusterStatus, JobStatus, MeetingStatus,  # noqa: E402
+from listener.model import (ActionStatus, Attribution, ClusterStatus, JobKind, JobStatus, MeetingStatus,  # noqa: E402
                             SegmentSource, SummaryKind)
 from listener.store import Store  # noqa: E402
 from listener.store.actions import ActionInsert  # noqa: E402
@@ -175,9 +175,32 @@ def _seed_radar(store: Store, mids: list[int], me: int) -> None:
                                    for label, owner in (("Agendar", me), ("Conferir", None))])
 
 
+def _seed_productivity(store: Store, mids: list[int]) -> None:
+    """F6.28. Custos conhecidos e ausentes, dois modelos e uma reunião reprocessada."""
+    for mid, model, cost in ((mids[0], "gemini-fake", 0.25), (mids[2], "gemini-fake", None), (mids[4], "outro", 0)):
+        store.core.insert("INSERT INTO llm_calls(meeting_id,task,provider,model,cost_usd,status,created_at) VALUES(?,?,?,?,?,?,?)",
+                          (mid, "minutes", "gemini", model, cost, "ok", datetime.now(UTC).isoformat()))
+    mid = mids[4]
+    job = store.jobs.enqueue(mid, JobKind.REPROCESS)
+    store.jobs.finish(job, JobStatus.DONE)
+    store.summaries.insert(SummaryInsert(mid, SummaryKind.MINUTES, '{"decisions":[]}', "Ata", "gemini", "outro", "1", job, None, "pt"))
+
+
+def _seed_variants(store: Store, mids: list[int], me_id: int, *, series_change: bool, radar: bool, checks: bool, productivity: bool) -> None:
+    if series_change:
+        _seed_change(store, mids)
+    if radar or productivity:
+        _seed_radar(store, mids, me_id)
+    if productivity:
+        _seed_productivity(store, mids)
+    if checks:
+        _seed_checks(store, mids)
+
+
 def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, total_segments: int = 90_000,
                   pending_jobs: int = 0, pause_queue: bool = False, recording_meetings: int = 0,
-                  series_change: bool = False, radar: bool = False, checks: bool = False) -> dict[str, Any]:
+                  series_change: bool = False, radar: bool = False, checks: bool = False,
+                  productivity: bool = False) -> dict[str, Any]:
     """Popula o banco em `db_dir` pelas APIs de `Store` (F6.3, Aceite; F6.4, C3; F6.5, critério 8)."""
     statuses = (MeetingStatus.PROCESSED, MeetingStatus.REVIEWED, MeetingStatus.PROCESSED, MeetingStatus.RECORDED,
                 MeetingStatus.INTERRUPTED)
@@ -212,12 +235,7 @@ def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, tot
             )
             _seed_artifacts(store, mid, jid, p1, idx)
             mids.append(mid)
-        if series_change:
-            _seed_change(store, mids)
-        if radar:
-            _seed_radar(store, mids, me_id)
-        if checks:
-            _seed_checks(store, mids)
+        _seed_variants(store, mids, me_id, series_change=series_change, radar=radar, checks=checks, productivity=productivity)
         recording_ids = _seed_recording_meetings(store, recording_meetings)
         if pause_queue:
             store.set_setting("pipeline.paused_manual", "1")
@@ -288,10 +306,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--radar", action="store_true", help="Preparar o radar de compromissos (F6.25)")
     ap.add_argument("--coverage", action="store_true", help="Preparar respostas históricas da busca (F6.26)")
     ap.add_argument("--checks", action="store_true", help="Preparar alertas da ata (F6.27)")
+    ap.add_argument("--productivity", action="store_true", help="Preparar o painel de produtividade (F6.28)")
     args = ap.parse_args(argv)
     if args.checks and args.meetings != 11:
         ap.error("A revisão de atas usa onze reuniões.")
-    if args.radar and (args.meetings != 5 or args.series_change):
+    if (args.radar or args.productivity) and (args.meetings != 5 or args.series_change):
         ap.error("A sonda de radar usa cinco reuniões e não combina com --series-change")
     if args.series_change and args.meetings < 3:
         ap.error("A revisão exige pelo menos três reuniões")
@@ -307,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
         pending_jobs=args.pending_jobs,
         pause_queue=args.pause_queue,
         recording_meetings=args.recording_meetings,
-        series_change=args.series_change, radar=args.radar, checks=args.checks,
+        series_change=args.series_change, radar=args.radar, checks=args.checks, productivity=args.productivity,
     )
     if args.coverage:
         with Store(Path(args.db)) as store:
