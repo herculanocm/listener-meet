@@ -324,6 +324,7 @@ export function MeetingDocPanel(props: {
   leftTab: MeetingLeftTab; onTabChange: (tab: MeetingLeftTab) => void;
   detail: MeetingDetail; transcriptCount: number; timeline: TimelineData | null;
   speakerColors: Map<string, string>;
+  reviewPanel: React.ReactNode;
   editingMinutes: boolean; minutesDraft: string; onStartEdit: () => void; onCancelEdit: () => void;
   onChangeMinutesDraft: (text: string) => void; onSaveMinutes: () => void;
   onRequestGen: RequestGenFn; onKickQueue: () => void; onOpenReview?: () => void;
@@ -354,6 +355,7 @@ export function MeetingDocPanel(props: {
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
+          {props.leftTab === "doc" && props.reviewPanel}
           {props.leftTab === "doc" && (
             <MeetingDocBody
               detail={props.detail} transcriptCount={props.transcriptCount} editingMinutes={props.editingMinutes}

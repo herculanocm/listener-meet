@@ -49,6 +49,12 @@ function BriefingDetails({ briefing, onSuggestGoal }: { briefing: PreMeetingBrie
   return (
     <div className="space-y-2.5 border-t border-[var(--border)] px-3 py-2.5 text-xs leading-4">
       <BriefingActionsList actions={actions} />
+      {briefing.edited_minutes?.map((item, index) => (
+        <details key={index}>
+          <summary className="cursor-pointer">Ata editada · {item.meeting_title}</summary>
+          <p className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words">{item.text}</p>
+        </details>
+      ))}
       {extras.length > 0 && (
         <div className="space-y-1 text-[var(--text-secondary)]">
           {extras.map((item, idx) => (

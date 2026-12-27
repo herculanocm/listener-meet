@@ -18,7 +18,19 @@ export interface MeetingItem {
   series_name?: string | null;
 }
 
+export interface MinutesReviewItem {
+  key: string;
+  text: string;
+  owner?: string;
+  due?: string;
+  segment_ids: number[];
+  confirmed?: boolean;
+}
+
 export interface SummaryDoc {
+  version?: string;
+  pending_review?: boolean;
+  items?: MinutesReviewItem[];
   id: number;
   kind: string;
   text: string;
