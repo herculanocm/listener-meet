@@ -72,7 +72,12 @@ conferidas contra um banco novo na v16.
   (troca atômica dos clusters e segments do job anterior no último passo, com as decisões humanas transportadas por
   cosseno); excluir reunião (tudo dela em cascata, áudio, tela e legendas inclusive; os perfis de voz ficam; D-063);
   apagar pessoa (o perfil e os vetores de voz dela); e "Apagar a tela desta reunião" (só os pedaços da tela, F5.27).
-- `revisions` registra toda edição humana.
+- `revisions` registra toda edição humana. Na F6.21 (D-177), o campo `minutes_items` da entidade `summary`
+  registra decisões, pendências e ações confirmadas com suas referências de origem. `minutes_source` nos
+  resumos registra a versão da ata usada. A versão combina o ID da ata, a última revisão do texto ou dos
+  itens e a última revisão de texto, responsável ou prazo das ações. A edição livre posterior à confirmação
+  suspende o uso dos itens no briefing até nova revisão. A F6.22 verifica o conjunto em leitura (D-178).
+  Ambas usam o esquema v16.
 - `*.db` nunca no git nem em pasta sincronizada.
 - As chaves de API ficam em `providers.api_key`, nunca em `config_json`, em log ou em mensagem de erro (CP10).
 - `events.data` passa pelo `json_default` (numpy e datas; o resto é erro).

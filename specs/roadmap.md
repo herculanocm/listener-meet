@@ -7,8 +7,6 @@ Histórico em [CHANGELOG.md](../CHANGELOG.md), incluindo a migração para React
 
 | Spec | Entrega | Resultado esperado |
 | --- | --- | --- |
-| [F6.21](features/F6.21-revisoes-da-ata.md) | Correções humanas na memória da reunião | Fazer uma decisão corrigida valer no próximo resumo, no briefing e nas buscas. |
-| [F6.22](features/F6.22-backup-verificavel.md) | Backup verificável | Criar uma cópia recuperável e conferir reuniões sem substituir a base ativa. |
 | [F6.23](features/F6.23-memoria-de-projetos.md) | Memória evolutiva de projetos | Entender o que mudou desde a reunião anterior, com acesso às falas. |
 | [F6.24](features/F6.24-contradicoes.md) | Mudanças e contradições entre decisões | Conferir se uma decisão anterior foi alterada e localizar as duas evidências. |
 | [F6.25](features/F6.25-radar-de-compromissos.md) | Radar de compromissos | Separar o que devo fazer do que espero dos outros e identificar pendências repetidas. |
@@ -17,9 +15,8 @@ Histórico em [CHANGELOG.md](../CHANGELOG.md), incluindo a migração para React
 | [F6.28](features/F6.28-produtividade.md) | Painel pessoal de produtividade e qualidade | Consultar tempo, pendências, custo e correções por série, período e modelo. |
 | [F6.29](features/F6.29-previa-de-envio.md) | Prévia do envio à IA | Conferir e excluir quadros e verificar modalidade, modelo e estimativa antes do envio. |
 
-Os critérios mensuráveis estão no Aceite de cada spec. Priorizar a consistência das revisões e a
-recuperação dos dados. Aplicar a divisão gradual de módulos
-grandes ao tocar a área. Para o pacote do Windows, seguir o [roteiro](features/F6-playbook-windows.md) com OK do dono.
+Os critérios mensuráveis estão no Aceite de cada spec. Começar pela memória de projetos.
+Aplicar a divisão gradual de módulos grandes ao tocar a área. Para o pacote do Windows, seguir o [roteiro](features/F6-playbook-windows.md) com OK do dono.
 
 ## Futuro
 

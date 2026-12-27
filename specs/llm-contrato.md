@@ -83,8 +83,10 @@ famílias antigas, o `budget_tokens`.
   `data_json["_template"]` (o modelo `padrao` sem customização mantém `minutes/2.2` byte a byte).
 - `minutes_memo` (F6.2, classe rápida, `minutes_memo/1.0`): `{memo}` (até 600 caracteres sobre preferências de estilo,
   estrutura e tom das atas, ações e títulos, a partir de edições humanas recentes).
-- `executive` (texto até 1500 caracteres) e `pre_summary` (até 600) recebem a ata validada, não a transcrição; `title`
-  (até 80) recebe o pré-resumo. Ordem: minutes → executive, pre_summary, title em paralelo.
+- `executive` (texto até 1500 caracteres) e `pre_summary` (até 600) recebem a ata validada. A F6.21 usa
+  `ata_editada` e, depois da revisão, `itens_confirmados`. Se apenas uma ação mudou, o contexto substitui
+  as ações geradas pelas vigentes. A escrita confere a versão de origem. O texto dos prompts permanece
+  igual. `title` (até 80) recebe o pré-resumo.
 - `revise`: `{"revisions": [{"segment_id", "text"}]}` restrito aos ids do bloco (60 segmentos, 5 de contexto antes e
   depois); o mapa `{"<segment_id>": texto}` não cabe no subconjunto estrito (chaves dinâmicas) [fato, implementação].
 - `glossary`: `{terms: [str] (≤ 40), people: [{name, person_id | null}]}`.

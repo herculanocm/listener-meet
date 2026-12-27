@@ -3,6 +3,23 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.42.0 (2026-12-26)
+
+- F6.22, D-178, U-246. Em **Configurações → Busca & Banco**, indique uma pasta nova ou vazia para o backup.
+  Acompanhe o progresso, cancele ou confira o resultado por arquivo. A cópia inclui as chaves de API.
+- Antes de publicar, o app confere integridade, vínculos e cobertura do áudio e lê amostras das reuniões
+  mais antiga e mais recente com duração registrada. Gravação e backup se excluem. Destinos ocupados ou
+  sincronizados reconhecidos são recusados. O serviço exige o destino e devolve o estado de uma operação
+  assíncrona. O cancelamento identifica a operação.
+
+## 0.41.0 (2026-12-26)
+
+- F6.21, D-177, U-245. A ata editada passa a orientar o briefing, a busca e os próximos resumos solicitados.
+  Salvar é local. Decisões, pendências, responsáveis e prazos podem ser conferidos por item.
+- O editor compara versões entre janelas, mantém o rascunho em conflito e preserva o texto original,
+  as evidências e o estado das ações. O serviço exige a versão na gravação da ata.
+- As duas entregas mantêm o esquema v16 e as dependências existentes.
+
 ## 0.40.0 (2026-12-26)
 
 - F6.30, D-175. O Pré-voo do Teams sugere o assunto e o início agendado no horário local, por exemplo
