@@ -185,6 +185,7 @@ Tamanho-alvo: 30 KB.
 
 | D-177 | agente | F6.21. Usar o ID da ata e os IDs de revisions para detectar concorrência, registrar os itens conferidos e a origem dos derivados. Manter o esquema v16 e o JSON da IA. | Permite reabrir bancos existentes sem migração. Texto livre fica pendente até a confirmação explícita dos itens. |
 | D-178 | agente | F6.22. Validar a cópia isolada em leitura, verificar bancos mensais e publicar apenas um conjunto completo em pasta nova ou vazia. Reservar a operação durante a cópia e recusar gravação em paralelo. | Preservar o banco em uso e os backups anteriores, sem arquivo auxiliar de credenciais. |
+| D-179 | agente | F6.23. Comparar localmente as duas atas vigentes com itens utilizáveis da série, em leitura consistente. Só revisões humanas de prazo do mesmo ID de ação confirmam mudanças. Coincidências entre IDs distintos são perguntas, mesmo com texto e responsável iguais. | A F6.1 registra o estado final sem persistir qual proposta foi aceita. Evita inventar vínculos ou falas. Edições pendentes e atas anteriores ao reprocessamento aparecem como lacunas. |
 
 ## Em aberto (o padrão vale enquanto não há resposta)
 | # | Pergunta | Padrão |
