@@ -4,13 +4,16 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-26)
-- Versão 0.42.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md)
-  e [F6.22](features/F6.22-backup-verificavel.md) (D-174, D-177 e D-178, U-245 e U-246).
-- Em 26/12, com os simuladores, 1.506 testes passaram e 83 foram pulados. As 2 falhas de processos reais
+- Versão 0.43.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
+  [F6.22](features/F6.22-backup-verificavel.md) e [F6.23](features/F6.23-memoria-de-projetos.md)
+  (D-174, D-177 a D-179, U-245 a U-247).
+- Em 26/12, com simuladores, 1.512 testes passaram e 83 foram pulados. As 2 falhas de processos reais
   (`test_is_pid_alive_detects_running_and_exited_subprocess` e
-  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) também ocorrem na 0.40.0 neste Linux.
-  Ruff, mypy nos dois modos, TypeScript e sondas f67, f621 e f622 passaram. A f67 passou na repetição
-  após um timeout na sincronização de título entre janelas.
+  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.42.0 neste Linux.
+  Ruff, mypy nos dois modos, TypeScript, build da interface e sondas f611 e f623 passaram.
+- Sonda f623 no Chrome com 5 pares em abas independentes. Em 10 reuniões simuladas, 0 omissões de prazo e
+  origem. Medianas da navegação automatizada por par, com a série já escolhida, de 175 ms ao abrir o cartão
+  e 930 ms ao abrir diretamente as duas reuniões. A medição exclui leitura humana e reprodução física.
 - F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
@@ -63,12 +66,17 @@ Tamanho-alvo: 12 KB.
    - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
      `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
      subida isolada sem `.venv`.
-2. D-174 (26/12). F6.23 a F6.29 aprovadas. Próxima entrega em Windows, memória de projetos (F6.23).
+2. D-174 (26/12). F6.24 a F6.29 aprovadas. Próxima entrega para Windows, mudanças e contradições entre decisões (F6.24).
    Ordem e critérios no [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.23 (0.43.0)**. No WebView2, comparar 10 reuniões reais com e sem o cartão, medir o tempo para
+  localizar prazos e origens e contar omissões. Ouvir as duas falas na saída escolhida e conferir a parada
+  ao iniciar gravação. Editar, reprocessar e trocar de série com lacuna. Investigar a navegação rápida entre
+  reuniões na mesma aba. No Chrome, a sonda inicial excedeu o tempo de espera ao abrir diretamente a sexta
+  reunião nessa sequência. Com uma aba por par, completou os 5 pares.
 - **F6.21 e F6.22 (0.41.0 e 0.42.0)**. Em Windows 11 e WebView2, editar uma decisão, responsável e prazo,
   provocar conflito em duas janelas, conferir o briefing, pedir um resumo e reabrir a busca.
   Conferir também a sincronização de título da f67. Fazer backup de uma base de teste com áudio, tela e atas

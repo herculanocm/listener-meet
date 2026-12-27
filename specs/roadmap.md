@@ -7,7 +7,6 @@ Histórico em [CHANGELOG.md](../CHANGELOG.md), incluindo a migração para React
 
 | Spec | Entrega | Resultado esperado |
 | --- | --- | --- |
-| [F6.23](features/F6.23-memoria-de-projetos.md) | Memória evolutiva de projetos | Entender o que mudou desde a reunião anterior, com acesso às falas. |
 | [F6.24](features/F6.24-contradicoes.md) | Mudanças e contradições entre decisões | Conferir se uma decisão anterior foi alterada e localizar as duas evidências. |
 | [F6.25](features/F6.25-radar-de-compromissos.md) | Radar de compromissos | Separar o que devo fazer do que espero dos outros e identificar pendências repetidas. |
 | [F6.26](features/F6.26-cobertura-da-busca.md) | Cobertura por pergunta | Saber quais reuniões estavam acessíveis no recorte de uma resposta. |
@@ -15,7 +14,7 @@ Histórico em [CHANGELOG.md](../CHANGELOG.md), incluindo a migração para React
 | [F6.28](features/F6.28-produtividade.md) | Painel pessoal de produtividade e qualidade | Consultar tempo, pendências, custo e correções por série, período e modelo. |
 | [F6.29](features/F6.29-previa-de-envio.md) | Prévia do envio à IA | Conferir e excluir quadros e verificar modalidade, modelo e estimativa antes do envio. |
 
-Os critérios mensuráveis estão no Aceite de cada spec. Começar pela memória de projetos.
+Os critérios mensuráveis estão no Aceite de cada spec. Seguir com mudanças e contradições entre decisões.
 Aplicar a divisão gradual de módulos grandes ao tocar a área. Para o pacote do Windows, seguir o [roteiro](features/F6-playbook-windows.md) com OK do dono.
 
 ## Futuro

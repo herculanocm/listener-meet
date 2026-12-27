@@ -3,6 +3,14 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.43.0 (2026-12-26)
+
+- F6.23, D-179, U-247. No **Pré-voo**, escolha uma série e abra **Memória do projeto** para comparar
+  decisões, pendências e ações das duas últimas atas válidas. O cartão indica reuniões sem ata ou em
+  revisão e permite ouvir até 12 segundos de cada fala vinculada.
+- Confira responsáveis, ações vencidas e concluídas e o histórico de prazos editados. Ações parecidas
+  entre reuniões aparecem como perguntas. A comparação é local, sem chamadas à IA ou alterações nas atas.
+
 ## 0.42.0 (2026-12-26)
 
 - F6.22, D-178, U-246. Em **Configurações → Busca & Banco**, indique uma pasta nova ou vazia para o backup.
