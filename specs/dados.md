@@ -78,6 +78,10 @@ conferidas contra um banco novo na v16.
   itens e a última revisão de texto, responsável ou prazo das ações. A edição livre posterior à confirmação
   suspende o uso dos itens no briefing até nova revisão. A F6.22 verifica o conjunto em leitura (D-178).
   Ambas usam o esquema v16.
+- F6.24 (D-180). Na v16, as revisões `series_change` e `series_review` da entidade `summary` referenciam
+  a ata de destino. A primeira guarda referências às versões, itens e segmentos das duas reuniões e a
+  segunda registra a resposta e a proposta avaliada. A validade depende das duas origens e da série.
+  Esses campos não alteram a versão da ata da F6.21.
 - `*.db` nunca no git nem em pasta sincronizada.
 - As chaves de API ficam em `providers.api_key`, nunca em `config_json`, em log ou em mensagem de erro (CP10).
 - `events.data` passa pelo `json_default` (numpy e datas; o resto é erro).

@@ -80,7 +80,11 @@ famílias antigas, o `budget_tokens`.
   reunião (`padrao`, `one_on_one`, `tecnica`, `cliente`, `entrevista`, editáveis em `minutes_template.<id>`) entram como
   bloco de foco (`_template_block`) no passe único e no modo hierárquico, compondo com `minutes.memo`; modelos
   não-padrão (ou customizados) anexam `+tpl:<id>` (`+u<hash>` se editado) em `prompt_version` e gravam
-  `data_json["_template"]` (o modelo `padrao` sem customização mantém `minutes/2.2` byte a byte).
+  `data_json["_template"]`. Na F6.24, `minutes/2.3` acrescenta ao esquema final, apenas com candidatos,
+  `series_changes: [{candidate_id, kind, current_index, segment_id}]`. O índice começa em 0 em `decisions`
+  para `decision` e em `actions` para `owner` ou `due`. O ID temporário do candidato começa em 1.
+  O passe direto ou a redução recebe até 8 itens de 3 reuniões anteriores da série em até 4.000 caracteres
+  de dados, incluindo trechos das falas. O projeto valida as duas origens e grava as propostas em revisões.
 - `minutes_memo` (F6.2, classe rápida, `minutes_memo/1.0`): `{memo}` (até 600 caracteres sobre preferências de estilo,
   estrutura e tom das atas, ações e títulos, a partir de edições humanas recentes).
 - `executive` (texto até 1500 caracteres) e `pre_summary` (até 600) recebem a ata validada. A F6.21 usa

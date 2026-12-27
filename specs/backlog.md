@@ -4,13 +4,16 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-26)
-- Versão 0.43.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
-  [F6.22](features/F6.22-backup-verificavel.md) e [F6.23](features/F6.23-memoria-de-projetos.md)
-  (D-174, D-177 a D-179, U-245 a U-247).
-- Em 26/12, com simuladores, 1.512 testes passaram e 83 foram pulados. As 2 falhas de processos reais
+- Versão 0.44.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
+  [F6.22](features/F6.22-backup-verificavel.md), [F6.23](features/F6.23-memoria-de-projetos.md)
+  e [F6.24](features/F6.24-contradicoes.md) (D-174, D-177 a D-180, U-245 a U-248).
+- Em 26/12, com simuladores, 1.532 testes passaram e 83 foram pulados. As 2 falhas de processos reais
   (`test_is_pid_alive_detects_running_and_exited_subprocess` e
-  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.42.0 neste Linux.
-  Ruff, mypy nos dois modos, TypeScript, build da interface e sondas f611 e f623 passaram.
+  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.43.0 neste Linux.
+  Ruff, mypy nos dois modos, TypeScript, build da interface e sondas f621, f623 e f624 passaram.
+- F6.24. Em 10 pares rotulados com respostas simuladas, 6 confirmações, 2 rejeições e 2 omissões
+  esperadas por falta de diferença ou evidência. Duas origens por sugestão, 0 alterações automáticas.
+  No Chrome, 2 janelas sincronizadas, 3 respostas e 2 endereços de áudio conferidos com reprodução simulada.
 - Sonda f623 no Chrome com 5 pares em abas independentes. Em 10 reuniões simuladas, 0 omissões de prazo e
   origem. Medianas da navegação automatizada por par, com a série já escolhida, de 175 ms ao abrir o cartão
   e 930 ms ao abrir diretamente as duas reuniões. A medição exclui leitura humana e reprodução física.
@@ -66,12 +69,16 @@ Tamanho-alvo: 12 KB.
    - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
      `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
      subida isolada sem `.venv`.
-2. D-174 (26/12). F6.24 a F6.29 aprovadas. Próxima entrega para Windows, mudanças e contradições entre decisões (F6.24).
+2. D-174 (26/12). F6.25 a F6.29 aprovadas. Próxima entrega para Windows, radar de compromissos (F6.25).
    Ordem e critérios no [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.24 (0.44.0)**. No Windows 11 e WebView2, avaliar a precisão em 10 pares rotulados com provedor
+  real, em atas curtas e longas. Conferir custo, origem de cada sugestão, omissões e rejeições. Ouvir
+  os dois trechos na saída escolhida, iniciar o player principal e testar a interrupção ao gravar.
+  Editar uma ata em outra janela e validar a nova revisão, o briefing e a memória.
 - **F6.23 (0.43.0)**. No WebView2, comparar 10 reuniões reais com e sem o cartão, medir o tempo para
   localizar prazos e origens e contar omissões. Ouvir as duas falas na saída escolhida e conferir a parada
   ao iniciar gravação. Editar, reprocessar e trocar de série com lacuna. Investigar a navegação rápida entre

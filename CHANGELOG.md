@@ -3,6 +3,14 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.44.0 (2026-12-26)
+
+- F6.24, D-180, U-248. Ao gerar uma ata de série, o app pode sugerir mudanças de decisão, responsável
+  ou prazo. Em **Resumo & Ata → Mudanças na série**, ouça as duas falas, confirme a mudança, marque
+  decisões distintas ou deixe a revisão para depois. As confirmações aparecem no Pré-voo.
+- A geração pode enviar ao provedor até 8 itens de 3 reuniões anteriores da mesma série, com trechos das
+  falas. A revisão é local, preserva as atas e pede nova conferência se uma das versões mudar.
+
 ## 0.43.0 (2026-12-26)
 
 - F6.23, D-179, U-247. No **Pré-voo**, escolha uma série e abra **Memória do projeto** para comparar
