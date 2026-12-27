@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, Sparkles } from "lucide-react";
 import type { PreMeetingBriefing } from "../api/types";
 import { plural } from "../lib/format";
+import { ProjectMemoryCard } from "./ProjectMemoryCard";
 import { Badge, Button } from "./Primitives";
 
 function BriefingHeaderBadges({ briefing }: { briefing: PreMeetingBriefing }) {
@@ -82,7 +83,7 @@ function BriefingDetails({ briefing, onSuggestGoal }: { briefing: PreMeetingBrie
 }
 
 // F6.3 (1I.3): tipografia Caption 12 px e pluralização via Intl.PluralRules (U-214)
-export function PreMeetingBriefingCard({
+function BriefingCard({
   briefing,
   onSuggestGoal,
 }: {
@@ -107,5 +108,19 @@ export function PreMeetingBriefingCard({
       </button>
       {open && <BriefingDetails briefing={briefing} onSuggestGoal={onSuggestGoal} />}
     </div>
+  );
+}
+
+
+export function PreMeetingBriefingCard({ briefing, seriesId, onSuggestGoal }: {
+  briefing: PreMeetingBriefing | null;
+  seriesId: number | null;
+  onSuggestGoal: (goal: string) => void;
+}) {
+  return (
+    <>
+      {seriesId != null && <ProjectMemoryCard key={seriesId} seriesId={seriesId} />}
+      <BriefingCard briefing={briefing} onSuggestGoal={onSuggestGoal} />
+    </>
   );
 }

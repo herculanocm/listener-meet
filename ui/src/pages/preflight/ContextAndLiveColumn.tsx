@@ -155,7 +155,7 @@ function ContextCard(props: ContextCardProps) {
           <span className="text-xs leading-4 font-medium text-[var(--text-secondary)]">Participantes esperados</span>
           <input value={props.participants} onChange={(e) => props.onChangeParticipants(e.target.value)} placeholder="Ana, Rodrigo, Camila" className={INPUT_CLS} />
         </label>
-        <PreMeetingBriefingCard briefing={props.briefing} onSuggestGoal={props.onChangeGoal} />
+        <PreMeetingBriefingCard seriesId={props.seriesId} briefing={props.briefing} onSuggestGoal={props.onChangeGoal} />
         <label className="block">
           <span className="text-xs leading-4 font-medium text-[var(--text-secondary)]">Meu objetivo nesta reunião</span>
           <input value={props.goal} onChange={(e) => props.onChangeGoal(e.target.value)} placeholder="Opcional: foco ou objetivo desta reunião" className={INPUT_CLS} />

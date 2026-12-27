@@ -10,3 +10,43 @@ export interface SeriesItem {
   updated_at: string;
   meetings_count: number;
 }
+
+export interface ProjectMeeting {
+  meeting_id: number;
+  title: string;
+  started_at: string;
+  state: "selected" | "missing" | "pending" | "outdated" | "empty";
+  summary_id?: number;
+}
+
+interface ProjectEvidence {
+  meeting_id: number;
+  text: string;
+  t_ms: number | null;
+}
+
+export type ProjectItem = ProjectEvidence & (
+  | { kind: "decision" | "point" }
+  | {
+      kind: "action";
+      action_id: number;
+      owner_id: number | null;
+      owner: string;
+      due: string | null;
+      status: "aberta" | "feita";
+      overdue: boolean;
+      due_history: { before: string | null; after: string | null; at: string }[];
+    }
+);
+
+export interface ProjectComparison {
+  relation: "only_latest" | "only_previous" | "repeated" | "possible_match" | "possible_reschedule";
+  before: ProjectItem | null;
+  after: ProjectItem | null;
+}
+
+export interface ProjectMemory {
+  series_id: number;
+  history: ProjectMeeting[];
+  comparisons: ProjectComparison[];
+}

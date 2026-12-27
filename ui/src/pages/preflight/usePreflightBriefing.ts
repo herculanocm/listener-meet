@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import type { BriefingResponse, GlossarySuggestResponse, PreMeetingBriefing } from "../../api/types";
 import { plural } from "../../lib/format";
@@ -21,7 +21,12 @@ export function mergeTerms(terms: string[], current: string): string {
 }
 
 export function useBriefingPreview(participants: string, seriesId: number | null = null) {
-  const [briefing, setBriefing] = useState<PreMeetingBriefing | null>(null);
+  const [preview, setPreview] = useState<{ seriesId: number | null; briefing: PreMeetingBriefing | null }>();
+  // Nunca exibir o briefing da série anterior durante a espera da consulta nova.
+  const briefing = preview?.seriesId === seriesId ? preview.briefing : null;
+  const setBriefing = useCallback((next: PreMeetingBriefing | null) => {
+    setPreview({ seriesId, briefing: next });
+  }, [seriesId]);
 
   useEffect(() => {
     const raw = participants.trim();
@@ -46,7 +51,7 @@ export function useBriefingPreview(participants: string, seriesId: number | null
       ctrl.abort();
       window.clearTimeout(timer);
     };
-  }, [participants, seriesId]);
+  }, [participants, seriesId, setBriefing]);
 
   return { briefing, setBriefing };
 }
@@ -68,7 +73,7 @@ function refreshBriefingWithIds(
   personIds: number[],
   seriesId: number | null,
   signal: AbortSignal,
-  setBriefing: React.Dispatch<React.SetStateAction<PreMeetingBriefing | null>>,
+  setBriefing: (next: PreMeetingBriefing | null) => void,
 ) {
   void api
     .post<BriefingResponse>(
@@ -92,7 +97,7 @@ async function fetchGlossarySuggestion(opts: {
   setGlossary: React.Dispatch<React.SetStateAction<string>>;
   setGlossaryCallIds: React.Dispatch<React.SetStateAction<number[]>>;
   setExpectedPeopleIds: React.Dispatch<React.SetStateAction<number[]>>;
-  setBriefing: React.Dispatch<React.SetStateAction<PreMeetingBriefing | null>>;
+  setBriefing: (next: PreMeetingBriefing | null) => void;
   setGlossaryStatus: (s: string) => void;
 }) {
   const res = await api.post<GlossarySuggestResponse>(
@@ -122,7 +127,7 @@ interface GlossarySuggestOpts {
   glossary: string;
   seriesId: number | null;
   setGlossary: React.Dispatch<React.SetStateAction<string>>;
-  setBriefing: React.Dispatch<React.SetStateAction<PreMeetingBriefing | null>>;
+  setBriefing: (next: PreMeetingBriefing | null) => void;
 }
 
 export function useGlossarySuggest({ title, participants, language, glossary, seriesId, setGlossary, setBriefing }: GlossarySuggestOpts) {

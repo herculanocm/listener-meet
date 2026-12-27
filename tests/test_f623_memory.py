@@ -132,3 +132,33 @@ def test_empty_template_is_a_gap_and_repeated_decisions_share_valid_evidence(sto
     assert len(decisions) == 1 and decisions[0]["relation"] == "repeated"
     assert decisions[0]["after"]["t_ms"] == 2000
     assert any(r["after"] and r["after"]["kind"] == "point" and r["relation"] == "only_latest" for r in result["comparisons"])
+
+
+def test_both_evidence_shortcuts_read_audio_from_correct_meeting_and_time(svc: Any) -> None:  # noqa: F811
+    import io
+    import wave
+
+    import numpy as np
+
+    from listener.capture.audio import encode_flac
+    from tests.test_service_api import _req as audio_request
+    from tests.test_service_series import TEST_AUTH
+
+    server, _, store = svc
+    series = store.series.create("Teste")
+    for day, amplitude in ((1, 0.25), (2, -0.25)):
+        mid = _meeting(store, series, day)
+        samples = np.zeros(16000 * 14, dtype=np.float32)
+        samples[(day - 1) * 16000:day * 16000] = amplitude
+        store.insert_chunk(mid, "L", 0, 0, len(samples), 16000, 0, encode_flac(samples, 16000))
+    _, memory = _req(server, "POST", ROUTE, {"series_id": series})
+    action = memory["comparisons"][0]
+    for side, sign in (("before", 1), ("after", -1)):
+        item = action[side]
+        t = item["t_ms"]
+        path = f"/api/meetings/{item['meeting_id']}/audio?t0_ms={t}&t1_ms={t + 12000}"
+        code, data = audio_request(server, "GET", path, auth=TEST_AUTH)
+        assert code == 200
+        with wave.open(io.BytesIO(data), "rb") as stream:
+            assert stream.getnframes() == 12 * stream.getframerate()
+            assert np.frombuffer(stream.readframes(100), dtype="<i2").mean() * sign > 0
