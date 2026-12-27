@@ -152,3 +152,49 @@ def test_action_edited_outside_minutes_supersedes_generated_action(store: Store)
     assert row and row["meeting_id"] == mid
     payload = minutes_review.summary_input(store, row)
     assert "Homologar" in payload and "Revisar" not in payload
+
+
+def test_global_questions_omit_stale_summaries_and_unconfirmed_actions(store: Store) -> None:
+    from listener.rag import index, semantic
+    from tests.test_rag_semantic import _rows
+
+    mid, _, _ = _seed(store)
+    store.summaries.insert(SummaryInsert(mid, SummaryKind.EXECUTIVE, "{}", "Sexta", "fake", "x", "1", None, None, "pt"))
+    index.sync_text(store, mid)
+    with semantic.open_sandbox(store) as box:
+        assert _rows(box, "SELECT texto FROM trechos WHERE tipo = 'executivo'")
+        assert len(_rows(box, "SELECT * FROM resumos")) == 2 and _rows(box, "SELECT texto FROM acoes")
+    source, _ = _snapshot(store, mid)
+    minutes_review.save(store, mid, source, "## Decisões\n- Publicar segunda")
+    with semantic.open_sandbox(store) as box:
+        assert not _rows(box, "SELECT texto FROM trechos WHERE tipo IN ('executivo', 'acao', 'ata', 'decisao')")
+        assert not _rows(box, "SELECT texto FROM ata_itens")
+    index.sync_text(store, mid)
+    with semantic.open_sandbox(store) as box:
+        assert _rows(box, "SELECT texto FROM resumos") == [("## Decisões\n- Publicar segunda",)]
+        assert _rows(box, "SELECT texto FROM ata_itens") == [("Publicar segunda",)]
+        assert not _rows(box, "SELECT texto FROM acoes")
+    current, items = _snapshot(store, mid)
+    items[0]["text"] = "Publicar segunda"
+    minutes_review.save(store, mid, current, "## Decisões\n- Publicar segunda", items)
+    with semantic.open_sandbox(store) as box:
+        assert _rows(box, "SELECT texto FROM acoes") == [("Revisar",)]
+        assert len(_rows(box, "SELECT * FROM resumos")) == 1
+
+
+def test_index_never_publishes_a_draft_invalidated_on_last_attempt(store: Store, monkeypatch: Any) -> None:
+    from listener.rag import index
+
+    mid, _, _ = _seed(store)
+    gather = index.gather
+
+    def concurrent_edit(db: Store, meeting_id: int) -> Any:
+        data = gather(db, meeting_id)
+        source, _ = _snapshot(db, meeting_id)
+        minutes_review.save(db, meeting_id, source, "Versão " + source)
+        return data
+
+    monkeypatch.setattr(index, "gather", concurrent_edit)
+    with pytest.raises(RuntimeError, match="ata mudou"):
+        index.sync_text(store, mid)
+    assert not store.rag.list_chunks(mid)

@@ -105,18 +105,22 @@ def sync_text(store: Store, meeting_id: int) -> SyncResult:
     (PF-29): o trecho de transcrição gravado com o hash legado (com o título) é mantido e tem o hash regravado no lugar, e o
     mantido depois de renomear a reunião recebe o título novo (só a linha dele no FTS): nenhum vetor refeito nem apagado. Se o
     job vigente mudou no meio (um reprocessamento concluiu entre a leitura e a transação), recomeça, até `SYNC_ATTEMPTS` vezes;
-    na última segue com o que leu (o `index` do job novo acerta depois)."""
+    uma ata alterada na última tentativa impede a publicação dos trechos antigos."""
     attempt = 0
     while True:
         attempt += 1
         job_id = store.segments.current_job_id(meeting_id)     # antes do `gather` (R-02 do lote 4): um reprocessamento que
+        source = minutes_review.version(store.summaries.current(meeting_id, SummaryKind.MINUTES))
         data = gather(store, meeting_id)                       # conclua entre os dois cai na releitura da transação
         if data is None:
             return SyncResult()
         built = chunker.build_chunks(data)
         with store.transaction():
-            if attempt < SYNC_ATTEMPTS and store.segments.current_job_id(meeting_id) != job_id:
-                log.info("reunião %s: o job vigente mudou durante a leitura dos trechos; lendo de novo (%d de %d)", meeting_id, attempt,
+            changed = source != minutes_review.version(store.summaries.current(meeting_id, SummaryKind.MINUTES))
+            if changed and attempt >= SYNC_ATTEMPTS:
+                raise RuntimeError("A ata mudou durante a indexação. Repita a atualização do índice.")
+            if attempt < SYNC_ATTEMPTS and (changed or store.segments.current_job_id(meeting_id) != job_id):
+                log.info("reunião %s: a origem mudou durante a leitura dos trechos; lendo de novo (%d de %d)", meeting_id, attempt,
                          SYNC_ATTEMPTS)
                 continue
             result = _apply_chunks(store, meeting_id, job_id, built, data.date)

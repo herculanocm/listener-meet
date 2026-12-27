@@ -6,7 +6,7 @@ import re
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from ..model import SummaryKind
+from ..model import ChunkKind, SummaryKind
 from .summaries import SummaryRow
 
 if TYPE_CHECKING:
@@ -151,10 +151,16 @@ def save(store: Store, mid: int, expected: str, text: str, confirmed: Any = None
         _clean(text, required=True)
         if confirmed is not None:
             text, review = _confirm(store, row, confirmed, text)
+        if confirmed is None and text == store.summaries.display_text(row):
+            return
         if text != store.summaries.display_text(row):
             store.summaries.set_text_edited(row["id"], text)
         if confirmed is not None:
             store.meetings.add_revision("summary", row["id"], "minutes_items", None, review, "usuario")
+        # Invalida só o índice derivado. FTS e vetores antigos não podem responder durante a espera da fila.
+        stale = store.core.q("SELECT id FROM rag_chunks WHERE meeting_id=? AND kind NOT IN (?, ?)",
+                             (mid, ChunkKind.TRANSCRIPT, ChunkKind.MEETING))
+        store.rag.delete_chunks(r[0] for r in stale)
 
 
 def outdated(row: SummaryRow, minutes: SummaryRow) -> bool:
