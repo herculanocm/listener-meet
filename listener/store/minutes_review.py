@@ -10,10 +10,11 @@ from ..model import ChunkKind, SummaryKind
 from .summaries import SummaryRow
 
 if TYPE_CHECKING:
+    from .actions import ActionRow
     from .db import Store
 
 CONFLICT = "A ata mudou em outra janela. Compare a versão atual antes de salvar."
-GROUPS = ("decisions", "open_points")
+GROUPS = ("decisions", "open_points", "highlights", "next_steps")
 
 
 def version(row: SummaryRow | None) -> str:
@@ -32,6 +33,11 @@ def _structured(store: Store, row: SummaryRow) -> dict[str, Any]:
                            "ORDER BY id DESC LIMIT 1", (row["id"],))
     try:
         data = json.loads(reviews[0][0] if reviews else row.get("data_json") or "{}")
+        if reviews and isinstance(data, dict) and "highlights" not in data:
+            original = json.loads(row.get("data_json") or "{}")
+            if isinstance(original, dict):
+                for group in ("highlights", "next_steps"):
+                    data[group] = original.get(group, [])
     except (ValueError, TypeError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -41,6 +47,30 @@ def points(store: Store, row: SummaryRow) -> dict[str, Any]:
     return {} if row.get("pending_review") else _structured(store, row)
 
 
+def _action_origins(row: SummaryRow, actions: list[ActionRow]) -> dict[int, dict[str, Any]]:
+    """A inserção segue a ordem da saída da IA, pulando ações vazias. Conferir também a primeira referência."""
+    try:
+        data = json.loads(row.get("data_json") or "{}")
+    except (ValueError, TypeError):
+        return {}
+    raw = data.get("actions") if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        return {}
+    sent = [a for a in raw if isinstance(a, dict) and str(a.get("text") or "").strip()]
+    if len(sent) != len(actions):
+        return {}
+    result = {}
+    for action, source in zip(sorted(actions, key=lambda a: a["id"]), sent, strict=True):
+        # O prazo original continua no texto mesmo se o reprocessamento religou a ação a outra fala.
+        result[action["id"]] = {"due_text": source.get("due_text")}
+        ids = source.get("segment_ids") or []
+        if not isinstance(ids, list) or (ids and type(ids[0]) is not int):
+            continue
+        if action.get("segment_id") == (ids[0] if ids else None) and action.get("job_id") == row.get("job_id"):
+            result[action["id"]] = source
+    return result
+
+
 def items(store: Store, row: SummaryRow) -> list[dict[str, Any]]:
     data = _structured(store, row)
     result = []
@@ -48,13 +78,18 @@ def items(store: Store, row: SummaryRow) -> list[dict[str, Any]]:
         for index, item in enumerate(data.get(group) or []):
             if isinstance(item, dict) and item.get("text"):
                 result.append({"key": f"{group}:{index}", "text": item["text"], "segment_ids": item.get("segment_ids", [])})
-    for action in store.actions.list_for_meeting(row["meeting_id"], row["id"]):
+    actions = store.actions.list_for_meeting(row["meeting_id"], row["id"])
+    origins = _action_origins(row, actions)
+    for action in actions:
+        origin = origins.get(action["id"], {})
+        relative = origin.get("due_text") if not action.get("due") else None
         pid = action.get("owner_person_id")
         person = store.people.get_person(pid) if pid is not None else None
         segment = action.get("segment_id")
         result.append({"key": f"actions:{action['id']}", "text": action["text"],
                        "owner": (person or {}).get("name") or action.get("owner_text") or "", "due": action.get("due") or "",
-                       "segment_ids": [segment] if segment is not None else []})
+                       **({"due_text": relative} if relative and (action["text"] or "").endswith(f" (prazo: {relative})") else {}),
+                       "segment_ids": origin.get("segment_ids") or ([segment] if segment is not None else [])})
     return result
 
 
@@ -70,15 +105,18 @@ def _apply_item(store: Store, old: dict[str, Any], new: Any) -> dict[str, Any]:
     item = {**old, "text": _clean(new.get("text"), required=True)}
     if "owner" in old:
         owner, due = _clean(new.get("owner")), _clean(new.get("due"))
-        if due and (len(due) != 10 or not _valid_date(due)):
+        if due and (len(due) != 10 or not valid_date(due)):
             raise ValueError("Prazo inválido. Use AAAA-MM-DD.")
+        if due and old.get("due_text"):
+            item["text"] = item["text"].removesuffix(f" (prazo: {old['due_text']})")
+            item.pop("due_text", None)
         item.update(owner=owner, due=due)
         if item != old:
             _update_action(store, old, item)
     return item
 
 
-def _valid_date(value: str) -> bool:
+def valid_date(value: str) -> bool:
     try:
         return date.fromisoformat(value).isoformat() == value
     except ValueError:
@@ -103,8 +141,11 @@ def _patch(lines: list[str], old: dict[str, Any], item: dict[str, Any], language
 
     labels = HEADINGS.get(language.lower().split("-")[0], HEADINGS["en"])[6:8]
     prefix = r"^(\s*(?:- )?)"
+    if item["key"].startswith("highlights:"):
+        prefix = r"^(\s*(?:- )?(?:\*\*.*?\*\* — )?)"
     suffix = r"((?: · [^:\n]+: [^\n]*?)?)( \[[\d:]+\]| _\([^\n]*\)_)?(\s*)$"
-    for value in dict.fromkeys((old["text"], item["text"])):
+    relative = f" (prazo: {old['due_text']})" if old.get("due_text") else ""
+    for value in dict.fromkeys((old["text"], old["text"].removesuffix(relative), item["text"])):
         pattern = re.compile(prefix + re.escape(value) + suffix)
         hits = [(i, m) for i, line in enumerate(lines) if (m := pattern.match(line))]
         if len(hits) == 1:
@@ -116,10 +157,11 @@ def _patch(lines: list[str], old: dict[str, Any], item: dict[str, Any], language
                         tail = re.sub(r" · " + label + r": .*?(?= · | \[[\d:]+\]| _\(|$)", "", tail)
                         if item[key]:
                             tail += f" · {label}: {item[key]}"
-            return i, lead + item["text"] + tail + mark + end
+            display = item["text"].removesuffix(relative) if relative and value != old["text"] else item["text"]
+            return i, lead + display + tail + mark + end
         if hits:
             break
-    if old["text"] != item["text"]:
+    if old["text"] != item["text"] or old.get("due_text"):
         raise ValueError("Atualize também o texto da ata para identificar o item sem ambiguidade.")
     return None
 

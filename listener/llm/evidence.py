@@ -68,12 +68,8 @@ def check_identify(evidence: Iterable[Mapping[str, Any]], confidence: float,
 
 def valid_segment_ids(ids: Iterable[Any], segments: Mapping[int, Any]) -> list[int]:
     out: list[int] = []
-    for raw in ids:
-        try:
-            sid = int(raw)
-        except (TypeError, ValueError):
-            continue
-        if sid in segments and sid not in out:
+    for sid in ids:
+        if type(sid) is int and sid in segments and sid not in out:
             out.append(sid)
     return out
 

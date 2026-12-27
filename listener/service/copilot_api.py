@@ -7,8 +7,8 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 from ..log import get_logger
-from ..model import ActionStatus
-from ..store import series_changes
+from ..model import ActionStatus, SummaryKind
+from ..store import minutes_checks, series_changes
 from .lifecycle import JsonReply
 
 if TYPE_CHECKING:
@@ -119,24 +119,41 @@ def review_change(rt: ServiceRuntime, mid: int, body: dict[str, Any]) -> dict[st
     return {"ok": True}
 
 
+def get_minutes_checks(rt: ServiceRuntime, mid: int) -> dict[str, Any]:
+    _require_meeting(rt, mid)
+    return minutes_checks.inspect_minutes(rt.store, mid)
+
+
+def confirm_minutes_check(rt: ServiceRuntime, mid: int, body: dict[str, Any]) -> dict[str, Any] | JsonReply:
+    _require_meeting(rt, mid)
+    token = body.get("token")
+    if not isinstance(token, str) or not token:
+        raise ValueError("Informe o alerta a confirmar.")
+    try:
+        minutes_checks.confirm(rt.store, mid, token)
+    except minutes_checks.CheckConflictError as e:
+        return JsonReply(HTTPStatus.CONFLICT, {"error": str(e)})
+    rt.bus.publish("meetings.changed", {"meeting_id": mid})
+    return {"ok": True}
+
+
 def list_action_proposals(rt: ServiceRuntime, meeting_id: int) -> list[dict[str, Any]]:
-    """Lista propostas pendentes de reconciliação da ata vigente com timestamps dos segmentos citados (U-193)."""
     from ..pipeline.action_reconcile import pending_proposals
 
     _require_meeting(rt, meeting_id)
-    proposals = pending_proposals(rt.store, meeting_id)
-    if not proposals:
-        return []
-    seg_times: dict[int, int] = {}
-    if any(p.get("segment_ids") for p in proposals):
-        seg_times = {int(s["id"]): int(s["t_start_ms"]) for s in rt.store.segments.list_segments_light(meeting_id)}
-    enriched: list[dict[str, Any]] = []
-    for prop in proposals:
-        item = dict(prop)
-        seg_ids = [sid for sid in (prop.get("segment_ids") or []) if isinstance(sid, int) and sid in seg_times]
-        item["segments"] = [{"segment_id": sid, "t_start_ms": seg_times[sid]} for sid in seg_ids]
-        enriched.append(item)
-    return enriched
+    with rt.store.core.snapshot():
+        proposals = pending_proposals(rt.store, meeting_id)
+        if not proposals:
+            return []
+        row = rt.store.summaries.current(meeting_id, SummaryKind.MINUTES)
+        if not row:
+            return []
+        job = rt.store.segments.current_job_id(meeting_id)
+        speech = minutes_checks.sources(rt.store, row, job, proposals)
+        for prop in proposals:
+            prop["segments"] = [{"segment_id": i, "t_start_ms": speech[i]["t_ms"]}
+                                for i in minutes_checks.segment_ids(prop) if i in speech]
+        return proposals
 
 
 def accept_action_proposal(rt: ServiceRuntime, meeting_id: int, action_id: int, body: dict[str, Any]) -> dict[str, Any]:

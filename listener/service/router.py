@@ -247,6 +247,8 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
     if sub == "summaries" and len(rest) == 3 and method == "PUT":
         return meetings_api.edit_summary(rt, mid, rest[2], body)
     table: dict[tuple[str, str], Callable[[], Any]] = {
+        ("GET", "minutes-checks"): lambda: copilot_api.get_minutes_checks(rt, mid),
+        ("POST", "minutes-checks"): lambda: copilot_api.confirm_minutes_check(rt, mid, body),
         ("GET", "series-changes"): lambda: copilot_api.meeting_changes(rt, mid),
         ("POST", "series-changes"): lambda: copilot_api.review_change(rt, mid, body),
         ("GET", "transcript"): lambda: meetings_api.get_transcript(rt, mid, query),

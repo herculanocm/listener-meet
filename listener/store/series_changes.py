@@ -31,7 +31,7 @@ def _speech(store: Store, mid: int, job: int, ids: list[int]) -> Row | None:
         if type(sid) is not int or not 0 < sid < 2**63:
             continue
         rows = store.core.q("SELECT t_start_ms, COALESCE(NULLIF(text_llm,''),text) FROM segments "
-                            "WHERE id=? AND meeting_id=? AND job_id=?", (sid, mid, job))
+                            "WHERE id=? AND meeting_id=? AND job_id=? AND t_end_ms>t_start_ms", (sid, mid, job))
         if rows and rows[0][0] >= 0 and (quote := (rows[0][1] or "").strip()):
             return {"segment_id": sid, "t_ms": rows[0][0], "quote": quote[:400]}
     return None

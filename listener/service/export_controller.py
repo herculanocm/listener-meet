@@ -94,9 +94,14 @@ class ExportController:
     def export_document(self, meeting_id: int, body: dict[str, Any]) -> dict[str, Any]:
         from ..rag import docx_export
         from ..rag import export as rag_export
+        from ..store import minutes_checks
 
         fmt = str(body.get("format") or "md").lower()
-        data = rag_export.gather(self._rt.store, meeting_id)
+        with self._rt.store.core.snapshot():
+            guarded = fmt in ("md", "minutes_md", "docx") and "review_version" in body
+            if guarded and minutes_checks.inspect_minutes(self._rt.store, meeting_id)["version"] != body["review_version"]:
+                raise ValueError(minutes_checks.CONFLICT)
+            data = rag_export.gather(self._rt.store, meeting_id)
         if data is None:
             raise KeyError(f"reunião {meeting_id} não encontrada")
         if fmt == "md":
