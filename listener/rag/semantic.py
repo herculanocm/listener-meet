@@ -40,6 +40,7 @@ log = get_logger("rag.semantic")
 CACHE_TTL_S = 600.0
 WEEKDAYS = ("segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo")
 DAY = 3                                  # posição do `dia` na linha de `_reunioes`
+HAS_SPEECH = 13                          # posição de `tem_falas` na linha de `_reunioes`
 SERIES_ID = 15                           # posição de `serie_id` na linha de `_reunioes` (F6.11)
 
 

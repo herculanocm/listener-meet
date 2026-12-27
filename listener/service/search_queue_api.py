@@ -203,7 +203,8 @@ def _ask_filters(body: dict[str, Any]) -> Any:
     if body.get("date_to"):
         date_to = str(body["date_to"])
     return SearchFilters(person_ids=person_ids, date_from=date_from, date_to=date_to,
-                         meeting_ids=meeting_ids, series_id=series_id)
+                         meeting_ids=meeting_ids, series_id=series_id,
+                         exclude_meeting_ids=_parse_int_tuple(body.get("exclude_meeting_ids"), "exclude_meeting_ids"))
 
 
 def post_ask_message(rt: ServiceRuntime, thread_id: int, body: dict[str, Any]) -> dict[str, Any]:
