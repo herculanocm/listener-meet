@@ -6,8 +6,6 @@ from collections.abc import Callable
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
-from PIL import Image
-
 from ..llm.jobconfig import LlmJobConfig
 from ..llm.types import TASK_CLASS, ModelClass
 from ..model import JobStep
@@ -21,6 +19,8 @@ if TYPE_CHECKING:
 
 
 def _thumbnail(data: bytes) -> str:
+    from PIL import Image
+
     with Image.open(BytesIO(data)) as image, BytesIO() as buf:
         image.thumbnail((480, 480))
         image.save(buf, "JPEG", quality=85)
