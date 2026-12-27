@@ -3,13 +3,10 @@
 Quando ler: ao planejar uma entrega. Tamanho-alvo: 4 KB. Estado em [backlog.md](backlog.md).
 Histórico em [CHANGELOG.md](../CHANGELOG.md), incluindo a migração para React e Tauri e a retirada do ao vivo.
 
-## Entregas aprovadas para Windows (D-174)
+## Validação no Windows
 
-| Spec | Entrega | Resultado esperado |
-| --- | --- | --- |
-| [F6.29](features/F6.29-previa-de-envio.md) | Prévia do envio à IA | Conferir e excluir quadros e verificar modalidade, modelo e estimativa antes do envio. |
-
-Os critérios mensuráveis estão no Aceite de cada spec. Seguir com a prévia do envio à IA.
+Conferir no Windows 11 os fluxos aprovados em D-174, incluindo a prévia da F6.29 na casca Tauri.
+Os critérios estão no Aceite de cada spec e as verificações pendentes no [backlog](backlog.md).
 Aplicar a divisão gradual de módulos grandes ao tocar a área. Para o pacote do Windows, seguir o [roteiro](features/F6-playbook-windows.md) com OK do dono.
 
 ## Futuro

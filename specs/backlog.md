@@ -3,16 +3,24 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-12-26)
-- Versão 0.48.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
+## Estado (2026-12-27)
+- Versão 0.49.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
   [F6.22](features/F6.22-backup-verificavel.md), [F6.23](features/F6.23-memoria-de-projetos.md),
   [F6.24](features/F6.24-contradicoes.md), [F6.25](features/F6.25-radar-de-compromissos.md),
-  [F6.26](features/F6.26-cobertura-da-busca.md), [F6.27](features/F6.27-revisao-da-ata.md) e
-  [F6.28](features/F6.28-produtividade.md) (D-174, D-177 a D-184, U-245 a U-252).
-- Em 26/12, com simuladores, 1.562 testes passaram e 83 foram pulados. As 2 falhas de processos reais
+  [F6.26](features/F6.26-cobertura-da-busca.md), [F6.27](features/F6.27-revisao-da-ata.md),
+  [F6.28](features/F6.28-produtividade.md) e [F6.29](features/F6.29-previa-de-envio.md)
+  (D-174, D-177 a D-185, U-245 a U-253).
+- Em 27/12, a suíte com simuladores teve 1.573 aprovados, 83 pulados e 3 falhas. Corrigida a importação
+  de Pillow na prévia, o teste de inicialização e os 12 da F6.29 passaram. As 2 falhas de processos reais
   (`test_is_pid_alive_detects_running_and_exited_subprocess` e
-  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.47.0 neste Linux.
-  Ruff, mypy nos dois modos, TypeScript, build da interface e sondas f628 e 1j passaram.
+  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.48.0 neste Linux.
+  Ruff, mypy nos dois modos, TypeScript, build da interface e sondas f69, f610 e f629 passaram.
+  A rodada final de regressão com API, capítulos, geração e prévia passou nos 48 testes.
+- F6.29. Em 8 quadros sintéticos, o provedor simulado recebeu exatamente os 5 JPEGs autorizados nos modos
+  direto e hierárquico, com e sem adiamento. Mudanças de mídia, conteúdo, limite e modelo resultaram em
+  0 chamadas, mesmo com memorando de estilo pendente. No Chrome, a sonda confirmou a estimativa variável,
+  cancelamento sem pedido, recusa após troca do modelo e veto no cartão pós-gravação do Workspace.
+  O POST desatualizado chegou ao serviço. Os pedidos válidos foram interceptados na sonda.
 - F6.28. Totais conferidos contra SQL com 2 séries, 2 modelos, 1 chamada sem preço e 0 chamadas novas.
   Conjunto vazio e reprocessamento sem duplicação. Datas impossíveis ficaram fora da média de resolução.
   No Chrome com SQLite temporário e 5 reuniões, o painel cancelou 3 leituras com respostas atrasadas
@@ -87,12 +95,16 @@ Tamanho-alvo: 12 KB.
    - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
      `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
      subida isolada sem `.venv`.
-2. D-174 (26/12). Próxima entrega aprovada para Windows, prévia do envio à IA (F6.29).
-   Ordem e critérios no [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
+2. D-174. Entregas F6.20 a F6.29 implementadas. Priorizar a validação no Windows conforme o
+   [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.29 (0.49.0)**. No Windows 11 e WebView2, testar a prévia com vídeo longo e cancelar durante
+  a leitura. Conferir miniaturas e custos nas duas janelas. Verificar o veto na sobreposição pós-gravação,
+  reabrir um pedido adiado após mudar o modelo e confirmar a seleção com mídia real. Validar com provedor
+  real apenas com autorização do dono para o envio e o custo.
 - **F6.28 (0.48.0)**. No Windows 11 e WebView2, medir a latência com uma base real antes de otimizar.
   Trocar filtros e sair do painel durante uma consulta longa. Conferir a interrupção do SQLite ao desconectar,
   o intervalo local nas viradas de dia, os custos por modelo, as amostras de voz e o acesso às origens.

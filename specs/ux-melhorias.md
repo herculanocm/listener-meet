@@ -207,7 +207,7 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-201 | Busca instantânea nas Configurações (CP8), switches modernos, capturador visual de atalhos e seletor de tema (Claro, Escuro, Sistema) | Configurações | F6 (D-126) |
 | U-202 | Tela "Pessoas & Vozes": fichas com avatares/cores, contagem de reuniões, amostras de áudio inline, mesclar perfis e caixa de "vozes desconhecidas" agrupadas (U-007) | Pessoas | F6 (D-126) |
 | U-203 | Ilha flutuante de gravação + Drawer ao vivo unificado (Legendas em chat, Sugestões ao vivo e Resumo parcial numa única superfície fora da captura de tela e sem foco, aposentando a `LiveWindow` separada) | Gravação | F6 (D-126) |
-| U-204 | Pós-gravação não intrusiva: cartão de resumo ao parar com ações diretas ("Gerar ata quando identificar vozes", "Só transcrever", "Abrir") em vez de diálogo modal bloqueante | Gravação | F6 (D-126) |
+| U-204 | Pós-gravação não intrusiva: cartão de resumo ao parar com ações diretas ("Agendar ata sem telas" após identificar vozes, "Só transcrever", "Abrir") em vez de diálogo modal bloqueante | Gravação | F6 (D-126) |
 | U-205 | Indicador visual do tamanho do banco por arquivo (principal, áudio, tela) com projeção mensal e botão de backup com progresso (U-010) | Configurações | F6 (D-126) |
 | U-206 | Mica real na janela principal (sidebar e moldura com o Mica do Windows 11, conteúdo numa camada opaca) e barra de título no tema do app | Workspace | F6.3 (D-128) |
 | U-207 | Densidade Fluent/Linear: reuniões, ações, pessoas e vozes em linhas com divisórias, sem um card por item; reuniões agrupadas por data; ícones de 16 px (20 px na navegação) | Workspace | F6.3 (D-128) |
@@ -256,5 +256,5 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-250 | Em Perguntar à base, mostrar cobertura e lacunas junto à resposta e detalhes em Ver dados. | Workspace | F6.26 (D-174) |
 | U-251 | Em Resumo & Ata e antes de compartilhar, ouvir, corrigir, confirmar manualmente ou deixar pendente. | Workspace | F6.27 (D-174) |
 | U-252 | Em Atividade, painel local com filtros, denominadores, dados ausentes e acesso às reuniões de origem. | Workspace | F6.28 (D-174) |
-| U-253 | Em Resumo & Ata, abrir prévia local, retirar quadros, enviar só texto ou cancelar. | Workspace | F6.29 (D-174) |
+| U-253 | Em Resumo & Ata, abrir prévia local, retirar quadros, enviar só texto ou cancelar. | Workspace | F6.29 (D-174, D-185) |
 | U-254 | Título da gravação do Teams com início local agendado e edição manual | Pré-voo | F6.30 (D-175) |

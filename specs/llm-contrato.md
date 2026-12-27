@@ -111,6 +111,10 @@ famílias antigas, o `budget_tokens`.
   rodando em `asyncio.to_thread` com `store.close_thread()` (`D-058`) e preservando `minutes/2.2` byte a byte sem
   imagens. A estimativa conta `2.400` tokens por imagem (`IMAGE_TOKENS_EST`); o pedido guardado leva apenas
   `img.describe()`, nunca os bytes (`CP9`).
+- F6.29 (D-185). A prévia local usa o seletor da F6.9. Para pedidos com `screen_selection`, enviar apenas
+  os capítulos revisados, uma vez por quadro entre os blocos da ata. A versão inclui os modelos e o conteúdo
+  visual. Conferir a versão no serviço e no worker, sem enviar imagens em caso de divergência. A prévia não
+  cria chamadas. Só atualizar o memorando de estilo após sucesso da ata.
 - Embeddings (F5): `embed` passa pela retentativa e pelo timeout do `RetryingProvider`; o índice normaliza sempre (a
   OpenAI não normaliza); documentos com `task=document` em lotes de 64, consulta com `task=query`; `rag_embed` em
   `llm_calls` por lote.

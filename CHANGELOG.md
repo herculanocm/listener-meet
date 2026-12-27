@@ -3,6 +3,14 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.49.0 (2026-12-27)
+
+- F6.29, D-185, U-253. Em **Resumo & Ata**, confira o provedor, os modelos e o custo estimado antes
+  de enviar imagens à IA. Retire quadros, envie só texto ou cancele. A prévia usa apenas dados locais.
+- A seleção acompanha o pedido adiado. Se o modelo ou os quadros mudarem, o app pede nova conferência
+  antes de enviar imagens. O atalho após a gravação agenda a ata sem telas.
+- Uma falha na ata não dispara o envio de edições anteriores para atualizar o memorando de estilo.
+
 ## 0.48.0 (2026-12-26)
 
 - F6.28, D-184, U-252. Em **Atividade → Produtividade**, filtre por série, período e modelo para
