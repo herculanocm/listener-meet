@@ -44,6 +44,9 @@ function PostRecordingBody({ summary, feedback, error }: { summary: RecordingSum
           Configure uma chave de IA em Configurações para gerar a ata automaticamente.
         </p>
       )}
+      {summary.has_llm_key !== false && (
+        <p className="mt-2 mb-0 text-xs text-[var(--text-secondary)]">Para incluir telas, abra a reunião e confira a prévia em Resumo &amp; Ata.</p>
+      )}
       {error && <p role="alert" className="mt-2 mb-0 text-xs leading-4 font-medium text-[var(--danger-text)]">{error}</p>}
       {feedback && <p className="mt-2 mb-0 text-xs leading-4 font-medium text-[var(--accent)]">{feedback}</p>}
     </>
@@ -69,9 +72,10 @@ export function PostRecordingCard({ summary, onOpen, onDismiss, compact = false 
   const requestMinutes = async () => {
     setBusy(true); setFeedback(""); setError("");
     try {
-      const res = await api.post<{ outcome: string; refused?: string }>(`/api/meetings/${summary.meeting_id}/generate`, { species: "minutes", mode: "names" });
+      const res = await api.post<{ outcome: string; refused?: string }>(`/api/meetings/${summary.meeting_id}/generate`,
+        { species: "minutes", mode: "names", include_screen: false });
       if (res.refused) { setError(res.refused); setBusy(false); return; }
-      setFeedback("Ata agendada para quando as vozes tiverem nome.");
+      setFeedback("Ata sem telas agendada para quando as vozes tiverem nome.");
       timerRef.current = window.setTimeout(onDismiss, 1600);
     } catch (e) { setError(formatActionError("agendar a ata", e)); setBusy(false); }
   };
@@ -86,7 +90,7 @@ export function PostRecordingCard({ summary, onOpen, onDismiss, compact = false 
       <PostRecordingBody summary={summary} feedback={feedback} error={error} />
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <Button size="sm" variant="primary" disabled={busy || summary.has_llm_key === false} onClick={() => void requestMinutes()}>
-          <Sparkles className="h-3.5 w-3.5" /> Gerar ata quando todos tiverem nome
+          <Sparkles className="h-3.5 w-3.5" /> Agendar ata sem telas
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>Só transcrever</Button>
         <Button size="sm" variant="secondary" onClick={() => onOpen(summary.meeting_id)}>

@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from ..llm.base import LlmError
@@ -54,31 +54,39 @@ def combine(choices: Iterable[tuple[object, Selection | None]]) -> tuple[bool | 
     return enabled, selected
 
 
-def _chapters(store: Store, mid: int) -> list[ScreenChapterRow]:
+def _chapters(store: Store, mid: int, is_alive: Callable[[], bool]) -> list[ScreenChapterRow]:
     rows = store.screen_chapters.list_for_meeting(mid)
     if rows:
         return rows
     # A prévia não popula o cache da aba Tela. Os índices da extração já são cronológicos.
     return [ScreenChapterRow(id=0, meeting_id=mid, idx=c.idx, t_ms=c.t_ms, chunk_idx=c.chunk_idx,
                              width=c.width, height=c.height, diff_score=c.diff_score, created_at="")
-            for c in extract_chapters(store, mid)]
+            for c in extract_chapters(store, mid, is_alive=is_alive)]
 
 
 def _models(cfg: LlmJobConfig) -> tuple[str, ...]:
     return cfg.provider_id, cfg.provider_kind, cfg.model_for(True), cfg.model_for(False)
 
 
-def candidates(store: Store, mid: int, cfg: LlmJobConfig) -> tuple[str, dict[int, visual.VisualFrame]]:
+def candidates(store: Store, mid: int, cfg: LlmJobConfig,
+               is_alive: Callable[[], bool] = lambda: True) -> tuple[str, dict[int, visual.VisualFrame]]:
     enabled, limit = visual.should_include_screen(store, cfg, include_override=True)
     if not enabled:
         return "", {}
     with meeting_lock(store, mid):
+        if not is_alive():
+            return "", {}
         chunks = store.screen.list_chunks(mid)
         if not chunks:
             return "", {}
         markers = [int(m["t_ms"]) for m in store.list_markers(mid)]
-        rows = visual.select_chapter_rows(_chapters(store, mid), markers, limit)
-        frames = {row["idx"]: frame for row in rows if (frame := visual.frame_to_image_part(store, mid, row))}
+        rows = visual.select_chapter_rows(_chapters(store, mid, is_alive), markers, limit)
+        frames = {}
+        for row in rows:
+            if not is_alive():
+                return "", {}
+            if frame := visual.frame_to_image_part(store, mid, row):
+                frames[row["idx"]] = frame
         if store.screen.list_chunks(mid) != chunks:
             return "", {}
     source = [(i, f.t_ms, hashlib.sha256(f.image.data).hexdigest()) for i, f in frames.items()]

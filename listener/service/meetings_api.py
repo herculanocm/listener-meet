@@ -246,12 +246,6 @@ def edit_summary(rt: ServiceRuntime, meeting_id: int, kind: str, body: dict[str,
     return get_meeting_detail(rt, meeting_id)
 
 
-def preview_generation(rt: ServiceRuntime, meeting_id: int, query: dict[str, str]) -> dict[str, Any]:
-    from .generation_preview import preview
-
-    return preview(rt.store, meeting_id, query)
-
-
 def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> dict[str, Any]:
     from ..pipeline import llm_requests
     from .generation_preview import tasks_for, validate

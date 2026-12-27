@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
@@ -34,7 +35,7 @@ def tasks_for(species: str) -> tuple[JobStep, ...]:
     raise ValueError("Tipo de documento inválido.")
 
 
-def preview(store: Store, mid: int, query: dict[str, str]) -> dict[str, Any]:
+def preview(store: Store, mid: int, query: dict[str, str], is_alive: Callable[[], bool] = lambda: True) -> dict[str, Any]:
     if not store.get_meeting(mid):
         raise KeyError("Reunião não encontrada.")
     tasks = tasks_for(query.get("species", "minutes"))
@@ -44,7 +45,9 @@ def preview(store: Store, mid: int, query: dict[str, str]) -> dict[str, Any]:
     version = ""
     frames: dict[int, VisualFrame] = {}
     if JobStep.MINUTES in steps and query.get("include_screen") == "1":
-        version, frames = visual_selection.candidates(store, mid, cfg)
+        version, frames = visual_selection.candidates(store, mid, cfg, is_alive)
+        if not is_alive():
+            return {}
     estimates = llm_request_state.estimates(store, mid, tasks, cfg, new_transcript=processing, counts=range(len(frames) + 1))
     if estimates[0].tasks != tuple(map(str, steps)):
         raise ValueError(visual_selection.REVIEW)

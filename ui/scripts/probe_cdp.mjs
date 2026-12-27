@@ -250,8 +250,8 @@ export async function startSeededService(uiDir, tmpBase, extraEnv = {}, opts = {
     ...extraEnv,
   };
   if (!opts.skipSeed) {
-    const count = { f623: "20", f625: "5", f627: "11", f628: "5" }[opts.lote] ?? "12";
-    const flags = { f624: ["--series-change"], f625: ["--radar"], f626: ["--coverage"], f627: ["--checks"], f628: ["--productivity"] }[opts.lote] ?? [];
+    const count = { f623: "20", f625: "5", f627: "11", f628: "5", f629: "2" }[opts.lote] ?? "12";
+    const flags = { f624: ["--series-change"], f625: ["--radar"], f626: ["--coverage"], f627: ["--checks"], f628: ["--productivity"], f629: ["--visual-preview"] }[opts.lote] ?? [];
     const seedArgs = opts.seedArgs || ["--meetings", count, "--audio-min", "1", "--pause-queue", ...flags];
     const r = spawnSync(py, [seedScript, "--db", dbDir, ...seedArgs], { cwd: REPO_ROOT, env, encoding: "utf-8" });
     if (r.status !== 0) throw new Error(`ui_seed falhou: ${r.stderr}`);

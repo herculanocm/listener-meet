@@ -128,7 +128,7 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         "calls": lambda: _dispatch_calls(rt, method, rest, body),
         "exports": lambda: _dispatch_exports(rt, method, rest),
         "models": lambda: _dispatch_models(rt, method, rest, body),
-        "meetings": lambda: _dispatch_meetings(rt, method, rest, query, body),
+        "meetings": lambda: _dispatch_meetings(rt, method, rest, query, body, is_alive),
         "actions": lambda: _dispatch_actions(rt, method, rest, query, body),
         "ask": lambda: _dispatch_ask(rt, method, rest, body),
         "people": lambda: dispatch_people(rt, method, rest, query, body),
@@ -211,7 +211,8 @@ def _dispatch_models(rt: ServiceRuntime, method: str, rest: list[str], body: dic
     raise KeyError("rota de modelos inválida")
 
 
-def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
+def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any],
+                       is_alive: Callable[[], bool]) -> Any:
     from . import meetings_api
 
     if not rest:
@@ -233,6 +234,11 @@ def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: 
         if method == "DELETE":
             return meetings_api.delete_meeting(rt, mid)
         raise KeyError("método não permitido")
+    if rest[1:] == ["generate-preview"] and method == "GET":
+        from .generation_preview import preview
+
+        result = preview(rt.store, mid, query, is_alive)
+        return result if is_alive() else DISCONNECTED
     return _dispatch_meeting_sub(rt, method, mid, rest, query, body)
 
 
@@ -262,7 +268,6 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
         ("POST", "series-changes"): lambda: copilot_api.review_change(rt, mid, body),
         ("GET", "transcript"): lambda: meetings_api.get_transcript(rt, mid, query),
         ("GET", "timeline"): lambda: meetings_api.get_timeline(rt, mid),
-        ("GET", "generate-preview"): lambda: meetings_api.preview_generation(rt, mid, query),
         ("POST", "generate"): lambda: meetings_api.request_generation(rt, mid, body),
         ("POST", "markers"): lambda: meetings_api.add_meeting_marker(rt, mid, body),
         ("GET", "chat"): lambda: meetings_api.get_meeting_chat(rt, mid),

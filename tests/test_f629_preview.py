@@ -154,3 +154,20 @@ def test_grouped_selections_only_share_common_frames(store: Store, meeting: int)
     assert status == JobStatus.DONE
     assert llm_steps.job_params(runner.job)["screen_selection"]["chapters"] == [2, 7]
     assert fake.calls(LlmTask.MINUTES)[0].image_count == 2
+
+
+def test_disconnect_stops_decoding_and_releases_media_lock(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    from listener.media import screen_chapters
+    from listener.service.router import DISCONNECTED, dispatch_api
+    from listener.store.screen_chapters import meeting_lock
+    from tests.test_screen_chapters import _seed_screen_meeting
+
+    _set_provider(store)
+    mid = _seed_screen_meeting(store)
+    scan = Mock(wraps=screen_chapters._scan_chunk)
+    monkeypatch.setattr(screen_chapters, "_scan_chunk", scan)
+    path = f"/api/meetings/{mid}/generate-preview"
+    result = dispatch_api(Mock(store=store), "GET", path, {"include_screen": "1"}, {}, lambda: not scan.called)
+    assert result is DISCONNECTED and scan.call_count == 1
+    assert not meeting_lock(store, mid).locked()
+    assert not store.jobs.for_meeting(mid) and not store.screen_chapters.has_chapters(mid)

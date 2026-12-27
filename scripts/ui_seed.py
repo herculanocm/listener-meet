@@ -293,6 +293,28 @@ def _seed_checks(store: Store, mids: list[int]) -> None:
             series_changes.record(store, mid, sent, [proposal], {})
 
 
+def _seed_preview(store: Store) -> None:
+    """F6.29. Oito cartões sintéticos para a prévia, sem persistir capítulos antes do teste."""
+    from listener.model import EventType
+    from listener.screen_rec.segment import SegmentEncoder
+
+    store.providers.update_provider("gemini", api_key="fake-preview", fast_model="gemini-2.5-flash", strong_model="gemini-2.5-pro")
+    store.providers.set_active("gemini", llm=True)
+    store.providers.set_price("gemini", "gemini-2.5-pro", 1, 2)
+    for mid, job in store.core.q("SELECT meeting_id,id FROM processing_jobs WHERE kind=?", (JobKind.MEETING,)):
+        store.add_event(mid, None, EventType.LLM_CHAINED, {"parent_job_id": job})
+    encoder = SegmentEncoder(320, 180, max_side=320, fps=1)
+    for i in range(8):
+        frame = np.full((180, 320, 4), 30 * i, dtype=np.uint8)
+        frame[:, :, 3] = 255
+        encoder.add(frame, i * 6000)
+    clip = encoder.close(t_end_ms=43000)
+    if clip is None:
+        raise ValueError("Sem vídeo para a prévia.")
+    store.screen.ensure_file(2)
+    store.screen.insert_chunk(2, idx=0, t_start_ms=0, t_end_ms=43000, frames=8, width=320, height=180, codec="libx264", data=clip.data)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Gera banco fictício para sondas da F6.3")
     ap.add_argument("--db", required=True, help="Pasta do banco SQLite")
@@ -307,7 +329,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--coverage", action="store_true", help="Preparar respostas históricas da busca (F6.26)")
     ap.add_argument("--checks", action="store_true", help="Preparar alertas da ata (F6.27)")
     ap.add_argument("--productivity", action="store_true", help="Preparar o painel de produtividade (F6.28)")
+    ap.add_argument("--visual-preview", action="store_true", help="Preparar os quadros de prévia (F6.29)")
     args = ap.parse_args(argv)
+    if args.visual_preview and (Path(args.db) / "listener.db").exists():
+        ap.error("A prévia exige um banco sintético novo.")
+    if args.visual_preview and args.meetings != 2:
+        ap.error("A prévia usa duas reuniões.")
     if args.checks and args.meetings != 11:
         ap.error("A revisão de atas usa onze reuniões.")
     if (args.radar or args.productivity) and (args.meetings != 5 or args.series_change):
@@ -321,13 +348,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     summary = seed_database(
         Path(args.db),
-        meetings=args.meetings, total_segments=132 if args.checks else 90_000,
+        meetings=args.meetings, total_segments=132 if args.checks or args.visual_preview else 90_000,
         audio_min=args.audio_min,
         pending_jobs=args.pending_jobs,
         pause_queue=args.pause_queue,
         recording_meetings=args.recording_meetings,
         series_change=args.series_change, radar=args.radar, checks=args.checks, productivity=args.productivity,
     )
+    if args.visual_preview:
+        with Store(Path(args.db)) as store:
+            _seed_preview(store)
     if args.coverage:
         with Store(Path(args.db)) as store:
             _seed_coverage(store)

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type React from "react";
 import { CheckSquare, Edit3, Monitor, RefreshCw, Save, Sparkles, X } from "lucide-react";
 import type { ActionItemRow, ActionProposalItem, MeetingDetail, TimelineData } from "../../api/types";
@@ -7,6 +7,7 @@ import { MinutesTemplateSelect, minutesTemplateLabel } from "../../components/Mi
 import { Badge, Button, EmptyState, MarkdownView } from "../../components/Primitives";
 import { TimelineView } from "../../components/TimelineView";
 import { formatShortDate, formatStamp } from "../../lib/format";
+import { useGenerationPreview } from "./GenerationPreview";
 import { SeriesChanges } from "./SeriesChanges";
 import { MeetingScreenPanel } from "./MeetingScreenPanel";
 import { ProcessingAndVoiceBanner, RequestStatesStack } from "./RequestStateBanner";
@@ -79,6 +80,11 @@ function MinutesControls({
           checked={visual.includeScreen} disabled={!visual.canVisual}
           maxImages={visual.maxImages} reason={visual.visualReason} onChange={visual.onChangeIncludeScreen}
         />
+      )}
+      {!editingMinutes && (
+        <Button size="sm" variant="ghost" onClick={() => onRequestGen("minutes", { ...genOpts, previewOnly: true })}>
+          Prévia do envio
+        </Button>
       )}
       {hasMinutes ? (
         editingMinutes ? (
@@ -337,15 +343,11 @@ export function MeetingDocPanel(props: {
   onFlash?: (msg: string) => void;
 }) {
   const { selectedTemplate, setSelectedTemplate, visual, minutesGenOpts } = useMinutesVisualState(props.meetingId, props.detail);
-  const allowed = useRef(false);
-  useLayoutEffect(() => {
-    allowed.current = minutesGenOpts.include_screen === true;
-    return () => { allowed.current = false; };
-  }, [minutesGenOpts.include_screen]);
-  const generate: RequestGenFn = (species, opts) => props.onRequestGen(species, { ...opts, canRetryWithScreen: () => allowed.current });
+  const { generate, dialog } = useGenerationPreview(props.meetingId, minutesGenOpts.include_screen === true, props.onRequestGen);
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-[var(--bg-layer)]">
+      {dialog}
       <DocTabHeader
         leftTab={props.leftTab} onTabChange={props.onTabChange} detail={props.detail}
         editingMinutes={props.editingMinutes} selectedTemplate={selectedTemplate} onChangeTemplate={setSelectedTemplate}

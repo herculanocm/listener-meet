@@ -9,7 +9,7 @@ dentro de `decode_segment` (nunca no nível do módulo nem em leituras já em ca
 from __future__ import annotations
 
 import io
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -132,6 +132,7 @@ def extract_chapters(
     max_chapters: int = MAX_CHAPTERS,
     thumb_max_side: int = THUMB_MAX_SIDE,
     thumb_quality: int = THUMB_QUALITY,
+    is_alive: Callable[[], bool] = lambda: True,
 ) -> list[ScreenChapterInsert]:
     """Extrai capítulos visuais de todos os pedaços de tela gravados de `meeting_id` em CPU pura."""
     chunks = store.screen.list_chunks(meeting_id)
@@ -140,6 +141,8 @@ def extract_chapters(
     st = _ScanState(diff_threshold, min_gap_ms, thumb_max_side, thumb_quality)
     corrupt = 0
     for chunk in chunks:
+        if not is_alive():
+            return []
         mp4 = store.screen.get_chunk(meeting_id, int(chunk["idx"]))
         if mp4 is None:
             continue

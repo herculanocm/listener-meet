@@ -65,6 +65,12 @@ function handlePaused(cdp, sessionId, mid, state, baseDetail, params) {
       minutes_visual_default: true, minutes_max_images: 6, summaries: {},
     });
   }
+  if (method === "GET" && reqUrl.includes("/generate-preview?")) {
+    return void fulfillJson(cdp, sessionId, requestId, {
+      provider: "fake", models: { minutes: "visual" }, capable: true, version: "a".repeat(64), costs: [0, 1, 2, 3],
+      frames: MOCK_CHAPTERS.map((ch) => ({ ...ch, jpeg: TINY_JPEG_B64 })),
+    });
+  }
   if (method === "GET" && handleScreenRoute(cdp, sessionId, mid, reqUrl, requestId)) return;
   if (method === "POST" && reqUrl.includes(`/api/meetings/${mid}/generate`)) {
     state.genBodies.push(JSON.parse(request?.postData || "{}"));
@@ -75,6 +81,12 @@ function handlePaused(cdp, sessionId, mid, state, baseDetail, params) {
     return void fulfillJson(cdp, sessionId, requestId, { request_id: 1, job_id: 1, waiting: false, outcome: "na fila", refused: "" });
   }
   void cdp.send("Fetch.continueRequest", { requestId }, sessionId).catch(() => {});
+}
+
+async function confirmFrames(cdp, sessionId) {
+  const send = 'document.querySelector("[data-testid=preview-send]")';
+  await waitFor(() => cdp.evalJs(sessionId, `${send}?.disabled === false`), 5000, "prévia pronta");
+  await cdp.evalJs(sessionId, `${send}.click()`);
 }
 
 async function verifyVisualToggle(cdp, sessionId, state) {
@@ -92,17 +104,19 @@ async function verifyVisualToggle(cdp, sessionId, state) {
 
   await cdp.evalJs(sessionId, `document.querySelector('[data-testid="minutes-include-screen"]').click()`);
   await cdp.evalJs(sessionId, `document.querySelector('[data-testid="minutes-generate-btn"]').click()`);
+  await confirmFrames(cdp, sessionId);
   await waitFor(() => state.genBodies.length >= 3, 5000, "POST /generate true");
   if (state.genBodies[2].include_screen !== true) throw new Error(`Esperava include_screen=true: ${JSON.stringify(state.genBodies[2])}`);
 
   state.failNext = true;
   await cdp.evalJs(sessionId, `document.querySelector('[data-testid="summary-generate-btn"]').click()`);
+  await confirmFrames(cdp, sessionId);
   const retry = '[data-testid="meeting-action-error"] button';
   await waitFor(() => cdp.evalJs(sessionId, `Boolean(document.querySelector('${retry}'))`), 5000, "retentativa disponível");
   await cdp.evalJs(sessionId, `document.querySelector('[data-testid="minutes-include-screen"]').click()`);
   await cdp.evalJs(sessionId, `document.querySelector('${retry}').click()`);
   await waitFor(() => state.genBodies.length >= 5, 5000, "retentativa do resumo");
-  if (!state.genBodies[3].include_screen || state.genBodies[4].include_screen !== false) throw new Error("Retentativa perdeu veto");
+  if (!state.genBodies[3].include_screen || state.genBodies[4].include_screen !== false || state.genBodies[4].screen_selection) throw new Error("Retentativa perdeu veto");
 }
 
 async function verifyChaptersStrip(cdp, sessionId) {
