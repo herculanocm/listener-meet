@@ -77,6 +77,7 @@ def get_preflight_briefing(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str
             "open_points": [_serialize_briefing_point(p) for p in briefing.open_points],
             "decisions": [_serialize_briefing_point(d) for d in briefing.decisions],
             "recent_meetings": list(briefing.recent_meetings),
+            "edited_minutes": [_serialize_briefing_point(p) for p in briefing.edited_minutes],
             "suggested_goal": str(briefing.suggested_goal),
         },
     }

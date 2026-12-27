@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
@@ -97,15 +98,49 @@ def _update_action(store: Store, old: dict[str, Any], item: dict[str, Any]) -> N
         store.meetings.add_revision("action_item", aid, "due", old["due"], item["due"], "usuario")
 
 
-def _confirm(store: Store, row: SummaryRow, incoming: Any) -> None:
+def _patch(lines: list[str], old: dict[str, Any], item: dict[str, Any], language: str) -> tuple[int, str] | None:
+    from ..llm.render import HEADINGS
+
+    labels = HEADINGS.get(language.lower().split("-")[0], HEADINGS["en"])[6:8]
+    prefix = r"^(\s*(?:- )?)"
+    suffix = r"((?: · [^:\n]+: [^\n]*?)?)( \[[\d:]+\]| _\([^\n]*\)_)?(\s*)$"
+    for value in dict.fromkeys((old["text"], item["text"])):
+        pattern = re.compile(prefix + re.escape(value) + suffix)
+        hits = [(i, m) for i, line in enumerate(lines) if (m := pattern.match(line))]
+        if len(hits) == 1:
+            i, match = hits[0]
+            lead, tail, mark, end = match.groups("")
+            if "owner" in item:
+                for label, key in zip(labels, ("owner", "due"), strict=True):
+                    if old[key] != item[key]:
+                        tail = re.sub(r" · " + label + r": .*?(?= · | \[[\d:]+\]| _\(|$)", "", tail)
+                        if item[key]:
+                            tail += f" · {label}: {item[key]}"
+            return i, lead + item["text"] + tail + mark + end
+        if hits:
+            break
+    if old["text"] != item["text"]:
+        raise ValueError("Atualize também o texto da ata para identificar o item sem ambiguidade.")
+    return None
+
+
+def _confirm(store: Store, row: SummaryRow, incoming: Any, text: str) -> tuple[str, str]:
+    lines = text.splitlines(keepends=True)
+    patches: dict[int, str] = {}
     current = items(store, row)
     if not isinstance(incoming, list) or len(incoming) != len(current):
         raise ValueError(CONFLICT)
     reviewed: dict[str, list[dict[str, Any]]] = {key: [] for key in (*GROUPS, "actions")}
     for old, new in zip(current, incoming, strict=True):
         item = _apply_item(store, old, new)
+        if item != old and (patch := _patch(lines, old, item, row.get("language") or "pt")):
+            if patch[0] in patches:
+                raise ValueError("Confira os itens repetidos na ata.")
+            patches[patch[0]] = patch[1]
         reviewed[item["key"].split(":")[0]].append(item)
-    store.meetings.add_revision("summary", row["id"], "minutes_items", None, json.dumps(reviewed, ensure_ascii=False), "usuario")
+    for index, line in patches.items():
+        lines[index] = line
+    return "".join(lines), json.dumps(reviewed, ensure_ascii=False)
 
 
 def save(store: Store, mid: int, expected: str, text: str, confirmed: Any = None) -> None:
@@ -114,7 +149,31 @@ def save(store: Store, mid: int, expected: str, text: str, confirmed: Any = None
         if not row:
             raise ValueError(CONFLICT)
         _clean(text, required=True)
+        if confirmed is not None:
+            text, review = _confirm(store, row, confirmed, text)
         if text != store.summaries.display_text(row):
             store.summaries.set_text_edited(row["id"], text)
         if confirmed is not None:
-            _confirm(store, row, confirmed)
+            store.meetings.add_revision("summary", row["id"], "minutes_items", None, review, "usuario")
+
+
+def outdated(row: SummaryRow, minutes: SummaryRow) -> bool:
+    source = row.get("source_version")
+    if source:
+        return source != version(minutes)
+    return row["id"] < minutes["id"] or bool(minutes.get("revision") or minutes.get("action_revision"))
+
+
+def summary_input(store: Store, row: SummaryRow) -> str:
+    if not row.get("revision") and not row.get("action_revision"):
+        return row.get("data_json") or ""
+    with store.core.snapshot():
+        check_version(store, row["meeting_id"], version(row))
+        if not row.get("revision"):
+            original = _structured(store, row)
+            original["actions"] = [a for a in items(store, row) if "owner" in a]
+            return json.dumps(original, ensure_ascii=False)
+        data: dict[str, Any] = {"ata_editada": store.summaries.display_text(row)}
+        if not row.get("pending_review"):
+            data["itens_confirmados"] = items(store, row)
+        return json.dumps(data, ensure_ascii=False)

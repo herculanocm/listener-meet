@@ -68,3 +68,87 @@ def test_first_revision_of_legacy_edit_has_distinct_version(store: Store) -> Non
     minutes_review.save(store, mid, before, "Correção")
     with pytest.raises(ValueError, match="outra janela"):
         minutes_review.save(store, mid, before, "Rascunho antigo")
+
+
+def test_free_edit_suppresses_old_briefing_and_index_until_confirmed(store: Store) -> None:
+    from listener.llm.briefing import build_briefing
+    from listener.rag.index import gather
+    from listener.store.minutes_review import summary_input
+
+    pid = store.people.create_person("Pessoa")
+    mids = []
+    for _ in range(2):
+        mid, _, aid = _seed(store)
+        mids.append(mid)
+        store.core.execute("UPDATE meetings SET expected_people_json=? WHERE id=?", (json.dumps([pid]), mid))
+        store.actions.set_status(aid, ActionStatus.OPEN)
+        store.summaries.insert(SummaryInsert(mid, SummaryKind.EXECUTIVE, "{}", "Sexta", "fake", "x", "1", None, None, "pt"))
+        initial, _ = _snapshot(store, mid)
+        minutes_review.save(store, mid, initial, "## Decisões\n- Publicar segunda")
+        row = store.summaries.current(mid, SummaryKind.MINUTES)
+        assert row and "segunda" in summary_input(store, row) and "sexta" not in summary_input(store, row)
+        indexed = gather(store, mid)
+        assert indexed and "segunda" in indexed.minutes_md and not indexed.actions and not indexed.executive
+    brief = build_briefing(store, [pid])
+    assert brief and len(brief.edited_minutes) == 2 and not brief.decisions and not brief.open_actions
+    for mid in mids:
+        current, items = _snapshot(store, mid)
+        items[0]["text"] = "Publicar segunda"
+        minutes_review.save(store, mid, current, "## Decisões\n- Publicar segunda", items)
+    brief = build_briefing(store, [pid])
+    assert brief and brief.decisions[0].text == "Publicar segunda" and len(brief.open_actions) == 2
+
+
+def test_requested_summaries_use_latest_edit_without_regenerating_minutes(platform: Any, store: Store) -> None:
+    from listener.llm.types import LlmTask
+    from listener.model import JobStatus
+    from listener.pipeline import llm_requests
+    from tests.test_llm_steps import _ask, _pipeline, _provider_ready, _record, _run_llm
+
+    _provider_ready(store)
+    mid = _record(platform, store)
+    _pipeline(store, mid)
+    assert _run_llm(store)[1] == JobStatus.DONE
+    _ask(store, mid)
+    assert _run_llm(store)[1] == JobStatus.DONE
+    initial, _ = _snapshot(store, mid)
+    count = len(store.llm_calls.list_for_meeting(mid))
+    minutes_review.save(store, mid, initial, "Publicar segunda")
+    assert len(store.llm_calls.list_for_meeting(mid)) == count
+    assert "ata nova" in llm_requests.request_state(store, mid, "summary").reasons
+    _ask(store, mid, ["executive", "pre_summary"])
+    _, status, fake = _run_llm(store)
+    assert status == JobStatus.DONE and not fake.calls(LlmTask.MINUTES)
+    for task in (LlmTask.EXECUTIVE, LlmTask.PRE_SUMMARY):
+        assert "Publicar segunda" in fake.calls(task)[0].messages[1].text
+    assert "ata nova" not in llm_requests.request_state(store, mid, "summary").reasons
+
+
+def test_item_only_edits_update_markdown_without_losing_evidence(store: Store) -> None:
+    from listener.rag.index import gather
+
+    mid, sid, _ = _seed(store)
+    initial, items = _snapshot(store, mid)
+    items[0]["text"] = "Publicar segunda"
+    items[1].update(owner="Equipe", due="2027-01-04")
+    text = "## Decisões\n- Publicar sexta [00:01]\n## Ações\n- Revisar [00:02]\n"
+    minutes_review.save(store, mid, initial, text, items)
+    row = store.summaries.get(sid)
+    indexed = gather(store, mid)
+    assert row and indexed and indexed.minutes_md == row["text_edited"]
+    assert "Publicar segunda [00:01]" in indexed.minutes_md and "sexta" not in minutes_review.summary_input(store, row)
+    assert "Revisar · dono: Equipe · prazo: 2027-01-04 [00:02]" in indexed.minutes_md
+    current, items = _snapshot(store, mid)
+    items[1].update(owner="", due="2027-01-05")
+    minutes_review.save(store, mid, current, indexed.minutes_md, items)
+    assert "Revisar · prazo: 2027-01-05 [00:02]" in store.summaries.display_text(store.summaries.get(sid))
+
+
+def test_action_edited_outside_minutes_supersedes_generated_action(store: Store) -> None:
+    mid, sid, aid = _seed(store)
+    store.core.execute("UPDATE summaries SET data_json=? WHERE id=?", ('{"actions":[{"text":"Revisar"}]}', sid))
+    store.actions.set_text(aid, "Homologar")
+    row = store.summaries.get(sid)
+    assert row and row["meeting_id"] == mid
+    payload = minutes_review.summary_input(store, row)
+    assert "Homologar" in payload and "Revisar" not in payload

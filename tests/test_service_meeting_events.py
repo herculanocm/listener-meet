@@ -78,7 +78,8 @@ def test_meeting_edits_publish_meetings_changed_with_meeting_id(tmp_path: Path) 
         meetings_api.update_meeting(rt, mid, {})
         assert _drain(q) == []
 
-        meetings_api.edit_summary(rt, mid, str(SummaryKind.MINUTES), {"text": "## Ata\nEditada"})
+        version = meetings_api.get_meeting_detail(rt, mid)["summaries"]["minutes"]["version"]
+        meetings_api.edit_summary(rt, mid, str(SummaryKind.MINUTES), {"text": "## Ata\nEditada", "version": version})
         assert _drain(q) == [("meetings.changed", {"meeting_id": mid})]
 
         meetings_api.add_meeting_marker(rt, mid, {"t_ms": 5000, "note": "Decisão chave"})

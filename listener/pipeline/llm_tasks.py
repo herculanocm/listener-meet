@@ -19,6 +19,7 @@ from ..llm.render import render_minutes
 from ..llm.types import Capability, Completion, LlmTask, Message, Request
 from ..log import get_logger
 from ..model import EventType, JobStep, LlmCallStatus, SummaryKind
+from ..store import minutes_review
 from ..store.actions import ActionInsert
 from ..store.llm_calls import LlmCallInsert
 from ..store.segments import ClusterRow
@@ -227,6 +228,7 @@ class _LlmTasksMixin:
             self.store.close_thread()
 
     async def _task_minutes(self) -> None:
+        source = minutes_review.version(self.store.summaries.current(self.meeting_id, SummaryKind.MINUTES))
         ctx = self._ctx()
         people = tuple(ctx.candidates)
         window = self._window(strong=True)
@@ -247,7 +249,9 @@ class _LlmTasksMixin:
                 direct = False
         if not direct:
             comp, call_id, strategy = await self._minutes_hierarchical(window, visual_frames)
-        self._store_minutes(dict(comp.data or {}), call_id, strategy)
+        with self.store.transaction():
+            minutes_review.check_version(self.store, self.meeting_id, source)
+            self._store_minutes(dict(comp.data or {}), call_id, strategy)
 
     async def _minutes_hierarchical(self, window: int,
                                     visual_frames: Sequence[minutes_visual.VisualFrame] = ()) -> tuple[Completion, int, str]:
@@ -293,22 +297,24 @@ class _LlmTasksMixin:
                               "decisions": len(data.get("decisions") or []), "actions": len(rows), "summary_id": summary_id,
                               "speakers": self._speakers, "speakers_v": summary_gate.SPEAKERS_V})
 
-    def _minutes_json(self) -> str:
-        row = self.store.summaries.current(self.meeting_id, SummaryKind.MINUTES)
-        if row is None or not row.get("data_json"):
-            raise LlmError("ata ausente: gere a ata primeiro")
-        return str(row["data_json"])
-
     async def _task_summary(self, kind: SummaryKind, task: LlmTask, module: Any) -> None:
         ctx = self._ctx()
-        msgs = self.config.build(task, prompts.executive.SummaryCtx(ctx.meeting_ctx, self._minutes_json()))
+        minutes = self.store.summaries.current(self.meeting_id, SummaryKind.MINUTES)
+        if not minutes or not (content := minutes_review.summary_input(self.store, minutes)):
+            raise LlmError("ata ausente: gere a ata primeiro")
+        source = minutes_review.version(minutes)
+        msgs = self.config.build(task, prompts.executive.SummaryCtx(ctx.meeting_ctx, content))
         comp, call_id = await self._call(task, msgs, module.SCHEMA)
         text = str((comp.data or {}).get("text") or "").strip()
         if not text:
             raise LlmError(f"{task}: resposta vazia")
-        self.store.summaries.insert(SummaryInsert(self.meeting_id, kind, json.dumps(comp.data, ensure_ascii=False), text,
-                                                  self.config.provider_id, comp.model, self.config.version(task), self.parent_job_id,
-                                                  call_id, ctx.meeting_ctx.output_language))
+        row = SummaryInsert(self.meeting_id, kind, json.dumps(comp.data, ensure_ascii=False), text,
+                            self.config.provider_id, comp.model, self.config.version(task), self.parent_job_id,
+                            call_id, ctx.meeting_ctx.output_language)
+        with self.store.transaction():
+            minutes_review.check_version(self.store, self.meeting_id, source)
+            sid = self.store.summaries.insert(row)
+            self.store.meetings.add_revision("summary", sid, "minutes_source", None, source, "llm")
 
     async def _task_executive(self) -> None:
         await self._task_summary(SummaryKind.EXECUTIVE, LlmTask.EXECUTIVE, prompts.executive)

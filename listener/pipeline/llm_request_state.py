@@ -24,6 +24,7 @@ from ..llm.costs import estimate_tokens, price_for
 from ..llm.jobconfig import LlmJobConfig
 from ..model import EventType, JobKind, JobStatus, JobStep, SummaryKind
 from ..store.jobs import ACTIVE
+from ..store import minutes_review
 from . import minutes_visual, summary_gate
 from .llm_steps import REQUEST_ONLY, TASK_ORDER, TASKS_AFTER_MEETING, auto_tasks_for, estimate_steps, job_params, tasks_of
 from .reprocess import REPLACES, target_language
@@ -142,6 +143,8 @@ def _minutes_outdated(store: Store, meeting_id: int) -> bool:
         return False
     rows = store.summaries.current_all(meeting_id)
     ata = rows.get(str(SummaryKind.MINUTES))
+    if ata and (ata.get("revision") or ata.get("action_revision")):
+        return False
     return ata is None or bool(stale(Species.MINUTES, [ata], rows, fresh(store, meeting_id)))
 
 
@@ -267,7 +270,7 @@ def stale(sp: Species, present: Sequence[SummaryRow | None], rows: Mapping[str, 
     if now.names:
         out.append(STALE_NAMES)
     ata = rows.get(str(SummaryKind.MINUTES))
-    if sp == Species.SUMMARY and ata is not None and any(int(r["id"]) < int(ata["id"]) for r in real):
+    if sp == Species.SUMMARY and ata is not None and any(minutes_review.outdated(r, ata) for r in real):
         out.append(STALE_MINUTES)
     return tuple(out)
 
