@@ -175,6 +175,11 @@ def accept_action_proposal(rt: ServiceRuntime, meeting_id: int, action_id: int, 
             raise ValueError("estado inválido para reconciliação")
         action = rt.store.actions.get(action_id)
         written = rt.store.actions.set_status(action_id, ActionStatus(raw_status))
+        if written:
+            summary = rt.store.summaries.current(meeting_id, SummaryKind.MINUTES)
+            if not summary:
+                raise ValueError("Ata indisponível.")
+            rt.store.add_revision("summary", summary["id"], "proposal_accepted", None, action_id, "usuario")
     if written and action is not None:
         origin_mid = int(action["meeting_id"])
         rt.enqueue_index(origin_mid, "edit")

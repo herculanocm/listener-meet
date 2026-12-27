@@ -30,7 +30,7 @@ from ..platform.common import paths
 from ..store import Store
 from . import device_queue, lifecycle, recovery
 from .media_stream import RangeNotSatisfiableError, StreamBody, parse_byte_range
-from .router import dispatch_api
+from .router import DISCONNECTED, dispatch_api
 from .runtime import ServiceRuntime
 
 
@@ -241,7 +241,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             log.warning("serviço: erro no fluxo de mídia (%s)", type(e).__name__)
             self.close_connection = True
 
-    def _sse_peer_alive(self) -> bool:
+    def _peer_alive(self) -> bool:
         try:
             readable, _, _ = select.select([self.connection], [], [], 0.0)
             if not readable:
@@ -263,7 +263,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
         try:
             self.wfile.write(b"event: ready\ndata: {\"ok\": true}\n\n")
             self.wfile.flush()
-            for chunk in self.server.runtime.bus.stream(q, is_alive=self._sse_peer_alive):
+            for chunk in self.server.runtime.bus.stream(q, is_alive=self._peer_alive):
                 self.wfile.write(chunk)
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
@@ -306,7 +306,7 @@ class _RequestHandler(BaseHTTPRequestHandler):
             return
         try:
             body = self._read_json() if method in ("POST", "PATCH", "PUT") else {}
-            result = dispatch_api(self.server.runtime, method, path, query, body)
+            result = dispatch_api(self.server.runtime, method, path, query, body, self._peer_alive)
         except KeyError as e:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": str(e.args[0] if e.args else e)})
         except (ValueError, TypeError) as e:
@@ -317,16 +317,17 @@ class _RequestHandler(BaseHTTPRequestHandler):
             log.exception("serviço: falha em %s %s", method, path)
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{type(e).__name__}: {e}"})
         else:
-            if isinstance(result, StreamBody):
-                self._send_stream(result)
-            elif isinstance(result, lifecycle.JsonReply):
-                self._send_json(result.status, result.payload)
-            elif isinstance(result, tuple) and len(result) == 3 and isinstance(result[0], str) and isinstance(result[1], bytes):
-                self._send_bytes(result[0], result[1], str(result[2]) if result[2] else None)
-            elif isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], str) and isinstance(result[1], bytes):
-                self._send_bytes(result[0], result[1])
-            else:
-                self._send_json(HTTPStatus.OK, result)
+            self._send_result(result)
+
+    def _send_result(self, result: Any) -> None:
+        if isinstance(result, StreamBody):
+            self._send_stream(result)
+        elif isinstance(result, lifecycle.JsonReply):
+            self._send_json(result.status, result.payload)
+        elif isinstance(result, tuple) and len(result) in (2, 3) and isinstance(result[0], str) and isinstance(result[1], bytes):
+            self._send_bytes(result[0], result[1], str(result[2]) if len(result) == 3 and result[2] else None)
+        elif result is not DISCONNECTED:
+            self._send_json(HTTPStatus.OK, result)
 
 
 def _start_background_worker(rt: ServiceRuntime, bg_lock: threading.Lock, stop_bg: threading.Event) -> None:

@@ -100,7 +100,11 @@ def _dispatch_root(rt: ServiceRuntime, method: str, path: str, head: str, parts:
     return _UNHANDLED
 
 
-def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, str], body: dict[str, Any]) -> Any:
+DISCONNECTED = object()
+
+
+def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, str], body: dict[str, Any],
+                 is_alive: Callable[[], bool] = lambda: True) -> Any:
     parts = [p for p in path.removeprefix("/api/").split("/") if p]
     if not parts:
         raise KeyError("rota inválida")
@@ -109,6 +113,11 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         from . import lifecycle
 
         return lifecycle.request_shutdown(rt)
+    if head == "costs" and rest == ["productivity"] and method == "GET":
+        from .productivity_api import get_productivity
+
+        report = get_productivity(rt.store, query, is_alive)
+        return report if report is not None else DISCONNECTED
     root = _dispatch_root(rt, method, path, head, parts, query, body)
     if root is not _UNHANDLED:
         return root

@@ -28,7 +28,7 @@ def valid_date(value: Any) -> str | None:
         return None
 
 
-def _minutes(store: Store, series_id: int | None, *, details: bool = True) -> dict[int, Row]:
+def current_minutes(store: Store, series_id: int | None, *, details: bool = True) -> dict[int, Row]:
     """Lê em lote as mesmas revisões de texto e de itens da F6.21, sem carregar transcrições."""
     rows = store.core.q(
         "WITH edits AS (SELECT entity_id, MAX(CASE WHEN field='text_edited' THEN id END) AS edited, "
@@ -224,7 +224,7 @@ def _order(meetings: dict[int, Row], item: Row) -> tuple[float, int, str]:
 def overdue_count(store: Store) -> int:
     """A barra lateral segue os mesmos vínculos do radar, sem buscar falas nem enviar as atas."""
     with store.core.snapshot():
-        meetings = _minutes(store, None, details=False)
+        meetings = current_minutes(store, None, details=False)
         sources = {}
         for action in store.actions.list_open():
             mid = action["meeting_id"]
@@ -243,7 +243,7 @@ def overdue_count(store: Store) -> int:
 def radar(store: Store, *, series_id: int | None = None, person_id: int | None = None,
           date_from: str | None = None, date_to: str | None = None) -> Row:
     with store.core.snapshot():
-        meetings = _minutes(store, series_id)
+        meetings = current_minutes(store, series_id)
         actions = _actions(store, meetings, series_id)
         sources = {item["key"]: item for item in actions.values()}
         evidence = list(sources.values())
@@ -277,7 +277,7 @@ def _origin(store: Store, meetings: dict[int, Row], aid: int) -> Row | None:
 def update(store: Store, aid: int, version: str, awaiting: bool | None) -> int:
     """A espera e a conclusão valem só para a origem exibida. O SQLite pode reutilizar IDs após exclusão."""
     with store.transaction():
-        action = _origin(store, _minutes(store, None), aid)
+        action = _origin(store, current_minutes(store, None), aid)
         if not action or action["version"] != version:
             raise ValueError("A ação mudou. Confira o radar.")
         if awaiting is None:
@@ -292,7 +292,7 @@ def update(store: Store, aid: int, version: str, awaiting: bool | None) -> int:
 
 
 def check_proposal(store: Store, mid: int, aid: int, version: str, status: str) -> None:
-    meetings = _minutes(store, None)
+    meetings = current_minutes(store, None)
     if mid in meetings and (action := _origin(store, meetings, aid)):
         for item in _proposals(meetings[mid], {aid: action}):
             if item["version"] == version and item["status"] == status:

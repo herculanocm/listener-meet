@@ -10,8 +10,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from ..model import PIPELINE_JOB_KINDS, ClusterStatus, DecisionSource, JobStatus
-from ..store.jobs import ACTIVE
+from ..model import ClusterStatus, DecisionSource
+from ..store.current_clusters import current_clusters
 from .runner import USER_CLUSTER
 
 if TYPE_CHECKING:
@@ -29,27 +29,6 @@ _COLS_V4 = (
     "c.meeting_id, c.status, NULL AS decision_source, c.similarity, "
     "NULL AS llm_person_id, 0 AS has_llm_name"
 )
-
-_OVERALL_SQL = (
-    "WITH done_jobs AS ("
-    "  SELECT meeting_id, MAX(id) AS job_id FROM processing_jobs"
-    "  WHERE status = ? AND kind IN (?, ?) GROUP BY meeting_id"
-    "), active_jobs AS ("
-    "  SELECT meeting_id, MIN(id) AS job_id FROM processing_jobs"
-    "  WHERE status IN (?, ?, ?) AND kind IN (?, ?) GROUP BY meeting_id"
-    "), latest_cluster_jobs AS ("
-    "  SELECT meeting_id, MAX(job_id) AS job_id FROM clusters GROUP BY meeting_id"
-    "), current_jobs AS ("
-    "  SELECT lc.meeting_id, COALESCE(dj.job_id, aj.job_id, lc.job_id) AS job_id"
-    "  FROM latest_cluster_jobs lc"
-    "  LEFT JOIN done_jobs dj ON dj.meeting_id = lc.meeting_id"
-    "  LEFT JOIN active_jobs aj ON aj.meeting_id = lc.meeting_id"
-    ") "
-    "SELECT {cols} FROM clusters c "
-    "JOIN current_jobs cj ON cj.meeting_id = c.meeting_id AND cj.job_id = c.job_id "
-    "WHERE c.merged_into IS NULL AND NOT (c.channel = 'L' AND c.cluster = ?)"
-)
-
 
 def _rate(part: int, whole: int) -> float | None:
     return round(part / whole, 4) if whole else None
@@ -84,9 +63,7 @@ def _overall_rows(store: Store) -> list[dict[str, Any]]:
     ver = store.schema_version()
     if ver < CLUSTERS_SCHEMA:
         return []
-    sql = _OVERALL_SQL.format(cols=_cols_for(ver))
-    params = (str(JobStatus.DONE), *PIPELINE_JOB_KINDS, *ACTIVE, *PIPELINE_JOB_KINDS, USER_CLUSTER)
-    return [dict(r) for r in store._q(sql, params)]
+    return current_clusters(store, _cols_for(ver), USER_CLUSTER)
 
 
 def _summarize(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
