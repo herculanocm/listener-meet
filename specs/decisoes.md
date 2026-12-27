@@ -183,6 +183,9 @@ Tamanho-alvo: 30 KB.
 | D-175 | dono / agente | 2026-12-26, F6.30 solicitada e aprovada no chat. Anexar ao assunto do Teams o início agendado em DD/MM/AAAA HH:mm local. Sem correspondência confiável, conservar o assunto sem horário inventado. | Distinguir ocorrências sem confundir atraso na gravação com horário marcado. |
 | D-176 | agente | F6.20. Conferir `is_process_specific()` na extensão nativa do proc-tap 1.1.1 antes de iniciar cada captura. Rejeitar a fonte não isolada no mixer. Na raiz, usar o caminho de sistema inteiro com aviso. Em processo auxiliar, deixar essa entrada de fora. | A biblioteca pode recorrer ao sistema inteiro durante a abertura. A validação evita somar essa saída ao áudio do app e permite avisar até sem o nome do executável. |
 
+| D-177 | agente | F6.21. Usar o ID da ata e os IDs de revisions para detectar concorrência, registrar os itens conferidos e a origem dos derivados. Manter o esquema v16 e o JSON da IA. | Permite reabrir bancos existentes sem migração. Texto livre fica pendente até a confirmação explícita dos itens. |
+| D-178 | agente | F6.22. Validar a cópia isolada em leitura, verificar bancos mensais e publicar apenas um conjunto completo em pasta nova ou vazia. Reservar a operação durante a cópia e recusar gravação em paralelo. | Preservar o banco em uso e os backups anteriores, sem arquivo auxiliar de credenciais. |
+
 ## Em aberto (o padrão vale enquanto não há resposta)
 | # | Pergunta | Padrão |
 | --- | --- | --- |
