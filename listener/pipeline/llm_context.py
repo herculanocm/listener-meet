@@ -163,7 +163,7 @@ def run_post_llm_hooks(store: Store, meeting_id: int, job_id: int, outcomes: Map
             enqueue_index(store, meeting_id, "llm")
         except Exception as e:
             log.warning("job llm %s: não enfileirei o índice da busca: %s", job_id, e)
-    if JobStep.MINUTES not in outcomes or store.jobs.cancel_requested(job_id):
+    if JobStep.MINUTES not in outcomes or not outcomes[JobStep.MINUTES].ok or store.jobs.cancel_requested(job_id):
         return
     try:
         if feedback_learn.minutes_memo_due(store):

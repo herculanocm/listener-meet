@@ -34,6 +34,7 @@ from .llm_request_state import (Estimate, RequestState, Species, State, Voices, 
 from .llm_steps import NO_SPEECH, REQUEST_ONLY, TASK_ORDER, enqueue_after_pipeline, enqueue_llm_job, job_params, tasks_of
 from .reprocess import active_jobs
 from .summary_gate import Asked, Ledger
+from .visual_selection import Selection, combine
 
 if TYPE_CHECKING:
     from ..store import Store
@@ -73,7 +74,8 @@ class RequestResult:
 
 # ---------------------------------------------------------------- pedir
 def request(store: Store, meeting_id: int, tasks: Iterable[JobStep | str], mode: Mode | str, origin: str,
-            after_job_id: int | None = None, *, include_screen: bool | None = None) -> RequestResult:
+            after_job_id: int | None = None, *, include_screen: bool | None = None,
+            screen_selection: Selection | None = None) -> RequestResult:
     """Registra o pedido (A-11) e o aplica já quando a transcrição está pronta; senão o prende ao processamento."""
     asked = {str(t) for t in tasks}
     wanted = tuple(str(t) for t in TASK_ORDER if t in REQUEST_ONLY and str(t) in asked)
@@ -90,6 +92,8 @@ def request(store: Store, meeting_id: int, tasks: Iterable[JobStep | str], mode:
         ev_data: dict[str, Any] = {"tasks": list(wanted), "mode": str(how), "origin": origin, "after_job_id": bound}
         if include_screen is not None:
             ev_data["include_screen"] = bool(include_screen)
+        if screen_selection is not None:
+            ev_data["screen_selection"] = screen_selection
         rid = store.add_event(meeting_id, None, EventType.LLM_REQUESTED, ev_data)
         log.info("reunião %s: pedido %s da LLM (%s; modo %s; %s): %s", meeting_id, rid, ", ".join(wanted), how, origin,
                  f"já, sobre o job {bound}" if now else f"preso ao job {bound}" if bound else "o próximo processamento")
@@ -98,7 +102,8 @@ def request(store: Store, meeting_id: int, tasks: Iterable[JobStep | str], mode:
         if unchained(store, meeting_id, bound):                         # A-12 (R-02, R-05): o núcleo entra antes da ata
             after_pipeline(store, meeting_id, bound, str((store.jobs.get(bound) or {}).get("kind") or JobKind.MEETING))
             return _settled(store, meeting_id, rid)
-        job_id, waiting = _apply(store, meeting_id, bound, [Asked(rid, wanted, str(how), origin, bound, "", include_screen)], origin)
+        ask = Asked(rid, wanted, str(how), origin, bound, "", include_screen, screen_selection)
+        job_id, waiting = _apply(store, meeting_id, bound, [ask], origin)
     return RequestResult(rid, job_id, waiting, outcome=Outcome.WAITING if waiting else Outcome.QUEUED if job_id else Outcome.NO_KEY)
 
 
@@ -176,6 +181,8 @@ def _carry_requests(store: Store, meeting_id: int, parent: int) -> set[JobStep]:
             "origin": "pedido refeito sobre a transcrição nova", "after_job_id": parent}
         if isinstance(params.get("include_screen"), bool):
             ev_carry["include_screen"] = params["include_screen"]
+        if "screen_selection" in params:
+            ev_carry["screen_selection"] = params["screen_selection"]
         store.add_event(meeting_id, None, EventType.LLM_REQUESTED, ev_carry)
         core |= tasks - REQUEST_ONLY - {JobStep.TEST}
     return core
@@ -187,7 +194,7 @@ def _consume(store: Store, meeting_id: int, parent: int) -> None:
     asks = [a for a in led.asked if not led.consumed(a.request_id) and _here(a, parent, jobs, led)]
     when = {a.request_id: a.created_at for a in led.asked}
     asks += [Asked(rid, tuple(str(t) for t in d.get("tasks") or ()), str(Mode.NAMES), "adiado antes do reprocessamento", None,
-                   when.get(rid, ""), d["include_screen"] if isinstance(d.get("include_screen"), bool) else None)
+                   when.get(rid, ""), d["include_screen"] if isinstance(d.get("include_screen"), bool) else None, d.get("screen_selection"))
              for rid, d in led.open() if int(d.get("parent_job_id") or 0) != parent]
     if not asks:
         return
@@ -237,7 +244,8 @@ def _apply(store: Store, meeting_id: int, parent: int, asks: Sequence[Asked], re
     pending = summary_gate.pending_voices(store, meeting_id)
     waiting = [a for a in asks if _waits(meeting_id, a, pending, concluded)]
     for a in waiting:
-        summary_gate.record(store, meeting_id, parent, a.tasks, pending, a.request_id, include_screen=a.include_screen)
+        summary_gate.record(store, meeting_id, parent, a.tasks, pending, a.request_id,
+                            include_screen=a.include_screen, screen_selection=a.screen_selection)
     held = {a.request_id for a in waiting}
     now = [a for a in asks if a.request_id not in held]
     if not now:
@@ -245,14 +253,11 @@ def _apply(store: Store, meeting_id: int, parent: int, asks: Sequence[Asked], re
     asked = {t for a in now for t in a.tasks}
     tasks = resolve(store, meeting_id, asked)
     mode = Mode.NOW if any(a.mode == Mode.NOW for a in now) else Mode.NAMES
-    inc = summary_gate.screen_choice(a.include_screen for a in now)
-    # O mesmo job atende também os pedidos adiados absorvidos por _trim.
-    for _, deferred in summary_gate.ledger(store, meeting_id).open():
-        if (deferred.get("include_screen") is False and deferred.get("parent_job_id") == parent
-                and asked.intersection(deferred.get("tasks") or ())):
-            inc = False
-            break
-    job_id = _enqueue_or_join(store, meeting_id, tasks, parent, mode, include_screen=inc)
+    choices = [(a.include_screen, a.screen_selection) for a in now]
+    choices.extend((d.get("include_screen"), d.get("screen_selection")) for _, d in summary_gate.ledger(store, meeting_id).open()
+                   if d.get("parent_job_id") == parent and asked.intersection(d.get("tasks") or ()))
+    inc, selection = combine(choices)
+    job_id = _enqueue_or_join(store, meeting_id, tasks, parent, mode, include_screen=inc, screen_selection=selection)
     if job_id is None:
         log.info("reunião %s: %d pedido(s) sem job agora (sem provedor de LLM com chave); seguem pedidos", meeting_id, len(now))
         return None, bool(waiting)
@@ -278,7 +283,8 @@ def _trim(store: Store, meeting_id: int, parent: int, tasks: set[str], job_id: i
         rest = [t for t in kept if t not in tasks]
         if rest:
             inc = d["include_screen"] if isinstance(d.get("include_screen"), bool) else None
-            summary_gate.record(store, meeting_id, parent, rest, int(d.get("pending") or 0), rid, include_screen=inc)
+            summary_gate.record(store, meeting_id, parent, rest, int(d.get("pending") or 0), rid,
+                                include_screen=inc, screen_selection=d.get("screen_selection"))
         else:
             _released(store, meeting_id, parent, rid, kept, job_id, "atendido por outro pedido")
 
@@ -300,7 +306,8 @@ def release(store: Store, meeting_id: int, reason: str, *, force: bool = False) 
                      heavy[0]["id"])
             return None
         tasks = resolve(store, meeting_id, d.tasks)
-        job_id = _enqueue_or_join(store, meeting_id, tasks, d.parent_job_id, Mode.NAMES, include_screen=d.include_screen)
+        job_id = _enqueue_or_join(store, meeting_id, tasks, d.parent_job_id, Mode.NAMES,
+                                  include_screen=d.include_screen, screen_selection=d.screen_selection)
         if job_id is None:
             log.info("reunião %s: o pedido adiado não saiu (%s): sem provedor de LLM com chave; segue adiado", meeting_id, reason)
             return None
@@ -318,7 +325,7 @@ def _effective_visual(store: Store, val: Any) -> bool:
 
 
 def _enqueue_or_join(store: Store, meeting_id: int, tasks: Sequence[JobStep], parent: int, mode: Mode,
-                     *, include_screen: bool | None = None) -> int | None:
+                     *, include_screen: bool | None = None, screen_selection: Selection | None = None) -> int | None:
     """A-10: um job `llm` da reunião, do mesmo job pai, que ainda vai fazer estas tarefas (pendente, ou rodando sem ter
     gravado nenhuma delas, R-08) atende o pedido; senão um job novo, atrás dele na fila, com `auto=False` (A-09) e o modo."""
     want = {str(t) for t in tasks}
@@ -328,6 +335,8 @@ def _enqueue_or_join(store: Store, meeting_id: int, tasks: Sequence[JobStep], pa
     for job in active_llm(store, meeting_id):
         params = job_params(job)
         if int(params.get("parent_job_id") or 0) != parent or not want <= {str(t) for t in tasks_of(job)}:
+            continue
+        if params.get("screen_selection") != screen_selection:
             continue
         if include_screen is False and JobStep.MINUTES in tasks_of(job) and params.get("include_screen") is not False:
             continue
@@ -339,7 +348,7 @@ def _enqueue_or_join(store: Store, meeting_id: int, tasks: Sequence[JobStep], pa
                  job["id"])
         return int(job["id"])
     return enqueue_llm_job(store, meeting_id, [t for t in TASK_ORDER if str(t) in want], parent, requested=True, mode=str(mode),
-                           include_screen=include_screen)
+                           include_screen=include_screen, screen_selection=screen_selection)
 
 
 # ---------------------------------------------------------------- avisos (A-06: o controlador só pergunta)

@@ -262,6 +262,7 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
         ("POST", "series-changes"): lambda: copilot_api.review_change(rt, mid, body),
         ("GET", "transcript"): lambda: meetings_api.get_transcript(rt, mid, query),
         ("GET", "timeline"): lambda: meetings_api.get_timeline(rt, mid),
+        ("GET", "generate-preview"): lambda: meetings_api.preview_generation(rt, mid, query),
         ("POST", "generate"): lambda: meetings_api.request_generation(rt, mid, body),
         ("POST", "markers"): lambda: meetings_api.add_meeting_marker(rt, mid, body),
         ("GET", "chat"): lambda: meetings_api.get_meeting_chat(rt, mid),

@@ -35,13 +35,14 @@ from .llm_hierarchical import split_blocks
 from .llm_outcome import TaskOutcome, llm_timings
 from .llm_tasks import _LlmTasksMixin
 from .reprocess import target_language
+from .visual_selection import Selection
 
 log = get_logger("pipeline.llm")
 
 
 def enqueue_llm_job(store: Store, meeting_id: int, tasks: Sequence[JobStep | str], parent_job_id: int | None = None,
                     *, auto: bool = False, requested: bool = False, mode: str | None = None,
-                    include_screen: bool | None = None) -> int | None:
+                    include_screen: bool | None = None, screen_selection: Selection | None = None) -> int | None:
     """Job `llm` com a lista de tarefas; só com provedor ativo com chave. `parent_job_id` nulo = o vigente."""
     names = [str(t) for t in tasks]
     if not requested and {str(t) for t in REQUEST_ONLY} & set(names):
@@ -57,6 +58,8 @@ def enqueue_llm_job(store: Store, meeting_id: int, tasks: Sequence[JobStep | str
     params: dict[str, Any] = {"tasks": names, "parent_job_id": int(parent), "auto": bool(auto)} | ({"mode": mode} if mode else {})
     if include_screen is not None:
         params["include_screen"] = bool(include_screen)
+    if screen_selection is not None:
+        params["screen_selection"] = screen_selection
     job_id = store.jobs.enqueue_if_meeting(meeting_id, JobKind.LLM, params)
     log.info("reunião %s: job llm %s (%s)", meeting_id, f"{job_id} enfileirado" if job_id else "não criado: excluída", ", ".join(names))
     return job_id
@@ -237,6 +240,8 @@ class LlmJobRunner(_LlmTasksMixin, BaseJobRunner):
         if rev is not None and rev.ok and not rev.skipped:
             self.ctx = build_context(self.store, self.meeting_id, self.parent_job_id)
         await self._run_step(JobStep.MINUTES, check=False)
+        if not self.outcomes[JobStep.MINUTES].ok and job_params(self.job).get("screen_selection"):
+            return
         if await self._pause_or_stopping():
             return
         after = [s for s in PARALLEL if s in self.tasks]

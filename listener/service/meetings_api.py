@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..config.language import meeting_language, output_code
-from ..model import ActionStatus, JobStep, MeetingStatus
+from ..model import ActionStatus, MeetingStatus
 from ..store import minutes_review
 from ..store.meetings import effective_title
 from .meetings_list import PERIOD_DAYS, _USER_CLUSTER, list_meetings, period_dates
@@ -246,8 +246,15 @@ def edit_summary(rt: ServiceRuntime, meeting_id: int, kind: str, body: dict[str,
     return get_meeting_detail(rt, meeting_id)
 
 
+def preview_generation(rt: ServiceRuntime, meeting_id: int, query: dict[str, str]) -> dict[str, Any]:
+    from .generation_preview import preview
+
+    return preview(rt.store, meeting_id, query)
+
+
 def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> dict[str, Any]:
     from ..pipeline import llm_requests
+    from .generation_preview import tasks_for, validate
 
     species = str(body.get("species") or "minutes")
     m_row = rt.store.get_meeting(meeting_id)
@@ -256,11 +263,12 @@ def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]
     raw_inc = body.get("include_screen")
     if raw_inc is not None and not isinstance(raw_inc, bool):
         raise TypeError("include_screen deve ser booleano")
+    tasks = tasks_for(species)
+    selection = validate(rt.store, meeting_id, body)
     if species == "minutes" and body.get("template") is not None:
         rt.store.meetings.set_minutes_template(meeting_id, str(body.get("template") or ""))
-    tasks = (JobStep.MINUTES,) if species == "minutes" else (JobStep.EXECUTIVE, JobStep.PRE_SUMMARY)
     res = llm_requests.request(rt.store, meeting_id, tasks, mode, origin="workspace",
-                               include_screen=raw_inc)
+                               include_screen=raw_inc, screen_selection=selection)
     if res.job_id is not None:
         rt.launch_worker(light=True)
         rt.bus.publish("queue.changed", {"meeting_id": meeting_id, "job_id": res.job_id})

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from ..log import get_logger
 from ..model import EventType, JobStep, SummaryKind
 from . import review
+from .visual_selection import Selection, combine
 from .voices import NO_NAMES, numbering
 
 if TYPE_CHECKING:
@@ -39,6 +40,7 @@ class Deferral:
     pending: int                  # vozes pendentes agora
     request_ids: tuple[int, ...] = ()
     include_screen: bool | None = None
+    screen_selection: Selection | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +53,7 @@ class Asked:
     after_job_id: int | None
     created_at: str = ""
     include_screen: bool | None = None
+    screen_selection: Selection | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +84,7 @@ def _asked(e: Mapping[str, Any], data: Mapping[str, Any]) -> Asked:
     raw_inc = data.get("include_screen")
     inc = raw_inc if isinstance(raw_inc, bool) else None
     return Asked(int(e["id"]), tuple(str(t) for t in data.get("tasks") or ()), str(data.get("mode") or ""), str(data.get("origin") or ""),
-                 int(after) if isinstance(after, int) else None, str(e.get("created_at") or ""), inc)
+                 int(after) if isinstance(after, int) else None, str(e.get("created_at") or ""), inc, data.get("screen_selection"))
 
 
 def ledger(store: Store, meeting_id: int) -> Ledger:
@@ -107,21 +110,18 @@ def ledger(store: Store, meeting_id: int) -> Ledger:
 
 
 def record(store: Store, meeting_id: int, parent_job_id: int, tasks: Iterable[str], pending: int, request_id: int,
-           *, include_screen: bool | None = None) -> None:
+           *, include_screen: bool | None = None, screen_selection: Selection | None = None) -> None:
     """O pedido "quando todos tiverem nome" espera as vozes (A-11): o adiamento leva a marca e o `request_id`."""
     names = [str(t) for t in tasks]
     payload: dict[str, Any] = {"parent_job_id": parent_job_id, "tasks": names, "pending": pending,
                                "requested": True, "request_id": request_id}
     if include_screen is not None:
         payload["include_screen"] = include_screen
+    if screen_selection is not None:
+        payload["screen_selection"] = screen_selection
     store.add_event(meeting_id, None, EventType.LLM_DEFERRED, payload)
     log.info("reunião %s: pedido %s adiado até a identificação de %d voz(es) (job pai %s; tarefas %s)", meeting_id, request_id,
              pending, parent_job_id, ", ".join(names))
-
-
-def screen_choice(values: Iterable[object]) -> bool | None:
-    """F6.20. Um veto explícito vale para todo o pedido agrupado, inclusive na liberação após revisão."""
-    return min((v for v in values if isinstance(v, bool)), default=None)
 
 
 def deferred(store: Store, meeting_id: int, led: Ledger | None = None) -> Deferral | None:
@@ -133,8 +133,8 @@ def deferred(store: Store, meeting_id: int, led: Ledger | None = None) -> Deferr
     if not opened:
         return None
     tasks = tuple(dict.fromkeys(str(t) for _rid, d in opened for t in d.get("tasks") or ()))
-    inc = screen_choice(d.get("include_screen") for _rid, d in opened)
-    return Deferral(parent, tasks, pending_voices(store, meeting_id), tuple(rid for rid, _d in opened), inc)
+    inc, selection = combine((d.get("include_screen"), d.get("screen_selection")) for _rid, d in opened)
+    return Deferral(parent, tasks, pending_voices(store, meeting_id), tuple(rid for rid, _d in opened), inc, selection)
 
 
 # ---------------------------------------------------------------- nomes depois da ata (A-15)

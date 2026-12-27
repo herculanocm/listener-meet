@@ -24,7 +24,7 @@ from ..store.actions import ActionInsert
 from ..store.llm_calls import LlmCallInsert
 from ..store.segments import ClusterRow
 from ..store.summaries import SummaryInsert
-from . import minutes_visual, summary_gate
+from . import minutes_visual, summary_gate, visual_selection
 from .action_reconcile import validate_resolved_actions
 from .identify_audio import build_pending_audio_parts
 from .llm_context import (BLOCK_SHARE, DATE_RE, MAX_OUTPUT, OPTIONAL, PENDING, REVISE_BLOCK, REVISE_CONTEXT, WINDOW_SHARE,
@@ -95,9 +95,7 @@ class _LlmTasksMixin:
         text = render_lines(self.ctx.lines) if self.ctx is not None else ""
         tokens = estimate_tokens(text) if text else 0
         price_of = lambda strong: self._price(self.config.model_for(strong))  # noqa: E731
-        raw_inc = job_params(self.job).get("include_screen")
-        inc_ov = raw_inc if isinstance(raw_inc, bool) else None
-        img_n = (minutes_visual.estimate_visual_count(self.store, self.meeting_id, self.config, include_override=inc_ov)
+        img_n = (visual_selection.estimate_count(self.store, self.meeting_id, self.config, job_params(self.job))
                  if JobStep.MINUTES in self.tasks else 0)
         history = series_tokens(self.store, self.meeting_id, self.tasks)
         per_task = estimate_steps(tokens, self.tasks, price_of, minutes_images=img_n, history=history)
@@ -214,17 +212,10 @@ class _LlmTasksMixin:
         self.store.add_event(self.meeting_id, None, EventType.JOB_STEP,
                              {"job_id": self.job_id, "step": "identify_done", "pending": len(by_label), "suggested": suggested})
 
-    def _select_minutes_visual(self) -> tuple[minutes_visual.VisualFrame, ...]:
-        raw_inc = job_params(self.job).get("include_screen")
-        override = raw_inc if isinstance(raw_inc, bool) else None
-        enabled, max_images = minutes_visual.should_include_screen(self.store, self.config, include_override=override)
-        if not enabled or (self._provider is not None and Capability.IMAGE_IN not in self._provider.capabilities):
-            return ()
-        return minutes_visual.select_visual_frames(self.store, self.meeting_id, max_images)
-
     def _select_minutes_visual_thread(self) -> tuple[minutes_visual.VisualFrame, ...]:
         try:
-            return self._select_minutes_visual()
+            capable = self._provider is None or Capability.IMAGE_IN in self._provider.capabilities
+            return visual_selection.for_job(self.store, self.meeting_id, self.config, job_params(self.job), capable)
         finally:
             self.store.close_thread()
 
