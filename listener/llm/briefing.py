@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..model import SummaryKind
-from ..store import minutes_review
+from ..store import minutes_review, series_changes
 from ..store.meetings import effective_title
 
 if TYPE_CHECKING:
@@ -64,6 +64,7 @@ class PreMeetingBriefing:
     recent_meetings: tuple[str, ...]
     suggested_goal: str
     edited_minutes: tuple[BriefingPoint, ...] = ()
+    confirmed_changes: tuple[dict[str, Any], ...] = ()
 
 
 def _unique_ids(person_ids: Sequence[int]) -> tuple[int, ...]:
@@ -218,7 +219,8 @@ def build_briefing(store: Store, person_ids: Sequence[int], *, max_actions: int 
     open_points, decisions = _collect_points_and_decisions(store, recent_mids, meta, max_points)
     edited = tuple(BriefingPoint(str(row["text_edited"]), effective_title(meta[mid]) or f"Reunião {mid}")
                    for mid in recent_mids if (row := store.summaries.current(mid, SummaryKind.MINUTES)) and row.get("pending_review"))
-    if not (overdue or open_actions or open_points or decisions or edited):
+    confirmed = tuple(series_changes.confirmed(store, series_id)) if series_id else ()
+    if not (overdue or open_actions or open_points or decisions or edited or confirmed):
         return None
     recent_labels: list[str] = []
     for mid in recent_mids:
@@ -227,7 +229,7 @@ def build_briefing(store: Store, person_ids: Sequence[int], *, max_actions: int 
         day = str(info.get("started_at") or "")[:10]
         recent_labels.append(f"{title} ({day})" if day else title)
     goal = suggest_goal(overdue, open_actions, open_points, decisions)
-    return PreMeetingBriefing(pids, overdue, open_actions, open_points, decisions, tuple(recent_labels), goal, edited)
+    return PreMeetingBriefing(pids, overdue, open_actions, open_points, decisions, tuple(recent_labels), goal, edited, confirmed)
 
 
 def _title_terms(text: str | None) -> list[str]:

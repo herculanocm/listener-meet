@@ -47,6 +47,7 @@ export interface PreMeetingBriefing {
   overdue_actions: BriefingActionItem[];
   open_actions: BriefingActionItem[];
   edited_minutes?: BriefingPointItem[];
+  confirmed_changes?: import("./series").SeriesChange[];
   open_points: BriefingPointItem[];
   decisions: BriefingPointItem[];
   recent_meetings: string[];

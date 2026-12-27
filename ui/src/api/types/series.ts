@@ -40,7 +40,7 @@ export type ProjectItem = ProjectEvidence & (
 );
 
 export interface ProjectComparison {
-  relation: "only_latest" | "only_previous" | "repeated" | "possible_match" | "possible_reschedule";
+  relation: "only_latest" | "only_previous" | "repeated" | "confirmed" | "possible_match" | "possible_reschedule";
   before: ProjectItem | null;
   after: ProjectItem | null;
 }
@@ -49,4 +49,25 @@ export interface ProjectMemory {
   series_id: number;
   history: ProjectMeeting[];
   comparisons: ProjectComparison[];
+  confirmed_changes: SeriesChange[];
+}
+
+export interface ChangeSource extends ProjectEvidence {
+  segment_id: number;
+  started_at: string;
+  title: string;
+  t_ms: number;
+  quote: string;
+  owner?: string;
+  due?: string;
+}
+
+export interface SeriesChange {
+  id: number;
+  kind: "decision" | "owner" | "due";
+  before: ChangeSource;
+  after: ChangeSource;
+  state: "pending" | "confirmed" | "distinct" | "later";
+  changed: boolean;
+  version: string;
 }

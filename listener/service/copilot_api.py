@@ -3,10 +3,13 @@ reconciliação de ações abertas (U-193), aprendizado da ata e promoção ao g
 from __future__ import annotations
 
 import sqlite3
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 from ..log import get_logger
 from ..model import ActionStatus
+from ..store import series_changes
+from .lifecycle import JsonReply
 
 if TYPE_CHECKING:
     from .runtime import ServiceRuntime
@@ -88,6 +91,7 @@ def get_preflight_briefing(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str
             "recent_meetings": list(briefing.recent_meetings),
             "edited_minutes": [_serialize_briefing_point(p) for p in briefing.edited_minutes],
             "suggested_goal": str(briefing.suggested_goal),
+            "confirmed_changes": list(briefing.confirmed_changes),
         },
     }
 
@@ -95,6 +99,24 @@ def get_preflight_briefing(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str
 def _require_meeting(rt: ServiceRuntime, meeting_id: int) -> None:
     if rt.store.get_meeting(meeting_id) is None:
         raise KeyError(f"reunião {meeting_id} não encontrada")
+
+
+def meeting_changes(rt: ServiceRuntime, mid: int) -> dict[str, Any]:
+    _require_meeting(rt, mid)
+    return {"changes": series_changes.list_changes(rt.store, mid)}
+
+
+def review_change(rt: ServiceRuntime, mid: int, body: dict[str, Any]) -> dict[str, Any] | JsonReply:
+    _require_meeting(rt, mid)
+    rid, version, state = body.get("id"), body.get("version"), body.get("state")
+    if type(rid) is not int or rid <= 0 or not isinstance(version, str) or not version or not isinstance(state, str):
+        raise ValueError("Informe a proposta, a versão e a resposta.")
+    try:
+        series_changes.review_change(rt.store, mid, rid, version, state)
+    except series_changes.ReviewConflictError as e:
+        return JsonReply(HTTPStatus.CONFLICT, {"error": str(e)})
+    rt.bus.publish("meetings.changed", {"meeting_id": mid})
+    return {"ok": True}
 
 
 def list_action_proposals(rt: ServiceRuntime, meeting_id: int) -> list[dict[str, Any]]:

@@ -7,6 +7,7 @@ import { MinutesTemplateSelect, minutesTemplateLabel } from "../../components/Mi
 import { Badge, Button, EmptyState, MarkdownView } from "../../components/Primitives";
 import { TimelineView } from "../../components/TimelineView";
 import { formatShortDate, formatStamp } from "../../lib/format";
+import { SeriesChanges } from "./SeriesChanges";
 import { MeetingScreenPanel } from "./MeetingScreenPanel";
 import { ProcessingAndVoiceBanner, RequestStatesStack } from "./RequestStateBanner";
 import type { RequestGenOptions } from "./useMeetingActions";
@@ -283,6 +284,9 @@ function MeetingDocBody(props: {
       <RequestStatesStack detail={props.detail} minutesOpts={props.minutesGenOpts} onRequestGen={props.onRequestGen} />
       {props.detail.summaries.pre_summary && <SummaryProseCard title="Pré-resumo" text={props.detail.summaries.pre_summary.text} onSeek={props.onSeek} />}
       {props.detail.summaries.executive && <SummaryProseCard title="Resumo executivo" text={props.detail.summaries.executive.text} onSeek={props.onSeek} />}
+      {!props.editingMinutes && props.detail.series_id && props.detail.summaries.minutes && (
+        <SeriesChanges key={`${props.detail.id}-${props.detail.series_id}-${props.detail.summaries.minutes.version}`} mid={props.detail.id} />
+      )}
       <MeetingMinutesBlock
         detail={props.detail} editingMinutes={props.editingMinutes} minutesDraft={props.minutesDraft}
         minutesGenOpts={props.minutesGenOpts}

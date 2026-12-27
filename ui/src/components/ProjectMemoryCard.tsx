@@ -1,9 +1,10 @@
 // F6.23, U-247. A comparação só existe enquanto o cartão da série estiver aberto.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, History, Play, Square } from "lucide-react";
-import { api, authMediaUrl, onEvent } from "../api/client";
+import { api, onEvent } from "../api/client";
 import type { ProjectComparison, ProjectItem, ProjectMeeting, ProjectMemory } from "../api/types";
-import { applyAudioSink, getPreferredAudioSink } from "../lib/audioOutput";
+import { useEvidencePlayer } from "./useEvidencePlayer";
+import { ConfirmedChanges } from "./ConfirmedChanges";
 import { formatDate, formatShortDate, formatStamp, plural } from "../lib/format";
 import { Badge, InlineError } from "./Primitives";
 
@@ -41,50 +42,10 @@ function useProjectMemory(seriesId: number) {
   return { memory, error, reload };
 }
 
-function useEvidencePlayer() {
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const [playing, setPlaying] = useState<ProjectItem>();
-  const [error, setError] = useState(false);
-  const stop = useCallback(() => {
-    const el = audio.current;
-    audio.current = null;
-    if (el) {
-      el.onended = el.onerror = null;
-      el.pause();
-      el.removeAttribute("src");
-      el.load();
-    }
-    setPlaying(undefined);
-  }, []);
-  useEffect(() => {
-    const off = onEvent("recording.state", (data) => { if (data.active) stop(); });
-    return () => { off(); stop(); };
-  }, [stop]);
-  const toggle = async (item: ProjectItem) => {
-    stop();
-    setError(false);
-    if (item === playing || item.t_ms == null) return;
-    const el = new Audio();
-    audio.current = el;
-    setPlaying(item);
-    const fail = () => { if (audio.current === el) { stop(); setError(true); } };
-    try {
-      const path = `/api/meetings/${item.meeting_id}/audio?t0_ms=${item.t_ms}&t1_ms=${item.t_ms + 12000}`;
-      const [url] = await Promise.all([authMediaUrl(path), applyAudioSink(el, getPreferredAudioSink())]);
-      if (audio.current !== el) return;
-      el.onended = stop;
-      el.onerror = fail;
-      el.src = url;
-      await el.play();
-    } catch { fail(); }
-  };
-  return { playing, toggle, error, stop };
-}
-
-type Player = ReturnType<typeof useEvidencePlayer>;
+type Player = ReturnType<typeof useEvidencePlayer<ProjectItem>>;
 const states = { missing: "Sem ata", pending: "Itens em revisão", outdated: "Ata anterior ao reprocessamento",
   empty: "Sem itens para comparar", selected: "Ata selecionada" };
-const relations = { only_latest: "Na última ata", only_previous: "Na ata anterior", repeated: "Nas duas atas",
+const relations = { confirmed: "Mudança confirmada", only_latest: "Na última ata", only_previous: "Na ata anterior", repeated: "Nas duas atas",
   possible_match: "É a mesma ação?", possible_reschedule: "O prazo mudou para a mesma ação?" };
 const kinds = { action: "Ação", decision: "Decisão", point: "Pendência" };
 
@@ -145,7 +106,7 @@ function MemoryHistory({ history }: { history: ProjectMeeting[] }) {
 }
 
 function ComparisonList({ rows }: { rows: ProjectComparison[] }) {
-  const player = useEvidencePlayer();
+  const player = useEvidencePlayer<ProjectItem>();
   const { stop } = player;
   useEffect(() => () => stop(), [rows, stop]);
   const changes = rows.filter((r) => r.relation !== "repeated");
@@ -171,6 +132,7 @@ function MemoryDetails({ seriesId }: { seriesId: number }) {
   return (
     <div className="max-h-80 space-y-2 overflow-auto border-t border-[var(--border)] px-3 py-2">
       <MemoryHistory history={memory.history} />
+      <ConfirmedChanges changes={memory.confirmed_changes} />
       <ComparisonList key={memory.history.map((m) => m.summary_id).join("-")} rows={memory.comparisons} />
     </div>
   );

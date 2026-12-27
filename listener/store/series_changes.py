@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from ..model import ActionStatus, SummaryKind
+from ..model import ActionStatus, SummaryKind, SummaryStatus
 from . import minutes_review
 from .meetings import effective_title
 
@@ -201,14 +201,35 @@ def list_changes(store: Store, mid: int) -> list[Row]:
                 if (pair := _resolve(store, mid, link, current, reviews.get(rid, {}), rid))]
 
 
+class ReviewConflictError(ValueError):
+    """A origem, o destino ou a resposta mudou em outra janela."""
+
+
 def review_change(store: Store, mid: int, rid: int, version: str, state: str) -> None:
     if state not in ("confirmed", "distinct", "later"):
         raise ValueError("Resposta inválida.")
     with store.transaction():
         pair = next((p for p in list_changes(store, mid) if p["id"] == rid), None)
         if not pair or pair["version"] != version:
-            raise ValueError(CONFLICT)
+            raise ReviewConflictError(CONFLICT)
         before, after = pair["before"], pair["after"]
         response = {"link": rid, "state": state, "signature": _signature(before, after),
                     "versions": [before["version"], after["version"]]}
         store.add_revision("summary", after["summary_id"], "series_review", pair["state"], json.dumps(response), "usuario")
+
+
+def confirmed(store: Store, series_id: int) -> list[Row]:
+    """A memória reúne as oito confirmações válidas mais recentes pela data da reunião."""
+    with store.core.snapshot():
+        rows = store.core.q(
+            "SELECT m.id FROM meetings m JOIN summaries s ON s.meeting_id=m.id WHERE m.series_id=? AND s.kind=? "
+            "AND s.status=? AND EXISTS (SELECT 1 FROM revisions r WHERE r.entity='summary' AND r.entity_id=s.id "
+            "AND r.field='series_review' AND json_extract(r.after,'$.state')='confirmed') "
+            "ORDER BY julianday(m.started_at) DESC, m.id DESC",
+            (series_id, SummaryKind.MINUTES, SummaryStatus.CURRENT))
+        result: list[Row] = []
+        for row in rows:
+            result.extend(pair for pair in list_changes(store, row[0]) if pair["state"] == "confirmed")
+            if len(result) >= 8:
+                break
+        return result[:8]

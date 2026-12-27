@@ -130,16 +130,27 @@ def _seed_recording_meetings(store: Store, count: int) -> list[int]:
     return ids
 
 
-def seed_database(
-    db_dir: Path,
-    *,
-    meetings: int = 200,
-    audio_min: int = 60,
-    total_segments: int = 90_000,
-    pending_jobs: int = 0,
-    pause_queue: bool = False,
-    recording_meetings: int = 0,
-) -> dict[str, Any]:
+def _seed_change(store: Store, mids: list[int]) -> None:
+    """F6.24. Duas atas da própria sonda com falas e prazos distintos."""
+    from listener.store import series_changes
+
+    series = store.series.create("Série de teste")
+    first, last = mids[0], mids[2]
+    for mid in (first, last):
+        store.meetings.set_series(mid, series)
+        segment = store.core.q("SELECT id FROM segments WHERE meeting_id=? AND t_start_ms=?", (mid, 15000))[0][0]
+        store.core.execute("UPDATE action_items SET text=?, segment_id=? WHERE meeting_id=?", ("Entregar revisão", segment, mid))
+    _seed_audio(store, last, 1)
+    action = store.actions.list_for_meeting(last)[0]
+    with store.transaction():
+        sent = series_changes.candidates(store, last)
+        proposal = {"candidate_id": 1, "current_index": 0, "kind": "due", "segment_id": action["segment_id"]}
+        series_changes.record(store, last, sent, [proposal], {0: action["id"]})
+
+
+def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, total_segments: int = 90_000,
+                  pending_jobs: int = 0, pause_queue: bool = False, recording_meetings: int = 0,
+                  series_change: bool = False) -> dict[str, Any]:
     """Popula o banco em `db_dir` pelas APIs de `Store` (F6.3, Aceite; F6.4, C3; F6.5, critério 8)."""
     statuses = (MeetingStatus.PROCESSED, MeetingStatus.REVIEWED, MeetingStatus.PROCESSED, MeetingStatus.RECORDED,
                 MeetingStatus.INTERRUPTED)
@@ -150,6 +161,7 @@ def seed_database(
         extra_segs = max(0, total_segments - base_segs * max(1, meetings))
         seeded_segs = 0
         audio_meeting_id: int | None = None
+        mids = []
         for idx in range(meetings):
             p1 = others[idx % len(others)]
             p2 = others[(idx + 7) % len(others)]
@@ -173,6 +185,9 @@ def seed_database(
                 _build_segments(mid, jid, n_segs, me_id, p1, p2, cids, pending_voice=pending_voice),
             )
             _seed_artifacts(store, mid, jid, p1, idx)
+            mids.append(mid)
+        if series_change:
+            _seed_change(store, mids)
         recording_ids = _seed_recording_meetings(store, recording_meetings)
         if pause_queue:
             store.set_setting("pipeline.paused_manual", "1")
@@ -191,7 +206,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pause-queue", action="store_true", help="Grava pipeline.paused_manual=1 para sondas sem worker")
     ap.add_argument("--recording-meetings", type=int, default=0, help="Número de reuniões deixadas em gravando (padrão: 0)")
     ap.add_argument("--add-recording-only", action="store_true", help="Apenas acrescenta reuniões gravando num banco existente")
+    ap.add_argument("--series-change", action="store_true", help="Incluir um par de prazos para revisão (F6.24)")
     args = ap.parse_args(argv)
+    if args.series_change and args.meetings < 3:
+        ap.error("A revisão exige pelo menos três reuniões")
     if args.add_recording_only:
         with Store(Path(args.db)) as store:
             rec_ids = _seed_recording_meetings(store, max(1, args.recording_meetings))
@@ -204,6 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         pending_jobs=args.pending_jobs,
         pause_queue=args.pause_queue,
         recording_meetings=args.recording_meetings,
+        series_change=args.series_change,
     )
     print(json.dumps(summary, ensure_ascii=False))
     return 0

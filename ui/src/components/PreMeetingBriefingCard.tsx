@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, Sparkles } from "lucide-react";
 import type { PreMeetingBriefing } from "../api/types";
 import { plural } from "../lib/format";
+import { ConfirmedChanges } from "./ConfirmedChanges";
 import { ProjectMemoryCard } from "./ProjectMemoryCard";
 import { Badge, Button } from "./Primitives";
 
@@ -49,6 +50,7 @@ function BriefingDetails({ briefing, onSuggestGoal }: { briefing: PreMeetingBrie
 
   return (
     <div className="space-y-2.5 border-t border-[var(--border)] px-3 py-2.5 text-xs leading-4">
+      <ConfirmedChanges changes={briefing.confirmed_changes} />
       <BriefingActionsList actions={actions} />
       {briefing.edited_minutes?.map((item, index) => (
         <details key={index}>

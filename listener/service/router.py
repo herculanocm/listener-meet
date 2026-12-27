@@ -229,7 +229,7 @@ def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: 
 
 def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[str],
                           query: dict[str, str], body: dict[str, Any]) -> Any:
-    from . import media_stream, meetings_api, search_queue_api
+    from . import copilot_api, media_stream, meetings_api, search_queue_api
 
     sub = rest[1]
     if sub == "audio" and method == "GET":
@@ -247,6 +247,8 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
     if sub == "summaries" and len(rest) == 3 and method == "PUT":
         return meetings_api.edit_summary(rt, mid, rest[2], body)
     table: dict[tuple[str, str], Callable[[], Any]] = {
+        ("GET", "series-changes"): lambda: copilot_api.meeting_changes(rt, mid),
+        ("POST", "series-changes"): lambda: copilot_api.review_change(rt, mid, body),
         ("GET", "transcript"): lambda: meetings_api.get_transcript(rt, mid, query),
         ("GET", "timeline"): lambda: meetings_api.get_timeline(rt, mid),
         ("POST", "generate"): lambda: meetings_api.request_generation(rt, mid, body),

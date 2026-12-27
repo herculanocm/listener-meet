@@ -10,6 +10,7 @@ from listener.pipeline.llm_steps import enqueue_llm_job
 from listener.store import Store, minutes_review, series_changes
 from tests.test_f623_memory import _meeting
 from tests.test_llm_steps import _provider_ready, _run_llm
+from tests.test_service_series import _req, svc  # noqa: F401
 
 
 def _pair(store: Store) -> tuple[int, int, int]:
@@ -168,3 +169,68 @@ def test_reduction_ignores_valid_segment_from_wrong_block_or_group() -> None:
     wrong = {"segment_id": 2, "kind": "decision"}
     right = {"segment_id": 2, "kind": "due"}
     assert _supported_changes([wrong, right], notes, blocks) == [right]
+
+
+def test_api_rechecks_both_versions_and_projects_answers_only_into_own_series(svc: Any) -> None:  # noqa: F811
+    server, _, store = svc
+    series, prior, mid = _pair(store)
+    sid = store.segments.list_segments(mid)[0]["id"]
+    output = _output(sid, "due", "Entregar")
+    output["actions"][0]["owner_text"] = "Equipe"
+    pair, = _generate(store, mid, FakeProvider(scripts={LlmTask.MINUTES: output}))
+    route = f"/api/meetings/{mid}/series-changes"
+    post = {"id": pair["id"], "version": pair["version"], "state": "confirmed"}
+    assert _req(server, "GET", route, auth=None)[0] == 401
+    assert _req(server, "GET", route) == (200, {"changes": [pair]})
+    for bad in ({"id": True}, {"state": "other"}, {"version": None}):
+        assert _req(server, "POST", route, post | bad)[0] == 400
+    assert _req(server, "POST", f"/api/meetings/{prior}/series-changes", post)[0] == 409
+    assert _req(server, "POST", route, post)[0] == 200
+    assert _req(server, "POST", route, post)[0] == 409
+    body = {"series_id": series}
+    memory = "/api/recording/project-memory"
+    current = _req(server, "POST", memory, body)[1]
+    assert current["comparisons"][0]["relation"] == "confirmed"
+    changes = current["confirmed_changes"]
+    assert len(changes) == 1 and changes[0]["state"] == "confirmed"
+    briefing = "/api/recording/briefing"
+    assert _req(server, "POST", briefing, body)[1]["briefing"]["confirmed_changes"] == changes
+    other = store.series.create("Segunda")
+    assert not _req(server, "POST", memory, {"series_id": other})[1]["confirmed_changes"]
+    assert _req(server, "POST", route, post | {"state": "distinct", "version": changes[0]["version"]})[0] == 200
+    current = _req(server, "POST", memory, body)[1]
+    assert not current["confirmed_changes"] and not any(i["relation"].startswith("possible") for i in current["comparisons"])
+    assert len(store.llm_calls.list_for_meeting(mid)) == 1
+
+
+def test_later_or_distinct_reviews_never_displace_an_earlier_valid_confirmation(store: Store) -> None:
+    series = store.series.create("Histórico")
+    _meeting(store, series, 1)
+    for day, state in enumerate(("confirmed", "later", "distinct", "later"), 2):
+        mid = _meeting(store, series, day)
+        action = store.actions.list_for_meeting(mid)[0]
+        sent = series_changes.candidates(store, mid)
+        proposal = {"kind": "due", "candidate_id": 2, "current_index": 0, "segment_id": action["segment_id"]}
+        series_changes.record(store, mid, sent, [proposal], {0: action["id"]})
+        pair, = series_changes.list_changes(store, mid)
+        _answer(store, pair, state)
+    confirmed, = series_changes.confirmed(store, series)
+    assert confirmed["after"]["due"] == "2020-03-02"
+
+
+def test_offline_generation_keeps_current_minutes_and_retries_same_job(store: Store) -> None:
+    from listener.llm.base import TransientError
+
+    _, _, mid = _pair(store)
+    sid = store.segments.list_segments(mid)[0]["id"]
+    current = store.summaries.current(mid, SummaryKind.MINUTES)
+    fake = FakeProvider(scripts={LlmTask.MINUTES: _output(sid, "decision", "Adiar publicação")})
+    fake.fail_next(TransientError("sem rede"), LlmTask.MINUTES)
+    job = enqueue_llm_job(store, mid, ["minutes"], requested=True)
+    assert job and _run_llm(store, fake)[1] == JobStatus.ERROR
+    assert store.summaries.current(mid, SummaryKind.MINUTES) == current
+    assert not series_changes.list_changes(store, mid)
+    assert store.jobs.retry(job, reset_config=True)
+    runner, status, _ = _run_llm(store, fake)
+    assert runner.job_id == job and status == JobStatus.DONE
+    assert series_changes.list_changes(store, mid)[0]["state"] == "pending"

@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..model import ActionStatus, SummaryKind
-from ..store import minutes_review
+from ..store import minutes_review, series_changes
 from ..store.meetings import effective_title
 from .briefing import _is_overdue
 
@@ -138,6 +138,23 @@ def _compare(before: list[Item], after: list[Item]) -> list[Item]:
     return rows
 
 
+def _reviewed_actions(comparisons: list[Item], reviews: list[Item]) -> list[Item]:
+    """Uma pergunta da F6.23 sobre os mesmos IDs deixa de ser hipótese após revisão explícita."""
+    answers = {(r["before"]["key"], r["after"]["key"]): r["state"] for r in reviews if r["state"] in ("confirmed", "distinct")}
+    result = []
+    for row in comparisons:
+        if row["relation"].startswith("possible_"):
+            key = (f"actions:{row['before']['action_id']}", f"actions:{row['after']['action_id']}")
+            if answers.get(key) == "confirmed":
+                row["relation"] = "confirmed"
+            elif answers.get(key) == "distinct":
+                result.append({"relation": "only_previous", "before": row["before"], "after": None})
+                result.append({"relation": "only_latest", "before": None, "after": row["after"]})
+                continue
+        result.append(row)
+    return result
+
+
 def project_memory(store: Store, series_id: int) -> Item:
     """Uma leitura consistente, sem geração, gravação nem busca por participantes de outras séries."""
     with store.core.snapshot():
@@ -145,4 +162,8 @@ def project_memory(store: Store, series_id: int) -> Item:
             raise KeyError("Série não encontrada.")
         history, pair = _pair(store, series_id)
         comparisons = _compare(pair[1], pair[0]) if len(pair) == 2 else []
-        return {"series_id": series_id, "history": history, "comparisons": comparisons}
+        if comparisons:
+            reviews = series_changes.list_changes(store, pair[0][0]["meeting_id"])
+            comparisons = _reviewed_actions(comparisons, reviews)
+        return {"series_id": series_id, "history": history, "comparisons": comparisons,
+                "confirmed_changes": series_changes.confirmed(store, series_id)}

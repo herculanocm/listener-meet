@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../../api/client";
+import { api, onEvent } from "../../api/client";
 import type { BriefingResponse, GlossarySuggestResponse, PreMeetingBriefing } from "../../api/types";
 import { plural } from "../../lib/format";
 
@@ -21,6 +21,13 @@ export function mergeTerms(terms: string[], current: string): string {
 }
 
 export function useBriefingPreview(participants: string, seriesId: number | null = null) {
+  const [revision, refresh] = useState(0);
+  useEffect(() => {
+    if (seriesId == null) return;
+    const off = ["meetings.changed", "people.changed", "series.changed", "resync"]
+      .map((event) => onEvent(event, () => refresh((n) => n + 1)));
+    return () => off.forEach((unsubscribe) => unsubscribe());
+  }, [seriesId]);
   const [preview, setPreview] = useState<{ seriesId: number | null; briefing: PreMeetingBriefing | null }>();
   // Nunca exibir o briefing da série anterior durante a espera da consulta nova.
   const briefing = preview?.seriesId === seriesId ? preview.briefing : null;
@@ -51,7 +58,7 @@ export function useBriefingPreview(participants: string, seriesId: number | null
       ctrl.abort();
       window.clearTimeout(timer);
     };
-  }, [participants, seriesId, setBriefing]);
+  }, [participants, seriesId, setBriefing, revision]);
 
   return { briefing, setBriefing };
 }
