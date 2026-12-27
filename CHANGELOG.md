@@ -3,6 +3,14 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.48.0 (2026-12-26)
+
+- F6.28, D-184, U-252. Em **Atividade → Produtividade**, filtre por série, período e modelo para
+  consultar o tempo em reuniões, atas sem decisão, temas recorrentes, ações pendentes e tempo de resolução.
+  Abra as contagens para conferir as reuniões de origem.
+- Confira custos e edições por modelo, revisões de voz e aceites de sugestões. O painel mostra as amostras
+  e separa chamadas sem preço das gratuitas. A consulta usa só os dados locais e não gera chamadas de IA.
+
 ## 0.47.0 (2026-12-26)
 
 - F6.27, D-183, U-251. **Resumo & Ata** sinaliza falta de evidência, identidade incerta, responsável

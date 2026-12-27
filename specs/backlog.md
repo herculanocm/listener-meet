@@ -4,15 +4,19 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-26)
-- Versão 0.47.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
+- Versão 0.48.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
   [F6.22](features/F6.22-backup-verificavel.md), [F6.23](features/F6.23-memoria-de-projetos.md),
   [F6.24](features/F6.24-contradicoes.md), [F6.25](features/F6.25-radar-de-compromissos.md),
-  [F6.26](features/F6.26-cobertura-da-busca.md) e [F6.27](features/F6.27-revisao-da-ata.md)
-  (D-174, D-177 a D-183, U-245 a U-251).
-- Em 26/12, com simuladores, 1.557 testes passaram e 83 foram pulados. As 2 falhas de processos reais
+  [F6.26](features/F6.26-cobertura-da-busca.md), [F6.27](features/F6.27-revisao-da-ata.md) e
+  [F6.28](features/F6.28-produtividade.md) (D-174, D-177 a D-184, U-245 a U-252).
+- Em 26/12, com simuladores, 1.562 testes passaram e 83 foram pulados. As 2 falhas de processos reais
   (`test_is_pid_alive_detects_running_and_exited_subprocess` e
-  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.46.0 neste Linux.
-  Ruff, mypy nos dois modos, TypeScript, build da interface e sondas f621, f624 e f627 passaram.
+  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.47.0 neste Linux.
+  Ruff, mypy nos dois modos, TypeScript, build da interface e sondas f628 e 1j passaram.
+- F6.28. Totais conferidos contra SQL com 2 séries, 2 modelos, 1 chamada sem preço e 0 chamadas novas.
+  Conjunto vazio e reprocessamento sem duplicação. Datas impossíveis ficaram fora da média de resolução.
+  No Chrome com SQLite temporário e 5 reuniões, o painel cancelou 3 leituras com respostas atrasadas
+  e abriu a origem correta. A fila fez 0 consultas por evento de progresso.
 - F6.27. Conferidos os 5 alertas, a voz incerta na segunda fala de uma ação e a correção do prazo
   relativo no Markdown após reprocessar. No Chrome, mediana de 98,5 ms entre acionar Exportar e iniciar
   o download simulado em 10 atas. Zero escritas extras durante a exportação e ao cancelar a edição e
@@ -83,12 +87,15 @@ Tamanho-alvo: 12 KB.
    - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
      `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
      subida isolada sem `.venv`.
-2. D-174 (26/12). F6.28 e F6.29 aprovadas. Próxima entrega para Windows, painel de produtividade e qualidade (F6.28).
+2. D-174 (26/12). Próxima entrega aprovada para Windows, prévia do envio à IA (F6.29).
    Ordem e critérios no [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.28 (0.48.0)**. No Windows 11 e WebView2, medir a latência com uma base real antes de otimizar.
+  Trocar filtros e sair do painel durante uma consulta longa. Conferir a interrupção do SQLite ao desconectar,
+  o intervalo local nas viradas de dia, os custos por modelo, as amostras de voz e o acesso às origens.
 - **F6.27 (0.47.0)**. No Windows 11 e WebView2, medir o tempo de revisão humana e as correções
   necessárias após compartilhar 10 atas reais. Ouvir as falas na saída escolhida, revisar a voz e
   reprocessar. Validar cancelamento e download de Markdown e Word, conferência com duas janelas,
