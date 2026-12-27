@@ -3,6 +3,15 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.47.0 (2026-12-26)
+
+- F6.27, D-183, U-251. **Resumo & Ata** sinaliza falta de evidência, identidade incerta, responsável
+  ambíguo, data indefinida e possível contradição na série. Ouça as falas, revise a voz, corrija o item
+  ou confirme manualmente. A conferência é local.
+- Antes de exportar um documento com a ata, confira as pendências, cancele ou prossiga com a versão salva.
+  O editor também permite corrigir destaques e próximos passos. Substituir um prazo relativo por uma data
+  atualiza o Markdown mesmo depois de reprocessar a reunião.
+
 ## 0.46.0 (2026-12-26)
 
 - F6.26, D-182, U-250. **Perguntar à base** mostra quantas reuniões estavam no recorte, quantas foram

@@ -116,6 +116,8 @@ famílias antigas, o `budget_tokens`.
   `llm_calls` por lote.
 
 ## Evidência verificável
+Na ata, `valid_segment_ids` aceita somente IDs inteiros presentes na transcrição da reunião. A revisão
+local da F6.27 confere a origem no processamento vigente. Um aceite manual não cria uma referência.
 Toda decisão, ação, destaque e sugestão de identidade carrega `segment_ids` ou `{segment_id, quote}`; o projeto confere
 que o segmento existe na reunião e que a citação está contida no texto dele (casefold, sem pontuação); evidência
 inválida é descartada e a confiança multiplicada por 0,5; sem citação textual (nem descartada) e com áudio da 2ª opinião
