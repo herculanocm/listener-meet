@@ -12,7 +12,7 @@ cada feature e a patch a cada correção (D-081). O contrato de cada feature est
   - Medida (máquina alvo, cópia do banco, `[fato]`): na reunião de 30 min, faixas `1.260 s` contra `1.319 s` em série (razão `0,955`, portão `<= 0,75` não atingido), RSS de pico `3.789` contra `4.074` MB; com as mesmas threads por modelo, as faixas dão a mesma saída de uma das execuções em série; a disputa por núcleo (2 P-cores) come o ganho. Por isso o padrão é `1` (`D-187`); medidas completas na spec.
   - Verificação antes da integração (como `0.40.0` local, Windows 11 `[fato]`): revisão independente com `0` bloqueios, `ruff check .` 0, `mypy` win/linux 0 (`433` arquivos), `20` testes novos em `tests/test_f631_lanes.py` e suíte completa `1.557 passed, 9 skipped` e `1` falha (`deps_key` desatualizado em `tests/test_worker.py`, corrigido e rerodado com `--tudo`: `11 passed`).
   - Numeração (`D-188`): fechada como F6.20 e `0.40.0` nos commits locais `409063a` a `820e84e` e renumerada ao integrar a `0.49.0`, que já usava esses números.
-  - Verificação após a integração (Windows 11, 2026-12-27, `[fato]`): `ruff check .` 0, `mypy` win/linux 0 (`462` arquivos) e suíte completa `1.669 passed, 9 skipped` e `1` falha que já ocorre no `origin/main` (backlog).
+  - Verificação após a integração (Windows 11, 2026-12-27, `[fato]`): `ruff check .` 0, `mypy` win/linux 0 (`462` arquivos) e suíte completa `1.669 passed, 9 skipped` e `1` falha que vinha do `origin/main` (o `Tap` falso de `tests/test_win32_devices.py` sem `_backend`, D-176), corrigida no teste.
 
 ## 0.49.0 (2026-12-27)
 

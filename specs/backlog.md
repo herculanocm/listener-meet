@@ -11,9 +11,8 @@ Tamanho-alvo: 12 KB.
   [F6.28](features/F6.28-produtividade.md), [F6.29](features/F6.29-previa-de-envio.md)
   (D-174, D-177 a D-185, U-245 a U-253) e [F6.31](features/F6.31-faixas-paralelas-no-job-pesado.md)
   (D-186 a D-188): faixas paralelas no job pesado como opção, com o padrão em série.
-- Em 27/12, após integrar a F6.31, no Windows 11: suíte completa com 1.669 aprovados, 9 pulados e 1 falha.
-  A falha (`test_win32_devices.py::test_the_app_loopback_handle_follows_the_process_handle_and_the_composite_answers_for_the_root`)
-  já ocorre no `origin/main`: o `Tap` falso do teste não tem `_backend`, que `_require_process_audio` (D-176) lê.
+- Em 27/12, após integrar a F6.31, no Windows 11: suíte completa com 1.669 aprovados, 9 pulados e 1 falha que vinha
+  do `origin/main` (o `Tap` falso de `tests/test_win32_devices.py` sem o `_backend` que a D-176 lê), corrigida no teste.
 - Em 27/12, a suíte com simuladores teve 1.573 aprovados, 83 pulados e 3 falhas. Corrigida a importação
   de Pillow na prévia, o teste de inicialização e os 12 da F6.29 passaram. As 2 falhas de processos reais
   (`test_is_pid_alive_detects_running_and_exited_subprocess` e

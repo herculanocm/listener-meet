@@ -397,6 +397,8 @@ def test_the_app_loopback_handle_follows_the_process_handle_and_the_composite_an
     class Tap:
         def __init__(self, pid: int, on_data: object) -> None:
             self.pid, self.running = pid, False
+            # D-176: `_require_process_audio` confere o modo real no objeto nativo do proc-tap 1.1.1
+            self._backend = SimpleNamespace(_native=SimpleNamespace(is_process_specific=lambda: True))
             taps.append(self)
 
         def get_format(self) -> dict[str, object]:
