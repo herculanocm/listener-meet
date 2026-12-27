@@ -338,3 +338,44 @@ export interface MeetingBulkResponse {
   failed: number;
   results: MeetingBulkItemResult[];
 }
+
+export type RadarTag = "mine" | "waiting" | "others" | "unassigned" | "decisions" | "overdue" | "repeated" | "renegotiated" | "proposals";
+
+export interface RadarSource {
+  meeting_id: number;
+  meeting_title: string;
+  started_at: string;
+  series_name: string | null;
+  t_ms: number | null;
+}
+
+export interface RadarProposal extends RadarSource {
+  status: "feita" | "descartada";
+  version: string;
+  reason: string;
+}
+
+export interface RadarOrigin extends RadarSource {
+  id: number | null;
+  key: string;
+  text: string;
+  version?: string;
+  owner?: string;
+  owner_person_id?: number | null;
+  is_me?: boolean;
+  awaiting?: boolean;
+  due?: string | null;
+  uncertain?: boolean;
+  proposals: RadarProposal[];
+}
+
+export interface RadarGroup {
+  origins: RadarOrigin[];
+  meetings: number;
+  tags: RadarTag[];
+}
+
+export interface ActionRadar {
+  counts: Record<RadarTag | "all", number>;
+  groups: RadarGroup[];
+}

@@ -115,6 +115,11 @@ def update_radar(rt: ServiceRuntime, aid: int, body: dict[str, Any]) -> dict[str
 def list_open_actions(rt: ServiceRuntime, params: dict[str, str]) -> dict[str, Any]:
     from .meetings_api import is_overdue, period_dates
 
+    if params.get("radar_count") == "1":
+        from ..store.action_radar import overdue_count as radar_overdue
+
+        return {"overdue_count": radar_overdue(rt.store)}
+
     person_id = int(params["person_id"]) if params.get("person_id", "").isdigit() else None
     series_id = int(params["series_id"]) if params.get("series_id", "").isdigit() else None
     date_from, date_to = period_dates(params.get("period"))

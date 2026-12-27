@@ -64,6 +64,7 @@ def test_twelve_origins_two_series_three_meetings_count_once_per_group(store: St
     _confirm(store, mids[1], actions[1])
     linked = action_radar.radar(store)
     assert linked["counts"] == initial["counts"] | {"all": 11, "unassigned": 2, "overdue": 2, "renegotiated": 1, "repeated": 1}
+    assert action_radar.overdue_count(store) == linked["counts"]["overdue"]
     group, = [g for g in linked["groups"] if "repeated" in g["tags"]]
     assert group["meetings"] == 2 and [o["id"] for o in group["origins"]] == [actions[1], actions[0]]
     assert len({o["key"] for g in linked["groups"] for o in g["origins"]}) == 12
@@ -111,6 +112,7 @@ def test_api_waiting_requires_explicit_other_and_rejects_malformed_filters(svc: 
         assert _req(server, "PATCH", patch, {"awaiting": value, "radar_version": _version(store, aid)})[0] == 200
         assert _req(server, "GET", route)[1]["counts"]["waiting"] == int(value)
     assert _req(server, "GET", "/api/actions")[1]["overdue_count"] == 3
+    assert _req(server, "GET", "/api/actions?radar_count=1")[1] == {"overdue_count": 3}
     with pytest.raises(ValueError):
         mine = store.actions.list_open(person_id=me)[0]["id"]
         action_radar.update(store, mine, _version(store, mine), True)
@@ -179,3 +181,14 @@ def test_reused_ids_do_not_allow_old_window_to_change_another_project(store: Sto
         with pytest.raises(ValueError, match="mudou"):
             action_radar.update(store, aid, version, change)
     assert action_radar.radar(store)["counts"]["others"] == 1
+
+
+def test_period_uses_local_day_even_when_recorded_date_differs(store: Store) -> None:
+    from datetime import datetime
+
+    series = store.series.create("Fuso")
+    mid = _meeting(store, series, 1)
+    for stamp in ("2026-03-15T00:05:00+14:00", "2026-03-15T23:55:00-12:00"):
+        store.core.execute("UPDATE meetings SET started_at=? WHERE id=?", (stamp, mid))
+        local = datetime.fromisoformat(stamp).astimezone().date().isoformat()
+        assert action_radar.radar(store, date_from=local, date_to=local)["counts"]["all"] == 2

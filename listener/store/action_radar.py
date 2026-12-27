@@ -28,22 +28,24 @@ def valid_date(value: Any) -> str | None:
         return None
 
 
-def _minutes(store: Store, series_id: int | None) -> dict[int, Row]:
+def _minutes(store: Store, series_id: int | None, *, details: bool = True) -> dict[int, Row]:
     """Lê em lote as mesmas revisões de texto e de itens da F6.21, sem carregar transcrições."""
     rows = store.core.q(
         "WITH edits AS (SELECT entity_id, MAX(CASE WHEN field='text_edited' THEN id END) AS edited, "
         "MAX(CASE WHEN field='minutes_items' THEN id END) AS reviewed, MAX(field='series_review') AS linked "
         "FROM revisions WHERE entity='summary' GROUP BY entity_id), "
         "jobs AS (SELECT meeting_id, MAX(id) AS jid FROM processing_jobs WHERE kind IN (?,?) AND status=? GROUP BY meeting_id) "
-        "SELECT m.id, m.started_at, julianday(m.started_at) AS instant, m.title, m.title_llm, m.series_id, sr.name AS series_name, "
-        "s.id AS summary_id, s.job_id, s.data_json, r.after AS reviewed_json, e.linked, e.reviewed "
+        "SELECT m.id, m.started_at, julianday(m.started_at) AS instant, date(m.started_at,'localtime') AS local_day, "
+        "m.title, m.title_llm, m.series_id, sr.name AS series_name, "
+        "s.id AS summary_id, s.job_id, CASE WHEN ? THEN s.data_json END AS data_json, "
+        "CASE WHEN ? THEN r.after END AS reviewed_json, e.linked, e.reviewed "
         "FROM summaries s JOIN meetings m ON m.id=s.meeting_id LEFT JOIN series sr ON sr.id=m.series_id "
         "LEFT JOIN edits e ON e.entity_id=s.id LEFT JOIN revisions r ON r.id=e.reviewed LEFT JOIN jobs j ON j.meeting_id=m.id "
         "WHERE s.kind=? AND s.status=? AND (? IS NULL OR m.series_id=?) "
         "AND (s.job_id IS NULL OR j.jid IS NULL OR s.job_id=j.jid) "
         "AND (COALESCE(s.text_edited,'')='' OR e.reviewed>COALESCE(e.edited,0)) "
         "ORDER BY instant DESC, m.id DESC",
-        (*PIPELINE_JOB_KINDS, JobStatus.DONE, SummaryKind.MINUTES, SummaryStatus.CURRENT, series_id, series_id))
+        (*PIPELINE_JOB_KINDS, JobStatus.DONE, details, details, SummaryKind.MINUTES, SummaryStatus.CURRENT, series_id, series_id))
     return {row["id"]: dict(row) for row in rows}
 
 
@@ -214,6 +216,30 @@ def _group(items: list[Row], today: str) -> Row:
     return {"origins": items, "meetings": meetings, "tags": tags}
 
 
+def _order(meetings: dict[int, Row], item: Row) -> tuple[float, int, str]:
+    mid = item["meeting_id"]
+    return meetings[mid]["instant"] or 0, mid, item["key"]
+
+
+def overdue_count(store: Store) -> int:
+    """A barra lateral segue os mesmos vínculos do radar, sem buscar falas nem enviar as atas."""
+    with store.core.snapshot():
+        meetings = _minutes(store, None, details=False)
+        sources = {}
+        for action in store.actions.list_open():
+            mid = action["meeting_id"]
+            if mid in meetings and meetings[mid]["summary_id"] == action["summary_id"]:
+                key = f"actions:{action['id']}"
+                sources[key] = {"key": key, "meeting_id": mid, "due": valid_date(action["due"])}
+        today = datetime.now(UTC).astimezone().date().isoformat()
+        total = 0
+        for component in _components(store, meetings, sources):
+            current = max(component, key=lambda i: _order(meetings, i))
+            if current["due"] and current["due"] < today:
+                total += 1
+        return total
+
+
 def radar(store: Store, *, series_id: int | None = None, person_id: int | None = None,
           date_from: str | None = None, date_to: str | None = None) -> Row:
     with store.core.snapshot():
@@ -230,9 +256,9 @@ def radar(store: Store, *, series_id: int | None = None, person_id: int | None =
         groups = []
         today = datetime.now(UTC).astimezone().date().isoformat()
         for component in _components(store, meetings, sources):
-            items = [i for i in component if (not date_from or i["started_at"][:10] >= date_from)
-                     and (not date_to or i["started_at"][:10] <= date_to)]
-            items.sort(key=lambda i: (meetings[i["meeting_id"]]["instant"], i["meeting_id"], i["key"]), reverse=True)
+            items = [i for i in component
+                     if (date_from or "") <= (meetings[i["meeting_id"]]["local_day"] or "") <= (date_to or "9999-12-31")]
+            items.sort(key=lambda i: _order(meetings, i), reverse=True)
             if items and (person_id is None or items[0].get("owner_person_id") == person_id):
                 groups.append(_group(items, today))
         groups.sort(key=lambda g: (g["origins"][0].get("due") or "9999-99-99", g["origins"][0]["key"]))

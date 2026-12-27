@@ -209,16 +209,31 @@ function useWorkspaceEventBus(connected: boolean, callbacks: Omit<EventCallbacks
   }, [connected]);
 }
 
+function useOverdueRollover(ready: boolean) {
+  useEffect(() => {
+    if (!ready) return;
+    let timer: number;
+    const schedule = () => {
+      const next = new Date();
+      next.setHours(24, 0, 0, 0);
+      timer = window.setTimeout(() => { invalidate("actions"); schedule(); }, Math.max(1, next.getTime() - Date.now()));
+    };
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, [ready]);
+}
+
 function useWorkspaceResources() {
   const statusRes = useResource<AppStatus>("status", (s) => api.get<AppStatus>("/api/status", { signal: s }));
   const status = statusRes.data ?? null;
   const ready = Boolean(status && !status.first_run);
+  useOverdueRollover(ready);
   return {
     statusRes,
     status,
     meetingsRes: useResource<{ meetings: MeetingItem[] }>(ready ? "meetings" : null, (s) => api.get("/api/meetings", { signal: s })),
     peopleRes: useResource<{ people: PersonItem[] }>(ready ? "people" : null, (s) => api.get("/api/people", { signal: s })),
-    actionsRes: useResource<{ overdue_count: number }>(ready ? "actions" : null, (s) => api.get("/api/actions", { signal: s })),
+    actionsRes: useResource<{ overdue_count: number }>(ready ? "actions" : null, (s) => api.get("/api/actions?radar_count=1", { signal: s })),
     settingsRes: useResource<SettingsBundle>(ready ? "settings" : null, (s) => api.get("/api/settings", { signal: s })),
     queueRes: useResource<QueueSnapshot>(ready ? "queue" : null, (s) => api.get("/api/queue", { signal: s })),
     seriesRes: useResource<{ series: SeriesItem[] }>(ready ? "series" : null, (s) => api.get("/api/series", { signal: s })),

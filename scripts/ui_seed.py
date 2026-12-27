@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -148,9 +149,35 @@ def _seed_change(store: Store, mids: list[int]) -> None:
         series_changes.record(store, last, sent, [proposal], {0: action["id"]})
 
 
+def _seed_radar(store: Store, mids: list[int], me: int) -> None:
+    """F6.25. Três atas, duas séries, doze itens e proposta de conclusão com áudio."""
+    first, second = store.series.create("Projeto A"), store.series.create("Projeto B")
+    initial = store.actions.list_for_meeting(mids[0])[0]["id"]
+    for index, mid in enumerate(mids[::2]):
+        store.meetings.set_series(mid, first if index < 2 else second)
+        start = datetime.now(UTC) - timedelta(days=(2 - index) * 20)
+        store.core.execute("UPDATE meetings SET started_at=? WHERE id=?", (start.isoformat(), mid))
+        action = store.actions.list_for_meeting(mid)[0]
+        summary = action["summary_id"]
+        if not summary:
+            raise ValueError("A sonda de radar precisa de três atas.")
+        segment = store.core.q("SELECT id FROM segments WHERE meeting_id=? AND t_start_ms=?", (mid, 15000))[0][0]
+        data: dict[str, Any] = {"decisions": [{"text": "Publicar", "segment_ids": [segment]}]}
+        if index == 1:
+            data["resolved_actions"] = [{"action_id": initial, "status": "feita", "reason": "Revisão entregue", "segment_ids": [segment]}]
+        if index:
+            _seed_audio(store, mid, 1)
+        text = "- Publicar\n- Revisar\n- Agendar\n- Conferir"
+        store.core.execute("UPDATE summaries SET data_json=?, text_llm=? WHERE id=?", (json.dumps(data), text, summary))
+        store.core.execute("UPDATE action_items SET segment_id=?, text=?, status=?, due=? WHERE id=?",
+                           (segment, "Revisar", ActionStatus.OPEN, "2020-01-10", action["id"]))
+        store.actions.insert_many([ActionInsert(mid, summary, label, None, owner, None, 15000, segment, action["job_id"])
+                                   for label, owner in (("Agendar", me), ("Conferir", None))])
+
+
 def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, total_segments: int = 90_000,
                   pending_jobs: int = 0, pause_queue: bool = False, recording_meetings: int = 0,
-                  series_change: bool = False) -> dict[str, Any]:
+                  series_change: bool = False, radar: bool = False) -> dict[str, Any]:
     """Popula o banco em `db_dir` pelas APIs de `Store` (F6.3, Aceite; F6.4, C3; F6.5, critério 8)."""
     statuses = (MeetingStatus.PROCESSED, MeetingStatus.REVIEWED, MeetingStatus.PROCESSED, MeetingStatus.RECORDED,
                 MeetingStatus.INTERRUPTED)
@@ -178,16 +205,17 @@ def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, tot
             jid = store.jobs.enqueue(mid)
             if idx < meetings - pending_count:
                 store.jobs.finish(jid, JobStatus.DONE)
-            pending_voice = (idx % 10 == 1)
-            cids = _seed_clusters(store, mid, jid, p1, p2, pending_voice=pending_voice)
+            cids = _seed_clusters(store, mid, jid, p1, p2, pending_voice=idx % 10 == 1)
             n_segs = base_segs + (extra_segs if idx == 0 else 0)
             seeded_segs += store.segments.insert_segments(
-                _build_segments(mid, jid, n_segs, me_id, p1, p2, cids, pending_voice=pending_voice),
+                _build_segments(mid, jid, n_segs, me_id, p1, p2, cids, pending_voice=idx % 10 == 1),
             )
             _seed_artifacts(store, mid, jid, p1, idx)
             mids.append(mid)
         if series_change:
             _seed_change(store, mids)
+        if radar:
+            _seed_radar(store, mids, me_id)
         recording_ids = _seed_recording_meetings(store, recording_meetings)
         if pause_queue:
             store.set_setting("pipeline.paused_manual", "1")
@@ -207,7 +235,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--recording-meetings", type=int, default=0, help="Número de reuniões deixadas em gravando (padrão: 0)")
     ap.add_argument("--add-recording-only", action="store_true", help="Apenas acrescenta reuniões gravando num banco existente")
     ap.add_argument("--series-change", action="store_true", help="Incluir um par de prazos para revisão (F6.24)")
+    ap.add_argument("--radar", action="store_true", help="Preparar o radar de compromissos (F6.25)")
     args = ap.parse_args(argv)
+    if args.radar and (args.meetings != 5 or args.series_change):
+        ap.error("A sonda de radar usa cinco reuniões e não combina com --series-change")
     if args.series_change and args.meetings < 3:
         ap.error("A revisão exige pelo menos três reuniões")
     if args.add_recording_only:
@@ -222,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
         pending_jobs=args.pending_jobs,
         pause_queue=args.pause_queue,
         recording_meetings=args.recording_meetings,
-        series_change=args.series_change,
+        series_change=args.series_change, radar=args.radar,
     )
     print(json.dumps(summary, ensure_ascii=False))
     return 0
