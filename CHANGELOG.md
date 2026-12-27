@@ -3,6 +3,14 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.45.0 (2026-12-26)
+
+- F6.25, D-181, U-249. O **Radar de compromissos** em **Ações** separa suas tarefas, entregas aguardadas,
+  ações de terceiros e itens sem responsável vinculado. Marque **Aguardar entrega** para acompanhar uma ação.
+- Filtre por série, responsável e período. Confira recorrências, prazos renegociados e propostas de conclusão
+  ou descarte com acesso às falas. Os vínculos confirmados preservam cada origem e contam uma vez no total.
+  O radar funciona localmente, sem chamadas à IA.
+
 ## 0.44.0 (2026-12-26)
 
 - F6.24, D-180, U-248. Ao gerar uma ata de série, o app pode sugerir mudanças de decisão, responsável

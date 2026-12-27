@@ -82,6 +82,9 @@ conferidas contra um banco novo na v16.
   a ata de destino. A primeira guarda referências às versões, itens e segmentos das duas reuniões e a
   segunda registra a resposta e a proposta avaliada. A validade depende das duas origens e da série.
   Esses campos não alteram a versão da ata da F6.21.
+- F6.25 (D-181). A revisão `awaiting` de `action_item` registra em `after` o ID do responsável cuja entrega
+  o usuário aguarda ou nulo quando desmarca. Só vale para o perfil vinculado à ação e perde efeito com
+  uma revisão do responsável. Não altera a versão da ata. O radar usa o esquema v16.
 - `*.db` nunca no git nem em pasta sincronizada.
 - As chaves de API ficam em `providers.api_key`, nunca em `config_json`, em log ou em mensagem de erro (CP10).
 - `events.data` passa pelo `json_default` (numpy e datas; o resto é erro).

@@ -4,13 +4,18 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-26)
-- Versão 0.44.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
-  [F6.22](features/F6.22-backup-verificavel.md), [F6.23](features/F6.23-memoria-de-projetos.md)
-  e [F6.24](features/F6.24-contradicoes.md) (D-174, D-177 a D-180, U-245 a U-248).
-- Em 26/12, com simuladores, 1.532 testes passaram e 83 foram pulados. As 2 falhas de processos reais
+- Versão 0.45.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
+  [F6.22](features/F6.22-backup-verificavel.md), [F6.23](features/F6.23-memoria-de-projetos.md),
+  [F6.24](features/F6.24-contradicoes.md) e [F6.25](features/F6.25-radar-de-compromissos.md)
+  (D-174, D-177 a D-181, U-245 a U-249).
+- Em 26/12, com simuladores, 1.540 testes passaram e 83 foram pulados. As 2 falhas de processos reais
   (`test_is_pid_alive_detects_running_and_exited_subprocess` e
-  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.43.0 neste Linux.
-  Ruff, mypy nos dois modos, TypeScript, build da interface e sondas f621, f623 e f624 passaram.
+  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.44.0 neste Linux.
+  Ruff, mypy nos dois modos, TypeScript, build da interface, bench 1j e sondas f611 e f625 passaram.
+- F6.25. Em 2 séries e 3 reuniões, 12 origens sem duplicação. O teste de vínculo manteve 12 origens em
+  11 grupos. Na sonda separada com 2 janelas do Chrome, alterar o prazo e confirmar uma conclusão deixou
+  11 itens em aberto. A reabertura preservou prazo, conclusão e espera. A navegação chegou a 15 segundos
+  com reprodução simulada. O filtro de período passou após a correção da virada do dia em UTC.
 - F6.24. Em 10 pares rotulados com respostas simuladas, 6 confirmações, 2 rejeições e 2 omissões
   esperadas por falta de diferença ou evidência. Duas origens por sugestão, 0 alterações automáticas.
   No Chrome, 2 janelas sincronizadas, 3 respostas e 2 endereços de áudio conferidos com reprodução simulada.
@@ -69,12 +74,15 @@ Tamanho-alvo: 12 KB.
    - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
      `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
      subida isolada sem `.venv`.
-2. D-174 (26/12). F6.25 a F6.29 aprovadas. Próxima entrega para Windows, radar de compromissos (F6.25).
+2. D-174 (26/12). F6.26 a F6.29 aprovadas. Próxima entrega para Windows, cobertura por pergunta (F6.26).
    Ordem e critérios no [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.25 (0.45.0)**. No Windows 11 e WebView2, ouvir a fala original e a da proposta em Ações.
+  Testar duas janelas com a rede desligada, editar um prazo, marcar uma espera, confirmar uma conclusão
+  e reiniciar o app. Conferir a contagem global na barra lateral, o dia local e a troca de série.
 - **F6.24 (0.44.0)**. No Windows 11 e WebView2, avaliar a precisão em 10 pares rotulados com provedor
   real, em atas curtas e longas. Conferir custo, origem de cada sugestão, omissões e rejeições. Ouvir
   os dois trechos na saída escolhida, iniciar o player principal e testar a interrupção ao gravar.
