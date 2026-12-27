@@ -19,7 +19,7 @@ from ..llm.render import render_minutes
 from ..llm.types import Capability, Completion, LlmTask, Message, Request
 from ..log import get_logger
 from ..model import EventType, JobStep, LlmCallStatus, SummaryKind
-from ..store import minutes_review
+from ..store import minutes_review, series_changes
 from ..store.actions import ActionInsert
 from ..store.llm_calls import LlmCallInsert
 from ..store.segments import ClusterRow
@@ -28,7 +28,7 @@ from . import minutes_visual, summary_gate
 from .action_reconcile import validate_resolved_actions
 from .identify_audio import build_pending_audio_parts
 from .llm_context import (BLOCK_SHARE, DATE_RE, MAX_OUTPUT, OPTIONAL, PENDING, REVISE_BLOCK, REVISE_CONTEXT, WINDOW_SHARE,
-                          Context, accept_revision, estimate_steps, job_params, match_person, neighbourhood)
+                          Context, accept_revision, estimate_steps, job_params, match_person, neighbourhood, series_tokens)
 from .llm_hierarchical import run_identify_blocks, run_minutes_hierarchical, split_blocks
 from .runner import USER_CLUSTER
 
@@ -99,14 +99,15 @@ class _LlmTasksMixin:
         inc_ov = raw_inc if isinstance(raw_inc, bool) else None
         img_n = (minutes_visual.estimate_visual_count(self.store, self.meeting_id, self.config, include_override=inc_ov)
                  if JobStep.MINUTES in self.tasks else 0)
-        per_task = estimate_steps(tokens, self.tasks, price_of, minutes_images=img_n)
+        history = series_tokens(self.store, self.meeting_id, self.tasks)
+        per_task = estimate_steps(tokens, self.tasks, price_of, minutes_images=img_n, history=history)
         total = sum(est or 0.0 for est in per_task.values())
         spent = max(0.0, (self.store.llm_calls.cost_for_meeting(self.meeting_id)[0] or 0.0) - self.cost_usd)
         if self.auto and text and spent + total * 2.0 > self.config.cost_alert_usd:
             remote = await self._count_tokens_remote(text)
             if remote:
                 tokens = remote
-                per_task = estimate_steps(tokens, self.tasks, price_of, minutes_images=img_n)
+                per_task = estimate_steps(tokens, self.tasks, price_of, minutes_images=img_n, history=history)
                 total = sum(est or 0.0 for est in per_task.values())
         self._transcript_token_count = tokens
         self.estimated_usd = round(total, 4)
@@ -233,13 +234,15 @@ class _LlmTasksMixin:
         people = tuple(ctx.candidates)
         window = self._window(strong=True)
         budget = int(WINDOW_SHARE * window) - MAX_OUTPUT[LlmTask.MINUTES]
+        sent = series_changes.candidates(self.store, self.meeting_id)
+        budget -= estimate_tokens(prompts.minutes.series_block(sent.prompt))
         visual_frames = await asyncio.to_thread(self._select_minutes_visual_thread)
         direct = (estimate_tokens(render_lines(ctx.lines)) + len(visual_frames) * IMAGE_TOKENS_EST) <= budget
         strategy = "direct"
         if direct:
             try:
                 mctx = prompts.minutes.MinutesCtx(
-                    ctx.meeting_ctx, ctx.lines, people, open_actions=ctx.open_actions,
+                    ctx.meeting_ctx, ctx.lines, people, open_actions=ctx.open_actions, series_context=sent.prompt,
                     memo=ctx.minutes_memo, discarded_actions=ctx.discarded_actions,
                     template_guidance=ctx.template_guidance, images=tuple(f.image for f in visual_frames),
                 )
@@ -248,17 +251,18 @@ class _LlmTasksMixin:
             except RequestTooLargeError:
                 direct = False
         if not direct:
-            comp, call_id, strategy = await self._minutes_hierarchical(window, visual_frames)
+            comp, call_id, strategy = await self._minutes_hierarchical(window, visual_frames, sent.prompt)
         with self.store.transaction():
             minutes_review.check_version(self.store, self.meeting_id, source)
-            self._store_minutes(dict(comp.data or {}), call_id, strategy)
+            self._store_minutes(dict(comp.data or {}), call_id, strategy, sent)
 
-    async def _minutes_hierarchical(self, window: int,
-                                    visual_frames: Sequence[minutes_visual.VisualFrame] = ()) -> tuple[Completion, int, str]:
+    async def _minutes_hierarchical(self, window: int, visual_frames: Sequence[minutes_visual.VisualFrame],
+                                    series_context: str) -> tuple[Completion, int, str]:
         return await run_minutes_hierarchical(cast("LlmJobRunner", self), self._ctx(), window, BLOCK_SHARE,
-                                              MAX_OUTPUT[LlmTask.MINUTES], visual_frames=visual_frames)
+                                              MAX_OUTPUT[LlmTask.MINUTES], visual_frames=visual_frames, series_context=series_context)
 
-    def _store_minutes(self, data: dict[str, Any], call_id: int, strategy: str) -> None:
+    def _store_minutes(self, data: dict[str, Any], call_id: int, strategy: str, sent: series_changes.Candidates) -> None:
+        proposals = data.pop("series_changes", [])
         ctx = self._ctx()
         for key in ("decisions", "actions", "highlights", "open_points", "next_steps"):
             for item in data.get(key) or []:
@@ -277,8 +281,17 @@ class _LlmTasksMixin:
                             self.config.model_for(True), self.config.version(LlmTask.MINUTES) + ctx.template_version_suffix,
                             self.parent_job_id, call_id, ctx.meeting_ctx.output_language)
         summary_id = self.store.summaries.insert(row)
+        ids = self._insert_actions(data, summary_id, ctx)
+        series_changes.record(self.store, self.meeting_id, sent, proposals, ids)
+        self.store.add_event(self.meeting_id, None, EventType.JOB_STEP,
+                             {"job_id": self.job_id, "step": "minutes_done", "strategy": strategy,
+                              "decisions": len(data.get("decisions") or []), "actions": len(ids), "summary_id": summary_id,
+                              "speakers": self._speakers, "speakers_v": summary_gate.SPEAKERS_V})
+
+    def _insert_actions(self, data: dict[str, Any], summary_id: int, ctx: Context) -> dict[int, int]:
+        indices = []
         rows: list[ActionInsert] = []
-        for a in data.get("actions") or []:
+        for index, a in enumerate(data.get("actions") or []):
             ids = a.get("segment_ids") or []
             pid = a.get("owner_person_id")
             owner = int(pid) if isinstance(pid, int) and int(pid) in ctx.people else match_person(a.get("owner_text"), ctx.people)
@@ -288,14 +301,10 @@ class _LlmTasksMixin:
                 continue
             if a.get("due_text") and not due:
                 text = f"{text} (prazo: {a['due_text']})"
+            indices.append(index)
             rows.append(ActionInsert(self.meeting_id, summary_id, text, a.get("owner_text") or None, owner, due,
                                      first_time_ms(ids, ctx.by_id), ids[0] if ids else None, self.parent_job_id))
-        if rows:
-            self.store.actions.insert_many(rows)
-        self.store.add_event(self.meeting_id, None, EventType.JOB_STEP,
-                             {"job_id": self.job_id, "step": "minutes_done", "strategy": strategy,
-                              "decisions": len(data.get("decisions") or []), "actions": len(rows), "summary_id": summary_id,
-                              "speakers": self._speakers, "speakers_v": summary_gate.SPEAKERS_V})
+        return dict(zip(indices, self.store.actions.insert_many(rows), strict=True)) if rows else {}
 
     async def _task_summary(self, kind: SummaryKind, task: LlmTask, module: Any) -> None:
         ctx = self._ctx()

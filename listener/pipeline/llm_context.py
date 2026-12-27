@@ -20,7 +20,7 @@ from ..llm.schema import schema_hash
 from ..llm.types import TASK_CLASS, TASK_REASONING, Completion, LlmTask, Message, ModelClass, Request
 from ..log import get_logger
 from ..model import ClusterStatus, JobKind, JobStatus, JobStep, LlmCallStatus
-from ..store import Store
+from ..store import Store, series_changes
 from ..store.jobs import JobRow
 from ..store.llm_calls import LlmCallInsert
 from ..store.segments import ClusterRow, SegmentRow, role_of
@@ -234,8 +234,14 @@ def llm_config_snapshot(store: Store) -> str:
     return LlmJobConfig.from_store(store).claim_json()
 
 
+def series_tokens(store: Store, mid: int, tasks: Sequence[JobStep]) -> int:
+    from ..llm.prompts.minutes import series_block
+
+    return estimate_tokens(series_block(series_changes.candidates(store, mid).prompt)) if JobStep.MINUTES in tasks else 0
+
+
 def estimate_steps(tokens: int, steps: Iterable[JobStep], price_of: Callable[[bool], Price | None],
-                   *, minutes_images: int = 0) -> dict[JobStep, float | None]:
+                   *, minutes_images: int = 0, history: int = 0) -> dict[JobStep, float | None]:
     """Custo estimado de cada tarefa pelos tokens da transcrição (R-5; `price_of(forte)` dá o preço do modelo da classe)."""
     out: dict[JobStep, float | None] = {}
     for step in steps:
@@ -243,7 +249,7 @@ def estimate_steps(tokens: int, steps: Iterable[JobStep], price_of: Callable[[bo
         strong = TASK_CLASS[STEP_TASK[step]] == ModelClass.STRONG
         if step == JobStep.REVISE:
             out_tokens = int(tokens * 0.9)
-        extra = max(0, int(minutes_images)) * IMAGE_TOKENS_EST if step == JobStep.MINUTES else 0
+        extra = max(0, int(minutes_images)) * IMAGE_TOKENS_EST + history if step == JobStep.MINUTES else 0
         out[step] = estimate_cost(int(tokens * factor) + fixed + extra, out_tokens, price_of(strong))
     return out
 
@@ -365,7 +371,7 @@ def estimate_meeting_usd(store: Store, meeting_id: int, steps: Sequence[JobStep]
     prices = store.providers.list_prices(cfg.provider_kind or None)
     img_n = minutes_visual.estimate_visual_count(store, meeting_id, cfg) if JobStep.MINUTES in steps else 0
     per_task = estimate_steps(tokens, steps, lambda strong: price_for(prices, cfg.provider_kind, cfg.model_for(strong)),
-                              minutes_images=img_n)
+                              minutes_images=img_n, history=series_tokens(store, meeting_id, steps))
     if any(est is None for est in per_task.values()):
         return None
     return round(sum(est or 0.0 for est in per_task.values()), 4)

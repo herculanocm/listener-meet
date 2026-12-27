@@ -161,8 +161,21 @@ async def _minutes_map(runner: LlmJobRunner, ctx: Context, blocks: Sequence[tupl
     return errors
 
 
+def _supported_changes(proposals: list[dict[str, Any]], notes: Sequence[str | None],
+                       blocks: Sequence[Sequence[Line]]) -> list[dict[str, Any]]:
+    """Cada bloco só pode atestar falas que recebeu, inclusive na retomada por artefato."""
+    valid: dict[str, set[int]] = {"decisions": set(), "actions": set()}
+    for note, block in zip(notes, blocks, strict=True):
+        sent = {line.segment_id for line in block}
+        data = json.loads(note or "{}")
+        for group, ids in valid.items():
+            ids.update(sid for item in data.get(group, []) for sid in item["segment_ids"] if type(sid) is int and sid in sent)
+    return [p for p in proposals if p["segment_id"] in valid["decisions" if p["kind"] == "decision" else "actions"]]
+
+
 async def run_minutes_hierarchical(runner: LlmJobRunner, ctx: Context, window: int, block_share: float,
-                                   max_output: int, *, visual_frames: Sequence[VisualFrame] = ()) -> tuple[Completion, int, str]:
+                                   max_output: int, *, visual_frames: Sequence[VisualFrame] = (),
+                                   series_context: str = "") -> tuple[Completion, int, str]:
     """Mapa paralelo com sobreposição de 6 falas, marcadores filtrados por bloco, retomada por artefato `i + 1` e redução."""
     people = tuple(ctx.candidates)
     blocks = split_blocks(ctx.lines, max(500, int(block_share * window) - max_output), overlap=MINUTES_OVERLAP)
@@ -188,7 +201,11 @@ async def run_minutes_hierarchical(runner: LlmJobRunner, ctx: Context, window: i
                                      open_actions=ctx.open_actions, memo=ctx.minutes_memo,
                                      discarded_actions=ctx.discarded_actions,
                                      template_guidance=ctx.template_guidance,
+                                     series_context=series_context,
                                      visual_labels=tuple(f.image.label for f in visual_frames))
     msgs = runner.config.build(LlmTask.MINUTES, rctx, reduce=True)
     comp, call_id = await runner._call(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(rctx), strategy=strategy)
+    if series_context and comp.data and comp.data.get("series_changes"):
+        proposals = _supported_changes(comp.data["series_changes"], notes, blocks)
+        comp = dataclasses.replace(comp, data={**comp.data, "series_changes": proposals})
     return comp, call_id, strategy
