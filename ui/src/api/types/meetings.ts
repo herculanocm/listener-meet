@@ -187,6 +187,21 @@ export interface ReviewVoiceItem {
   learn_hint?: { new_ref: boolean; total: number } | null;
 }
 
+export interface AskCoverage {
+  escopo: number;
+  transcritas: number;
+  indexadas: number;
+  com_vetores: number;
+  vetores_parciais: number;
+  em_fila: number;
+  citadas: number;
+  modelo_vetores: string | null;
+  modo: "sql" | "palavras" | "hibrida" | "sem_consulta";
+  sql: boolean;
+  busca_lexical: boolean;
+  parcial: boolean;
+}
+
 export interface ChatMessageRow {
   id: number;
   role: "user" | "assistant";
@@ -195,6 +210,7 @@ export interface ChatMessageRow {
   model?: string | null;
   citations: { alias?: string; meeting_id?: number; t_ms: number; segment_id?: number }[];
   trace?: {
+    cobertura?: AskCoverage;
     rodadas?: {
       n?: number;
       nota?: string;
@@ -218,6 +234,7 @@ export interface ChatMessageRow {
       de?: string | null;
       ate?: string | null;
       reunioes?: number[];
+      excluidas?: number[];
       serie?: number | null;
     } | null;
     rounds?: { queries?: { sql: string; params?: unknown[]; rows?: number }[] }[];

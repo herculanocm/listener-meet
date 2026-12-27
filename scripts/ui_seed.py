@@ -225,6 +225,29 @@ def seed_database(db_dir: Path, *, meetings: int = 200, audio_min: int = 60, tot
             "recording_ids": recording_ids}
 
 
+def _seed_coverage(store: Store) -> None:
+    """F6.26. Uma conversa anterior à medida e três retratos históricos, incluindo um SQL repetível."""
+    from listener.model import ChatRole
+
+    thread = store.chat.create_thread("Cobertura da base")
+    store.chat.add(None, ChatRole.ASSISTANT, "Resposta antiga.", thread_id=thread)
+    sql = {"tipo": "consulta", "sql": "SELECT COUNT(*) AS total FROM reunioes", "status": "ok", "linhas": 1}
+    for mode in ("sql", "hibrida", "palavras"):
+        use_sql = mode != "palavras"
+        items = [sql] if use_sql else []
+        if mode != "sql":
+            items.append({"tipo": "busca", "status": "ok", "hibrida": mode == "hibrida"})
+        steps = {
+            "filtros": {"texto": "exceto reuniões 4", "reunioes": [1, 2, 3, 4], "excluidas": [4]},
+            "rodadas": [{"itens": items}],
+            "cobertura": {"modo": mode, "sql": use_sql, "busca_lexical": mode == "palavras", "modelo_vetores": "modelo-simulado",
+                          "escopo": 3, "transcritas": 2, "indexadas": 2, "com_vetores": 1, "vetores_parciais": 0,
+                          "em_fila": 1, "citadas": 1, "parcial": True},
+        }
+        store.chat.add(None, ChatRole.ASSISTANT, "Resposta simulada.", thread_id=thread, trace=steps,
+                       citations=[{"meeting_id": 1, "alias": "R1", "t_ms": None}])
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Gera banco fictício para sondas da F6.3")
     ap.add_argument("--db", required=True, help="Pasta do banco SQLite")
@@ -236,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--add-recording-only", action="store_true", help="Apenas acrescenta reuniões gravando num banco existente")
     ap.add_argument("--series-change", action="store_true", help="Incluir um par de prazos para revisão (F6.24)")
     ap.add_argument("--radar", action="store_true", help="Preparar o radar de compromissos (F6.25)")
+    ap.add_argument("--coverage", action="store_true", help="Preparar respostas históricas da busca (F6.26)")
     args = ap.parse_args(argv)
     if args.radar and (args.meetings != 5 or args.series_change):
         ap.error("A sonda de radar usa cinco reuniões e não combina com --series-change")
@@ -255,6 +279,9 @@ def main(argv: list[str] | None = None) -> int:
         recording_meetings=args.recording_meetings,
         series_change=args.series_change, radar=args.radar,
     )
+    if args.coverage:
+        with Store(Path(args.db)) as store:
+            _seed_coverage(store)
     print(json.dumps(summary, ensure_ascii=False))
     return 0
 
