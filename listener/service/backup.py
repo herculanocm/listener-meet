@@ -5,6 +5,7 @@ import sqlite3
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from ..model import AppState
 from ..store.backup_check import BackupError
@@ -19,7 +20,8 @@ class BackupController:
         self.rt = rt
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
-        self._state: dict[str, Any] = {"seq": 0, "status": "idle", "files": [], "percent": 0}
+        self._state: dict[str, Any] = {"service_id": uuid4().hex, "id": "", "seq": 0, "status": "idle",
+                                       "files": [], "percent": 0}
         self._closed = False
 
     def snapshot(self) -> dict[str, Any]:
@@ -44,7 +46,7 @@ class BackupController:
             if self.rt.state != AppState.IDLE:
                 raise ValueError("Encerre a gravação antes de fazer o backup.")
             self._cancel.clear()
-            self._update(status="running", files=[], percent=0, current="", error="", total_bytes=0, meetings_count=0)
+            self._update(id=uuid4().hex, status="running", files=[], percent=0, current="", error="", total_bytes=0, meetings_count=0)
             worker = threading.Thread(target=self._run, args=(Path(target.strip()),), name="backup")
             try:
                 worker.start()
@@ -54,8 +56,10 @@ class BackupController:
             self._thread = worker
             return self.snapshot()
 
-    def cancel(self) -> dict[str, Any]:
+    def cancel(self, operation: str) -> dict[str, Any]:
         with self.rt._lock:
+            if self._state["id"] != operation:
+                raise ValueError("O backup mudou. Confira o andamento atual.")
             if self.busy:
                 self._cancel.set()
                 self._update(status="cancelling")
@@ -64,7 +68,7 @@ class BackupController:
     def shutdown(self) -> None:
         with self.rt._lock:
             self._closed = True
-            self.cancel()
+            self.cancel(self._state["id"])
         if self._thread:
             self._thread.join()
 

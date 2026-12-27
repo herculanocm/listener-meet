@@ -105,7 +105,10 @@ def test_backup_excludes_recording_and_cancel_survives_reconnect(svc: Any, tmp_p
         assert _req(server, "POST", route, body)[0] == 400
         with pytest.raises(ValueError, match="backup"):
             rt._start_recording_impl({})
-        assert _req(server, "POST", route + "/cancel", {})[1]["status"] == "cancelling"
+        active = _req(server, "GET", route)[1]
+        assert _req(server, "POST", route + "/cancel", {"id": "anterior"})[0] == 400
+        assert _req(server, "GET", route)[1]["status"] == "running"
+        assert _req(server, "POST", route + "/cancel", {"id": active["id"]})[1]["status"] == "cancelling"
     finally:
         resume.set()
     rt.backup._thread.join(5)

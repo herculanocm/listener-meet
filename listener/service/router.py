@@ -96,7 +96,7 @@ def _dispatch_root(rt: ServiceRuntime, method: str, path: str, head: str, parts:
         if parts[1:] == ["backup"] and method in ("GET", "POST"):
             return rt.backup.snapshot() if method == "GET" else rt.backup.start(body.get("target_dir"))
         if parts[1:] == ["backup", "cancel"] and method == "POST":
-            return rt.backup.cancel()
+            return rt.backup.cancel(body.get("id", ""))
     return _UNHANDLED
 
 
