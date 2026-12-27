@@ -4,14 +4,18 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-26)
-- Versão 0.45.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
+- Versão 0.46.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
   [F6.22](features/F6.22-backup-verificavel.md), [F6.23](features/F6.23-memoria-de-projetos.md),
-  [F6.24](features/F6.24-contradicoes.md) e [F6.25](features/F6.25-radar-de-compromissos.md)
-  (D-174, D-177 a D-181, U-245 a U-249).
-- Em 26/12, com simuladores, 1.540 testes passaram e 83 foram pulados. As 2 falhas de processos reais
+  [F6.24](features/F6.24-contradicoes.md), [F6.25](features/F6.25-radar-de-compromissos.md)
+  e [F6.26](features/F6.26-cobertura-da-busca.md) (D-174, D-177 a D-182, U-245 a U-250).
+- Em 26/12, com simuladores, 1.549 testes passaram e 83 foram pulados. As 2 falhas de processos reais
   (`test_is_pid_alive_detects_running_and_exited_subprocess` e
-  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.44.0 neste Linux.
-  Ruff, mypy nos dois modos, TypeScript, build da interface, bench 1j e sondas f611 e f625 passaram.
+  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.45.0 neste Linux.
+  Ruff, mypy nos dois modos, TypeScript, build da interface, bench 1k e sonda f626 passaram.
+- F6.26. Com 2 séries, 3 reuniões no recorte e 1 fora, o teste contou 2 transcritas, 2 com texto
+  indexado, 1 com vetores, 1 na fila e 1 citada. Reindexar e reabrir preservou a medida e o custo.
+  No Chrome, 3 modos e histórico antigo em 2 abas. Abrir os detalhes fez 0 requisições POST.
+  A repetição explícita do SQL respeitou os filtros originais.
 - F6.25. Em 2 séries e 3 reuniões, 12 origens sem duplicação. O teste de vínculo manteve 12 origens em
   11 grupos. Na sonda separada com 2 janelas do Chrome, alterar o prazo e confirmar uma conclusão deixou
   11 itens em aberto. A reabertura preservou prazo, conclusão e espera. A navegação chegou a 15 segundos
@@ -74,12 +78,16 @@ Tamanho-alvo: 12 KB.
    - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
      `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
      subida isolada sem `.venv`.
-2. D-174 (26/12). F6.26 a F6.29 aprovadas. Próxima entrega para Windows, cobertura por pergunta (F6.26).
+2. D-174 (26/12). F6.27 a F6.29 aprovadas. Próxima entrega para Windows, revisão inteligente da ata (F6.27).
    Ordem e critérios no [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.26 (0.46.0)**. No Windows 11 e WebView2 com provedor real, conferir SQL, busca por palavras
+  e híbrida em 2 séries. Testar filtros de série e pessoa, citações e uma conversa antiga. Após reindexar,
+  reabrir o app e conferir que Ver dados mantém a medida e não gera cobrança. Repetir SQL e conferir
+  os dados atuais com os filtros da pergunta.
 - **F6.25 (0.45.0)**. No Windows 11 e WebView2, ouvir a fala original e a da proposta em Ações.
   Testar duas janelas com a rede desligada, editar um prazo, marcar uma espera, confirmar uma conclusão
   e reiniciar o app. Conferir a contagem global na barra lateral, o dia local e a troca de série.

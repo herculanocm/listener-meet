@@ -101,6 +101,8 @@ famílias antigas, o `budget_tokens`.
   prompt só é exercitado pelos testes): trechos de até `rag.top_k` por reunião com apelido (`[R1] título — data —
   participantes`, linhas `#segment_id [mm:ss] Nome — Cargo: texto` dos segmentos vigentes); a resposta cita `[R1 12:03]`
   e o projeto liga à reunião e à linha enviada mais próxima (≤ 5 s); o histórico volta ao prompt sem apelidos.
+- Em Perguntar à base (F6.26), o modelo de vetores da pergunta vale para todas as rodadas. A cobertura
+  é calculada localmente e gravada no traço. Não requer chamada de IA ou vetor adicional.
 - Imagem: `ImagePart(data, mime, width, height, label)` em `Message.images`; a capacidade `IMAGE_IN` vem da tabela de
   modelos (preservada nos adaptadores Gemini, OpenAI e Claude), verificada no modelo forte por
   `jobconfig.image_capable(store, model_class=ModelClass.STRONG)` (1 consulta SQL; padrão `FAST` preservado). Na F6.9,

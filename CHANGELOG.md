@@ -3,6 +3,14 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.46.0 (2026-12-26)
+
+- F6.26, D-182, U-250. **Perguntar à base** mostra quantas reuniões estavam no recorte, quantas foram
+  citadas e se a resposta usou SQL, busca por palavras ou busca híbrida. A IA só pode restringir a seleção.
+- **Ver dados** mostra as contagens de transcrição, texto indexado, vetores e fila na época da pergunta.
+  Reindexar preserva essas contagens. Consultar a cobertura não gera cobrança de IA. Respostas antigas
+  ficam identificadas como sem medição.
+
 ## 0.45.0 (2026-12-26)
 
 - F6.25, D-181, U-249. O **Radar de compromissos** em **Ações** separa suas tarefas, entregas aguardadas,
