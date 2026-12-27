@@ -9,6 +9,7 @@ from typing import Any, TypedDict, cast
 
 from ..llm.minutes_templates import normalize_template_id
 from ..log import get_logger
+from ..model import SummaryKind, SummaryStatus
 from .core import Core, _now
 from .rag_signatures import bump_vector_version
 
@@ -182,6 +183,15 @@ class SeriesRepo:
         if n:
             log.info("série %d excluída (%d reunião(ões) desvinculada(s))", sid, len(mids))
         return n > 0, mids
+
+    def memory_history(self, series_id: int) -> list[dict[str, Any]]:
+        """F6.23. Inclui lacunas e desempata pelo ID, sem carregar textos de atas antigas."""
+        rows = self.core.q(
+            "SELECT m.id, m.title, m.title_llm, m.started_at, EXISTS (SELECT 1 FROM summaries s "
+            "WHERE s.meeting_id=m.id AND s.kind=? AND s.status=?) AS has_minutes "
+            "FROM meetings m WHERE m.series_id=? ORDER BY julianday(m.started_at) DESC, m.id DESC",
+            (SummaryKind.MINUTES, SummaryStatus.CURRENT, series_id))
+        return [dict(r) for r in rows]
 
     def meeting_ids(self, series_id: int) -> list[int]:
         if self.core.main_version < 14:

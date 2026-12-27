@@ -158,6 +158,7 @@ def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: 
         "screen": lambda: devices_api.control_recording_screen(rt, body),
         "devices": lambda: devices_api.switch_recording_devices(rt, body),
         "glossary": lambda: copilot_api.request_preflight_glossary(rt, body),
+        "project-memory": lambda: copilot_api.get_project_memory(rt, body),
         "briefing": lambda: copilot_api.get_preflight_briefing(rt, body),
         "goal": lambda: _set_recording_goal(rt, body),
     }

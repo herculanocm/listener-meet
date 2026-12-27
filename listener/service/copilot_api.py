@@ -52,6 +52,15 @@ def _serialize_briefing_point(item: Any) -> dict[str, Any]:
     return {"text": str(item.text), "meeting_title": str(item.meeting_title)}
 
 
+def get_project_memory(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    from ..llm.project_memory import project_memory
+
+    sid = body.get("series_id")
+    if type(sid) is not int or not 0 < sid < 2**63:
+        raise ValueError("Informe uma série válida.")
+    return project_memory(rt.store, sid)
+
+
 def get_preflight_briefing(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
     """Briefing pré-reunião puramente local (U-192 + F6.11), nunca lê `email` ou `notes` (D-057)."""
     from ..llm.briefing import build_briefing
