@@ -24,6 +24,8 @@ from ..llm.costs import estimate_tokens, price_for
 from ..llm.jobconfig import LlmJobConfig
 from ..model import EventType, JobKind, JobStatus, JobStep, SummaryKind
 from ..store.jobs import ACTIVE
+from ..store import minutes_review
+from .llm_context import series_tokens
 from . import minutes_visual, summary_gate
 from .llm_steps import REQUEST_ONLY, TASK_ORDER, TASKS_AFTER_MEETING, auto_tasks_for, estimate_steps, job_params, tasks_of
 from .reprocess import REPLACES, target_language
@@ -142,6 +144,8 @@ def _minutes_outdated(store: Store, meeting_id: int) -> bool:
         return False
     rows = store.summaries.current_all(meeting_id)
     ata = rows.get(str(SummaryKind.MINUTES))
+    if ata and (ata.get("revision") or ata.get("action_revision")):
+        return False
     return ata is None or bool(stale(Species.MINUTES, [ata], rows, fresh(store, meeting_id)))
 
 
@@ -267,7 +271,7 @@ def stale(sp: Species, present: Sequence[SummaryRow | None], rows: Mapping[str, 
     if now.names:
         out.append(STALE_NAMES)
     ata = rows.get(str(SummaryKind.MINUTES))
-    if sp == Species.SUMMARY and ata is not None and any(int(r["id"]) < int(ata["id"]) for r in real):
+    if sp == Species.SUMMARY and ata is not None and any(minutes_review.outdated(r, ata) for r in real):
         out.append(STALE_MINUTES)
     return tuple(out)
 
@@ -279,6 +283,11 @@ def fresh(store: Store, meeting_id: int, names: bool | None = None) -> Fresh:
 
 
 def estimate(store: Store, meeting_id: int, tasks: Iterable[JobStep | str], *, new_transcript: bool = False) -> Estimate:
+    return estimates(store, meeting_id, tasks, LlmJobConfig.from_store(store), new_transcript=new_transcript)[0]
+
+
+def estimates(store: Store, meeting_id: int, tasks: Iterable[JobStep | str], cfg: LlmJobConfig, *,
+              new_transcript: bool = False, counts: Iterable[int] | None = None) -> list[Estimate]:
     """A-17: o custo do pedido pela transcrição (`LENGTH(text)` em SQL, sem montar o contexto da LLM na thread da tela) ou,
     sem ela, pela duração (`TOKENS_PER_MIN`, "~ estimado"). L1b: com o encadeamento pendente, o núcleo entra na conta; preso
     a um processamento por rodar (`new_transcript`, R-03), a ata conta como desatualizada e o núcleo de agora não entra (o
@@ -293,15 +302,20 @@ def estimate(store: Store, meeting_id: int, tasks: Iterable[JobStep | str], *, n
     else:
         minutes = int((store.get_meeting(meeting_id) or {}).get("duration_ms") or 0) / 60_000
         tokens, by_duration = int(minutes * TOKENS_PER_MIN), True
-    cfg = LlmJobConfig.from_store(store)
-    usd: float | None = None
-    if cfg.ready and steps:
-        prices = store.providers.list_prices(cfg.provider_kind or None)
-        img_n = minutes_visual.estimate_visual_count(store, meeting_id, cfg) if JobStep.MINUTES in steps else 0
-        per = estimate_steps(tokens, [*core, *steps], lambda strong: price_for(prices, cfg.provider_kind, cfg.model_for(strong)),
-                             minutes_images=img_n)
-        usd = None if any(v is None for v in per.values()) else round(sum(v or 0.0 for v in per.values()), 4)
-    return Estimate(usd, tokens, by_duration, tuple(str(s) for s in steps), tuple(str(c) for c in core))
+    precision = 4 if counts is None else 6
+    if counts is None:
+        counts = (minutes_visual.estimate_visual_count(store, meeting_id, cfg) if JobStep.MINUTES in steps else 0,)
+    prices = store.providers.list_prices(cfg.provider_kind or None) if cfg.ready else []
+    history = series_tokens(store, meeting_id, steps) if cfg.ready else 0
+    result = []
+    for img_n in counts:
+        usd: float | None = None
+        if cfg.ready and steps:
+            per = estimate_steps(tokens, [*core, *steps], lambda strong: price_for(prices, cfg.provider_kind, cfg.model_for(strong)),
+                                 minutes_images=img_n, history=history)
+            usd = None if any(v is None for v in per.values()) else round(sum(v or 0.0 for v in per.values()), precision)
+        result.append(Estimate(usd, tokens, by_duration, tuple(str(s) for s in steps), tuple(str(c) for c in core)))
+    return result
 
 
 def voices(store: Store, meeting_id: int) -> Voices:

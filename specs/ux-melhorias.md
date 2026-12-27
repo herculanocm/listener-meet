@@ -207,7 +207,7 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-201 | Busca instantânea nas Configurações (CP8), switches modernos, capturador visual de atalhos e seletor de tema (Claro, Escuro, Sistema) | Configurações | F6 (D-126) |
 | U-202 | Tela "Pessoas & Vozes": fichas com avatares/cores, contagem de reuniões, amostras de áudio inline, mesclar perfis e caixa de "vozes desconhecidas" agrupadas (U-007) | Pessoas | F6 (D-126) |
 | U-203 | Ilha flutuante de gravação + Drawer ao vivo unificado (Legendas em chat, Sugestões ao vivo e Resumo parcial numa única superfície fora da captura de tela e sem foco, aposentando a `LiveWindow` separada) | Gravação | F6 (D-126) |
-| U-204 | Pós-gravação não intrusiva: cartão de resumo ao parar com ações diretas ("Gerar ata quando identificar vozes", "Só transcrever", "Abrir") em vez de diálogo modal bloqueante | Gravação | F6 (D-126) |
+| U-204 | Pós-gravação não intrusiva: cartão de resumo ao parar com ações diretas ("Agendar ata sem telas" após identificar vozes, "Só transcrever", "Abrir") em vez de diálogo modal bloqueante | Gravação | F6 (D-126) |
 | U-205 | Indicador visual do tamanho do banco por arquivo (principal, áudio, tela) com projeção mensal e botão de backup com progresso (U-010) | Configurações | F6 (D-126) |
 | U-206 | Mica real na janela principal (sidebar e moldura com o Mica do Windows 11, conteúdo numa camada opaca) e barra de título no tema do app | Workspace | F6.3 (D-128) |
 | U-207 | Densidade Fluent/Linear: reuniões, ações, pessoas e vozes em linhas com divisórias, sem um card por item; reuniões agrupadas por data; ícones de 16 px (20 px na navegação) | Workspace | F6.3 (D-128) |
@@ -245,3 +245,16 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-239 | Seletor compacto de idioma no cabeçalho da reunião aberta para reprocessamento atômico com indicação de troca pendente e opção de cancelar | Reunião | F6.19 (D-173) |
 | U-240 | Selo "cancelando..." imediato ao cancelar job em execução em Atividade e "Tentar de novo" adotando o provedor e modelo ativos atuais | Atividade | F6.19 (D-173) |
 | U-241 | Cartão "Índice da busca" em Configurações -> Busca & Banco com cobertura textual/vetorial, estimativa de tempo/custo e ações "Completar índice" e "Reindexar tudo" | Configurações | F6.19 (D-173) |
+| U-242 | Em Resumo & Ata, a mesma opção de telas vale para as duas ações e seus avisos de estado. | Workspace | F6.20 (D-174) |
+| U-243 | No Workspace e na ilha, avisar se o mudo global falhar e se a captura parar ou passar ao sistema. | Workspace | F6.20 (D-174) |
+| U-244 | No Pré-voo, a escolha de evento vale imediatamente, inclusive ao gravar antes da resposta do glossário. | Workspace | F6.20 (D-174) |
+| U-245 | Ao salvar a ata, indicar os derivados desatualizados, permitir comparar e confirmar por item. | Workspace | F6.21 (D-174) |
+| U-246 | Em Armazenamento, escolher pasta externa à origem, acompanhar progresso, cancelar e ver resultado por arquivo. | Workspace | F6.22 (D-174) |
+| U-247 | Cartão recolhível no Pré-voo com mudanças, histórico e dois atalhos de áudio por alteração. | Workspace | F6.23 (D-174) |
+| U-248 | Em Resumo & Ata, ouvir os dois trechos e escolher entre mudança, decisões distintas e revisar depois. | Workspace | F6.24 (D-174) |
+| U-249 | Em Ações, filtros e contagens com acesso às falas e confirmação das propostas já existentes. | Workspace | F6.25 (D-174) |
+| U-250 | Em Perguntar à base, mostrar cobertura e lacunas junto à resposta e detalhes em Ver dados. | Workspace | F6.26 (D-174) |
+| U-251 | Em Resumo & Ata e antes de compartilhar, ouvir, corrigir, confirmar manualmente ou deixar pendente. | Workspace | F6.27 (D-174) |
+| U-252 | Em Atividade, painel local com filtros, denominadores, dados ausentes e acesso às reuniões de origem. | Workspace | F6.28 (D-174) |
+| U-253 | Em Resumo & Ata, abrir prévia local, retirar quadros, enviar só texto ou cancelar. | Workspace | F6.29 (D-174, D-185) |
+| U-254 | Título da gravação do Teams com início local agendado e edição manual | Pré-voo | F6.30 (D-175) |

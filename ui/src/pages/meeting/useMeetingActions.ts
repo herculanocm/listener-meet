@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { api } from "../../api/client";
-import type { ActionProposalItem, ChatMessageRow, MeetingDetail } from "../../api/types";
+import type { ActionProposalItem, ChatMessageRow, MeetingDetail, ScreenSelection } from "../../api/types";
 import { formatStamp } from "../../lib/format";
 
 export interface ActionErrorState {
@@ -13,6 +13,9 @@ export type ReportActionError = (action: string, err: unknown, retry?: () => voi
 export interface RequestGenOptions {
   template?: string;
   include_screen?: boolean;
+  screen_selection?: ScreenSelection;
+  previewOnly?: boolean;
+  reviewAgain?: () => boolean;
   mode?: "now" | "names";
 }
 
@@ -23,7 +26,8 @@ function buildGeneratePayload(
   const mode = opts?.mode ?? defaultMode;
   const payload: Record<string, unknown> = { species, mode };
   if (species === "minutes" && opts?.template) payload.template = opts.template;
-  if (species === "minutes" && typeof opts?.include_screen === "boolean") payload.include_screen = opts.include_screen;
+  if (typeof opts?.include_screen === "boolean") payload.include_screen = opts.include_screen;
+  if (opts?.include_screen && opts.screen_selection) payload.screen_selection = opts.screen_selection;
   return payload;
 }
 
@@ -98,7 +102,10 @@ export function useMeetingCrudActions(
       const payload = buildGeneratePayload(species, detail, opts);
       const res = await api.post<{ outcome: string; refused?: string }>(`/api/meetings/${meetingId}/generate`, payload);
       flash(res.refused || `Pedido registrado (${res.outcome})`); reloadAll(startedAt);
-    }, () => void requestGen(species, opts),
+    }, () => {
+      if (opts?.include_screen && opts.reviewAgain?.()) return;
+      void requestGen(species, { ...opts, include_screen: false, screen_selection: undefined });
+    },
   ), [detail, flash, meetingId, reloadAll, run]);
 
   const danger = useMeetingDangerActions(meetingId, reloadAll, flash, onDeleted, run);

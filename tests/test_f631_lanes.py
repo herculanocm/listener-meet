@@ -1,4 +1,4 @@
-"""F6.20: faixas paralelas no job pesado (vozes, Whisper do R, Whisper do L) com os fakes: as três rodam ao mesmo tempo e
+"""F6.31: faixas paralelas no job pesado (vozes, Whisper do R, Whisper do L) com os fakes: as três rodam ao mesmo tempo e
 dão a mesma saída do job em série; falha e cancelamento numa faixa param as irmãs; durante a lease só uma faixa calcula;
 a retomada pula o que cada faixa gravou; `parallel_streams = 1` fica na thread do job; a coluna `step` só mostra a
 transcrição depois dos clusters gravados; o plano divide as threads sem passar do total."""

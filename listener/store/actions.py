@@ -95,8 +95,9 @@ class ActionsRepo:
         s_sel = ", m.series_id, sr.name AS series_name" if has_series else ""
         s_join = " LEFT JOIN series sr ON sr.id = m.series_id" if has_series else ""
         rows = self.core.q(
-            "SELECT a.id, a.meeting_id, a.text, a.owner_person_id, a.owner_text, a.due, a.t_ms, a.segment_id, a.status, "  # noqa: S608
-            f"p.name AS owner_name, m.title AS meeting_title, m.title_llm AS meeting_title_llm, m.started_at{s_sel} "
+            "SELECT a.id, a.meeting_id, a.summary_id, a.created_at, a.text, a.owner_person_id, a.owner_text, "  # noqa: S608
+            "a.due, a.t_ms, a.segment_id, a.status, "
+            f"p.is_me, p.name AS owner_name, m.title AS meeting_title, m.title_llm AS meeting_title_llm, m.started_at{s_sel} "
             "FROM action_items a JOIN summaries s ON s.id = a.summary_id JOIN meetings m ON m.id = a.meeting_id "
             f"LEFT JOIN people p ON p.id = a.owner_person_id{s_join} "
             f"WHERE a.status = ? AND s.status = ? AND s.kind = ?{where} "

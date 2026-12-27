@@ -2,6 +2,8 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, Sparkles } from "lucide-react";
 import type { PreMeetingBriefing } from "../api/types";
 import { plural } from "../lib/format";
+import { ConfirmedChanges } from "./ConfirmedChanges";
+import { ProjectMemoryCard } from "./ProjectMemoryCard";
 import { Badge, Button } from "./Primitives";
 
 function BriefingHeaderBadges({ briefing }: { briefing: PreMeetingBriefing }) {
@@ -48,7 +50,14 @@ function BriefingDetails({ briefing, onSuggestGoal }: { briefing: PreMeetingBrie
 
   return (
     <div className="space-y-2.5 border-t border-[var(--border)] px-3 py-2.5 text-xs leading-4">
+      <ConfirmedChanges changes={briefing.confirmed_changes} />
       <BriefingActionsList actions={actions} />
+      {briefing.edited_minutes?.map((item, index) => (
+        <details key={index}>
+          <summary className="cursor-pointer">Ata editada · {item.meeting_title}</summary>
+          <p className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words">{item.text}</p>
+        </details>
+      ))}
       {extras.length > 0 && (
         <div className="space-y-1 text-[var(--text-secondary)]">
           {extras.map((item, idx) => (
@@ -76,7 +85,7 @@ function BriefingDetails({ briefing, onSuggestGoal }: { briefing: PreMeetingBrie
 }
 
 // F6.3 (1I.3): tipografia Caption 12 px e pluralização via Intl.PluralRules (U-214)
-export function PreMeetingBriefingCard({
+function BriefingCard({
   briefing,
   onSuggestGoal,
 }: {
@@ -101,5 +110,19 @@ export function PreMeetingBriefingCard({
       </button>
       {open && <BriefingDetails briefing={briefing} onSuggestGoal={onSuggestGoal} />}
     </div>
+  );
+}
+
+
+export function PreMeetingBriefingCard({ briefing, seriesId, onSuggestGoal }: {
+  briefing: PreMeetingBriefing | null;
+  seriesId: number | null;
+  onSuggestGoal: (goal: string) => void;
+}) {
+  return (
+    <>
+      {seriesId != null && <ProjectMemoryCard key={seriesId} seriesId={seriesId} />}
+      <BriefingCard briefing={briefing} onSuggestGoal={onSuggestGoal} />
+    </>
   );
 }

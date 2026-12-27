@@ -1,5 +1,5 @@
 """F6 Lote 6C: especificação do tema (`ui.theme` / `THEME_MODES`), `bootstrap.write_db_dir` atômico e manutenção do banco
-(`project_storage`, `backup_db` + cancelamento + limpeza de sidecars `-wal`/`-shm`, `move_db`, U-010)."""
+(`project_storage`, `backup_db` + cancelamento + proteção de sidecars `-wal`/`-shm`, `move_db`, U-010)."""
 from __future__ import annotations
 
 import logging
@@ -15,6 +15,7 @@ from listener.config.defaults import SPECS, THEME_MODES
 from listener.model import JobKind
 from listener.store.maintenance import backup_db, move_db, project_storage
 from tests.log_privacy import ROOT, leaks
+from tests.test_f622_backup import add_media
 
 
 # ---------------------------------------------------------------- 1. Tema e bootstrap atômico
@@ -72,11 +73,8 @@ def test_project_storage_handles_empty_and_populated_database(store):
 
 def test_backup_db_copies_all_files_validates_rejects_conflicts_and_supports_cancel(store, tmp_path, caplog):
     mid = store.create_meeting("Planejamento", "zoom", None, None)
-    store.insert_chunk(mid, "R", 0, 0, 16000, 16000, 0, b"fLaC" + b"\x02" * 2048)
-    store.screen.ensure_file(mid)
-    store.screen.insert_chunk(mid, idx=0, t_start_ms=0, t_end_ms=1000, frames=1, width=320, height=240, codec="mp4v",
-                             data=b"\x03" * 1024)
-    store.finish_meeting(mid, 60_000)
+    add_media(store, mid)
+    store.finish_meeting(mid, 1000)
 
     with pytest.raises(ValueError, match="diferente"):
         backup_db(store, store.base_dir)
@@ -108,15 +106,16 @@ def test_backup_db_copies_all_files_validates_rejects_conflicts_and_supports_can
     assert not list(cancel_dir.glob("*"))
 
 
-def test_backup_db_removes_stale_wal_and_shm_sidecars_in_destination(store, tmp_path):
+def test_backup_db_preserves_existing_wal_and_shm_sidecars_in_destination(store, tmp_path):
     dest = tmp_path / "bkp"
     dest.mkdir()
     stale_wal = dest / "listener.db-wal"
     stale_shm = dest / "listener.db-shm"
     stale_wal.write_bytes(b"stale")
     stale_shm.write_bytes(b"stale")
-    res = backup_db(store, dest)
-    assert not res.cancelled and not stale_wal.exists() and not stale_shm.exists()
+    with pytest.raises(ValueError, match="ocupado"):
+        backup_db(store, dest)
+    assert stale_wal.read_bytes() == stale_shm.read_bytes() == b"stale"
 
 
 def test_move_db_refuses_active_work_copies_atomically_and_keeps_old_dir(store, tmp_path):
@@ -126,7 +125,8 @@ def test_move_db_refuses_active_work_copies_atomically_and_keeps_old_dir(store, 
     with pytest.raises(RuntimeError, match="gravação"):
         move_db(store, cfg, dest)
 
-    store.finish_meeting(mid, 30_000)
+    add_media(store, mid)
+    store.finish_meeting(mid, 1000)
     jid = store.jobs.enqueue(mid, JobKind.MEETING)
     with pytest.raises(RuntimeError, match="fila"):
         move_db(store, cfg, dest)

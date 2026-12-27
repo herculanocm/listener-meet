@@ -6,7 +6,6 @@ participantes resolvidos, além de termos recorrentes de `meetings.glossary` e t
 Privacidade (`D-057`): nunca lê `people.email`, `people.notes` nem `meetings.notes`."""
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -14,6 +13,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..model import SummaryKind
+from ..store import minutes_review, series_changes
 from ..store.meetings import effective_title
 
 if TYPE_CHECKING:
@@ -63,6 +63,8 @@ class PreMeetingBriefing:
     decisions: tuple[BriefingPoint, ...]
     recent_meetings: tuple[str, ...]
     suggested_goal: str
+    edited_minutes: tuple[BriefingPoint, ...] = ()
+    confirmed_changes: tuple[dict[str, Any], ...] = ()
 
 
 def _unique_ids(person_ids: Sequence[int]) -> tuple[int, ...]:
@@ -110,6 +112,9 @@ def _collect_actions(store: Store, pid_set: set[int], meeting_ids: set[int], max
         mid = int(row["meeting_id"])
         if series_id is None and owner_id not in pid_set and mid not in meeting_ids:
             continue
+        minutes = store.summaries.current(mid, SummaryKind.MINUTES)
+        if minutes and minutes.get("pending_review"):
+            continue
         text = str(row.get("text") or "").strip()
         if not text:
             continue
@@ -150,14 +155,9 @@ def _collect_points_and_decisions(store: Store, recent_mids: Sequence[int], meta
     seen_dec: set[str] = set()
     for mid in recent_mids:
         row = store.summaries.current(mid, SummaryKind.MINUTES)
-        if not row or not row.get("data_json"):
+        if not row:
             continue
-        try:
-            data = json.loads(str(row["data_json"]))
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(data, dict):
-            continue
+        data = minutes_review.points(store, row)
         title = effective_title(meta.get(mid, {})) or f"Reunião {mid}"
         _extract_summary_items(data, "open_points", title, seen_pts, points, max_points)
         _extract_summary_items(data, "decisions", title, seen_dec, decisions, max_points)
@@ -217,7 +217,10 @@ def build_briefing(store: Store, person_ids: Sequence[int], *, max_actions: int 
     today_iso = datetime.now(UTC).astimezone().date().isoformat()
     overdue, open_actions = _collect_actions(store, set(pids), set(ordered_mids), max_actions, today_iso, series_id=series_id)
     open_points, decisions = _collect_points_and_decisions(store, recent_mids, meta, max_points)
-    if not (overdue or open_actions or open_points or decisions):
+    edited = tuple(BriefingPoint(str(row["text_edited"]), effective_title(meta[mid]) or f"Reunião {mid}")
+                   for mid in recent_mids if (row := store.summaries.current(mid, SummaryKind.MINUTES)) and row.get("pending_review"))
+    confirmed = tuple(series_changes.confirmed(store, series_id)) if series_id else ()
+    if not (overdue or open_actions or open_points or decisions or edited or confirmed):
         return None
     recent_labels: list[str] = []
     for mid in recent_mids:
@@ -226,7 +229,7 @@ def build_briefing(store: Store, person_ids: Sequence[int], *, max_actions: int 
         day = str(info.get("started_at") or "")[:10]
         recent_labels.append(f"{title} ({day})" if day else title)
     goal = suggest_goal(overdue, open_actions, open_points, decisions)
-    return PreMeetingBriefing(pids, overdue, open_actions, open_points, decisions, tuple(recent_labels), goal)
+    return PreMeetingBriefing(pids, overdue, open_actions, open_points, decisions, tuple(recent_labels), goal, edited, confirmed)
 
 
 def _title_terms(text: str | None) -> list[str]:

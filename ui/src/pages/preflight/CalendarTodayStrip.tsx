@@ -1,5 +1,6 @@
 import { Calendar, RefreshCw, Users } from "lucide-react";
 import type { CalendarEventItem } from "../../api/types";
+import { sameEvent, scheduledTitle } from "./teamsSchedule";
 import { Badge } from "../../components/Primitives";
 
 function formatTimeRange(startAt: string, endAt: string): string {
@@ -11,10 +12,6 @@ function formatTimeRange(startAt: string, endAt: string): string {
   const s = fmt(startAt);
   const e = fmt(endAt);
   return s && e ? `${s}–${e}` : s || "";
-}
-
-function sameEvent(a: CalendarEventItem | null, b: CalendarEventItem): boolean {
-  return Boolean(a && a.title === b.title && a.start_at === b.start_at && a.end_at === b.end_at);
 }
 
 // Faixa discreta "Agenda de hoje" no Pré-voo (F6.18, U-236)
@@ -63,7 +60,7 @@ export function CalendarTodayStrip({
         <div className="flex flex-wrap gap-1.5">
           {events.map((ev, idx) => {
             const isLive = sameEvent(activeEvent, ev);
-            const isSelected = selectedTitle.trim() === ev.title.trim();
+            const isSelected = selectedTitle.trim() === ev.title.trim() || selectedTitle.trim() === scheduledTitle(ev);
             const range = formatTimeRange(ev.start_at, ev.end_at);
             return (
               <button

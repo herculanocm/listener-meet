@@ -85,7 +85,7 @@ def _pick_spread(remaining: list[ScreenChapterRow], count: int) -> list[ScreenCh
     return chosen
 
 
-def _select_chapter_rows(chapters: list[ScreenChapterRow], marker_times: Sequence[int], max_images: int) -> list[ScreenChapterRow]:
+def select_chapter_rows(chapters: list[ScreenChapterRow], marker_times: Sequence[int], max_images: int) -> list[ScreenChapterRow]:
     if not chapters or max_images <= 0:
         return []
     if len(chapters) <= max_images:
@@ -107,7 +107,7 @@ def _select_chapter_rows(chapters: list[ScreenChapterRow], marker_times: Sequenc
     return picked
 
 
-def _frame_to_image_part(store: Store, meeting_id: int, ch: ScreenChapterRow) -> VisualFrame | None:
+def frame_to_image_part(store: Store, meeting_id: int, ch: ScreenChapterRow) -> VisualFrame | None:
     t_ms = int(ch["t_ms"])
     extracted = extract_frame_jpeg(store, meeting_id, t_ms, max_side=FRAME_MAX_SIDE, quality=FRAME_QUALITY)
     if extracted is not None:
@@ -128,10 +128,10 @@ def select_visual_frames(store: Store, meeting_id: int, max_images: int) -> tupl
     if not chapters:
         return ()
     marker_times = [int(m["t_ms"]) for m in store.list_markers(meeting_id)]
-    chosen = _select_chapter_rows(chapters, marker_times, max_images)
+    chosen = select_chapter_rows(chapters, marker_times, max_images)
     frames: list[VisualFrame] = []
     for ch in chosen:
-        vf = _frame_to_image_part(store, meeting_id, ch)
+        vf = frame_to_image_part(store, meeting_id, ch)
         if vf is not None:
             frames.append(vf)
     return tuple(frames)
@@ -156,7 +156,9 @@ __all__ = [
     "MARKER_WINDOW_MS",
     "VisualFrame",
     "estimate_visual_count",
+    "frame_to_image_part",
     "frames_for_block",
+    "select_chapter_rows",
     "select_visual_frames",
     "should_include_screen",
 ]

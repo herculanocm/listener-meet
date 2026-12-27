@@ -39,7 +39,6 @@ function PreflightContent({
           onSelectSystem={() => { dev.setSourceKind("system"); dev.setSourcePid(null); dev.setSourceExe(""); dev.setSourceLabel("Sistema inteiro"); }}
           onSelectApp={(app) => {
             dev.setSourceKind("app"); dev.setSourcePid(app.pid); dev.setSourceExe(app.exe); dev.setSourceLabel(app.title || app.exe);
-            form.applyAutoTitle(app.suggested_title || "");
           }}
           onRefresh={() => void dev.loadDevices()}
         />
@@ -51,7 +50,7 @@ function PreflightContent({
           glossary={form.glossary} briefing={form.briefing} glossaryBusy={form.glossaryBusy} glossaryStatus={form.glossaryStatus}
           inRoom={form.inRoom} monitors={dev.devices.monitors} recordScreen={form.recordScreen}
           monitorKey={dev.monitorKey} active={!recording.active}
-          onChangeTitle={form.setTitle} onClearAutoTitle={form.clearAutoTitle}
+          onChangeTitle={form.setTitle} onClearAutoTitle={() => form.clearAutoTitle()}
           onApplyWindowTitle={form.applyWindowTitleChip} onApplyCalendarEvent={form.applyCalendarEvent}
           onChangeParticipants={form.setParticipants} onChangeGoal={form.setGoal}
           onChangeLanguage={form.setLanguage} onChangeMinutesTemplate={form.setMinutesTemplate}

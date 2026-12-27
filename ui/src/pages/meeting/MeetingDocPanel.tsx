@@ -7,6 +7,8 @@ import { MinutesTemplateSelect, minutesTemplateLabel } from "../../components/Mi
 import { Badge, Button, EmptyState, MarkdownView } from "../../components/Primitives";
 import { TimelineView } from "../../components/TimelineView";
 import { formatShortDate, formatStamp } from "../../lib/format";
+import { useGenerationPreview } from "./GenerationPreview";
+import { SeriesChanges } from "./SeriesChanges";
 import { MeetingScreenPanel } from "./MeetingScreenPanel";
 import { ProcessingAndVoiceBanner, RequestStatesStack } from "./RequestStateBanner";
 import type { RequestGenOptions } from "./useMeetingActions";
@@ -79,6 +81,11 @@ function MinutesControls({
           maxImages={visual.maxImages} reason={visual.visualReason} onChange={visual.onChangeIncludeScreen}
         />
       )}
+      {!editingMinutes && (
+        <Button size="sm" variant="ghost" onClick={() => onRequestGen("minutes", { ...genOpts, previewOnly: true })}>
+          Prévia do envio
+        </Button>
+      )}
       {hasMinutes ? (
         editingMinutes ? (
           <>
@@ -98,7 +105,7 @@ function MinutesControls({
           <Sparkles className="h-3.5 w-3.5" /> Gerar ata e ações
         </Button>
       )}
-      {!hasExecutive && <Button size="sm" variant="ghost" onClick={() => onRequestGen("summary")}>Gerar resumo</Button>}
+      {!hasExecutive && <Button size="sm" variant="ghost" data-testid="summary-generate-btn" onClick={() => onRequestGen("summary", genOpts)}>Gerar resumo</Button>}
     </div>
   );
 }
@@ -283,6 +290,9 @@ function MeetingDocBody(props: {
       <RequestStatesStack detail={props.detail} minutesOpts={props.minutesGenOpts} onRequestGen={props.onRequestGen} />
       {props.detail.summaries.pre_summary && <SummaryProseCard title="Pré-resumo" text={props.detail.summaries.pre_summary.text} onSeek={props.onSeek} />}
       {props.detail.summaries.executive && <SummaryProseCard title="Resumo executivo" text={props.detail.summaries.executive.text} onSeek={props.onSeek} />}
+      {!props.editingMinutes && props.detail.series_id && props.detail.summaries.minutes && (
+        <SeriesChanges key={`${props.detail.id}-${props.detail.series_id}-${props.detail.summaries.minutes.version}`} mid={props.detail.id} />
+      )}
       <MeetingMinutesBlock
         detail={props.detail} editingMinutes={props.editingMinutes} minutesDraft={props.minutesDraft}
         minutesGenOpts={props.minutesGenOpts}
@@ -324,6 +334,7 @@ export function MeetingDocPanel(props: {
   leftTab: MeetingLeftTab; onTabChange: (tab: MeetingLeftTab) => void;
   detail: MeetingDetail; transcriptCount: number; timeline: TimelineData | null;
   speakerColors: Map<string, string>;
+  reviewPanel: React.ReactNode;
   editingMinutes: boolean; minutesDraft: string; onStartEdit: () => void; onCancelEdit: () => void;
   onChangeMinutesDraft: (text: string) => void; onSaveMinutes: () => void;
   onRequestGen: RequestGenFn; onKickQueue: () => void; onOpenReview?: () => void;
@@ -332,15 +343,17 @@ export function MeetingDocPanel(props: {
   onFlash?: (msg: string) => void;
 }) {
   const { selectedTemplate, setSelectedTemplate, visual, minutesGenOpts } = useMinutesVisualState(props.meetingId, props.detail);
+  const { generate, dialog } = useGenerationPreview(props.meetingId, minutesGenOpts.include_screen === true, props.onRequestGen);
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-[var(--bg-layer)]">
+      {dialog}
       <DocTabHeader
         leftTab={props.leftTab} onTabChange={props.onTabChange} detail={props.detail}
         editingMinutes={props.editingMinutes} selectedTemplate={selectedTemplate} onChangeTemplate={setSelectedTemplate}
         visual={visual}
         onStartEdit={props.onStartEdit} onCancelEdit={props.onCancelEdit}
-        onSaveMinutes={props.onSaveMinutes} onRequestGen={props.onRequestGen}
+        onSaveMinutes={props.onSaveMinutes} onRequestGen={generate}
       />
       {props.leftTab === "screen" ? (
         <div className="flex min-h-0 flex-1 flex-col">
@@ -348,11 +361,12 @@ export function MeetingDocPanel(props: {
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4">
+          {props.leftTab === "doc" && props.reviewPanel}
           {props.leftTab === "doc" && (
             <MeetingDocBody
               detail={props.detail} transcriptCount={props.transcriptCount} editingMinutes={props.editingMinutes}
               minutesDraft={props.minutesDraft} minutesGenOpts={minutesGenOpts} onChangeMinutesDraft={props.onChangeMinutesDraft}
-              onKickQueue={props.onKickQueue} onOpenReview={props.onOpenReview} onRequestGen={props.onRequestGen}
+              onKickQueue={props.onKickQueue} onOpenReview={props.onOpenReview} onRequestGen={generate}
               onAcceptProposal={props.onAcceptProposal} onIgnoreProposal={props.onIgnoreProposal}
               onSetActionStatus={props.onSetActionStatus} onSeek={props.onSeek}
             />

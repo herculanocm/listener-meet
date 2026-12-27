@@ -91,11 +91,20 @@ def _dispatch_root(rt: ServiceRuntime, method: str, path: str, head: str, parts:
         from . import search_queue_api
         return search_queue_api.get_costs(rt)
     if head == "storage":
-        return rt.storage_stats() if method == "GET" else rt.create_backup(body.get("target_dir"))
+        if len(parts) == 1 and method == "GET":
+            return rt.storage_stats()
+        if parts[1:] == ["backup"] and method in ("GET", "POST"):
+            return rt.backup.snapshot() if method == "GET" else rt.backup.start(body.get("target_dir"))
+        if parts[1:] == ["backup", "cancel"] and method == "POST":
+            return rt.backup.cancel(body.get("id", ""))
     return _UNHANDLED
 
 
-def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, str], body: dict[str, Any]) -> Any:
+DISCONNECTED = object()
+
+
+def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, str], body: dict[str, Any],
+                 is_alive: Callable[[], bool] = lambda: True) -> Any:
     parts = [p for p in path.removeprefix("/api/").split("/") if p]
     if not parts:
         raise KeyError("rota inválida")
@@ -104,6 +113,11 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         from . import lifecycle
 
         return lifecycle.request_shutdown(rt)
+    if head == "costs" and rest == ["productivity"] and method == "GET":
+        from .productivity_api import get_productivity
+
+        report = get_productivity(rt.store, query, is_alive)
+        return report if report is not None else DISCONNECTED
     root = _dispatch_root(rt, method, path, head, parts, query, body)
     if root is not _UNHANDLED:
         return root
@@ -114,7 +128,7 @@ def dispatch_api(rt: ServiceRuntime, method: str, path: str, query: dict[str, st
         "calls": lambda: _dispatch_calls(rt, method, rest, body),
         "exports": lambda: _dispatch_exports(rt, method, rest),
         "models": lambda: _dispatch_models(rt, method, rest, body),
-        "meetings": lambda: _dispatch_meetings(rt, method, rest, query, body),
+        "meetings": lambda: _dispatch_meetings(rt, method, rest, query, body, is_alive),
         "actions": lambda: _dispatch_actions(rt, method, rest, query, body),
         "ask": lambda: _dispatch_ask(rt, method, rest, body),
         "people": lambda: dispatch_people(rt, method, rest, query, body),
@@ -153,6 +167,7 @@ def _dispatch_recording(rt: ServiceRuntime, method: str, rest: list[str], body: 
         "screen": lambda: devices_api.control_recording_screen(rt, body),
         "devices": lambda: devices_api.switch_recording_devices(rt, body),
         "glossary": lambda: copilot_api.request_preflight_glossary(rt, body),
+        "project-memory": lambda: copilot_api.get_project_memory(rt, body),
         "briefing": lambda: copilot_api.get_preflight_briefing(rt, body),
         "goal": lambda: _set_recording_goal(rt, body),
     }
@@ -196,7 +211,8 @@ def _dispatch_models(rt: ServiceRuntime, method: str, rest: list[str], body: dic
     raise KeyError("rota de modelos inválida")
 
 
-def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
+def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any],
+                       is_alive: Callable[[], bool]) -> Any:
     from . import meetings_api
 
     if not rest:
@@ -218,12 +234,17 @@ def _dispatch_meetings(rt: ServiceRuntime, method: str, rest: list[str], query: 
         if method == "DELETE":
             return meetings_api.delete_meeting(rt, mid)
         raise KeyError("método não permitido")
+    if rest[1:] == ["generate-preview"] and method == "GET":
+        from .generation_preview import preview
+
+        result = preview(rt.store, mid, query, is_alive)
+        return result if is_alive() else DISCONNECTED
     return _dispatch_meeting_sub(rt, method, mid, rest, query, body)
 
 
 def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[str],
                           query: dict[str, str], body: dict[str, Any]) -> Any:
-    from . import media_stream, meetings_api, search_queue_api
+    from . import copilot_api, media_stream, meetings_api, search_queue_api
 
     sub = rest[1]
     if sub == "audio" and method == "GET":
@@ -241,6 +262,10 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
     if sub == "summaries" and len(rest) == 3 and method == "PUT":
         return meetings_api.edit_summary(rt, mid, rest[2], body)
     table: dict[tuple[str, str], Callable[[], Any]] = {
+        ("GET", "minutes-checks"): lambda: copilot_api.get_minutes_checks(rt, mid),
+        ("POST", "minutes-checks"): lambda: copilot_api.confirm_minutes_check(rt, mid, body),
+        ("GET", "series-changes"): lambda: copilot_api.meeting_changes(rt, mid),
+        ("POST", "series-changes"): lambda: copilot_api.review_change(rt, mid, body),
         ("GET", "transcript"): lambda: meetings_api.get_transcript(rt, mid, query),
         ("GET", "timeline"): lambda: meetings_api.get_timeline(rt, mid),
         ("POST", "generate"): lambda: meetings_api.request_generation(rt, mid, body),
@@ -258,14 +283,15 @@ def _dispatch_meeting_sub(rt: ServiceRuntime, method: str, mid: int, rest: list[
 
 
 def _dispatch_actions(rt: ServiceRuntime, method: str, rest: list[str], query: dict[str, str], body: dict[str, Any]) -> Any:
+    from . import meetings_api, search_queue_api
+
     if not rest and method == "GET":
-        from . import search_queue_api
-
         return search_queue_api.list_open_actions(rt, query)
+    if rest == ["radar"] and method == "GET":
+        return search_queue_api.action_radar(rt, query)
     if len(rest) == 1 and method == "PATCH":
-        from . import meetings_api
-
-        return meetings_api.update_action(rt, _parse_int(rest[0]), body)
+        update = search_queue_api.update_radar if "awaiting" in body or "radar_version" in body else meetings_api.update_action
+        return update(rt, _parse_int(rest[0]), body)
     raise KeyError("rota de ações inválida")
 
 

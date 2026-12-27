@@ -3,14 +3,101 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
-## 0.40.0 (2026-12-15)
-- `F6.20` (`D-174`, `D-175`): faixas paralelas no job pesado como opção avançada, com o padrão em série (esquema SQLite `v16` mantido, zero dependências novas):
+## 0.50.0 (2026-12-27)
+- `F6.31` (`D-186`, `D-187`): faixas paralelas no job pesado como opção avançada, com o padrão em série (esquema SQLite `v16` mantido, zero dependências novas):
   - Fila, Workers & Pipeline (`listener/pipeline/{lanes,jobbase,runner,base,models,whisper,types}.py`, `listener/config/defaults.py`):
     - `pipeline.parallel_streams` (1 a 3, padrão `1`): com `> 1`, vozes (diarizar, casar, vetor do usuário), Whisper do R e Whisper do L rodam em faixas dentro do mesmo job, dividindo `pipeline.torch_threads` por `plan_lanes` (12 dá `4/4/4`, Whisper com `num_workers = 2`); com o transcritor pela LLM, uma faixa de transcrição em paralelo às vozes; sem token do Hugging Face, R e L em paralelo.
     - `LaneState`: conexão SQLite por faixa, coluna `step` com a transcrição só depois dos clusters gravados (o `voices_ready` segue valendo), lease com uma faixa só calculando, pausa manual e `pause_on_record` em todas, falha e cancelamento derrubando as irmãs no gancho seguinte e vigia de progresso por faixa; fábricas de `PipelineDeps` e carga do Whisper com trava, modelos aquecidos na thread do job e `timings_json.lanes` só em faixas.
     - Sonda `probe_perf.py concurrency` (`scripts/perf/m_concurrency.py`) para o lote 0.
-  - Medida (máquina alvo, cópia do banco, `[fato]`): na reunião de 30 min, faixas `1.260 s` contra `1.319 s` em série (razão `0,955`, portão `<= 0,75` não atingido), RSS de pico `3.789` contra `4.074` MB; com as mesmas threads por modelo, as faixas dão a mesma saída de uma das execuções em série; a disputa por núcleo (2 P-cores) come o ganho. Por isso o padrão é `1` (`D-175`); medidas completas na spec.
-  - Verificação (`0.40.0`, Windows 11 `[fato]`): revisão independente com `0` bloqueios, `ruff check .` 0, `mypy` win/linux 0 (`433` arquivos), `20` testes novos em `tests/test_f620_lanes.py` e suíte completa `1.557 passed, 9 skipped` e `1` falha (`deps_key` desatualizado em `tests/test_worker.py`, corrigido e rerodado com `--tudo`: `11 passed`).
+  - Medida (máquina alvo, cópia do banco, `[fato]`): na reunião de 30 min, faixas `1.260 s` contra `1.319 s` em série (razão `0,955`, portão `<= 0,75` não atingido), RSS de pico `3.789` contra `4.074` MB; com as mesmas threads por modelo, as faixas dão a mesma saída de uma das execuções em série; a disputa por núcleo (2 P-cores) come o ganho. Por isso o padrão é `1` (`D-187`); medidas completas na spec.
+  - Verificação antes da integração (como `0.40.0` local, Windows 11 `[fato]`): revisão independente com `0` bloqueios, `ruff check .` 0, `mypy` win/linux 0 (`433` arquivos), `20` testes novos em `tests/test_f631_lanes.py` e suíte completa `1.557 passed, 9 skipped` e `1` falha (`deps_key` desatualizado em `tests/test_worker.py`, corrigido e rerodado com `--tudo`: `11 passed`).
+  - Numeração (`D-188`): fechada como F6.20 e `0.40.0` nos commits locais `409063a` a `820e84e` e renumerada ao integrar a `0.49.0`, que já usava esses números.
+  - Verificação após a integração (Windows 11, 2026-12-27, `[fato]`): `ruff check .` 0, `mypy` win/linux 0 (`462` arquivos) e suíte completa `1.669 passed, 9 skipped` e `1` falha que já ocorre no `origin/main` (backlog).
+
+## 0.49.0 (2026-12-27)
+
+- F6.29, D-185, U-253. Em **Resumo & Ata**, confira o provedor, os modelos e o custo estimado antes
+  de enviar imagens à IA. Retire quadros, envie só texto ou cancele. A prévia usa apenas dados locais.
+- A seleção acompanha o pedido adiado. Se o modelo ou os quadros mudarem, o app pede nova conferência
+  antes de enviar imagens. O atalho após a gravação agenda a ata sem telas.
+- Uma falha na ata não dispara o envio de edições anteriores para atualizar o memorando de estilo.
+
+## 0.48.0 (2026-12-26)
+
+- F6.28, D-184, U-252. Em **Atividade → Produtividade**, filtre por série, período e modelo para
+  consultar o tempo em reuniões, atas sem decisão, temas recorrentes, ações pendentes e tempo de resolução.
+  Abra as contagens para conferir as reuniões de origem.
+- Confira custos e edições por modelo, revisões de voz e aceites de sugestões. O painel mostra as amostras
+  e separa chamadas sem preço das gratuitas. A consulta usa só os dados locais e não gera chamadas de IA.
+
+## 0.47.0 (2026-12-26)
+
+- F6.27, D-183, U-251. **Resumo & Ata** sinaliza falta de evidência, identidade incerta, responsável
+  ambíguo, data indefinida e possível contradição na série. Ouça as falas, revise a voz, corrija o item
+  ou confirme manualmente. A conferência é local.
+- Antes de exportar um documento com a ata, confira as pendências, cancele ou prossiga com a versão salva.
+  O editor também permite corrigir destaques e próximos passos. Substituir um prazo relativo por uma data
+  atualiza o Markdown mesmo depois de reprocessar a reunião.
+
+## 0.46.0 (2026-12-26)
+
+- F6.26, D-182, U-250. **Perguntar à base** mostra quantas reuniões estavam no recorte, quantas foram
+  citadas e se a resposta usou SQL, busca por palavras ou busca híbrida. A IA só pode restringir a seleção.
+- **Ver dados** mostra as contagens de transcrição, texto indexado, vetores e fila na época da pergunta.
+  Reindexar preserva essas contagens. Consultar a cobertura não gera cobrança de IA. Respostas antigas
+  ficam identificadas como sem medição.
+
+## 0.45.0 (2026-12-26)
+
+- F6.25, D-181, U-249. O **Radar de compromissos** em **Ações** separa suas tarefas, entregas aguardadas,
+  ações de terceiros e itens sem responsável vinculado. Marque **Aguardar entrega** para acompanhar uma ação.
+- Filtre por série, responsável e período. Confira recorrências, prazos renegociados e propostas de conclusão
+  ou descarte com acesso às falas. Os vínculos confirmados preservam cada origem e contam uma vez no total.
+  O radar funciona localmente, sem chamadas à IA.
+
+## 0.44.0 (2026-12-26)
+
+- F6.24, D-180, U-248. Ao gerar uma ata de série, o app pode sugerir mudanças de decisão, responsável
+  ou prazo. Em **Resumo & Ata → Mudanças na série**, ouça as duas falas, confirme a mudança, marque
+  decisões distintas ou deixe a revisão para depois. As confirmações aparecem no Pré-voo.
+- A geração pode enviar ao provedor até 8 itens de 3 reuniões anteriores da mesma série, com trechos das
+  falas. A revisão é local, preserva as atas e pede nova conferência se uma das versões mudar.
+
+## 0.43.0 (2026-12-26)
+
+- F6.23, D-179, U-247. No **Pré-voo**, escolha uma série e abra **Memória do projeto** para comparar
+  decisões, pendências e ações das duas últimas atas válidas. O cartão indica reuniões sem ata ou em
+  revisão e permite ouvir até 12 segundos de cada fala vinculada.
+- Confira responsáveis, ações vencidas e concluídas e o histórico de prazos editados. Ações parecidas
+  entre reuniões aparecem como perguntas. A comparação é local, sem chamadas à IA ou alterações nas atas.
+
+## 0.42.0 (2026-12-26)
+
+- F6.22, D-178, U-246. Em **Configurações → Busca & Banco**, indique uma pasta nova ou vazia para o backup.
+  Acompanhe o progresso, cancele ou confira o resultado por arquivo. A cópia inclui as chaves de API.
+- Antes de publicar, o app confere integridade, vínculos e cobertura do áudio e lê amostras das reuniões
+  mais antiga e mais recente com duração registrada. Gravação e backup se excluem. Destinos ocupados ou
+  sincronizados reconhecidos são recusados. O serviço exige o destino e devolve o estado de uma operação
+  assíncrona. O cancelamento identifica a operação.
+
+## 0.41.0 (2026-12-26)
+
+- F6.21, D-177, U-245. A ata editada passa a orientar o briefing, a busca e os próximos resumos solicitados.
+  Salvar é local. Decisões, pendências, responsáveis e prazos podem ser conferidos por item.
+- O editor compara versões entre janelas, mantém o rascunho em conflito e preserva o texto original,
+  as evidências e o estado das ações. O serviço exige a versão na gravação da ata.
+- As duas entregas mantêm o esquema v16 e as dependências existentes.
+
+## 0.40.0 (2026-12-26)
+
+- F6.30, D-175. O Pré-voo do Teams sugere o assunto e o início agendado no horário local, por exemplo
+  **Planejamento — 26/12/2026 14:30**. Sem correspondência segura, mantém o assunto da janela.
+- F6.20, D-174 e D-176. O Pré-voo usa os convidados do evento selecionado mesmo ao gravar imediatamente.
+  **Incluir telas** também vale para a ata necessária ao resumo, inclusive após adiamento ou nova tentativa.
+- A gravação confirma o mudo no microfone aberto, preserva o mudo externo e avisa se passar a captar o sistema
+  inteiro. O Workspace exibe o progresso do áudio processado e salvo por canal.
+- Uma falha fatal de captura gera aviso e marca a reunião como interrompida ao parar. Os trechos já codificados
+  e pendentes têm nova tentativa de gravação. Sem migração de banco ou dependência nova.
 
 ## 0.39.0 (2026-12-14)
 - `F6.19` (`D-173`, `U-237` a `U-241`): filas paralelas no worker leve, faixa rápida `embed_range`, vigia de progresso no worker pesado e transições explícitas de estado da reunião, da fila e do índice RAG (esquema SQLite `v16` mantido, zero dependências novas):

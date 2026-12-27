@@ -175,7 +175,7 @@ export function RequestStatesStack({
         <SingleRequestStateRow
           species="summary" item={sumState} pendingVoices={detail.pending_voices}
           canForceNow={canForceNow} waitingTranscription={waitingTranscription}
-          onRequestGen={onRequestGen}
+          baseOpts={minutesOpts} onRequestGen={onRequestGen}
         />
       )}
     </div>

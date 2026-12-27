@@ -13,8 +13,9 @@ from ..llm import prompts
 from ..llm.base import RequestTooLargeError
 from ..llm.costs import estimate_tokens
 from ..llm.prompts.common import Line, MeetingCtx, Person, render_lines
-from ..llm.types import AudioPart, Completion, LlmTask
+from ..llm.types import AudioPart, Completion, ImagePart, LlmTask
 from ..model import JobStep
+from .llm_context import job_params
 from .minutes_visual import VisualFrame, frames_for_block
 
 if TYPE_CHECKING:
@@ -128,17 +129,31 @@ async def run_identify_blocks(runner: LlmJobRunner, ctx: Context, blocks: Sequen
     return best
 
 
+def _assign_images(frames: Sequence[VisualFrame], blocks: Sequence[tuple[Line, ...]],
+                   ends: Mapping[int, int]) -> list[list[ImagePart]]:
+    """F6.29. Uma única ocorrência por autorização, mesmo em silêncios ou falas sobrepostas."""
+    spans = [(min(line.t_start_ms for line in b), max(ends.get(line.segment_id, line.t_start_ms) for line in b)) for b in blocks]
+    images: list[list[ImagePart]] = [[] for _ in blocks]
+    for frame in frames:
+        index = min(range(len(spans)), key=lambda i: max(spans[i][0] - frame.t_ms, 0, frame.t_ms - spans[i][1]))
+        images[index].append(frame.image)
+    return images
+
+
 async def _minutes_map(runner: LlmJobRunner, ctx: Context, blocks: Sequence[tuple[Line, ...]], pending: Sequence[int],
                        people: tuple[Person, ...], end_by_id: Mapping[int, int], strategy: str,
                        notes: list[str | None], visual_frames: Sequence[VisualFrame] = ()) -> list[Exception]:
     """Roda em paralelo os blocos faltantes da ata hierárquica, gravando o artefato `i + 1` ao fim de cada bloco."""
     errors: list[Exception] = []
 
+    reviewed = visual_frames and job_params(runner.job).get("screen_selection")
+    assigned = _assign_images(visual_frames, blocks, end_by_id) if reviewed else None
+
     async def one(i: int) -> None:
         if runner.store.jobs.cancel_requested(runner.job_id):
             return
         mctx = block_meeting_ctx(ctx.meeting_ctx, blocks[i], end_by_id=end_by_id)
-        block_imgs = frames_for_block(visual_frames, blocks[i], end_by_id)
+        block_imgs = tuple(assigned[i]) if assigned is not None else frames_for_block(visual_frames, blocks[i], end_by_id)
         pctx = prompts.minutes.MinutesCtx(mctx, blocks[i], people, (i, len(blocks)),
                                           open_actions=ctx.open_actions, memo=ctx.minutes_memo,
                                           discarded_actions=ctx.discarded_actions,
@@ -161,8 +176,21 @@ async def _minutes_map(runner: LlmJobRunner, ctx: Context, blocks: Sequence[tupl
     return errors
 
 
+def _supported_changes(proposals: list[dict[str, Any]], notes: Sequence[str | None],
+                       blocks: Sequence[Sequence[Line]]) -> list[dict[str, Any]]:
+    """Cada bloco só pode atestar falas que recebeu, inclusive na retomada por artefato."""
+    valid: dict[str, set[int]] = {"decisions": set(), "actions": set()}
+    for note, block in zip(notes, blocks, strict=True):
+        sent = {line.segment_id for line in block}
+        data = json.loads(note or "{}")
+        for group, ids in valid.items():
+            ids.update(sid for item in data.get(group, []) for sid in item["segment_ids"] if type(sid) is int and sid in sent)
+    return [p for p in proposals if p["segment_id"] in valid["decisions" if p["kind"] == "decision" else "actions"]]
+
+
 async def run_minutes_hierarchical(runner: LlmJobRunner, ctx: Context, window: int, block_share: float,
-                                   max_output: int, *, visual_frames: Sequence[VisualFrame] = ()) -> tuple[Completion, int, str]:
+                                   max_output: int, *, visual_frames: Sequence[VisualFrame] = (),
+                                   series_context: str = "") -> tuple[Completion, int, str]:
     """Mapa paralelo com sobreposição de 6 falas, marcadores filtrados por bloco, retomada por artefato `i + 1` e redução."""
     people = tuple(ctx.candidates)
     blocks = split_blocks(ctx.lines, max(500, int(block_share * window) - max_output), overlap=MINUTES_OVERLAP)
@@ -188,7 +216,11 @@ async def run_minutes_hierarchical(runner: LlmJobRunner, ctx: Context, window: i
                                      open_actions=ctx.open_actions, memo=ctx.minutes_memo,
                                      discarded_actions=ctx.discarded_actions,
                                      template_guidance=ctx.template_guidance,
+                                     series_context=series_context,
                                      visual_labels=tuple(f.image.label for f in visual_frames))
     msgs = runner.config.build(LlmTask.MINUTES, rctx, reduce=True)
     comp, call_id = await runner._call(LlmTask.MINUTES, msgs, prompts.minutes.schema_for(rctx), strategy=strategy)
+    if series_context and comp.data and comp.data.get("series_changes"):
+        proposals = _supported_changes(comp.data["series_changes"], notes, blocks)
+        comp = dataclasses.replace(comp, data={**comp.data, "series_changes": proposals})
     return comp, call_id, strategy

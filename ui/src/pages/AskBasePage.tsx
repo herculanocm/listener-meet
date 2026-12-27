@@ -216,6 +216,7 @@ function replayFilterPayload(traceFiltros: TraceFiltros | undefined): Record<str
   if (traceFiltros.serie != null) out.series_id = traceFiltros.serie;
   if (traceFiltros.pessoas?.length) out.person_ids = traceFiltros.pessoas;
   if (traceFiltros.reunioes?.length) out.meeting_ids = traceFiltros.reunioes;
+  if (traceFiltros.excluidas?.length) out.exclude_meeting_ids = traceFiltros.excluidas;
   if (traceFiltros.de) out.date_from = traceFiltros.de;
   if (traceFiltros.ate) out.date_to = traceFiltros.ate;
   return out;

@@ -75,7 +75,7 @@ def test_every_version_is_the_pt_br_major():
     """D-071: o idioma mudou em todos os módulos e cada um subiu a versão major (as chamadas gravadas antes ficam em 1.x)."""
     versions = {str(t): prompts.prompt_version(t) for t in prompts.EDITABLE}
     fresh = {"rag_sql": "1.1", "rag_answer": "1.0",
-             "minutes": "2.2", "glossary": "2.1", "title": "2.1", "identify": "2.1",
+             "minutes": "2.3", "glossary": "2.1", "title": "2.1", "identify": "2.1",
              "minutes_memo": "1.0"}   # F5.10, F6.1, F6.2
     assert versions == {t: f"{t}/{fresh.get(t, '2.0')}" for t in prompt_settings.TASKS if t != "rag_chat"}
     assert prompts.prompt_version(LlmTask.TEST) == "test/2.0" and prompts.prompt_version(LlmTask.RAG_CHAT) == "rag_chat/2.0"
@@ -159,7 +159,7 @@ def test_the_job_config_reads_the_custom_prompts_and_survives_the_json(store):
     cfg = LlmJobConfig.from_store(store)
     assert cfg.prompts == {"minutes": MINE} and cfg.prompt(LlmTask.CHAT) is None
     assert LlmJobConfig.from_json(cfg.to_json()) == cfg
-    assert cfg.version(LlmTask.MINUTES) == f"minutes/2.2+u{hashlib.sha256(MINE.encode()).hexdigest()[:6]}"
+    assert cfg.version(LlmTask.MINUTES) == f"minutes/2.3+u{hashlib.sha256(MINE.encode()).hexdigest()[:6]}"
     assert cfg.version(LlmTask.CHAT) == "chat/2.0"
     junk = LlmJobConfig.from_json(json.dumps({"prompts": {"minutes": 3, "bogus": "x", "chat": "Meu chat."}}))
     assert junk.prompts == {"chat": "Meu chat."} and LlmJobConfig.from_json('{"prompts": "x"}').prompts == {}
@@ -197,7 +197,7 @@ def test_the_job_freezes_only_its_own_text_on_the_first_run_and_marks_llm_calls(
     assert runner.job_id == int(job["id"]) and status == JobStatus.DONE
     sent = again.calls(LlmTask.MINUTES)[0].messages[0].text
     assert sent.startswith(f"Ata do comitê em português do Brasil. {MARKER_TEXT} {prompts.minutes.CONTRACT}") and "Outro texto" not in sent
-    version = f"minutes/2.2+u{hashlib.sha256(first.encode()).hexdigest()[:6]}"
+    version = f"minutes/2.3+u{hashlib.sha256(first.encode()).hexdigest()[:6]}"
     calls = [c for c in store.llm_calls.list_for_meeting(mid) if c["task"] == "minutes"]
     assert [c["prompt_version"] for c in calls] == [version, version]                         # a falha e a que deu certo
     assert store.summaries.current(mid, SummaryKind.MINUTES)["prompt_version"] == version
@@ -242,8 +242,8 @@ def test_index_jobs_and_the_claim_snapshot_carry_no_instructions(platform, store
 
 def test_the_version_hashes_the_stripped_text():
     mark = prompt_settings.text_hash("Ata objetiva.")
-    assert prompts.prompt_version(LlmTask.MINUTES, "  Ata objetiva.\n\t") == f"minutes/2.2+u{mark}"
-    assert LlmJobConfig(prompts={"minutes": "\nAta objetiva.  "}).version(LlmTask.MINUTES) == f"minutes/2.2+u{mark}"
+    assert prompts.prompt_version(LlmTask.MINUTES, "  Ata objetiva.\n\t") == f"minutes/2.3+u{mark}"
+    assert LlmJobConfig(prompts={"minutes": "\nAta objetiva.  "}).version(LlmTask.MINUTES) == f"minutes/2.3+u{mark}"
 
 
 @pytest.mark.usefixtures("no_summary_gate")

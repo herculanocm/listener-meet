@@ -96,6 +96,7 @@ def test_the_source_goes_back_to_the_app_when_its_new_root_appears(tmp_path, sto
     rec.check_devices()
     platform.pump(0.5)
     assert (rec.source.kind, rec.source.pid, rec.source.fallback_exe) == ("app", 4243, "") and rec.health()["R"] == Health.OK
+    assert not rec.source.system_fallback
     changes = _source_changes(store, rec.meeting_id)
     assert [c["reason"] for c in changes] == ["fallback", "back"] and (changes[1]["pid"], changes[1]["fallback_exe"]) == (4243, "")
     assert platform.loopbacks[-1].stop_calls == 1              # o loopback do sistema fechou antes (A-15)

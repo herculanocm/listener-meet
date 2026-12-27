@@ -103,6 +103,8 @@ def test_action_reconciliation_accept_and_ignore_respect_cp3(svc: tuple[ServiceS
     assert any(j["meeting_id"] == m1 and j["kind"] == str(JobKind.INDEX) for j in store.jobs.list_jobs(limit=20))
 
     code_ign, ign = _json_req(server, "POST", f"/api/meetings/{m2}/proposals/{a2}/ignore", {})
+    code_panel, panel = _json_req(server, "GET", "/api/costs/productivity")
+    assert code_panel == 200 and panel["proposals"] == {"accepted": 1, "decided": 2}
     assert code_ign == 200 and ign["ignored"] is True and ign["action_proposals"] == []
     assert str((store.actions.get(a2) or {})["status"]) == str(ActionStatus.OPEN)
 

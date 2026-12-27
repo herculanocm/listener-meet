@@ -10,6 +10,7 @@ import { ShareClipModal } from "../../components/ShareClipModal";
 import { formatActionError } from "../../lib/actionError";
 import { MeetingChatTab, MeetingMarkersTab, MeetingStateView, RightTabHeader } from "./MeetingAuxTabs";
 import { MeetingDocPanel, type MeetingLeftTab } from "./MeetingDocPanel";
+import { MinutesReview, useMinutesEditor } from "./MinutesReview";
 import { MeetingHeader } from "./MeetingHeader";
 import { playerTimeStore } from "./playerTimeStore";
 import { type ClipDraft, type EnrollDraft, TranscriptPanel } from "./TranscriptPanel";
@@ -42,23 +43,6 @@ function useContainerCompact(el: HTMLDivElement | null, thresholdPx: number): bo
     return () => ro.disconnect();
   }, [el, thresholdPx]);
   return compact;
-}
-
-function useMinutesEditor(meetingId: number, serverText: string) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(serverText);
-  const dirtyRef = useRef(false);
-
-  useEffect(() => { dirtyRef.current = false; setEditing(false); setDraft(serverText); }, [meetingId]);
-  useEffect(() => { if (!editing && !dirtyRef.current) setDraft(serverText); }, [editing, serverText]);
-
-  return {
-    editing, draft,
-    startEdit: useCallback(() => { dirtyRef.current = false; setDraft(serverText); setEditing(true); }, [serverText]),
-    cancelEdit: useCallback(() => { dirtyRef.current = false; setDraft(serverText); setEditing(false); }, [serverText]),
-    changeDraft: useCallback((next: string) => { dirtyRef.current = true; setDraft(next); }, []),
-    markSaved: useCallback(() => { dirtyRef.current = false; setEditing(false); }, []),
-  };
 }
 
 function MeetingWorkspaceBody(props: {
@@ -179,6 +163,16 @@ interface MeetingLoadedShellProps {
 function useMeetingShellState(meetingId: number, hasScreen: boolean) {
   const [leftTab, setLeftTab] = useState<MeetingLeftTab>("doc");
   const [rightTab, setRightTab] = useState<"transcript" | "chat" | "markers">("transcript");
+  const reviewRef = useRef<HTMLDivElement>(null);
+  const [reveal, setReveal] = useState(0);
+  const openChecks = () => {
+    setLeftTab("doc");
+    setReveal((n) => n + 1);
+    requestAnimationFrame(() => {
+      reviewRef.current?.scrollIntoView({ block: "nearest" });
+      reviewRef.current?.querySelector<HTMLElement>("summary, input, button")?.focus();
+    });
+  };
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewFocus, setReviewFocus] = useState<ReviewFocusState | null>(null);
   const [enrollDraft, setEnrollDraft] = useState<EnrollDraft | null>(null);
@@ -193,7 +187,7 @@ function useMeetingShellState(meetingId: number, hasScreen: boolean) {
   }, []);
   const closeReview = useCallback(() => { setReviewOpen(false); setReviewFocus(null); }, []);
   return {
-    leftTab, setLeftTab, rightTab, setRightTab, reviewOpen, setReviewOpen, reviewFocus,
+    leftTab, setLeftTab, reviewRef, reveal, openChecks, rightTab, setRightTab, reviewOpen, setReviewOpen, reviewFocus,
     openReviewForCluster, closeReview, enrollDraft, setEnrollDraft, clipDraft, setClipDraft,
     confirmDeleteOpen, setConfirmDeleteOpen, deleting, setDeleting,
   };
@@ -214,21 +208,28 @@ function MeetingDeleteModal({
   );
 }
 
-function MeetingLoadedShell(p: MeetingLoadedShellProps) {
+function MeetingDocument({ p, st }: { p: MeetingLoadedShellProps; st: ReturnType<typeof useMeetingShellState> }) {
   const detail = p.data.detail!;
-  const st = useMeetingShellState(p.meetingId, detail.has_screen);
-  const reviewableClusterIds = useMemo(() => new Set(p.data.reviewItems.map((i) => i.cluster_id)), [p.data.reviewItems]);
-  const leftPane = (
+  return (
     <MeetingDocPanel
       meetingId={p.meetingId} playbackRate={p.playbackRate} leftTab={st.leftTab} onTabChange={st.setLeftTab} detail={detail}
       transcriptCount={p.data.transcript.length} timeline={p.data.timeline} speakerColors={p.data.speakerColors}
+      reviewPanel={<div ref={st.reviewRef} className="empty:hidden"><MinutesReview mid={p.meetingId} editor={p.minutes} reveal={st.reveal}
+        onVoice={(id) => st.openReviewForCluster(id, true)} /></div>}
       editingMinutes={p.minutes.editing} minutesDraft={p.minutes.draft} onStartEdit={p.minutes.startEdit}
-      onCancelEdit={p.minutes.cancelEdit} onChangeMinutesDraft={p.minutes.changeDraft} onSaveMinutes={() => void p.saveMinutes()}
+      onCancelEdit={() => { p.minutes.cancelEdit(); p.onClearError(); }} onChangeMinutesDraft={p.minutes.changeDraft} onSaveMinutes={() => void p.saveMinutes()}
       onRequestGen={(sp, opts) => void p.crud.requestGen(sp, opts)} onKickQueue={() => void p.kickQueue()}
       onOpenReview={() => st.setReviewOpen(true)} onAcceptProposal={p.inter.acceptProposal}
       onIgnoreProposal={p.inter.ignoreProposal} onSetActionStatus={(id, s) => void p.inter.setActionStatus(id, s)} onSeek={p.seek} onFlash={p.flash}
     />
   );
+}
+
+function MeetingLoadedShell(p: MeetingLoadedShellProps) {
+  const detail = p.data.detail!;
+  const st = useMeetingShellState(p.meetingId, detail.has_screen);
+  const reviewableClusterIds = useMemo(() => new Set(p.data.reviewItems.map((i) => i.cluster_id)), [p.data.reviewItems]);
+  const leftPane = <MeetingDocument p={p} st={st} />;
   const rightPane = (
     <MeetingRightPane
       rightTab={st.rightTab} transcriptMode={p.transcriptMode} data={p.data} chatBusy={p.inter.chatBusy} reviewableClusterIds={reviewableClusterIds}
@@ -240,6 +241,13 @@ function MeetingLoadedShell(p: MeetingLoadedShellProps) {
     <div ref={p.onRootEl} className="flex h-full min-w-0 flex-col overflow-hidden">
       <MeetingHeader
         meetingId={p.meetingId} detail={detail} series={p.series} isCompact={p.isCompact} reviewOpen={st.reviewOpen} toast={p.toast}
+        onReviewMinutes={() => {
+          if (!p.minutes.editing && p.minutes.server?.pending_review) {
+            p.minutes.startEdit();
+            p.minutes.setItems(p.minutes.server.items ?? []);
+          }
+          st.openChecks();
+        }} editing={p.minutes.editing}
         onBack={p.onBack} onToggleReview={() => st.setReviewOpen((v) => !v)} onOpenReview={() => st.setReviewOpen(true)}
         onFlash={p.flash} onSaveTitle={p.crud.saveTitle} onSaveSeries={(sid) => void p.crud.saveSeries(sid)} onSaveLanguage={(lang) => void p.crud.saveLanguage(lang)}
         onOpenEnroll={(startSec) => st.setEnrollDraft({ startSec, endSec: startSec + 5, channel: "R" })}
@@ -269,14 +277,24 @@ function useMeetingMinutesAndQueue(
   meetingId: number, minutes: ReturnType<typeof useMinutesEditor>, reloadAfterMutation: (startedAt?: number) => void,
   flash: (msg: string) => void, reportError: ReportActionError, clearError: () => void,
 ) {
+  const retry = useRef<() => void>(() => {});
   const saveMinutes = useCallback(async () => {
+    if (!minutes.editing || minutes.conflict || minutes.saving) return;
+    minutes.setSaving(true);
     clearError();
     try {
       const startedAt = Date.now();
-      await api.put(`/api/meetings/${meetingId}/summaries/minutes`, { text: minutes.draft });
+      await api.put(`/api/meetings/${meetingId}/summaries/minutes`, {
+        text: minutes.draft, version: minutes.base?.version, items: minutes.items ?? undefined,
+      });
       minutes.markSaved(); flash("Ata atualizada"); reloadAfterMutation(startedAt);
-    } catch (e) { reportError("salvar a ata", e, () => void saveMinutes()); }
+    } catch (e) {
+      reportError("salvar a ata", e, () => retry.current());
+      reloadAfterMutation();
+    } finally { minutes.setSaving(false); }
   }, [clearError, flash, meetingId, minutes, reloadAfterMutation, reportError]);
+
+  retry.current = saveMinutes;
 
   const kickQueue = useCallback(async () => {
     clearError();
@@ -303,7 +321,7 @@ export function MeetingDetailContent(props: MeetingDetailViewProps) {
     ms: props.initialSeekMs ?? null, nonce: props.initialSeekMs != null ? 1 : 0,
   });
   const data = useMeetingData(props.meetingId, transcriptMode);
-  const minutes = useMinutesEditor(props.meetingId, data.detail?.summaries.minutes?.text || "");
+  const minutes = useMinutesEditor(props.meetingId, data.detail?.summaries.minutes);
   const crud = useMeetingCrudActions(props.meetingId, data.detail, data.reloadAfterMutation, flash, props.onDeleted, reportError, clearError);
   const inter = useMeetingInteractionActions(props.meetingId, data.reloadAfterMutation, flash, data.setChatOverride, reportError, clearError);
   const { saveMinutes, kickQueue } = useMeetingMinutesAndQueue(props.meetingId, minutes, data.reloadAfterMutation, flash, reportError, clearError);

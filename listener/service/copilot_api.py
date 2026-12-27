@@ -3,10 +3,13 @@ reconciliação de ações abertas (U-193), aprendizado da ata e promoção ao g
 from __future__ import annotations
 
 import sqlite3
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 from ..log import get_logger
-from ..model import ActionStatus
+from ..model import ActionStatus, SummaryKind
+from ..store import minutes_checks, series_changes
+from .lifecycle import JsonReply
 
 if TYPE_CHECKING:
     from .runtime import ServiceRuntime
@@ -52,6 +55,15 @@ def _serialize_briefing_point(item: Any) -> dict[str, Any]:
     return {"text": str(item.text), "meeting_title": str(item.meeting_title)}
 
 
+def get_project_memory(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    from ..llm.project_memory import project_memory
+
+    sid = body.get("series_id")
+    if type(sid) is not int or not 0 < sid < 2**63:
+        raise ValueError("Informe uma série válida.")
+    return project_memory(rt.store, sid)
+
+
 def get_preflight_briefing(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
     """Briefing pré-reunião puramente local (U-192 + F6.11), nunca lê `email` ou `notes` (D-057)."""
     from ..llm.briefing import build_briefing
@@ -77,7 +89,9 @@ def get_preflight_briefing(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str
             "open_points": [_serialize_briefing_point(p) for p in briefing.open_points],
             "decisions": [_serialize_briefing_point(d) for d in briefing.decisions],
             "recent_meetings": list(briefing.recent_meetings),
+            "edited_minutes": [_serialize_briefing_point(p) for p in briefing.edited_minutes],
             "suggested_goal": str(briefing.suggested_goal),
+            "confirmed_changes": list(briefing.confirmed_changes),
         },
     }
 
@@ -87,24 +101,59 @@ def _require_meeting(rt: ServiceRuntime, meeting_id: int) -> None:
         raise KeyError(f"reunião {meeting_id} não encontrada")
 
 
+def meeting_changes(rt: ServiceRuntime, mid: int) -> dict[str, Any]:
+    _require_meeting(rt, mid)
+    return {"changes": series_changes.list_changes(rt.store, mid)}
+
+
+def review_change(rt: ServiceRuntime, mid: int, body: dict[str, Any]) -> dict[str, Any] | JsonReply:
+    _require_meeting(rt, mid)
+    rid, version, state = body.get("id"), body.get("version"), body.get("state")
+    if type(rid) is not int or rid <= 0 or not isinstance(version, str) or not version or not isinstance(state, str):
+        raise ValueError("Informe a proposta, a versão e a resposta.")
+    try:
+        series_changes.review_change(rt.store, mid, rid, version, state)
+    except series_changes.ReviewConflictError as e:
+        return JsonReply(HTTPStatus.CONFLICT, {"error": str(e)})
+    rt.bus.publish("meetings.changed", {"meeting_id": mid})
+    return {"ok": True}
+
+
+def get_minutes_checks(rt: ServiceRuntime, mid: int) -> dict[str, Any]:
+    _require_meeting(rt, mid)
+    return minutes_checks.inspect_minutes(rt.store, mid)
+
+
+def confirm_minutes_check(rt: ServiceRuntime, mid: int, body: dict[str, Any]) -> dict[str, Any] | JsonReply:
+    _require_meeting(rt, mid)
+    token = body.get("token")
+    if not isinstance(token, str) or not token:
+        raise ValueError("Informe o alerta a confirmar.")
+    try:
+        minutes_checks.confirm(rt.store, mid, token)
+    except minutes_checks.CheckConflictError as e:
+        return JsonReply(HTTPStatus.CONFLICT, {"error": str(e)})
+    rt.bus.publish("meetings.changed", {"meeting_id": mid})
+    return {"ok": True}
+
+
 def list_action_proposals(rt: ServiceRuntime, meeting_id: int) -> list[dict[str, Any]]:
-    """Lista propostas pendentes de reconciliação da ata vigente com timestamps dos segmentos citados (U-193)."""
     from ..pipeline.action_reconcile import pending_proposals
 
     _require_meeting(rt, meeting_id)
-    proposals = pending_proposals(rt.store, meeting_id)
-    if not proposals:
-        return []
-    seg_times: dict[int, int] = {}
-    if any(p.get("segment_ids") for p in proposals):
-        seg_times = {int(s["id"]): int(s["t_start_ms"]) for s in rt.store.segments.list_segments_light(meeting_id)}
-    enriched: list[dict[str, Any]] = []
-    for prop in proposals:
-        item = dict(prop)
-        seg_ids = [sid for sid in (prop.get("segment_ids") or []) if isinstance(sid, int) and sid in seg_times]
-        item["segments"] = [{"segment_id": sid, "t_start_ms": seg_times[sid]} for sid in seg_ids]
-        enriched.append(item)
-    return enriched
+    with rt.store.core.snapshot():
+        proposals = pending_proposals(rt.store, meeting_id)
+        if not proposals:
+            return []
+        row = rt.store.summaries.current(meeting_id, SummaryKind.MINUTES)
+        if not row:
+            return []
+        job = rt.store.segments.current_job_id(meeting_id)
+        speech = minutes_checks.sources(rt.store, row, job, proposals)
+        for prop in proposals:
+            prop["segments"] = [{"segment_id": i, "t_start_ms": speech[i]["t_ms"]}
+                                for i in minutes_checks.segment_ids(prop) if i in speech]
+        return proposals
 
 
 def accept_action_proposal(rt: ServiceRuntime, meeting_id: int, action_id: int, body: dict[str, Any]) -> dict[str, Any]:
@@ -112,15 +161,25 @@ def accept_action_proposal(rt: ServiceRuntime, meeting_id: int, action_id: int, 
     from ..pipeline.action_reconcile import RESOLVED_STATUSES, pending_proposals
 
     _require_meeting(rt, meeting_id)
-    proposals = pending_proposals(rt.store, meeting_id)
-    proposal = next((p for p in proposals if int(p["action_id"]) == action_id), None)
-    if proposal is None:
-        raise KeyError(f"proposta para ação {action_id} não encontrada")
-    raw_status = str(body.get("status") or proposal.get("status") or ActionStatus.DONE).strip()
-    if raw_status not in RESOLVED_STATUSES:
-        raise ValueError("estado inválido para reconciliação")
-    action = rt.store.actions.get(action_id)
-    written = rt.store.actions.set_status(action_id, ActionStatus(raw_status))
+    with rt.store.transaction():
+        if "radar_version" in body:
+            from ..store.action_radar import check_proposal
+
+            check_proposal(rt.store, meeting_id, action_id, body["radar_version"], body.get("status", ""))
+        proposals = pending_proposals(rt.store, meeting_id)
+        proposal = next((p for p in proposals if int(p["action_id"]) == action_id), None)
+        if proposal is None:
+            raise KeyError(f"proposta para ação {action_id} não encontrada")
+        raw_status = str(body.get("status") or proposal.get("status") or ActionStatus.DONE).strip()
+        if raw_status not in RESOLVED_STATUSES:
+            raise ValueError("estado inválido para reconciliação")
+        action = rt.store.actions.get(action_id)
+        written = rt.store.actions.set_status(action_id, ActionStatus(raw_status))
+        if written:
+            summary = rt.store.summaries.current(meeting_id, SummaryKind.MINUTES)
+            if not summary:
+                raise ValueError("Ata indisponível.")
+            rt.store.add_revision("summary", summary["id"], "proposal_accepted", None, action_id, "usuario")
     if written and action is not None:
         origin_mid = int(action["meeting_id"])
         rt.enqueue_index(origin_mid, "edit")

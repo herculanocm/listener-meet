@@ -59,7 +59,7 @@ class PipelineDeps:
         self._transcriber: Transcriber | None = None
         self._diarizer: Diarizer | None = None
         self._embedder: Embedder | None = None
-        self._locks = (threading.Lock(), threading.Lock(), threading.Lock())   # F6.20: faixas pedem modelos ao mesmo tempo
+        self._locks = (threading.Lock(), threading.Lock(), threading.Lock())   # F6.31: faixas pedem modelos ao mesmo tempo
         self.prepared = False
 
     def prepare(self, progress: ProgressFn) -> None:

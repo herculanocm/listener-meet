@@ -23,17 +23,17 @@ function makeDevicesPayload(suggestedTitle) {
 }
 
 function makeCalendarPayload(titleA, titleB) {
-  const now = Date.now();
+  const now = Date.parse("2026-12-26T14:37:00-03:00");
   const iso = (ms) => new Date(ms).toISOString();
   const evA = {
     title: titleA,
-    start_at: iso(now - 5 * 60_000),
+    start_at: iso(now - 7 * 60_000),
     end_at: iso(now + 25 * 60_000),
     source: "ics",
     is_online: true,
     attendees_count: 2,
     participants_text: "Carla Teste, Bruno Novo",
-    expected_people_ids: [],
+    expected_people_ids: [42],
   };
   const evB = {
     title: titleB,
@@ -41,8 +41,8 @@ function makeCalendarPayload(titleA, titleB) {
     end_at: iso(now + 90 * 60_000),
     source: "ics",
     is_online: true,
-    attendees_count: 1,
-    participants_text: "Bruno Novo",
+    attendees_count: 0,
+    participants_text: "",
     expected_people_ids: [],
   };
   return JSON.stringify({ enabled: true, events: [evA, evB], active_event: evA, sources: ["ics"], errors: {} });
@@ -116,18 +116,49 @@ async function testPeopleSyncModal(cdp, ctx) {
   }
 }
 
+async function checkTeamsSuggestion(cdp, session, state, checkStart) {
+  const title = () => cdp.evalJs(session, `document.querySelector('input[placeholder*="Alinhamento semanal"]').value`);
+  await cdp.evalJs(session, `new BroadcastChannel("listener-events").postMessage({
+    name: "hotkey.action", data: { action: "start", source_exe: "ms-teams.exe", source_label: "Teams" }
+  })`);
+  await waitFor(async () => await title() === state.winTitle, 4000, "Teams sem evento correspondente");
+  const unmatched = await checkStart([]);
+  if (unmatched.title !== state.winTitle || unmatched.participants) throw new Error("Associação indevida com a agenda");
+  state.calTitleA = "Janela Teams Secundária";
+  const expected = state.calTitleA + " — 26/12/2026 14:30";
+  await cdp.evalJs(session, `document.querySelector('[data-testid="preflight-calendar-refresh"]').click()`);
+  await waitFor(async () => await title() === expected, 4000, "início agendado em horário local");
+  const sent = await checkStart([42]);
+  if (sent.title !== expected || sent.source_pid !== 4242) throw new Error("Título ou PID incorreto ao iniciar");
+  await cdp.evalJs(session, `document.querySelector('[data-testid="preflight-calendar-event-1"]').click()`);
+  await waitFor(async () => await title() === state.calTitleB + " — 26/12/2026 15:37", 3000, "horário de outro evento");
+  await checkStart([]);
+}
+
 async function testPreflightCalendar(cdp, ctx) {
   const enc = encodeURIComponent(ctx.token);
   const tab = await cdp.openTab(`${ctx.url}/#/about?token=${enc}`, 1200, 820);
+  await cdp.send("Emulation.setTimezoneOverride", { timezoneId: "America/Sao_Paulo" }, tab.sessionId);
+  await cdp.evalJs(tab.sessionId, `(() => {
+    const now = Date.now;
+    const offset = Date.parse("2026-12-26T14:37:00-03:00") - now();
+    Date.now = () => now() + offset;
+  })()`);
+  const starts = [];
   const state = { calTitleA: "Planning Sprint 12", calTitleB: "1:1 Arquitetura", winTitle: "Janela Teams Secundaria" };
   await waitFor(() => cdp.evalJs(tab.sessionId, `Boolean(document.body.innerText.trim())`), 6000, "shell inicial carregado");
   await cdp.send("Fetch.enable", {
-    patterns: [{ urlPattern: "*://127.0.0.1:*/api/devices*" }, { urlPattern: "*://127.0.0.1:*/api/integrations/calendar/today*" }],
+    patterns: [{ urlPattern: "*://127.0.0.1:*/api/recording/start" }, { urlPattern: "*://127.0.0.1:*/api/devices*" }, { urlPattern: "*://127.0.0.1:*/api/integrations/calendar/today*" }],
   }, tab.sessionId);
   const off = cdp.onEvent(async (m) => {
     if (m.sessionId !== tab.sessionId || m.method !== "Fetch.requestPaused") return;
     const { requestId, request } = m.params;
     const url = request.url || "";
+    if (url.endsWith("/api/recording/start")) {
+      starts.push(JSON.parse(request.postData));
+      await cdp.send("Fetch.fulfillRequest", { requestId, responseCode: 409, body: Buffer.from("{}").toString("base64") }, tab.sessionId);
+      return;
+    }
     const body = url.includes("/api/integrations/calendar/today")
       ? makeCalendarPayload(state.calTitleA, state.calTitleB)
       : url.includes("/api/devices") ? makeDevicesPayload(state.winTitle) : null;
@@ -141,6 +172,16 @@ async function testPreflightCalendar(cdp, ctx) {
       await cdp.send("Fetch.continueRequest", { requestId }, tab.sessionId);
     }
   });
+  async function checkStart(expected) {
+    const count = starts.length;
+    const button = "Array.from(document.querySelectorAll('footer button')).find(b => b.textContent.includes('Iniciar gravação'))";
+    await cdp.evalJs(tab.sessionId, `${button}.click()`);
+    await waitFor(() => starts.length > count, 2500, "pedido de gravação");
+    const sent = starts.at(-1);
+    if (JSON.stringify(sent.expected_people_ids) !== JSON.stringify(expected)) throw new Error("IDs de convidados incorretos");
+    await waitFor(() => cdp.evalJs(tab.sessionId, `Boolean(${button})`), 2500, "fim do pedido");
+    return sent;
+  }
   try {
     await cdp.evalJs(tab.sessionId, `window.location.hash = '#/preflight?token=${enc}'`);
     await waitFor(() => cdp.evalJs(tab.sessionId, `Boolean(document.querySelector('[data-testid="preflight-calendar-strip"]'))`), 6000, "faixa Agenda de hoje");
@@ -151,12 +192,23 @@ async function testPreflightCalendar(cdp, ctx) {
       return t === 'Planning Sprint 12' && p === 'Carla Teste, Bruno Novo' && h.includes('Sugerido pela agenda');
     })()`), 5000, "autopreenchimento da agenda vencendo janela Teams");
 
+    await checkStart([42]);
+    await checkTeamsSuggestion(cdp, tab.sessionId, state, checkStart);
+    await cdp.evalJs(tab.sessionId, `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('Sistema inteiro')).click()`);
+    await cdp.evalJs(tab.sessionId, `document.querySelector('[data-testid="preflight-calendar-refresh"]').click()`);
     await cdp.evalJs(tab.sessionId, `document.querySelector('[data-testid="preflight-calendar-event-1"]').click()`);
     await waitFor(() => cdp.evalJs(tab.sessionId, `(() => {
       const t = Array.from(document.querySelectorAll('input')).find((i) => (i.placeholder || '').includes('Alinhamento semanal'))?.value;
       const p = Array.from(document.querySelectorAll('input')).find((i) => (i.placeholder || '').includes('Ana, Rodrigo'))?.value;
-      return t === '1:1 Arquitetura' && p === 'Bruno Novo';
+      return t === '1:1 Arquitetura' && p === '';
     })()`), 3000, "clique no segundo evento da agenda");
+    await checkStart([]);
+    await cdp.evalJs(tab.sessionId, `document.querySelector('[data-testid="preflight-calendar-event-0"]').click()`);
+    await cdp.evalJs(tab.sessionId, `(() => {
+      const input = document.querySelector('input[placeholder*="Ana, Rodrigo"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
 
     await cdp.evalJs(tab.sessionId, `(() => {
       const el = Array.from(document.querySelectorAll('input')).find((i) => (i.placeholder || '').includes('Alinhamento semanal'));
@@ -169,10 +221,21 @@ async function testPreflightCalendar(cdp, ctx) {
     await sleep(250);
     const manualOk = await cdp.evalJs(tab.sessionId, `(() => {
       const t = Array.from(document.querySelectorAll('input')).find((i) => (i.placeholder || '').includes('Alinhamento semanal'))?.value;
-      return t === 'Meu Título Manual' && !document.querySelector('[data-testid="preflight-auto-title-hint"]');
+      return t === 'Meu Título Manual' && document.querySelector('input[placeholder*="Ana, Rodrigo"]').value === '' && !document.querySelector('[data-testid="preflight-auto-title-hint"]');
     })()`);
     if (!manualOk) throw new Error("Edição manual do título foi sobrescrita ao atualizar agenda");
-    return { preflight_calendar_ok: true };
+    await checkStart([]);
+    await cdp.evalJs(tab.sessionId, `(() => {
+      const input = document.querySelector('input[placeholder*="Alinhamento semanal"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="preflight-calendar-refresh"]').click();
+    })()`);
+    await waitFor(() => cdp.evalJs(tab.sessionId, `!document.querySelector('[data-testid="preflight-calendar-refresh"]').disabled`));
+    if ((await checkStart([])).title) throw new Error("Foi reposto um título apagado à mão");
+    await cdp.evalJs(tab.sessionId, `document.querySelector('[data-testid="preflight-window-title-chip"]').click()`);
+    if ((await checkStart([])).title !== state.winTitle) throw new Error("O evento ativo sobrescreveu a janela escolhida");
+    return { preflight_calendar_ok: true, teams_schedule: true, immediate_guest_ids: true };
   } finally {
     off();
     await cdp.send("Fetch.disable", {}, tab.sessionId).catch(() => {});

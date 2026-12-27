@@ -18,7 +18,19 @@ export interface MeetingItem {
   series_name?: string | null;
 }
 
+export interface MinutesReviewItem {
+  key: string;
+  text: string;
+  owner?: string;
+  due?: string;
+  segment_ids: number[];
+  confirmed?: boolean;
+}
+
 export interface SummaryDoc {
+  version?: string;
+  pending_review?: boolean;
+  items?: MinutesReviewItem[];
   id: number;
   kind: string;
   text: string;
@@ -175,6 +187,21 @@ export interface ReviewVoiceItem {
   learn_hint?: { new_ref: boolean; total: number } | null;
 }
 
+export interface AskCoverage {
+  escopo: number;
+  transcritas: number;
+  indexadas: number;
+  com_vetores: number;
+  vetores_parciais: number;
+  em_fila: number;
+  citadas: number;
+  modelo_vetores: string | null;
+  modo: "sql" | "palavras" | "hibrida" | "sem_consulta";
+  sql: boolean;
+  busca_lexical: boolean;
+  parcial: boolean;
+}
+
 export interface ChatMessageRow {
   id: number;
   role: "user" | "assistant";
@@ -183,6 +210,7 @@ export interface ChatMessageRow {
   model?: string | null;
   citations: { alias?: string; meeting_id?: number; t_ms: number; segment_id?: number }[];
   trace?: {
+    cobertura?: AskCoverage;
     rodadas?: {
       n?: number;
       nota?: string;
@@ -206,6 +234,7 @@ export interface ChatMessageRow {
       de?: string | null;
       ate?: string | null;
       reunioes?: number[];
+      excluidas?: number[];
       serie?: number | null;
     } | null;
     rounds?: { queries?: { sql: string; params?: unknown[]; rows?: number }[] }[];
@@ -325,4 +354,45 @@ export interface MeetingBulkResponse {
   succeeded: number;
   failed: number;
   results: MeetingBulkItemResult[];
+}
+
+export type RadarTag = "mine" | "waiting" | "others" | "unassigned" | "decisions" | "overdue" | "repeated" | "renegotiated" | "proposals";
+
+export interface RadarSource {
+  meeting_id: number;
+  meeting_title: string;
+  started_at: string;
+  series_name: string | null;
+  t_ms: number | null;
+}
+
+export interface RadarProposal extends RadarSource {
+  status: "feita" | "descartada";
+  version: string;
+  reason: string;
+}
+
+export interface RadarOrigin extends RadarSource {
+  id: number | null;
+  key: string;
+  text: string;
+  version?: string;
+  owner?: string;
+  owner_person_id?: number | null;
+  is_me?: boolean;
+  awaiting?: boolean;
+  due?: string | null;
+  uncertain?: boolean;
+  proposals: RadarProposal[];
+}
+
+export interface RadarGroup {
+  origins: RadarOrigin[];
+  meetings: number;
+  tags: RadarTag[];
+}
+
+export interface ActionRadar {
+  counts: Record<RadarTag | "all", number>;
+  groups: RadarGroup[];
 }

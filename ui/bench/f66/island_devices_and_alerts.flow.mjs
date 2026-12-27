@@ -143,7 +143,15 @@ async function verifyAlertsWithIslandVisible(cdp, islandTab, toastTab) {
     () => cdp.evalJs(islandTab.sessionId, `!document.querySelector('[data-testid="island-device-alert"]')`),
     3000, "remoção do alerta após device_back em R",
   );
-  return { island_alerts_ok: true, toast_suppressed_when_visible: true };
+  const warning = "A saída agora inclui o sistema inteiro.";
+  await publishBusEvent(cdp, toastTab.sessionId, "recording.tick", { capture_warning: warning, capture_failed: false });
+  await waitFor(() => cdp.evalJs(islandTab.sessionId, `document.body.innerText.includes(${JSON.stringify(warning)})`), 3000, "fallback");
+  await publishBusEvent(cdp, toastTab.sessionId, "recording.tick", { capture_warning: "", capture_failed: false });
+  await waitFor(() => cdp.evalJs(islandTab.sessionId, `!document.body.innerText.includes(${JSON.stringify(warning)})`), 3000, "volta ao app");
+  await publishBusEvent(cdp, toastTab.sessionId, "recording.tick", { capture_warning: "A captura de áudio parou.", capture_failed: true });
+  await waitFor(() => cdp.evalJs(islandTab.sessionId, `document.body.innerText.includes("interrompida")
+    && document.body.innerText.includes("A captura de áudio parou.")`), 3000, "interrupção da captura");
+  return { capture_failure_ok: true, island_alerts_ok: true, toast_suppressed_when_visible: true };
 }
 
 async function verifyResyncAlert(cdp, islandTab, toastTab, state) {

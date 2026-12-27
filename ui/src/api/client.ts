@@ -31,7 +31,7 @@ const SSE_EVENT_NAMES = [
   "recording.state", "recording.tick", "recording.marker", "recording.device", "recording.stopped", "recording.cancelled",
   "devices.changed", "screen.state",
   "queue.changed", "queue.progress", "meetings.changed", "people.changed", "series.changed", "settings.changed",
-  "toast", "call.detected", "call.dismissed", "hotkey.action", "export.progress", "models.prepare",
+  "toast", "call.detected", "call.dismissed", "hotkey.action", "export.progress", "storage.backup", "models.prepare",
   "resync", "connection.state",
 ] as const;
 

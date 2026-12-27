@@ -10,9 +10,13 @@ function LastSummaryBanner({
   onOpenMeeting: (id: number) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[var(--stroke-card)] bg-[var(--success-bg)] px-4 py-3 text-sm leading-5">
+    <div className={`flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-[var(--stroke-card)] px-4 py-3 text-sm leading-5 ${
+      summary.capture_failed ? "bg-[var(--danger-bg)]" : "bg-[var(--success-bg)]"
+    }`}>
       <div className="min-w-0">
-        <span className="font-semibold text-[var(--success)]">Gravação salva: </span>
+        {summary.capture_failed
+          ? <span className="font-semibold text-[var(--danger-text)]">Gravação interrompida · </span>
+          : <span className="font-semibold text-[var(--success)]">Gravação salva · </span>}
         <span className="text-[var(--text)]">{summary.title}</span>
         <span className="ml-2 text-xs leading-4 text-[var(--text-secondary)] tabular-nums">
           ({formatSeconds(summary.duration_ms / 1000)})

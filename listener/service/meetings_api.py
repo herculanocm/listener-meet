@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ..config.language import meeting_language, output_code
-from ..model import ActionStatus, JobStep, MeetingStatus
+from ..model import ActionStatus, MeetingStatus
+from ..store import minutes_review
 from ..store.meetings import effective_title
 from .meetings_list import PERIOD_DAYS, _USER_CLUSTER, list_meetings, period_dates
 from .runtime import ServiceRuntime
@@ -82,6 +83,8 @@ def _serialize_summaries(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
             "id": int(srow["id"]), "kind": kind, "text": rt.store.summaries.display_text(srow),
             "text_llm": srow.get("text_llm") or "", "text_edited": srow.get("text_edited"),
             "provider": srow.get("provider"), "model": srow.get("model"), "created_at": srow.get("created_at"),
+            **({"version": minutes_review.version(srow), "pending_review": srow["pending_review"],
+                "items": minutes_review.items(rt.store, srow)} if kind == "minutes" else {}),
             "template": template_from_data_json(srow.get("data_json")),
         }
         for kind, srow in rt.store.summaries.current_all(meeting_id).items()
@@ -98,7 +101,8 @@ def get_meeting_detail(rt: ServiceRuntime, meeting_id: int) -> dict[str, Any]:
     m = rt.store.get_meeting(meeting_id)
     if m is None:
         raise KeyError(f"reunião {meeting_id} não encontrada")
-    summaries = _serialize_summaries(rt, meeting_id)
+    with rt.store.core.snapshot():
+        summaries = _serialize_summaries(rt, meeting_id)
     read = review.reading(rt.store, meeting_id)
     actions = _serialize_meeting_actions(rt, meeting_id, read=read)
     action_proposals = copilot_api.list_action_proposals(rt, meeting_id)
@@ -233,7 +237,10 @@ def edit_summary(rt: ServiceRuntime, meeting_id: int, kind: str, body: dict[str,
     row = rt.store.summaries.current(meeting_id, kind)
     if row is None:
         raise KeyError(f"resumo {kind} ainda não existe para a reunião {meeting_id}")
-    rt.store.summaries.set_text_edited(int(row["id"]), str(body.get("text") or ""))
+    if kind == "minutes":
+        minutes_review.save(rt.store, meeting_id, body.get("version", ""), body.get("text", ""), body.get("items"))
+    else:
+        rt.store.summaries.set_text_edited(int(row["id"]), str(body.get("text") or ""))
     rt.enqueue_index(meeting_id, "edit")
     rt.bus.publish("meetings.changed", {"meeting_id": meeting_id})
     return get_meeting_detail(rt, meeting_id)
@@ -241,6 +248,7 @@ def edit_summary(rt: ServiceRuntime, meeting_id: int, kind: str, body: dict[str,
 
 def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]) -> dict[str, Any]:
     from ..pipeline import llm_requests
+    from .generation_preview import tasks_for, validate
 
     species = str(body.get("species") or "minutes")
     m_row = rt.store.get_meeting(meeting_id)
@@ -249,11 +257,12 @@ def request_generation(rt: ServiceRuntime, meeting_id: int, body: dict[str, Any]
     raw_inc = body.get("include_screen")
     if raw_inc is not None and not isinstance(raw_inc, bool):
         raise TypeError("include_screen deve ser booleano")
+    tasks = tasks_for(species)
+    selection = validate(rt.store, meeting_id, body)
     if species == "minutes" and body.get("template") is not None:
         rt.store.meetings.set_minutes_template(meeting_id, str(body.get("template") or ""))
-    tasks = (JobStep.MINUTES,) if species == "minutes" else (JobStep.EXECUTIVE, JobStep.PRE_SUMMARY)
     res = llm_requests.request(rt.store, meeting_id, tasks, mode, origin="workspace",
-                               include_screen=raw_inc if species == "minutes" else None)
+                               include_screen=raw_inc, screen_selection=selection)
     if res.job_id is not None:
         rt.launch_worker(light=True)
         rt.bus.publish("queue.changed", {"meeting_id": meeting_id, "job_id": res.job_id})
@@ -319,12 +328,10 @@ def update_action(rt: ServiceRuntime, action_id: int, body: dict[str, Any]) -> d
 
 
 def is_overdue(due: str | None) -> bool:
-    if not due:
-        return False
-    try:
-        return date.fromisoformat(due[:10]) < datetime.now().astimezone().date()
-    except ValueError:
-        return False
+    from ..store.action_radar import valid_date
+
+    day = valid_date(due)
+    return bool(day and day < datetime.now(UTC).astimezone().date().isoformat())
 
 
 def _parse_json(raw: Any, fallback: Any) -> Any:

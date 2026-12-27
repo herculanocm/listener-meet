@@ -34,7 +34,10 @@ Princípios de produto:
 1. **Antes de gravar.** Microfone, fonte (um app tocando ou o sistema), medidores e teste; título, participantes e
    objetivo opcionais; a LLM monta o glossário.
 2. **Gravação.** Ilha flutuante com tempo, medidores, saúde dos canais, pausar, marcador com nota, mudo global
-   (D-004), gravação opcional da tela (F5.27), parar e cancelar.
+   (D-004), gravação opcional da tela (F5.27), parar e cancelar. O Pré-voo vincula o assunto do Teams ao
+   início agendado pela F6.30. A F6.20 separa o progresso do áudio processado e salvo. A falha fatal do
+   consumidor de áudio chega pelo estado e pelo evento de parada. A D-176 confere o isolamento de cada
+   processo no adaptador antes de somar o áudio ao canal R.
 3. **Processamento.** Começa sozinho ao parar (D-014), num subprocesso: diarização e identificação do R, Whisper em L
    e R. Acima do limiar, o nome é direto; abaixo, a LLM propõe por contexto; sem pista, a voz fica sem nome.
 4. **Revisão.** O usuário confirma as vozes de baixa confiança ouvindo um trecho; cada confirmação reforça o perfil.
@@ -46,7 +49,7 @@ Princípios de produto:
 | --- | --- | --- | --- |
 | Casca Tauri | `listener-meet.exe` (`ui/src-tauri/`) | normal | Janela principal do Workspace, overlays WebView2, bandeja, instância única e vigia do serviço (`sidecar_watch.rs`). |
 | Serviço local | `python -m listener --service` (`listener-meet-core.exe`) | normal | Core HTTP JSON + SSE em `127.0.0.1` com token por sessão; captura, aparelhos na thread principal (`DeviceQueue`), áudio em fluxo, chats, exportações e recuperação de queda. Nunca importa `torch`. |
-| Worker pesado | `--worker` | abaixo do normal; ociosa durante uma gravação | Diarização, identificação e transcrição, um job por vez. Dentro do job, com `pipeline.parallel_streams > 1` (F6.20; padrão 1, em série: D-175), vozes (diarizar, casar, vetor do usuário), Whisper do R e Whisper do L correm em faixas paralelas (`pipeline/lanes.py`) que dividem `pipeline.torch_threads`; os segmentos esperam as três. Solto do app (`Platform.spawn_detached`): termina a fila mesmo com o app fechado e sai após 60 s ocioso. |
+| Worker pesado | `--worker` | abaixo do normal; ociosa durante uma gravação | Diarização, identificação e transcrição, um job por vez. Dentro do job, com `pipeline.parallel_streams > 1` (F6.31; padrão 1, em série: D-187), vozes (diarizar, casar, vetor do usuário), Whisper do R e Whisper do L correm em faixas paralelas (`pipeline/lanes.py`) que dividem `pipeline.torch_threads`; os segmentos esperam as três. Solto do app (`Platform.spawn_detached`): termina a fila mesmo com o app fechado e sai após 60 s ocioso. |
 | Worker leve | `--worker --light` | abaixo do normal | Jobs `llm` e `index`, sem `torch`. Pode rodar durante a gravação. Fica até 10 min ocioso. |
 | Tela | `--screen` | abaixo do normal (rebaixa-se ao nascer) | F5.27: grava o monitor escolhido. Filho do app (`Platform.spawn_child`, pipes binários, sem janela), preso à tela da gravação: linhas JSON nos dois sentidos, e o fim do stdin fecha o último pedaço e o encerra. Papel WORKER: anexa só o arquivo da tela, em escrita, sem criar. |
 | Preparo local | `--prepare-rag` | abaixo do normal | F5.1 (D-157): baixa o modelo `e5-small` (ONNX) da busca local em filho isolado com progresso em linhas JSON. |
@@ -56,10 +59,11 @@ Regras dos processos:
   worker faz o claim atômico (`embed_range` na faixa rápida do pesado), bate o heartbeat numa thread própria com vigia
   de progresso de `300 s` no pesado (F6.19) e grava um artefato por janela. O Workspace recebe o andamento da fila por
   SSE (`QueueWatcher`, `queue.progress`, `queue.changed` e `voices_ready` pós-`match`).
-- **Lease da gravação.** Enquanto há gravação, o worker pesado pausa. Ele confere a lease, a pausa manual e o
+- **Lease da gravação.** Na gravação, o worker pesado passa à prioridade ociosa. A pausa é opcional (D-164).
+  Ele confere a lease, a pausa manual e o
   cancelamento dentro da janela (`in_window_checkpoint`, chamado pelo gancho do pyannote a cada lote, pelo gerador do
   Whisper a cada segmento e em fatias cooperativas pelo transcritor de áudio via LLM) e cai para a classe ociosa
-  enquanto a lease vale (F5.18, F6.19). Com faixas (F6.20), durante a lease só a primeira faixa viva (V, R, L) calcula e
+  enquanto a lease vale (F5.18, F6.19). Com faixas (F6.31), durante a lease só a primeira faixa viva (V, R, L) calcula e
   as outras esperam sem marcar pausa; a pausa manual e `pause_on_record` param todas; falha ou cancelamento numa faixa
   param as irmãs no gancho seguinte, e a coluna `step` só mostra a transcrição depois dos clusters gravados.
 - **Worker leve.** Em modo contínuo (`light_pool.py`, F6.19), despacha em paralelo jobs `llm` de reuniões distintas

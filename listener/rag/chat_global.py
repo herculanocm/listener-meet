@@ -44,6 +44,7 @@ from .search import SearchHit, embed_query, search
 if TYPE_CHECKING:
     from ..pipeline.review import TranscriptRow
     from ..store import Store
+    from .index import EmbedderStatus
 
 log = get_logger("rag.chat")
 
@@ -204,15 +205,15 @@ class Retrieved:
 
 
 def retrieve(store: Store, text: str, filters: SearchFilters | None = None, alias_of: Callable[[int], str] | None = None, *,
-             should_stop: Callable[[], bool] | None = None) -> Retrieved:
+             should_stop: Callable[[], bool] | None = None, status: EmbedderStatus | None = None) -> Retrieved:
     """F5.10 (D5): a busca por sentido do chat global, extraída: o vetor da consulta (`should_stop` cancela a rede presa), a
     busca híbrida com os filtros e os tetos das Configurações e os trechos enviados (`build_excerpts`; sem `alias_of`, R1,
     R2... na ordem de relevância, o do chat global)."""
     from ..config.defaults import SPECS
 
     t0 = time.perf_counter()
-    qv = embed_query(store, text, should_stop=should_stop)
-    found = search(store, text, filters, query_vector=qv, k=int(store.get(SPECS["rag.top_k"])),
+    qv = embed_query(store, text, should_stop=should_stop, status=status)
+    found = search(store, text, filters, query_vector=qv, status=status, k=int(store.get(SPECS["rag.top_k"])),
                    per_meeting=int(store.get(SPECS["rag.max_per_meeting"])), snippets=False)
     blocks, targets = build_excerpts(store, found.hits, alias_of)
     return Retrieved(blocks, targets, found.hits, found.hybrid, found.reason, qv.cost_usd, _ms(t0))

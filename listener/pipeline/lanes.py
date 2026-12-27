@@ -1,4 +1,4 @@
-"""F6.20: faixas paralelas do job pesado (spec `specs/features/F6.20-faixas-paralelas-no-job-pesado.md`, D-174).
+"""F6.31: faixas paralelas do job pesado (spec `specs/features/F6.31-faixas-paralelas-no-job-pesado.md`, D-186).
 
 `plan_lanes` divide `pipeline.torch_threads` entre a faixa de vozes (V: diarização, embeddings e casamento, no torch) e os
 trabalhadores do Whisper (R e L, no CTranslate2), conforme `pipeline.parallel_streams`; `1` é o job em série de antes.
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 log = get_logger("pipeline.lanes")
 
 VOICES, LANE_R, LANE_L, LANE_T = "V", "R", "L", "T"      # T: R e depois L numa faixa só (transcritor pela LLM)
-MAX_STREAMS = 3                                          # o padrão (1, D-175) mora em `config/defaults.py`
+MAX_STREAMS = 3                                          # o padrão (1, D-187) mora em `config/defaults.py`
 
 
 class LaneAbortedError(Exception):

@@ -11,7 +11,7 @@ recente (`--no-quiet-check` desliga). O banco real nunca é escrito; o token do 
   python scripts/probe_perf.py sqlite   [--n 60000] [--repeat 5]                                                 M-09
   python scripts/probe_perf.py tls                                                                               M-10
   python scripts/probe_perf.py lean     --meeting ID [--minutes 1] [--runs 1]                                    PF-04 (paridade)
-  python scripts/probe_perf.py concurrency --meeting ID [--offset-min 10] [--variants serie12,thr444,thr444k0,proc444]  F6.20
+  python scripts/probe_perf.py concurrency --meeting ID [--offset-min 10] [--variants serie12,thr444,thr444k0,proc444]  F6.31
 
 Opções comuns: `--out PASTA` (um JSON por rodada, `<sonda>-<data-hora>.json`; padrão `%LOCALAPPDATA%/listener-meet/perf-out`,
 criada se faltar), `--runs N` (3; `diar` e `weights` 1), `--minutes M` (corte do áudio, 5; `echo` 0 = a reunião
@@ -88,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_common(sub.add_parser("tls", help="M-10: aperto de mão TLS com contexto novo, partilhado e com retomada de sessão"), "tls")
     add_common(sub.add_parser("lean", help="PF-04: a mesma janela pelo pyannote original e pela LeanDiarization (paridade e segundos)"),
                "lean", runs=1, minutes=1.0)
-    p = sub.add_parser("concurrency", help="F6.20: wall de diarização + Whisper R + Whisper L em série, em threads e em processos")
+    p = sub.add_parser("concurrency", help="F6.31: wall de diarização + Whisper R + Whisper L em série, em threads e em processos")
     add_common(p, "concurrency")
     p.add_argument("--offset-min", type=float, default=10.0, help="início do trecho na reunião, em minutos (padrão 10)")
     p.add_argument("--variants", default="serie12,thr444,thr444k0,proc444", help="variantes (m_concurrency.parse_variant)")

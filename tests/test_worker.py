@@ -139,7 +139,7 @@ def test_models_helpers_without_network(tmp_path, monkeypatch):
     assert "sem rede" in str(models.classify_error(OSError("Max retries exceeded"), "r"))
     assert "offline" in str(models.classify_error(RuntimeError("OfflineModeIsEnabled"), "r"))
     assert models.classify_error(ValueError("outra coisa")) is None
-    assert models.deps_key(cfg) == ("small", False, 3, 1, str(tmp_path / "m"), "", "whisper", "", "")   # 1: parallel_streams (F6.20)
+    assert models.deps_key(cfg) == ("small", False, 3, 1, str(tmp_path / "m"), "", "whisper", "", "")   # 1: parallel_streams (F6.31)
     assert models.deps_key(cfg, "hf_a") != models.deps_key(cfg, "hf_b") and "hf_a" not in str(models.deps_key(cfg, "hf_a"))   # R2-13
     deps = models.real_deps(cfg, "hf_x")
     assert deps.name == "real" and not deps.prepared

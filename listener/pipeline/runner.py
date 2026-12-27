@@ -5,7 +5,7 @@ transcrever R -> transcrever L -> segmentos. Cada janela vira um artefato logo d
 pulados (perda máxima: uma janela). Entre janelas e dentro delas (`window_hook`, PF-01): heartbeat, vigia de progresso (F6.19),
 cancelamento cooperativo e lease da gravação, com a pausa fora do `wall_s`. Nunca há transação em volta de computação. As etapas de
 áudio, alinhamento e transporte de decisões moram em `runner_reprocess.py` (F6.19: `<= 400` L).
-F6.20: com `pipeline.parallel_streams > 1`, vozes (diarizar, casar, vetor do usuário), Whisper do R e Whisper do L rodam em
+F6.31: com `pipeline.parallel_streams > 1`, vozes (diarizar, casar, vetor do usuário), Whisper do R e Whisper do L rodam em
 faixas paralelas (`pipeline/lanes.py`) e os segmentos esperam as três; com `1`, a ordem acima, em série.
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ RTF_SEEDS: dict[str, float] = {JobStep.DIARIZE: 0.8, JobStep.EMBED: 0.05, JobSte
 EMA_ALPHA = 0.3
 PROMPT_WORDS_FIXED = 110          # ~150 tokens: sobra espaço para o contexto da janela anterior (o Whisper guarda 224)
 PROMPT_WORDS_CONTEXT = 60
-LANES_KEY = "lanes"               # F6.20: o plano das faixas no `timings_json` (não é etapa)
+LANES_KEY = "lanes"               # F6.31: o plano das faixas no `timings_json` (não é etapa)
 __all__ = [
     "EMBED_L_ARTIFACT", "HOOK_EVERY_TURNS", "STITCH_ARTIFACT", "TRANSPORT_MIN_COS", "USER_CLUSTER",
     "JobCancelledError", "JobRunner", "StepTiming", "build_prompt", "update_rtf",
@@ -98,7 +98,7 @@ class JobRunner(_RunnerStepsMixin, BaseJobRunner):
         self.language: str | None = None                 # código do Whisper deste job (A-01)
         self.target_language = target_language(job)      # A-05: a troca de idioma pedida na reunião aberta
         self._on_llm_enqueued = on_llm_enqueued          # F5.28: lança o worker leve antes do `sync_text`
-        self._plan: LanePlan | None = None               # F6.20: as faixas do job (None = em série)
+        self._plan: LanePlan | None = None               # F6.31: as faixas do job (None = em série)
 
     @property
     @override
@@ -208,7 +208,7 @@ class JobRunner(_RunnerStepsMixin, BaseJobRunner):
 
     def _run_lanes(self, plan: LanePlan, channels: list[str]) -> tuple[dict[str, tuple[tuple[Turn, ...], dict[str, int],
                                                                                         list[ClusterRow]]], dict[str, list[Any]]]:
-        """F6.20: as faixas do plano em threads próprias; sem diarização, as marcas de V saem antes, na thread do job."""
+        """F6.31: as faixas do plano em threads próprias; sem diarização, as marcas de V saem antes, na thread do job."""
         self._plan = plan
         order = lane_order(plan, diarization=self.deps.diarization)
         if not self.deps.diarization:
@@ -232,7 +232,7 @@ class JobRunner(_RunnerStepsMixin, BaseJobRunner):
         return out.get(VOICES, {}), {"R": r, "L": l_}
 
     def _warm(self, order: tuple[str, ...]) -> None:
-        """F6.20: carrega os modelos na thread do job antes das faixas (torch e CTranslate2 sem import concorrente)."""
+        """F6.31: carrega os modelos na thread do job antes das faixas (torch e CTranslate2 sem import concorrente)."""
         adapters = [self.deps.diarizer(), self.deps.embedder()] if VOICES in order else []
         for adapter in [*adapters, self.deps.transcriber()]:
             load = getattr(adapter, "_load", None)
@@ -344,7 +344,7 @@ class JobRunner(_RunnerStepsMixin, BaseJobRunner):
         if channel != "L" or self.meeting.get("is_in_room") or not self.config.echo_gate:
             return None
         self._timing(step)
-        with self._lock:                                         # F6.20: V (embeddings) e L (Whisper) ao mesmo tempo
+        with self._lock:                                         # F6.31: V (embeddings) e L (Whisper) ao mesmo tempo
             stats = self._echo_stats.setdefault(str(step), EchoStats())
         return EchoGate(self.store, self.meeting_id, corr_min=self.config.echo_corr_min, silence_rms=self.config.silence_rms, stats=stats)
 

@@ -112,7 +112,7 @@ class JobConfig:
     max_refs: int = MAX_REFS
     models_dir: str = ""
     torch_threads: int = 4
-    parallel_streams: int = 1             # F6.20: faixas paralelas do job pesado (1 = em série, o padrão: D-175)
+    parallel_streams: int = 1             # F6.31: faixas paralelas do job pesado (1 = em série, o padrão: D-187)
     diar_window_s: int = 1200             # R2-15: 3 emendas por hora; a janela corrente termina em ~16 min a 0,8x
     whisper_window_s: int = 600
     pause_on_record: bool = False

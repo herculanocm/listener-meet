@@ -1,27 +1,16 @@
-# Roadmap — o que vem pela frente
+# Roadmap do Listener Meet
 
-Quando ler: ao planejar a próxima entrega. O que já foi entregue está no `CHANGELOG.md`, e o contrato de cada feature,
-em `features/`. O estado de cada item está no `backlog.md`. Esforço em dias de foco é [chute]. Tamanho-alvo: 3 KB.
+Quando ler: ao planejar uma entrega. Tamanho-alvo: 4 KB. Estado em [backlog.md](backlog.md).
+Histórico em [CHANGELOG.md](../CHANGELOG.md), incluindo a migração para React e Tauri e a retirada do ao vivo.
 
-## Entregue
-F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (100 % Tauri v2 + React + serviço local após Lote W3, `D-155`) e
-F6.1 a F6.7 estão implementadas (versão `0.27.0`; legenda ao vivo, resumo parcial e sugestões ao vivo removidos por
-decisão do dono em `D-157`). Até a F5.15, os gates foram dados por cumpridos pelo uso real do app no Windows, sem os
-números (D-090). Da F5.16 em diante, o aceite de cada spec é conferido no uso, e o que falta está em "Verificar no
-Windows", no backlog.
+## Validação no Windows
 
-## Próximas entregas
-| Fase | Entrega | Gate, medido em uso real | Esforço |
-| --- | --- | --- | --- |
-| Pacote 0.27.0 e verificação na máquina alvo | limpar `.venv` sem PySide6, rodar `cargo test` + `tauri_probe.py`, testar `--prepare-rag`, gerar pacote `--zip` após OK do dono e validar `--probe` + uso real (`backlog.md`) | `probe` (`pyside6_in_build: false`) e uso real | 1 d |
-| F7 Linux e macOS | adaptadores em `listener/platform/linux/` e `macos/` e empacotamento por sistema (CP15) | G7: testes de plataforma simulada nos 3 sistemas; 1 reunião real cada | sem estimativa |
+Conferir no Windows 11 os fluxos aprovados em D-174, incluindo a prévia da F6.29 na casca Tauri.
+Os critérios estão no Aceite de cada spec e as verificações pendentes no [backlog](backlog.md).
+Aplicar a divisão gradual de módulos grandes ao tocar a área. Para o pacote do Windows, seguir o [roteiro](features/F6-playbook-windows.md) com OK do dono.
 
-## Ideias avaliadas, sem spec
-- Saúde da captura: a morte da thread de trabalho marcar a reunião e avisar na ilha (hoje é dívida).
-- Batida de coração entre a casca e o serviço, para o serviço que trava sem sair. Só se o G6 mostrar o caso.
-- Refazer a sugestão das vozes pendentes também nas reuniões antigas quando uma pessoa ganha uma referência nova, e
-  apontar a referência de voz que parece confirmação errada, sem apagar nada. Só se o uso mostrar gente conhecida
-  caindo em pendente ou com o nome errado.
-- Tradução da interface: os textos são fixos em pt-BR; no Workspace, um dicionário próprio, sem dependência (CP15).
-- Correção da deriva de relógio entre os canais: hoje só é medida; vira spec se uma reunião mostrar mais de 100 ms por
-  hora no `--check` (P22).
+## Futuro
+
+- [F7](features/F7-linux-macos.md) adiada por decisão do dono. Sem desenvolvimento para Linux ou macOS nesta frente.
+- Monitorar travamento do serviço sem queda se o uso real mostrar o caso.
+- Avaliar tradução da interface e correção de deriva se passar de 100 ms por hora no diagnóstico (P22).

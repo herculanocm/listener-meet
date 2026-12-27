@@ -1,4 +1,4 @@
-"""F6.20 lote 0 `concurrency`: o wall até três cargas do job pesado terminarem num trecho real de reunião: a diarização do R
+"""F6.31 lote 0 `concurrency`: o wall até três cargas do job pesado terminarem num trecho real de reunião: a diarização do R
 (`PyannoteDiarizer.diarize`), o Whisper do R e o Whisper do L (`FasterWhisperTranscriber.transcribe`, como o runner).
 
 Variantes (`--variants`, intercaladas):

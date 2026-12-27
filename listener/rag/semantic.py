@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, cast
 from ..log import get_logger
 from ..model import PIPELINE_JOB_KINDS, JobStatus, SummaryKind, SummaryStatus
 from ..pipeline.voices import numbering, speaker_of
+from ..store import minutes_review
 from ..store.meetings import effective_title
 from ..store.segments import role_of
 from .sandbox import MemoryRss, Sandbox
@@ -39,6 +40,7 @@ log = get_logger("rag.semantic")
 CACHE_TTL_S = 600.0
 WEEKDAYS = ("segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo")
 DAY = 3                                  # posição do `dia` na linha de `_reunioes`
+HAS_SPEECH = 13                          # posição de `tem_falas` na linha de `_reunioes`
 SERIES_ID = 15                           # posição de `serie_id` na linha de `_reunioes` (F6.11)
 
 
@@ -49,6 +51,7 @@ def _stamp(col: str) -> str:
 
 TABLES: tuple[str, ...] = (
     "CREATE TEMP TABLE _agora(hoje TEXT, hora TEXT, dia_semana TEXT, fuso TEXT, filtrado INTEGER NOT NULL)",
+    "CREATE TEMP TABLE _omitidos(summary_id INTEGER PRIMARY KEY)",
     "CREATE TEMP TABLE _series(serie_id INTEGER PRIMARY KEY, nome TEXT, descricao TEXT)",
     ("CREATE TEMP TABLE _reunioes(reuniao_id INTEGER PRIMARY KEY, job_id INTEGER, titulo TEXT, dia TEXT, hora TEXT, mes TEXT, "
      "dia_semana TEXT, duracao_min REAL, estado TEXT, plataforma TEXT, presencial INTEGER, idioma TEXT, participantes_previstos TEXT, "
@@ -61,6 +64,7 @@ TABLES: tuple[str, ...] = (
      "fala_min REAL, primeira_fala TEXT)"),
 )
 INSERTS: tuple[tuple[str, str], ...] = (
+    ("hidden", "INSERT INTO temp._omitidos VALUES (?)"),
     ("series", "INSERT INTO temp._series VALUES (?, ?, ?)"),
     ("meetings", "INSERT INTO temp._reunioes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
     ("speakers", "INSERT INTO temp._falantes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
@@ -87,7 +91,8 @@ VIEWS: dict[str, str] = {
               f"a.owner_person_id AS dono_pessoa_id, NULLIF(a.due, '') AS prazo, a.status AS estado, {_stamp('a.t_ms')} AS inicio, "
               "a.t_ms AS inicio_ms, a.segment_id AS fala_id FROM temp._reunioes r JOIN main.action_items a ON a.meeting_id = r.reuniao_id "
               "JOIN main.summaries s ON s.id = a.summary_id AND s.status = 'atual' AND s.kind = 'minutes' "
-              "LEFT JOIN temp._pessoas p ON p.pessoa_id = a.owner_person_id WHERE a.status IS NOT 'superada'"),
+              "LEFT JOIN temp._pessoas p ON p.pessoa_id = a.owner_person_id WHERE a.status IS NOT 'superada' "
+              "AND s.id NOT IN (SELECT summary_id FROM temp._omitidos)"),
     "ata_itens": (f"SELECT c.meeting_id AS reuniao_id, c.kind AS tipo, c.text AS texto, {_stamp('c.t_start_ms')} AS inicio, "  # noqa: S608
                   "c.t_start_ms AS inicio_ms FROM temp._reunioes r JOIN main.rag_chunks c ON c.meeting_id = r.reuniao_id "
                   "WHERE c.kind IN ('ata', 'decisao', 'destaque', 'pendencia', 'proximo_passo')"),
@@ -95,7 +100,8 @@ VIEWS: dict[str, str] = {
                 "WHEN 'pre_summary' THEN 'pre_resumo' ELSE 'parcial' END AS tipo, "
                 "COALESCE(NULLIF(s.text_edited, ''), s.text_llm) AS texto, s.language AS idioma "
                 "FROM temp._reunioes r JOIN main.summaries s ON s.meeting_id = r.reuniao_id "
-                "WHERE s.status = 'atual' AND s.kind IN ('minutes', 'executive', 'pre_summary', 'partial')"),
+                "WHERE s.status = 'atual' AND s.kind IN ('minutes', 'executive', 'pre_summary', 'partial') "
+                "AND (s.kind = 'minutes' OR s.id NOT IN (SELECT summary_id FROM temp._omitidos))"),
     "trechos": (f"SELECT c.id AS trecho_id, c.meeting_id AS reuniao_id, c.kind AS tipo, {_stamp('c.t_start_ms')} AS inicio, "  # noqa: S608
                 "c.t_start_ms AS inicio_ms, c.speakers AS falantes, c.text AS texto, f.rag_fts AS busca, f.rank AS relevancia "
                 "FROM main.rag_fts f JOIN main.rag_chunks c ON c.id = f.rowid JOIN temp._reunioes r ON r.reuniao_id = c.meeting_id"),
@@ -121,6 +127,7 @@ class Layer:
     people: tuple[tuple[Any, ...], ...]            # `_pessoas`: todas (os filtros são de reunião)
     built_ms: float
     series: tuple[tuple[Any, ...], ...] = ()       # `_series`: todas (F6.11)
+    hidden: tuple[tuple[int, int], ...] = ()      # F6.21. Só IDs, sem expor revisions às consultas.
 
     def visible(self, filters: SearchFilters | None) -> frozenset[int]:
         """As reuniões dos filtros: período pelo dia local, pessoa entre quem falou e série (F6.11)."""
@@ -218,6 +225,27 @@ def _participation(rows: Iterable[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
     return [(*key, n, round(ms / 60000, 1), stamp(first)) for key, (first, n, ms) in acc.items()]
 
 
+def _hidden(store: Store) -> tuple[tuple[int, int], ...]:
+    # Revisões e IDs de origem ficam no serviço. A sandbox recebe só os IDs a omitir.
+    candidates = store._q(
+        "SELECT DISTINCT m.meeting_id FROM summaries m WHERE m.kind=? AND m.status=? AND (m.text_edited IS NOT NULL OR "
+        "m.id IN (SELECT entity_id FROM revisions WHERE entity='summary' AND field='minutes_items') OR "
+        "m.id IN (SELECT a.summary_id FROM action_items a JOIN revisions r ON a.id=r.entity_id "
+        "WHERE r.entity='action_item' AND r.field IN ('text','owner_text','due')) OR "
+        "EXISTS (SELECT 1 FROM summaries d WHERE d.meeting_id=m.meeting_id AND d.status=m.status AND d.id<m.id))",
+        (SummaryKind.MINUTES, SummaryStatus.CURRENT))
+    hidden = []
+    for (mid,) in candidates:
+        rows = store.summaries.current_all(mid)
+        if not (minutes := rows.get(SummaryKind.MINUTES)):
+            continue
+        if minutes.get("pending_review"):
+            hidden.append((mid, minutes["id"]))
+        hidden.extend((mid, row["id"]) for kind in (SummaryKind.EXECUTIVE, SummaryKind.PRE_SUMMARY)
+                      if (row := rows.get(kind)) and minutes_review.outdated(row, minutes))
+    return tuple(hidden)
+
+
 def build(store: Store, should_stop: Callable[[], bool] | None = None, fp: tuple[Any, ...] | None = None) -> Layer:
     """Monta a camada de todas as reuniões (uma leitura de `speakers()` e do job vigente por reunião, o resto numa consulta);
     `should_stop()` verdadeiro entre duas reuniões levanta `BuildStopped`."""
@@ -246,9 +274,10 @@ def build(store: Store, should_stop: Callable[[], bool] | None = None, fp: tuple
         meetings.append(_meeting_row(m, job, bool(spoken), mid in minutes, series_names))
         speakers += [r[:9] for r in rows]
         participation += _participation(rows)
+    hidden = _hidden(store)
     took = round((time.perf_counter() - t0) * 1000, 1)
     log.info("camada semântica montada: %d reunião(ões), %d falante(s), em %.1f ms", len(meetings), len(speakers), took)
-    return Layer(fp, tuple(meetings), tuple(speakers), tuple(participation), _people_rows(people.values()), took, series_rows)
+    return Layer(fp, tuple(meetings), tuple(speakers), tuple(participation), _people_rows(people.values()), took, series_rows, hidden)
 
 
 def _people_rows(people: Iterable[Mapping[str, Any]]) -> tuple[tuple[Any, ...], ...]:
@@ -296,7 +325,8 @@ def now_row(now: datetime, filtered: bool) -> tuple[Any, ...]:
 
 def fill(layer: Layer, visible: frozenset[int], now: datetime, filtered: bool) -> Callable[[sqlite3.Connection], None]:
     """O que a sandbox roda na transação de abertura: as TEMP só com as reuniões visíveis e as visões por cima."""
-    rows = {"series": list(layer.series), "meetings": [m for m in layer.meetings if m[0] in visible],
+    rows = {"hidden": [(sid,) for mid, sid in layer.hidden if mid in visible],
+            "series": list(layer.series), "meetings": [m for m in layer.meetings if m[0] in visible],
             "speakers": [s for s in layer.speakers if s[0] in visible],
             "participation": [p for p in layer.participation if p[0] in visible], "people": list(layer.people)}
 

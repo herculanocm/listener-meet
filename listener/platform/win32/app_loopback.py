@@ -37,6 +37,18 @@ def new_targets(current: Iterable[int], root: int, session_pids: Iterable[int], 
     return [p for p in processes.loopback_targets(root, set(session_pids) | known, procs) if p not in known]
 
 
+def _require_process_audio(tap: Any) -> None:
+    """D-176. O proc-tap 1.1.1 resolve o modo real na criação do objeto nativo, antes de start()."""
+    try:
+        isolated = tap._backend._native.is_process_specific()
+    except Exception as exc:
+        tap.close()
+        raise RuntimeError("não foi possível confirmar a captura por processo") from exc
+    if not isolated:
+        tap.close()
+        raise RuntimeError("a captura por processo abriu o sistema inteiro")
+
+
 class _ProcessLife:
     """F5.9 (item 1, D-070): a prova de vida de um tap pelo handle do seu processo (`OpenProcess(SYNCHRONIZE)`), aberto na
     abertura e solto no `close`; sem handle (o Windows recusou), só o fim da thread do tap conta como morte, porque ela
@@ -298,6 +310,7 @@ class Win32AppLoopback:
                 handler(pcm, frames)
 
         tap = ProcessAudioCapture(pid, on_data=cb)
+        _require_process_audio(tap)
         fmt: dict[str, Any] = {"sample_rate": 48000, "channels": 2, "sample_format": "float32"}
         try:
             fmt = dict(tap.get_format())

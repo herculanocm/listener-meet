@@ -6,7 +6,7 @@ F5.18 (PF-01, PF-02): `in_window_checkpoint()` é o checkpoint de dentro da jane
 gerador do Whisper e pelos laços do embedder (`WindowHook`): o cancelamento em toda chamada, a lease e a pausa manual a cada
 `lease_poll_s`; os dois checkpoints devolvem os segundos em pausa, que o runner tira do `wall_s` da etapa. A thread do
 heartbeat segue a lease com a prioridade do processo (`set_priority`): ociosa durante a gravação, abaixo do normal fora dela.
-F6.20: com `_lanes` (`pipeline/lanes.py`), progresso, espera, vigia e aborto passam pelas faixas; `timings` fica sob trava."""
+F6.31: com `_lanes` (`pipeline/lanes.py`), progresso, espera, vigia e aborto passam pelas faixas; `timings` fica sob trava."""
 from __future__ import annotations
 
 import asyncio
@@ -86,8 +86,8 @@ class BaseJobRunner:
         self.on_stall = on_stall
         self._last_activity_at = time.monotonic()
         self._stalled = False
-        self._tl = threading.local()                     # F6.20: a última leitura da lease dentro da janela, por thread (faixa)
-        self._lock = threading.RLock()                   # F6.20: `timings` partilhado entre as faixas
+        self._tl = threading.local()                     # F6.31: a última leitura da lease dentro da janela, por thread (faixa)
+        self._lock = threading.RLock()                   # F6.31: `timings` partilhado entre as faixas
         self._lanes: LaneState | None = None
         self._idle = False                               # a prioridade está na classe ociosa (só a thread do heartbeat a muda)
         self.timings: dict[str, StepTiming] = {}

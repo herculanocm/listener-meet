@@ -1,5 +1,5 @@
 import React from "react";
-import type { ActionItemRow, CostsSnapshot, PersonItem, QueueSnapshot, UnknownVoiceGroup } from "../../src/api/types";
+import type { ActionItemRow, ActionRadar, CostsSnapshot, PersonItem, QueueSnapshot, UnknownVoiceGroup } from "../../src/api/types";
 import { clearResourceCache } from "../../src/lib/useResource";
 import { ActionsPage } from "../../src/pages/ActionsPage";
 import { ActivityPage } from "../../src/pages/ActivityPage";
@@ -41,7 +41,15 @@ function makeFixtures() {
     { id: 1, meeting_id: 1, meeting_title: "Alinhamento semanal", text: "Revisar orçamento", owner_person_id: 1, owner: "Você", due: isoDaysOffset(-9), overdue: true, t_ms: 12000, status: "aberta" },
     { id: 2, meeting_id: 1, meeting_title: "Alinhamento semanal", text: "Enviar pauta", owner_person_id: 2, owner: "Ana Silva", due: isoDaysOffset(5), overdue: false, t_ms: 24000, status: "aberta" },
   ];
-  return { people, queue, costs, unknown, actions };
+  const radar: ActionRadar = {
+    counts: { all: 2, mine: 1, others: 1, waiting: 0, unassigned: 0, decisions: 0, overdue: 1, repeated: 0, renegotiated: 0, proposals: 0 },
+    groups: actions.map((a) => ({
+      meetings: 1, tags: a.overdue ? ["mine", "overdue"] : ["others"],
+      origins: [{ ...a, meeting_title: a.meeting_title!, started_at: isoDaysOffset(-10), key: `actions:${a.id}`,
+        is_me: a.owner_person_id === 1, proposals: [], series_name: null, version: "1" }],
+    })),
+  };
+  return { people, queue, costs, unknown, radar };
 }
 
 function installBenchMocks(fx: ReturnType<typeof makeFixtures>) {
@@ -57,7 +65,7 @@ function installBenchMocks(fx: ReturnType<typeof makeFixtures>) {
     if (url.includes("/api/costs")) { counts.costs += 1; return json(fx.costs); }
     if (url.includes("/api/people/unknown")) { counts.unknown += 1; return json({ groups: fx.unknown }); }
     if (url.includes("/api/people")) { counts.people += 1; return json({ people: fx.people }); }
-    if (url.includes("/api/actions")) { counts.actions += 1; return json({ actions: fx.actions, total: 2, overdue_count: 1 }); }
+    if (url.includes("/api/actions/radar")) { counts.actions += 1; return json(fx.radar); }
     return json({});
   };
   window.setInterval = ((...args: Parameters<typeof window.setInterval>) => {

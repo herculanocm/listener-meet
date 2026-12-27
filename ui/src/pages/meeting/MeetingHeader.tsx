@@ -178,6 +178,7 @@ function TitleBlock({
 // Cabeçalho responsivo da reunião com dirty guard no título e empilhamento < 760 px (F6.3, 1F.1, U-209, U-215, F6.11)
 export function MeetingHeader(props: {
   meetingId: number; detail: MeetingDetail; series?: SeriesItem[]; isCompact: boolean; reviewOpen: boolean; toast: string;
+  onReviewMinutes: () => void; editing: boolean;
   onBack: () => void; onToggleReview: () => void; onOpenReview: () => void; onFlash: (msg: string) => void;
   onSaveTitle: (nextTitle: string) => Promise<boolean>; onSaveSeries?: (sid: number | null) => void;
   onSaveLanguage?: (lang: string) => void;
@@ -205,7 +206,8 @@ export function MeetingHeader(props: {
             <Users className="h-4 w-4" /> {props.reviewOpen ? "Ocultar revisão" : "Revisar vozes"}
           </Button>
         )}
-        <MeetingExportMenu meetingId={props.meetingId} onOpenReview={props.onOpenReview} onFlash={props.onFlash} />
+        <MeetingExportMenu key={props.meetingId} meetingId={props.meetingId} onReviewMinutes={props.onReviewMinutes}
+          editing={props.editing} onOpenReview={props.onOpenReview} onFlash={props.onFlash} />
         <Button
           size="icon" variant="ghost" title="Abrir em nova janela"
           onClick={() => {

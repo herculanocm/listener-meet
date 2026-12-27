@@ -22,6 +22,10 @@ function selectIslandState(s: RecordingState): IslandViewState {
     active: s.active,
     paused: Boolean(s.paused),
     muted: Boolean(s.muted),
+    retry_unmute: Boolean(s.retry_unmute),
+    capture_failed: Boolean(s.capture_failed),
+    capture_warning: s.capture_warning || "",
+    mute_warning: s.mute_warning || "",
     markers: s.markers || 0,
     screen_state: s.screen_state || "",
     screen_label: s.screen_label || "",
@@ -39,6 +43,8 @@ function selectIslandState(s: RecordingState): IslandViewState {
 function sameIslandState(a: IslandViewState, b: IslandViewState): boolean {
   return (
     a.state === b.state && a.active === b.active && a.paused === b.paused && a.muted === b.muted &&
+    a.capture_failed === b.capture_failed && a.capture_warning === b.capture_warning &&
+    a.retry_unmute === b.retry_unmute && a.mute_warning === b.mute_warning &&
     a.markers === b.markers && a.screen_state === b.screen_state && a.screen_label === b.screen_label &&
     a.screen_monitor === b.screen_monitor && a.mic_device_id === b.mic_device_id && a.mic_label === b.mic_label &&
     a.source_kind === b.source_kind && a.source_pid === b.source_pid && a.output_id === b.output_id &&
@@ -63,7 +69,7 @@ function IslandHeader({ rec, clockRef, screenActive }: {
 }) {
   const screenWarn = rec.screen_state === "lost" || rec.screen_state === "failing";
   const dotClass = rec.paused ? "bg-[var(--status-paused)]" : rec.active ? "bg-[var(--status-recording)]" : "bg-[var(--status-done)]";
-  const statusLabel = rec.state === "saving" ? "salvando…" : rec.paused ? "pausado" : rec.active ? "gravando" : "pronto";
+  const statusLabel = rec.state === "saving" ? "salvando…" : rec.capture_failed ? "interrompida" : rec.paused ? "pausado" : rec.active ? "gravando" : "pronto";
 
   return (
     <div data-tauri-drag-region className="flex cursor-grab items-center justify-between gap-2 active:cursor-grabbing">
@@ -135,8 +141,8 @@ function IslandControls({ rec, panel, screenActive, onTogglePanel, onRunAction }
       <button type="button" title="Marcador rápido" onClick={() => onTogglePanel("mark")} className={`${ICON_BTN_CLS} ${panel === "mark" ? ACTIVE_CLS : IDLE_CLS}`}>
         <Flag className="h-4 w-4" />
       </button>
-      <button type="button" title={rec.muted ? "Desmutar microfone" : "Mudo global"} className={`${ICON_BTN_CLS} ${mutedCls}`}
-        onClick={() => onRunAction(rec.muted ? "desmutar o microfone" : "silenciar o microfone", async () => { await api.post("/api/recording/mute"); })}>
+      <button type="button" title={rec.retry_unmute ? "Tentar reativar o microfone" : rec.muted ? "Desmutar microfone" : "Mudo global"} className={`${ICON_BTN_CLS} ${mutedCls}`}
+        onClick={() => onRunAction(rec.muted || rec.retry_unmute ? "desmutar o microfone" : "silenciar o microfone", async () => { await api.post("/api/recording/mute"); })}>
         {rec.muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
       </button>
       <button type="button" title="Dispositivos de áudio" onClick={() => onTogglePanel("devices")} className={`${ICON_BTN_CLS} ${panel === "devices" ? ACTIVE_CLS : IDLE_CLS}`}>
@@ -369,6 +375,8 @@ export function RecordingIslandOverlay() {
         <IslandMeters micBarRef={micBarRef} meetBarRef={meetBarRef} muted={rec.muted} />
         <IslandControls rec={rec} panel={panel} screenActive={screenActive} onTogglePanel={togglePanel} onRunAction={act.runAction} />
         <IslandActionError error={act.actionError} onDismiss={act.clearError} />
+        {rec.capture_warning && <p role="alert" className="mt-2 text-xs text-[var(--danger-text)]">{rec.capture_warning}</p>}
+        {rec.mute_warning && <p role="alert" className="mt-2 text-xs text-[var(--danger-text)]">{rec.mute_warning}</p>}
         <IslandDeviceAlert lostChannels={rec.lost_channels} />
         <IslandSubPanel
           panel={panel} rec={rec} devices={devices} screenActive={screenActive}

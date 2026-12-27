@@ -160,7 +160,7 @@ def real_deps(config: JobConfig, token: str, store: Any = None) -> PipelineDeps:
     apply_environment(config)
     from .lanes import plan_lanes
 
-    plan = plan_lanes(config, diarization=bool(token))      # F6.20: as threads de cada motor no job em faixas
+    plan = plan_lanes(config, diarization=bool(token))      # F6.31: as threads de cada motor no job em faixas
 
     def transcriber() -> Any:
         if config.transcriber == "llm":
@@ -186,7 +186,7 @@ def real_deps(config: JobConfig, token: str, store: Any = None) -> PipelineDeps:
 def deps_key(config: JobConfig, token: str = "", llm: tuple[str, str] = ("", "")) -> tuple[str, bool, int, int, str, str, str, str, str]:
     """Muda -> o worker reconstrói as dependências (modelo escolhido vale para o próximo job, CP8; token novo colado nas
     Configurações vale para a próxima tentativa, R2-13). O token entra por hash: nunca em log. F3: inclui o transcritor e,
-    no modo `llm`, o provedor e o modelo rápido (F3A-20). F6.20: as faixas mudam as threads de cada motor."""
+    no modo `llm`, o provedor e o modelo rápido (F3A-20). F6.31: as faixas mudam as threads de cada motor."""
     import hashlib
 
     digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:12] if token else ""

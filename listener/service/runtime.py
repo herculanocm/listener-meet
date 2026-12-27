@@ -6,12 +6,13 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..log import get_logger
 from ..model import AppState
 from . import devices_api, media_storage, queue_ops, recording_setup
+from .backup import BackupController
 from .call_controller import CallController
 from .device_liveness import DeviceLivenessLoop, DeviceLivenessTracker, IdleDeviceWatcher
 from .device_queue import ACTION_TIMEOUT_S, READ_TIMEOUT_S, DeviceQueue
@@ -20,6 +21,7 @@ from .export_controller import ExportController
 from .hotkeys_controller import HotkeysController
 from .media_storage import compute_waveform, pcm_to_wav_bytes
 from .models_controller import PREPARE_INTERRUPTED, ModelsController
+from .recording_mute import RecordingMute
 from .screen_controller import ScreenController, session_t0
 
 if TYPE_CHECKING:
@@ -46,6 +48,8 @@ class ActiveSession:
     screen_monitor: str | None
     goal: str = ""
     mic_label: str = ""
+    mute: RecordingMute = field(init=False)
+    failure_reported: bool = False
 
 
 class ServiceRuntime:
@@ -67,6 +71,7 @@ class ServiceRuntime:
             platform, self.bus, is_recording=lambda: self.state != AppState.IDLE, runner=self._run_idle_device_step,
         )
         self._lock = threading.RLock()
+        self.backup = BackupController(self)
         self._state = AppState.IDLE
         self._session: ActiveSession | None = None
         self._tick_stop = threading.Event()
@@ -82,17 +87,6 @@ class ServiceRuntime:
     def is_first_run(self) -> bool:
         return self.store.get_me() is None
 
-    @staticmethod
-    def _rec_fields(sess: ActiveSession) -> dict[str, Any]:
-        rec = sess.recorder
-        return {
-            "meeting_id": sess.meeting_id, "elapsed_s": round(rec.elapsed(), 2),
-            "levels": {k: round(float(v), 4) for k, v in rec.levels().items()},
-            "health": {k: str(v) for k, v in rec.health().items()},
-            "lost_channels": sorted(rec.snapshot.lost),
-            "paused": bool(rec.paused), "muted": bool(rec.muted), "markers": int(rec.markers),
-        }
-
     def active_session(self) -> ActiveSession:
         with self._lock:
             if self._session is None or self._state == AppState.SAVING:
@@ -105,12 +99,19 @@ class ServiceRuntime:
         self.queue_watcher.start()
         self.idle_devices.start()
 
-    def sync_system_mute(self, muted: bool) -> None:
+    def sync_system_mute(self, muted: bool | None, token: tuple[RecordingMute, int] | None = None, *, skip: bool = False) -> None:
         with self._lock:
             sess = self._session
-            if sess is None or self._state == AppState.SAVING or bool(muted) == sess.recorder.muted:
+            if sess is None:
                 return
-            sess.recorder.set_muted(bool(muted), source="dispositivo")
+            if token and (token[0] is not sess.mute or token[1] != sess.mute.generation):
+                return
+            if skip or self._state == AppState.SAVING:
+                if muted is False:
+                    sess.mute.owned = False
+                return
+            if not sess.mute.observe(sess.recorder, muted):
+                return
         self.bus.publish("recording.state", self.recording_snapshot())
 
     def set_session_screen_monitor(self, key: str | None) -> None:
@@ -141,8 +142,8 @@ class ServiceRuntime:
         if sess is None:
             return {"state": str(st), "active": False, "lost_channels": [], "last_summary": last}
         return {
-            "state": str(st), "active": True, **self._rec_fields(sess),
-            "title": sess.title, "source_label": sess.recorder.source.label,
+            "state": str(st), "active": True, **recording_setup.rec_fields(sess),
+            "title": sess.title,
             **recording_setup.device_snapshot_fields(sess.recorder, sess.mic_label),
             "goal": sess.goal,
             **self.screen.snapshot(),
@@ -159,12 +160,6 @@ class ServiceRuntime:
         return devices_api.find_mic(self, device_id, allow_follow_none=allow_follow_none)
 
     # ---------------------------------------------------------------- gravação
-    def _build_record_config(self, payload: dict[str, Any]) -> tuple[AudioDevice | None, Any, str, str | None, Any]:
-        return recording_setup.build_record_config(self, payload)
-
-    def _create_session_meeting(self, payload: dict[str, Any], src: Any, lang: str, title: str | None) -> int:
-        return recording_setup.create_session_meeting(self, payload, src, lang, title)
-
     def _run_device_step(self, fn: Callable[[], Any]) -> Any:
         return self.device_queue.call(fn, timeout_s=ACTION_TIMEOUT_S, label="vida dos canais")
 
@@ -178,13 +173,14 @@ class ServiceRuntime:
         from ..capture.recorder import Recorder
 
         with self._lock:
+            if self.backup.busy:
+                raise ValueError("Aguarde ou cancele o backup antes de gravar.")
             if self._state != AppState.IDLE:
                 raise ValueError("já existe uma gravação em andamento")
             if self.models.is_running:
                 self.models.cancel_prepare(PREPARE_INTERRUPTED)
-            mic, src, lang, title, cfg = self._build_record_config(payload)
-            mid = self._create_session_meeting(payload, src, lang, title)
-            self.platform.mic_mute().set_device(mic)
+            _mic, src, lang, title, cfg = recording_setup.build_record_config(self, payload)
+            mid = recording_setup.create_session_meeting(self, payload, src, lang, title)
             self.platform.keep_awake(True)
             try:
                 rec = Recorder(self.platform, self.store, mid, cfg, clock=getattr(self.platform, "clock", None))
@@ -201,6 +197,8 @@ class ServiceRuntime:
                 goal=str(payload.get("goal") or "").strip(),
                 mic_label=devices_api.resolve_mic_label(self, rec),
             )
+            self._session.mute = RecordingMute(self.platform.mic_mute())
+            self._session.mute.bind(rec)
             self._state, self._last_summary = AppState.RECORDING, None
             t0 = session_t0(rec)
             self.screen.attach_meeting(mid, t0)
@@ -242,10 +240,9 @@ class ServiceRuntime:
             sess = self._session
             if sess is None or self._state == AppState.SAVING:
                 raise ValueError("nenhuma gravação ativa")
-            new_muted = not sess.recorder.muted
-            with suppress(Exception):
-                self.platform.mic_mute().set(new_muted)
-            sess.recorder.set_muted(new_muted)
+            sess.mute.toggle(sess.recorder)
+            if sess.mute.warning:
+                self.bus.publish("toast", {"kind": "error", "text": sess.mute.warning})
         snap = self.recording_snapshot()
         self.bus.publish("recording.state", snap)
         return snap
@@ -272,11 +269,14 @@ class ServiceRuntime:
         self._stop_tick_loop()
         self.screen.stop()
         stats = sess.recorder.stop()
+        if stats["capture_failed"] and not sess.failure_reported:
+            self.bus.publish("toast", {"kind": "error", "text": "A captura de áudio foi interrompida."})
         self.screen.wait_closed()
-        self._release_controls(sess.recorder)
+        self._release_controls(sess.mute)
         job_id = queue_ops.enqueue_processing(self, sess.meeting_id, launch=False)
         summary = {"meeting_id": sess.meeting_id, "title": sess.title, "duration_ms": int(sess.recorder.elapsed() * 1000),
                    "markers": int(sess.recorder.markers), "job_id": job_id, "warnings": list(stats.get("warnings") or []),
+                   "capture_failed": stats["capture_failed"],
                    "has_llm_key": self.store.providers.active_with_key("llm") is not None}
         with self._lock:
             self._session = None
@@ -301,7 +301,7 @@ class ServiceRuntime:
         self._stop_tick_loop()
         self.screen.cancel()
         sess.recorder.cancel()
-        self._release_controls(sess.recorder)
+        self._release_controls(sess.mute)
         with self._lock:
             self._session = None
             self._state = AppState.IDLE
@@ -312,11 +312,9 @@ class ServiceRuntime:
         log.info("serviço: gravação %s descartada", sess.meeting_id)
         return {"cancelled": True, "meeting_id": sess.meeting_id}
 
-    def _release_controls(self, rec: Recorder) -> None:
+    def _release_controls(self, mute: RecordingMute) -> None:
         self.hotkeys.stop_mute_poller()
-        if rec.muted:
-            with suppress(Exception):
-                self.platform.mic_mute().set(False)
+        mute.release()
         # No Windows, SetThreadExecutionState é por thread: desliga na mesma thread que ligou (device_queue).
         def _clear_awake() -> None:
             with suppress(Exception):
@@ -343,10 +341,13 @@ class ServiceRuntime:
         while not self._tick_stop.wait(TICK_INTERVAL_S):
             with self._lock:
                 sess = self._session
-                tick = self._rec_fields(sess) if sess is not None else None
-            if tick is None:
+                tick = recording_setup.rec_fields(sess) if sess is not None else None
+            if tick is None or sess is None:
                 break
             self.bus.publish("recording.tick", tick)
+            if tick["capture_failed"] and not sess.failure_reported:
+                sess.failure_reported = True
+                self.bus.publish("toast", {"kind": "error", "text": tick["capture_warning"]})
             if time.monotonic() - lease_at >= 60.0:
                 self._write_lease()
                 lease_at = time.monotonic()
@@ -374,10 +375,8 @@ class ServiceRuntime:
     def storage_stats(self) -> dict[str, Any]:
         return media_storage.storage_stats(self.store)
 
-    def create_backup(self, target_dir: str | None = None) -> dict[str, Any]:
-        return media_storage.create_backup(self.store, target_dir)
-
     def shutdown(self) -> None:
+        self.backup.shutdown()
         self.idle_devices.stop()
         self.device_liveness.stop()
         self._stop_tick_loop()

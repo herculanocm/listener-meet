@@ -60,6 +60,7 @@ def identify(req: Request) -> dict[str, Any]:
 def minutes(req: Request) -> dict[str, Any]:
     text = _user_text(req)
     lines = _lines(req)
+    changes: dict[str, Any] = {"series_changes": []} if "series_changes" in ((req.json_schema or {}).get("required") or ()) else {}
     need_resolved = "resolved_actions" in ((req.json_schema or {}).get("required") or ())
     if "Notas do bloco " in text:                                  # redução: junta as notas dos blocos
         merged: dict[str, Any] = {"context": "", "decisions": [], "actions": [], "highlights": [], "open_points": [], "next_steps": []}
@@ -75,6 +76,7 @@ def minutes(req: Request) -> dict[str, Any]:
                 merged[key] += list(note.get(key) or [])
             if need_resolved:
                 merged["resolved_actions"] += list(note.get("resolved_actions") or [])
+        merged.update(changes)
         return merged
     title = _after(text, "Título: ").split("\n", 1)[0].strip() or "a reunião"
     first = lines[0] if lines else None
@@ -101,6 +103,7 @@ def minutes(req: Request) -> dict[str, Any]:
     }
     if need_resolved:
         out["resolved_actions"] = []
+    out.update(changes)
     return out
 
 

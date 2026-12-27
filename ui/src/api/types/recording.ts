@@ -6,6 +6,7 @@ export interface RecordingSummary {
   markers: number;
   job_id: number | null;
   warnings: string[];
+  capture_failed?: boolean;
   has_llm_key?: boolean;
 }
 
@@ -42,6 +43,12 @@ export interface RecordingState {
   lost_channels?: string[];
   paused?: boolean;
   muted?: boolean;
+  capture_failed?: boolean;
+  capture_warning?: string;
+  processed_ms?: Record<string, number>;
+  persisted_ms?: Record<string, number>;
+  mute_warning?: string;
+  retry_unmute?: boolean;
   markers?: number;
   mic_device_id?: string;
   mic_open_id?: string;

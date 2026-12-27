@@ -203,7 +203,7 @@ def test_minutes_and_title_prompts_stay_byte_identical_when_optional_fields_empt
     lines = (Line(1, 0, "Ana", "Aprovamos o orçamento."),)
     people = (Person(1, "Ana", "CFO"),)
 
-    assert prompts.minutes.PROMPT_VERSION == "2.2" and prompts.title.PROMPT_VERSION == "2.1"
+    assert prompts.minutes.PROMPT_VERSION == "2.3" and prompts.title.PROMPT_VERSION == "2.1"
 
     base_min = prompts.minutes.build(MinutesCtx(m, lines, people))
     empty_min = prompts.minutes.build(MinutesCtx(m, lines, people, memo=None, discarded_actions=()))

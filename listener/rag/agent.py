@@ -35,7 +35,7 @@ from ..model import ChatRole, LlmCallStatus
 from ..store.llm_calls import LlmCallInsert
 from ..store.rag import SearchFilters
 from . import agent_results as ar
-from . import citations, dictionary, semantic, trace
+from . import citations, coverage, dictionary, semantic, trace
 from .agent_results import AgentAnswer, Guards, describe, now_text
 from .chat_global import _history, retrieve, thread_title
 from .citations import SentLine, Target
@@ -78,6 +78,7 @@ class _Run:
         self.stop: str | None = None
         self.error: str | None = None
         self.t0, self.started = clock(), time.perf_counter()
+        self.scope: coverage.Scope | None = None
         self.box: Sandbox | None = None
         self.session = chat_task.LlmSession(lambda: chat_task.build_provider(self.store, self.cfg.provider_id)[0])
         self.halt = threading.Event()
@@ -117,9 +118,9 @@ class _Run:
     def loop(self) -> None:
         while self.stop is None:
             self.stop = self._guard()
-            if self.stop is not None:
-                break
-            decision = self._ask()
+            decision = self._ask() if self.stop is None else None
+            if not self.rounds and self.stop not in ("cancelada", "erro"):
+                self.scope = coverage.capture(self.store, self.layer, self.filters)
             if decision is None:
                 break
             if decision.answer:
@@ -233,7 +234,8 @@ class _Run:
         res = box.run(q.sql, q.params, max_rows=self.guards.max_rows, timeout_s=self.guards.timeout_s, should_stop=self.stopped)
         self.seen.queries[q.key] = ref
         for mid, lines in ar.targets(res).items():
-            self.targets.setdefault(mid, set()).update(lines)
+            if self.scope is not None and mid in self.scope.visible:
+                self.targets.setdefault(mid, set()).update(lines)
         log.debug("perguntar à base: consulta %s com %d linha(s) em %.1f ms%s", ref, res.total, res.ms,
                   f" (erro: {res.error})" if res.error else "")
         return ar.query_item(ref, q, res, cap, self.seen.tables)
@@ -244,10 +246,12 @@ class _Run:
             return ar.search_skipped(ref, s, ar.TIME_UP)
         if cap < ar.MIN_QUERY_CHARS:
             return ar.search_skipped(ref, s, ar.NOT_RUN)
-        base = self.filters or SearchFilters()
-        filters = SearchFilters(base.person_ids, base.date_from, base.date_to, s.meeting_ids or base.meeting_ids,
-                                base.exclude_meeting_ids, base.series_id)
-        got = retrieve(self.store, s.text, filters, lambda mid: f"R{mid}", should_stop=self.stopped)
+        if self.scope is None:
+            return ar.search_skipped(ref, s, ar.NO_BASE)
+        filters = self.scope.narrow(self.filters, s.meeting_ids)
+        if filters is None:
+            return ar.search_skipped(ref, s, "nenhuma reunião no recorte")
+        got = retrieve(self.store, s.text, filters, lambda mid: f"R{mid}", should_stop=self.stopped, status=self.scope.embedder)
         if got.vector_cost_usd is not None:
             self.spent += got.vector_cost_usd
         for target in got.targets.values():
@@ -331,6 +335,8 @@ class _Run:
             call_id = self._insert(LlmTask.RAG_ANSWER, req.model, None, None, t1, None, "stream")
         rendered, cites = citations.rewrite(text, targets)
         steps = self.steps()
+        if self.scope is not None:
+            self.scope.record(steps, cites)
         message_id = self.store.chat.add(None, ChatRole.ASSISTANT, text, self.cfg.provider_id, comp.model if comp else req.model, cites,
                                          steps["custo_usd"], thread_id=thread_id, trace=steps)
         return self._summary(AgentAnswer(text, rendered, tuple(cites), steps["custo_usd"], thread_id, message_id, question_id, call_id,

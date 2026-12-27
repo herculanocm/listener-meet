@@ -34,7 +34,7 @@ class FasterWhisperTranscriber:
         self.model_dir = Path(model_dir)
         self.model_name = model_name
         self.cpu_threads = max(1, int(cpu_threads))
-        self.num_workers = max(1, int(num_workers))      # F6.20: R e L transcritos ao mesmo tempo (um trabalhador por faixa)
+        self.num_workers = max(1, int(num_workers))      # F6.31: R e L transcritos ao mesmo tempo (um trabalhador por faixa)
         self._load_lock = threading.Lock()
         self.hq = hq
         self.compute_type = compute_type
@@ -49,7 +49,7 @@ class FasterWhisperTranscriber:
     def _load(self) -> Any:
         if self._model is not None:
             return self._model
-        with self._load_lock:                            # F6.20: as duas faixas do Whisper não carregam o modelo duas vezes
+        with self._load_lock:                            # F6.31: as duas faixas do Whisper não carregam o modelo duas vezes
             if self._model is None:
                 self._model = self._create()
         return self._model
@@ -143,7 +143,7 @@ class FasterWhisperTranscriber:
         try:
             import whisperx
 
-            with self._load_lock:                        # F6.20: R e L em faixas não carregam o wav2vec2 duas vezes
+            with self._load_lock:                        # F6.31: R e L em faixas não carregam o wav2vec2 duas vezes
                 if language not in self._align:
                     local = self.model_dir.parent / ALIGN_MODELS[language].rsplit("/", 1)[-1]
                     kw = {"model_name": str(local)} if local.exists() else {}

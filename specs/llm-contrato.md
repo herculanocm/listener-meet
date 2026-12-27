@@ -80,11 +80,17 @@ famílias antigas, o `budget_tokens`.
   reunião (`padrao`, `one_on_one`, `tecnica`, `cliente`, `entrevista`, editáveis em `minutes_template.<id>`) entram como
   bloco de foco (`_template_block`) no passe único e no modo hierárquico, compondo com `minutes.memo`; modelos
   não-padrão (ou customizados) anexam `+tpl:<id>` (`+u<hash>` se editado) em `prompt_version` e gravam
-  `data_json["_template"]` (o modelo `padrao` sem customização mantém `minutes/2.2` byte a byte).
+  `data_json["_template"]`. Na F6.24, `minutes/2.3` acrescenta ao esquema final, apenas com candidatos,
+  `series_changes: [{candidate_id, kind, current_index, segment_id}]`. O índice começa em 0 em `decisions`
+  para `decision` e em `actions` para `owner` ou `due`. O ID temporário do candidato começa em 1.
+  O passe direto ou a redução recebe até 8 itens de 3 reuniões anteriores da série em até 4.000 caracteres
+  de dados, incluindo trechos das falas. O projeto valida as duas origens e grava as propostas em revisões.
 - `minutes_memo` (F6.2, classe rápida, `minutes_memo/1.0`): `{memo}` (até 600 caracteres sobre preferências de estilo,
   estrutura e tom das atas, ações e títulos, a partir de edições humanas recentes).
-- `executive` (texto até 1500 caracteres) e `pre_summary` (até 600) recebem a ata validada, não a transcrição; `title`
-  (até 80) recebe o pré-resumo. Ordem: minutes → executive, pre_summary, title em paralelo.
+- `executive` (texto até 1500 caracteres) e `pre_summary` (até 600) recebem a ata validada. A F6.21 usa
+  `ata_editada` e, depois da revisão, `itens_confirmados`. Se apenas uma ação mudou, o contexto substitui
+  as ações geradas pelas vigentes. A escrita confere a versão de origem. O texto dos prompts permanece
+  igual. `title` (até 80) recebe o pré-resumo.
 - `revise`: `{"revisions": [{"segment_id", "text"}]}` restrito aos ids do bloco (60 segmentos, 5 de contexto antes e
   depois); o mapa `{"<segment_id>": texto}` não cabe no subconjunto estrito (chaves dinâmicas) [fato, implementação].
 - `glossary`: `{terms: [str] (≤ 40), people: [{name, person_id | null}]}`.
@@ -95,6 +101,8 @@ famílias antigas, o `budget_tokens`.
   prompt só é exercitado pelos testes): trechos de até `rag.top_k` por reunião com apelido (`[R1] título — data —
   participantes`, linhas `#segment_id [mm:ss] Nome — Cargo: texto` dos segmentos vigentes); a resposta cita `[R1 12:03]`
   e o projeto liga à reunião e à linha enviada mais próxima (≤ 5 s); o histórico volta ao prompt sem apelidos.
+- Em Perguntar à base (F6.26), o modelo de vetores da pergunta vale para todas as rodadas. A cobertura
+  é calculada localmente e gravada no traço. Não requer chamada de IA ou vetor adicional.
 - Imagem: `ImagePart(data, mime, width, height, label)` em `Message.images`; a capacidade `IMAGE_IN` vem da tabela de
   modelos (preservada nos adaptadores Gemini, OpenAI e Claude), verificada no modelo forte por
   `jobconfig.image_capable(store, model_class=ModelClass.STRONG)` (1 consulta SQL; padrão `FAST` preservado). Na F6.9,
@@ -103,11 +111,17 @@ famílias antigas, o `budget_tokens`.
   rodando em `asyncio.to_thread` com `store.close_thread()` (`D-058`) e preservando `minutes/2.2` byte a byte sem
   imagens. A estimativa conta `2.400` tokens por imagem (`IMAGE_TOKENS_EST`); o pedido guardado leva apenas
   `img.describe()`, nunca os bytes (`CP9`).
+- F6.29 (D-185). A prévia local usa o seletor da F6.9. Para pedidos com `screen_selection`, enviar apenas
+  os capítulos revisados, uma vez por quadro entre os blocos da ata. A versão inclui os modelos e o conteúdo
+  visual. Conferir a versão no serviço e no worker, sem enviar imagens em caso de divergência. A prévia não
+  cria chamadas. Só atualizar o memorando de estilo após sucesso da ata.
 - Embeddings (F5): `embed` passa pela retentativa e pelo timeout do `RetryingProvider`; o índice normaliza sempre (a
   OpenAI não normaliza); documentos com `task=document` em lotes de 64, consulta com `task=query`; `rag_embed` em
   `llm_calls` por lote.
 
 ## Evidência verificável
+Na ata, `valid_segment_ids` aceita somente IDs inteiros presentes na transcrição da reunião. A revisão
+local da F6.27 confere a origem no processamento vigente. Um aceite manual não cria uma referência.
 Toda decisão, ação, destaque e sugestão de identidade carrega `segment_ids` ou `{segment_id, quote}`; o projeto confere
 que o segmento existe na reunião e que a citação está contida no texto dele (casefold, sem pontuação); evidência
 inválida é descartada e a confiança multiplicada por 0,5; sem citação textual (nem descartada) e com áudio da 2ª opinião

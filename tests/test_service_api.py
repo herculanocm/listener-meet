@@ -210,7 +210,14 @@ def test_settings_prompts_presets_queue_and_storage(svc: tuple[ServiceServer, Se
     assert code == 200 and st["main_bytes"] > 0 and st["schema_version"] >= 12
 
     code, bk = _req(server, "POST", "/api/storage/backup", {})
-    assert code == 200 and len(bk["files"]) >= 1
+    assert code == 400 and "caminho completo" in bk["error"]
+    code, bk = _req(server, "POST", "/api/storage/backup", {"target_dir": str(store.base_dir.parent / "copia")})
+    assert code == 200 and bk["status"] == "running"
+    deadline = time.monotonic() + 5
+    while bk["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.02)
+        code, bk = _req(server, "GET", "/api/storage/backup")
+    assert code == 200 and bk["status"] == "done" and len(bk["files"]) >= 1
 
 
 def test_recording_lifecycle_and_event_bus(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
@@ -454,3 +461,16 @@ def test_service_modules_never_import_qt_torch_or_top_level_sdks() -> None:
             blocked = banned if path.name in eager_allowed else (banned | lazy_boot_only)
             offenders += [f"{path.name}: {m}" for m in mods if m in blocked]
     assert offenders == []
+
+
+def test_teams_scheduled_title_and_current_guests_are_kept_after_stop(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:
+    server, _, store = svc
+    title = "Planejamento — 26/12/2026 14:30"
+    code, started = _req(server, "POST", "/api/recording/start", {
+        "title": title, "source_kind": "app", "source_pid": 4242, "source_exe": "ms-teams.exe", "expected_people_ids": [42],
+    })
+    assert code == 200 and started["title"] == title
+    code, stopped = _req(server, "POST", "/api/recording/stop")
+    assert code == 200 and stopped["title"] == title
+    meeting = store.get_meeting(started["meeting_id"])
+    assert meeting and meeting["title"] == title and json.loads(meeting["expected_people_json"]) == [42]

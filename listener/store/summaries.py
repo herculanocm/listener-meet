@@ -17,6 +17,10 @@ def _rev(core: Core, entity: str, entity_id: int, field: str, before: Any, after
 
 class SummaryRow(TypedDict, total=False):
     id: int
+    action_revision: int
+    revision: int
+    pending_review: bool
+    source_version: str
     meeting_id: int
     kind: str
     t_until_ms: int | None
@@ -72,18 +76,39 @@ class SummariesRepo:
         self.core.execute("UPDATE action_items SET status = ? WHERE summary_id = ? AND status != ?",
                           (ActionStatus.SUPERSEDED, summary_id, ActionStatus.SUPERSEDED))
 
+    def _with_revision(self, row: SummaryRow) -> SummaryRow:
+        if row["kind"] == SummaryKind.MINUTES:
+            rev = self.core.q(
+                "SELECT MAX(CASE WHEN field='text_edited' THEN id END), MAX(CASE WHEN field='minutes_items' THEN id END) "
+                "FROM revisions WHERE entity='summary' AND entity_id=?", (row["id"],))[0]
+            text_id, reviewed = int(rev[0] or 0), int(rev[1] or 0)
+            row["revision"] = max(text_id, reviewed) or (-1 if row.get("text_edited") else 0)
+            row["action_revision"] = int(self.core.q(
+                "SELECT MAX(id) FROM revisions WHERE entity='action_item' AND field IN ('text','owner_text','due') "
+                "AND entity_id IN (SELECT id FROM action_items WHERE summary_id=?)", (row["id"],))[0][0] or 0)
+            row["pending_review"] = bool(row.get("text_edited")) and (not reviewed or text_id > reviewed)
+        else:
+            refs = self.core.q("SELECT after FROM revisions WHERE entity='summary' AND entity_id=? AND field='minutes_source' "
+                               "ORDER BY id DESC LIMIT 1", (row["id"],))
+            row["source_version"] = str(refs[0][0]) if refs else ""
+        return row
+
     def current(self, meeting_id: int, kind: SummaryKind | str) -> SummaryRow | None:
-        rows = self.core.q("SELECT * FROM summaries WHERE meeting_id = ? AND kind = ? AND status = ? ORDER BY id DESC LIMIT 1",
-                           (meeting_id, str(kind), SummaryStatus.CURRENT))
-        return cast(SummaryRow, dict(rows[0])) if rows else None
+        with self.core.snapshot():
+            rows = self.core.q("SELECT * FROM summaries WHERE meeting_id = ? AND kind = ? AND status = ? ORDER BY id DESC LIMIT 1",
+                               (meeting_id, str(kind), SummaryStatus.CURRENT))
+            return self._with_revision(cast(SummaryRow, dict(rows[0]))) if rows else None
 
     def current_all(self, meeting_id: int) -> dict[str, SummaryRow]:
-        rows = self.core.q("SELECT * FROM summaries WHERE meeting_id = ? AND status = ? ORDER BY id", (meeting_id, SummaryStatus.CURRENT))
-        return {str(r["kind"]): cast(SummaryRow, dict(r)) for r in rows}
+        with self.core.snapshot():
+            rows = self.core.q("SELECT * FROM summaries WHERE meeting_id = ? AND status = ? ORDER BY id",
+                               (meeting_id, SummaryStatus.CURRENT))
+            return {str(r["kind"]): self._with_revision(cast(SummaryRow, dict(r))) for r in rows}
 
     def get(self, summary_id: int) -> SummaryRow | None:
-        rows = self.core.q("SELECT * FROM summaries WHERE id = ?", (summary_id,))
-        return cast(SummaryRow, dict(rows[0])) if rows else None
+        with self.core.snapshot():
+            rows = self.core.q("SELECT * FROM summaries WHERE id = ?", (summary_id,))
+            return self._with_revision(cast(SummaryRow, dict(rows[0]))) if rows else None
 
     def list_for_meeting(self, meeting_id: int) -> list[SummaryRow]:
         return [cast(SummaryRow, dict(r)) for r in self.core.q("SELECT * FROM summaries WHERE meeting_id = ? ORDER BY id", (meeting_id,))]

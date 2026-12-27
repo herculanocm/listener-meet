@@ -3,8 +3,51 @@
 Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão e apague o que foi concluído.
 Tamanho-alvo: 12 KB.
 
-## Estado (2026-12-15)
-- Versão 0.40.0, esquema do banco v16. F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
+## Estado (2026-12-27)
+- Versão 0.50.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
+  [F6.22](features/F6.22-backup-verificavel.md), [F6.23](features/F6.23-memoria-de-projetos.md),
+  [F6.24](features/F6.24-contradicoes.md), [F6.25](features/F6.25-radar-de-compromissos.md),
+  [F6.26](features/F6.26-cobertura-da-busca.md), [F6.27](features/F6.27-revisao-da-ata.md),
+  [F6.28](features/F6.28-produtividade.md), [F6.29](features/F6.29-previa-de-envio.md)
+  (D-174, D-177 a D-185, U-245 a U-253) e [F6.31](features/F6.31-faixas-paralelas-no-job-pesado.md)
+  (D-186 a D-188): faixas paralelas no job pesado como opção, com o padrão em série.
+- Em 27/12, após integrar a F6.31, no Windows 11: suíte completa com 1.669 aprovados, 9 pulados e 1 falha.
+  A falha (`test_win32_devices.py::test_the_app_loopback_handle_follows_the_process_handle_and_the_composite_answers_for_the_root`)
+  já ocorre no `origin/main`: o `Tap` falso do teste não tem `_backend`, que `_require_process_audio` (D-176) lê.
+- Em 27/12, a suíte com simuladores teve 1.573 aprovados, 83 pulados e 3 falhas. Corrigida a importação
+  de Pillow na prévia, o teste de inicialização e os 12 da F6.29 passaram. As 2 falhas de processos reais
+  (`test_is_pid_alive_detects_running_and_exited_subprocess` e
+  `test_real_service_subprocess_exits_immediately_when_parent_already_dead`) já ocorriam na 0.48.0 neste Linux.
+  Ruff, mypy nos dois modos, TypeScript, build da interface e sondas f69, f610 e f629 passaram.
+  A rodada final de regressão com API, capítulos, geração e prévia passou nos 48 testes.
+- F6.29. Em 8 quadros sintéticos, o provedor simulado recebeu exatamente os 5 JPEGs autorizados nos modos
+  direto e hierárquico, com e sem adiamento. Mudanças de mídia, conteúdo, limite e modelo resultaram em
+  0 chamadas, mesmo com memorando de estilo pendente. No Chrome, a sonda confirmou a estimativa variável,
+  cancelamento sem pedido, recusa após troca do modelo e veto no cartão pós-gravação do Workspace.
+  O POST desatualizado chegou ao serviço. Os pedidos válidos foram interceptados na sonda.
+- F6.28. Totais conferidos contra SQL com 2 séries, 2 modelos, 1 chamada sem preço e 0 chamadas novas.
+  Conjunto vazio e reprocessamento sem duplicação. Datas impossíveis ficaram fora da média de resolução.
+  No Chrome com SQLite temporário e 5 reuniões, o painel cancelou 3 leituras com respostas atrasadas
+  e abriu a origem correta. A fila fez 0 consultas por evento de progresso.
+- F6.27. Conferidos os 5 alertas, a voz incerta na segunda fala de uma ação e a correção do prazo
+  relativo no Markdown após reprocessar. No Chrome, mediana de 98,5 ms entre acionar Exportar e iniciar
+  o download simulado em 10 atas. Zero escritas extras durante a exportação e ao cancelar a edição e
+  a exportação. A confirmação manual foi testada separadamente. Reprodução simulada.
+- F6.26. Com 2 séries, 3 reuniões no recorte e 1 fora, o teste contou 2 transcritas, 2 com texto
+  indexado, 1 com vetores, 1 na fila e 1 citada. Reindexar e reabrir preservou a medida e o custo.
+  No Chrome, 3 modos e histórico antigo em 2 abas. Abrir os detalhes fez 0 requisições POST.
+  A repetição explícita do SQL respeitou os filtros originais.
+- F6.25. Em 2 séries e 3 reuniões, 12 origens sem duplicação. O teste de vínculo manteve 12 origens em
+  11 grupos. Na sonda separada com 2 janelas do Chrome, alterar o prazo e confirmar uma conclusão deixou
+  11 itens em aberto. A reabertura preservou prazo, conclusão e espera. A navegação chegou a 15 segundos
+  com reprodução simulada. O filtro de período passou após a correção da virada do dia em UTC.
+- F6.24. Em 10 pares rotulados com respostas simuladas, 6 confirmações, 2 rejeições e 2 omissões
+  esperadas por falta de diferença ou evidência. Duas origens por sugestão, 0 alterações automáticas.
+  No Chrome, 2 janelas sincronizadas, 3 respostas e 2 endereços de áudio conferidos com reprodução simulada.
+- Sonda f623 no Chrome com 5 pares em abas independentes. Em 10 reuniões simuladas, 0 omissões de prazo e
+  origem. Medianas da navegação automatizada por par, com a série já escolhida, de 175 ms ao abrir o cartão
+  e 930 ms ao abrir diretamente as duas reuniões. A medição exclui leitura humana e reprodução física.
+- F1 a F3, F5 a F5.16, F5.18, F5.19, F5.25 a F5.28, F6 (Workspace moderno em
   React/Tailwind + serviço local Python `listener/service/` + casca Tauri v2 `ui/src-tauri/` + sonda
   `scripts/tauri_probe.py` em `0.21.0`, `D-126`, `D-127`; Lote W3 de remoção completa de `listener/ui/` e `PySide6`
   fechado em `0.26.0`, `D-155`; otimização de build em `D-156`), F6.1 (`0.19.0`, parte pré/pós-reunião), F6.2
@@ -27,17 +70,15 @@ Tamanho-alvo: 12 KB.
   [F6.15-acoes-em-massa-e-exclusao-reunioes.md](features/F6.15-acoes-em-massa-e-exclusao-reunioes.md)), F6.16 (`0.36.0`,
   `D-169`, [F6.16-otimizacao-build-windows.md](features/F6.16-otimizacao-build-windows.md)), F6.17 (`0.37.0`, `D-170`,
   `U-233`, [F6.17-titulo-janela-teams.md](features/F6.17-titulo-janela-teams.md)), F6.18 (`0.38.0`, `D-171`, `U-234` a
-  `U-236`, [F6.18-contatos-e-agenda-m365.md](features/F6.18-contatos-e-agenda-m365.md)), F6.19 (`0.39.0`, `D-173`,
-  `U-237` a `U-241`, [F6.19-filas-paralelas-e-estados.md](features/F6.19-filas-paralelas-e-estados.md)) e F6.20
-  (`0.40.0`, `D-174`, `D-175`, faixas como opção com padrão em série,
-  [F6.20-faixas-paralelas-no-job-pesado.md](features/F6.20-faixas-paralelas-no-job-pesado.md)) implementadas
+  `U-236`, [F6.18-contatos-e-agenda-m365.md](features/F6.18-contatos-e-agenda-m365.md)) e F6.19 (`0.39.0`, `D-173`,
+  `U-237` a `U-241`, [F6.19-filas-paralelas-e-estados.md](features/F6.19-filas-paralelas-e-estados.md)) implementadas
   (`CHANGELOG.md`).
   Legenda ao vivo, resumo parcial ao vivo e sugestões ao vivo do que falar foram removidos por decisão do dono na
   `0.27.0` (`D-157`), preservando o esquema SQLite (`CP3`); F7 é futuro.
 - O código é a referência (D-109): documento que diverge do código é ajustado ao código.
 - Pacote integrado `0.22.2+33991d0` (`listener-meet.exe` Tauri v2 + `listener-meet-core.exe` PyInstaller +
-  `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`). A `origin/main` recebeu
-  tudo até a `0.33.5` (`D-164`, fila paralela em prioridade `IDLE`, bootstrap completo em `gerar-exe.bat` com
+  `build/exe/listener-meet-0.22.2-win64.zip`) gerado no Windows 11 em 2026-12-01 (`D-140`). Histórico de publicação até a versão
+  `0.33.5` (`D-164`, fila paralela em prioridade `IDLE`, bootstrap completo em `gerar-exe.bat` com
   `--locked` e `Cargo.lock` íntegro, atualização automática após confirmar vozes e atribuição/reidentificação direta na transcrição).
 - Papéis desde 2026-12-01 (`D-133`): quem planeja escreve a spec com o `## Briefing de execução` e valida; quem
   executa implementa uma etapa por vez e devolve o prompt de retorno (`specs/README.md`).
@@ -58,19 +99,61 @@ Tamanho-alvo: 12 KB.
    - Após OK explícito do dono, instalar `requirements/build-windows.txt`, gerar `scripts/build_exe.py --zip`, conferir
      `listener-meet-core.exe --probe` (`ok: true`, `pyside6_in_build: false`, `tests_in_build: false`) e validar a
      subida isolada sem `.venv`.
-2. **Próxima fase (`specs/roadmap.md`)**: `F7` (Linux e macOS — adaptadores em `listener/platform/linux/` e `macos/` e
-   empacotamento por sistema, `CP15`), após validar no uso real os itens pendentes em "Verificar no Windows" abaixo.
+2. D-174. Entregas F6.20 a F6.29 implementadas. Priorizar a validação no Windows conforme o
+   [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
 
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
-- **F6.20 (`0.40.0`, `D-174`, `D-175` — faixas paralelas no job pesado, só com `pipeline.parallel_streams > 1`)**:
+- **F6.31 (`0.50.0`, `D-186`, `D-187` — faixas paralelas no job pesado, só com `pipeline.parallel_streams > 1`)**:
   o padrão é `1` (em série). Antes de mudar o padrão, medir as faixas nas condições de produção (worker em prioridade
   abaixo do normal, app aberto) contra o job 489 (`2.035 s` em série), e o primeiro job de um worker recém-aberto com
-  faixas (carga dos modelos e memória de pico). Medidas e motivo na spec e na D-175; os JSON das medidas ficam em
+  faixas (carga dos modelos e memória de pico). Medidas e motivo na spec e na D-187; os JSON das medidas ficam em
   `%LOCALAPPDATA%/listener-meet/perf-out/f620/`. O job 495 (reunião de 63 min)
-  rodou em faixas no banco real antes da D-175 (diarização `1.726 s`, R `3.135 s`, L `311 s`); atravessou fechamentos
+  rodou em faixas no banco real antes da D-187 (diarização `1.726 s`, R `3.135 s`, L `311 s`); atravessou fechamentos
   do app, e o wall dele não serve de medida.
+- **F6.29 (0.49.0)**. No Windows 11 e WebView2, testar a prévia com vídeo longo e cancelar durante
+  a leitura. Conferir miniaturas e custos nas duas janelas. Verificar o veto na sobreposição pós-gravação,
+  reabrir um pedido adiado após mudar o modelo e confirmar a seleção com mídia real. Validar com provedor
+  real apenas com autorização do dono para o envio e o custo.
+- **F6.28 (0.48.0)**. No Windows 11 e WebView2, medir a latência com uma base real antes de otimizar.
+  Trocar filtros e sair do painel durante uma consulta longa. Conferir a interrupção do SQLite ao desconectar,
+  o intervalo local nas viradas de dia, os custos por modelo, as amostras de voz e o acesso às origens.
+- **F6.27 (0.47.0)**. No Windows 11 e WebView2, medir o tempo de revisão humana e as correções
+  necessárias após compartilhar 10 atas reais. Ouvir as falas na saída escolhida, revisar a voz e
+  reprocessar. Validar cancelamento e download de Markdown e Word, conferência com duas janelas,
+  bloqueio do vídeo por voz pendente e opção de exportar sem conferir se a leitura falhar.
+- **F6.26 (0.46.0)**. No Windows 11 e WebView2 com provedor real, conferir SQL, busca por palavras
+  e híbrida em 2 séries. Testar filtros de série e pessoa, citações e uma conversa antiga. Após reindexar,
+  reabrir o app e conferir que Ver dados mantém a medida e não gera cobrança. Repetir SQL e conferir
+  os dados atuais com os filtros da pergunta.
+- **F6.25 (0.45.0)**. No Windows 11 e WebView2, ouvir a fala original e a da proposta em Ações.
+  Testar duas janelas com a rede desligada, editar um prazo, marcar uma espera, confirmar uma conclusão
+  e reiniciar o app. Conferir a contagem global na barra lateral, o dia local e a troca de série.
+- **F6.24 (0.44.0)**. No Windows 11 e WebView2, avaliar a precisão em 10 pares rotulados com provedor
+  real, em atas curtas e longas. Conferir custo, origem de cada sugestão, omissões e rejeições. Ouvir
+  os dois trechos na saída escolhida, iniciar o player principal e testar a interrupção ao gravar.
+  Editar uma ata em outra janela e validar a nova revisão, o briefing e a memória.
+- **F6.23 (0.43.0)**. No WebView2, comparar 10 reuniões reais com e sem o cartão, medir o tempo para
+  localizar prazos e origens e contar omissões. Ouvir as duas falas na saída escolhida e conferir a parada
+  ao iniciar gravação. Editar, reprocessar e trocar de série com lacuna. Investigar a navegação rápida entre
+  reuniões na mesma aba. No Chrome, a sonda inicial excedeu o tempo de espera ao abrir diretamente a sexta
+  reunião nessa sequência. Com uma aba por par, completou os 5 pares.
+- **F6.21 e F6.22 (0.41.0 e 0.42.0)**. Em Windows 11 e WebView2, editar uma decisão, responsável e prazo,
+  provocar conflito em duas janelas, conferir o briefing, pedir um resumo e reabrir a busca.
+  Conferir também a sincronização de título da f67. Fazer backup de uma base de teste com áudio, tela e atas
+  em 2 meses, em pasta nova e em pasta vazia NTFS de outro disco. Conferir leitura, cancelamento durante
+  cópia grande, erro por falta de espaço, arquivo em uso e recusa de OneDrive. Usar pasta nova em volumes sem
+  vínculos físicos. Confirmar a retomada dos eventos após reabrir a tela e a exclusão mútua com a gravação.
+- **F6.20 e F6.30 (0.40.0)**. Rodar a suíte completa no Windows 11, incluindo processos reais e testes do
+  Core Audio. Validar os seguintes casos com o app nativo.
+  - Abrir pelo aviso do Teams 7 minutos após o início marcado, com agenda configurada. Conferir o título ao iniciar,
+    no histórico reaberto e após processar. Repetir com janela no navegador, sem agenda e com 2 eventos simultâneos.
+  - Confirmar mudo externo e do app em 2 microfones, incluindo troca, falha de seleção, pausa, parada e descarte.
+  - Forçar a troca do áudio do app para o sistema e a volta. Confirmar na ilha e no Workspace a retirada do aviso,
+    o isolamento da raiz e dos processos auxiliares no proc-tap e os tempos de áudio processado e salvo.
+  - Usar tela sintética e provedor de teste para conferir que o resumo com geração de ata e telas desmarcadas
+    envia 0 imagens, inclusive na retentativa.
 - **F6.19 (`0.39.0`, `D-173`, `U-237` a `U-241` — filas paralelas, vigia de progresso e transições de estado)**:
   gates automatizados confirmados no Windows 11 (2026-12-14) `[fato]`: revisão independente (`research`) com `0`
   pendências após correções `423f32a`, `ruff check .` 0 (incluindo `C901` nos módulos tocados), `mypy` win/linux 0
@@ -257,13 +340,11 @@ só o Windows confirma.
 Reais e pequenas, aceitas por ora. Corrigir ao mexer na área, ou quando aparecerem no uso.
 
 **Captura e áudio**
-- A morte da thread de trabalho da captura não marca a reunião.
 - A saúde dos canais começa "ok" por até 10 s sem sinal, e o R não avisa antes (D-050).
 - A deriva de relógio entre os canais só é medida (P22).
 - O eco é medido no "Testar 3 s" e depois de trocar o microfone, não de forma contínua.
-- O loopback por processo cai calado no sistema inteiro em caminhos de falha (`is_process_specific()` diz quando) e
-  somaria o sistema inteiro no canal do app sem aviso; o pedido de saída ambíguo (nome repetido no loopback) não fica
-  no handle; a vigia pode pedir a volta ao app de novo a cada mudança de assinatura dos aparelhos.
+- O pedido de saída ambíguo (nome repetido no loopback) não fica no handle. A vigia pode pedir a volta ao app
+  de novo a cada mudança de assinatura dos aparelhos.
 - Um consumidor do desvio de áudio que lança exceção tira o bloco do consumidor seguinte.
 - Dois dispositivos com o mesmo nome caem no índice, com aviso.
 
