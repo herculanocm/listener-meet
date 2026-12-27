@@ -1,18 +1,14 @@
-"""Decodificação WAV, cálculo de waveform, estatísticas de armazenamento e backup do banco (F6, U-010, U-200)."""
+"""Decodificação WAV, cálculo de waveform, estatísticas de armazenamento do banco (F6, U-010, U-200)."""
 from __future__ import annotations
 
 import io
 import math
 import shutil
-import sqlite3
 import wave
 from dataclasses import dataclass
-from datetime import datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..capture.audio import decode_flac, resample
-from ..log import get_logger
 
 if TYPE_CHECKING:
     import numpy as np
@@ -20,7 +16,6 @@ if TYPE_CHECKING:
     from ..store import Store
     from ..store.audio import ChunkMeta
 
-log = get_logger("service.storage")
 
 WAVEFORM_BARS = 160
 WINDOW_SECONDS = 60
@@ -269,49 +264,24 @@ def mix_meeting_audio(store: Store, meeting_id: int, t0_ms: int = 0, t1_ms: int 
 
 def storage_stats(store: Store) -> dict[str, Any]:
     """U-010: tamanho por arquivo (principal, áudio mensal, tela mensal) + projeção mensal."""
+    from ..store.maintenance import project_storage
+
+    projection = project_storage(store)
     base = store.base_dir
     files: list[dict[str, Any]] = []
-    total = audio_total = screen_total = main_total = 0
     for p in sorted(base.glob("listener*.db")):
         size = p.stat().st_size if p.exists() else 0
         kind = "audio" if "audio" in p.name else ("screen" if "screen" in p.name else "main")
         files.append({"name": p.name, "kind": kind, "bytes": size})
-        total += size
-        if kind == "audio":
-            audio_total += size
-        elif kind == "screen":
-            screen_total += size
-        else:
-            main_total += size
-    audio_months = max(1, sum(1 for f in files if f["kind"] == "audio"))
-    projected_month = round((audio_total + screen_total) / audio_months) if (audio_total + screen_total) else 0
     usage = shutil.disk_usage(base)
     return {
-        "total_bytes": total,
-        "main_bytes": main_total,
-        "audio_bytes": audio_total,
-        "screen_bytes": screen_total,
-        "projected_monthly_bytes": projected_month,
-        "disk_free_bytes": usage.free,
+        "total_bytes": projection.total_bytes,
+        "main_bytes": projection.main_bytes,
+        "audio_bytes": projection.audio_bytes,
+        "screen_bytes": projection.screen_bytes,
+        "projected_monthly_bytes": projection.proj_30d_bytes,
+        "disk_free_bytes": projection.free_bytes,
         "disk_total_bytes": usage.total,
         "files": files,
         "schema_version": store.schema_version(),
     }
-
-
-def create_backup(store: Store, target_dir: str | None = None) -> dict[str, Any]:
-    """U-010: cópia consistente via `sqlite3.Connection.backup` do banco principal e arquivos anexos."""
-    stamp = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S")
-    dest = Path(target_dir) if target_dir else (store.base_dir / "backups" / f"backup-{stamp}")
-    dest.mkdir(parents=True, exist_ok=True)
-    copied: list[dict[str, Any]] = []
-    total_bytes = 0
-    for src_path in sorted(store.base_dir.glob("listener*.db")):
-        out_path = dest / src_path.name
-        with sqlite3.connect(f"file:{src_path}?mode=ro", uri=True) as src_conn, sqlite3.connect(out_path) as dst_conn:
-            src_conn.backup(dst_conn)
-        size = out_path.stat().st_size
-        total_bytes += size
-        copied.append({"name": src_path.name, "bytes": size})
-    log.info("serviço: backup concluído (%d arquivo(s), %d bytes)", len(copied), total_bytes)
-    return {"files": copied, "total_bytes": total_bytes, "created_at": stamp, "folder_name": dest.name}

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from ..log import get_logger
 from ..model import AppState
 from . import devices_api, media_storage, queue_ops, recording_setup
+from .backup import BackupController
 from .call_controller import CallController
 from .device_liveness import DeviceLivenessLoop, DeviceLivenessTracker, IdleDeviceWatcher
 from .device_queue import ACTION_TIMEOUT_S, READ_TIMEOUT_S, DeviceQueue
@@ -70,6 +71,7 @@ class ServiceRuntime:
             platform, self.bus, is_recording=lambda: self.state != AppState.IDLE, runner=self._run_idle_device_step,
         )
         self._lock = threading.RLock()
+        self.backup = BackupController(self)
         self._state = AppState.IDLE
         self._session: ActiveSession | None = None
         self._tick_stop = threading.Event()
@@ -171,6 +173,8 @@ class ServiceRuntime:
         from ..capture.recorder import Recorder
 
         with self._lock:
+            if self.backup.busy:
+                raise ValueError("Aguarde ou cancele o backup antes de gravar.")
             if self._state != AppState.IDLE:
                 raise ValueError("já existe uma gravação em andamento")
             if self.models.is_running:
@@ -371,10 +375,8 @@ class ServiceRuntime:
     def storage_stats(self) -> dict[str, Any]:
         return media_storage.storage_stats(self.store)
 
-    def create_backup(self, target_dir: str | None = None) -> dict[str, Any]:
-        return media_storage.create_backup(self.store, target_dir)
-
     def shutdown(self) -> None:
+        self.backup.shutdown()
         self.idle_devices.stop()
         self.device_liveness.stop()
         self._stop_tick_loop()

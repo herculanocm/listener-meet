@@ -91,7 +91,12 @@ def _dispatch_root(rt: ServiceRuntime, method: str, path: str, head: str, parts:
         from . import search_queue_api
         return search_queue_api.get_costs(rt)
     if head == "storage":
-        return rt.storage_stats() if method == "GET" else rt.create_backup(body.get("target_dir"))
+        if len(parts) == 1 and method == "GET":
+            return rt.storage_stats()
+        if parts[1:] == ["backup"] and method in ("GET", "POST"):
+            return rt.backup.snapshot() if method == "GET" else rt.backup.start(body.get("target_dir"))
+        if parts[1:] == ["backup", "cancel"] and method == "POST":
+            return rt.backup.cancel()
     return _UNHANDLED
 
 

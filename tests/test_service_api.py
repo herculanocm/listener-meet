@@ -210,7 +210,14 @@ def test_settings_prompts_presets_queue_and_storage(svc: tuple[ServiceServer, Se
     assert code == 200 and st["main_bytes"] > 0 and st["schema_version"] >= 12
 
     code, bk = _req(server, "POST", "/api/storage/backup", {})
-    assert code == 200 and len(bk["files"]) >= 1
+    assert code == 400 and "caminho completo" in bk["error"]
+    code, bk = _req(server, "POST", "/api/storage/backup", {"target_dir": str(store.base_dir.parent / "copia")})
+    assert code == 200 and bk["status"] == "running"
+    deadline = time.monotonic() + 5
+    while bk["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.02)
+        code, bk = _req(server, "GET", "/api/storage/backup")
+    assert code == 200 and bk["status"] == "done" and len(bk["files"]) >= 1
 
 
 def test_recording_lifecycle_and_event_bus(svc: tuple[ServiceServer, ServiceRuntime, Store]) -> None:

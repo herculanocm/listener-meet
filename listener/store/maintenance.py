@@ -4,10 +4,12 @@ cancelamento cooperativo, e mudança segura da pasta do banco (copia validada + 
 Privacidade (D-053): nenhum caminho de pasta do usuário vai para o log — só contagens, tamanhos e estados."""
 from __future__ import annotations
 
+import os
 import shutil
 import sqlite3
+import tempfile
 from collections.abc import Callable
-from contextlib import closing, suppress
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +18,8 @@ from typing import TYPE_CHECKING
 from ..config import bootstrap
 from ..log import get_logger
 from ..model import MeetingStatus
+from ..platform.common.paths import synced_folder_name
+from .backup_check import BackupError, verify
 from .core import MAIN_FILE
 
 if TYPE_CHECKING:
@@ -126,92 +130,131 @@ def _validate_dest(src_dir: Path, dest_dir: Path) -> Path:
         raise ValueError("A pasta de destino precisa ser diferente da pasta atual do banco.")
     if src in dst.parents:
         raise ValueError("A pasta de destino não pode ficar dentro da pasta atual do banco.")
+    if synced_folder_name(dst) or synced_folder_name(dest_dir):
+        raise BackupError("Escolha uma pasta fora dos serviços de sincronização.")
+    if dst.exists() and (not dst.is_dir() or any(dst.iterdir())):
+        raise BackupError("Destino ocupado. Escolha uma pasta vazia ou nova.")
     return dst
 
 
-def _collect_db_files(store: Store) -> list[str]:
-    names = [MAIN_FILE, *store.audio_files(), *store.screen.files()]
-    seen: set[str] = set()
-    out: list[str] = []
-    for name in names:
-        if name not in seen and (store.base_dir / name).exists():
-            seen.add(name)
-            out.append(name)
-    return out
+def _snapshots(store: Store, readers: ExitStack) -> dict[str, sqlite3.Connection]:
+    # Prende a mesma versão dos bancos WAL. Libera os escritores antes de copiar as páginas.
+    with ExitStack() as writers:
+        sources = {}
+        for name in [MAIN_FILE, *store.audio_files(), *store.screen.files()]:
+            path = store.base_dir / name
+            if not path.is_file() or path.is_symlink():
+                raise BackupError("Arquivo da base ausente ou inválido.")
+            uri = path.resolve().as_uri()
+            lock = writers.enter_context(closing(sqlite3.connect(uri + "?mode=rw", uri=True, timeout=0)))
+            lock.execute("BEGIN IMMEDIATE")
+            source = readers.enter_context(closing(sqlite3.connect(uri + "?mode=ro", uri=True)))
+            source.execute("BEGIN")
+            source.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            sources[name] = source
+        if store.meetings.list_by_status(MeetingStatus.RECORDING) or store.meetings.list_by_status(MeetingStatus.PAUSED):
+            raise BackupError("Encerre a gravação antes de fazer o backup.")
+    return sources
 
 
-def _backup_one(src_path: Path, tmp_path: Path, *, idx: int, total_files: int, name: str,
+def _backup_one(src_conn: sqlite3.Connection, tmp_path: Path, *, idx: int, total_files: int, name: str,
                 on_progress: ProgressCallback | None, cancelled: CancelCheck | None) -> None:
     _check_cancelled(cancelled)
-    total_units = max(1, total_files * 100)
+    total_units = max(1, total_files * 200)
 
     def _progress(_status: int, remaining: int, total: int) -> None:
         _check_cancelled(cancelled)
         if on_progress is not None:
             frac = (total - remaining) / total if total > 0 else 1.0
-            done = min(total_units, max(0, round((idx + frac) * 100)))
+            done = idx * 100 + (100 if remaining == 0 else min(99, max(1, round(frac * 100))))
             on_progress(done, total_units, name)
 
-    with closing(sqlite3.connect(str(src_path), timeout=5.0)) as src_conn, closing(sqlite3.connect(str(tmp_path))) as dst_conn:
+    with closing(sqlite3.connect(str(tmp_path))) as dst_conn:
         src_conn.backup(dst_conn, pages=BACKUP_PAGES, progress=_progress)
     if on_progress is not None:
         on_progress((idx + 1) * 100, total_units, name)
 
 
-def _verify_main_copy(main_copy: Path) -> int:
-    with closing(sqlite3.connect(str(main_copy))) as conn:
-        check = conn.execute("PRAGMA quick_check").fetchall()
-        if check != [("ok",)]:
-            raise RuntimeError("A cópia do banco principal falhou na verificação de integridade.")
-        return int(conn.execute("SELECT COUNT(*) FROM meetings").fetchone()[0])
+def _check_links(stage: Path, dst: Path, linked: list[str]) -> None:
+    if dst.resolve() != dst or {p.name for p in dst.iterdir()} != set(linked):
+        raise BackupError("O destino mudou durante a cópia.")
+    for name in linked:
+        target = dst / name
+        if target.is_symlink() or not target.samefile(stage / name):
+            raise BackupError("Um arquivo no destino mudou durante a cópia.")
 
 
-def _cleanup_temps(paths: list[Path]) -> None:
-    for p in paths:
-        for suffix in ("", "-wal", "-shm"):
-            with suppress(OSError):
-                Path(str(p) + suffix).unlink()
+def _publish(stage: Path, dst: Path, files: list[str], cancelled: CancelCheck | None) -> None:
+    if dst.resolve() != dst or stage.resolve() != stage:
+        raise BackupError("O destino mudou durante a cópia.")
+    _check_cancelled(cancelled)
+    if not dst.exists():
+        stage.rename(dst)
+        return
+    # Uma pasta vazia já existente não pode ser substituída no Windows.
+    # O vínculo é exclusivo e a base principal só aparece depois dos anexos.
+    if not dst.is_dir() or any(dst.iterdir()):
+        raise BackupError("Destino ocupado. Escolha uma pasta vazia ou nova.")
+    linked: list[str] = []
+    complete = False
+    try:
+        for name in reversed(files):
+            _check_links(stage, dst, linked)
+            _check_cancelled(cancelled)
+            os.link(stage / name, dst / name)
+            linked.append(name)
+        _check_links(stage, dst, linked)
+        complete = True
+    except OSError as exc:
+        raise BackupError("Falha ao publicar. Escolha uma pasta nova em disco local.") from exc
+    finally:
+        if not complete and dst.resolve() == dst:
+            for name in linked:
+                target = dst / name
+                if not target.is_symlink() and target.exists() and target.samefile(stage / name):
+                    target.unlink()
+
+
+def _copy(store: Store, stage: Path, progress: ProgressCallback | None, cancelled: CancelCheck | None) -> list[str]:
+    with ExitStack() as readers:
+        sources = _snapshots(store, readers)
+        size = sum(db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+                   for db in sources.values())
+        if _disk_free(stage) < size:
+            raise BackupError("Espaço insuficiente no destino.")
+        for idx, (name, db) in enumerate(sources.items()):
+            _backup_one(db, stage / name, idx=idx, total_files=len(sources), name=name, on_progress=progress, cancelled=cancelled)
+    return list(sources)
 
 
 def backup_db(store: Store, dest_dir: Path, *, on_progress: ProgressCallback | None = None,
               cancelled: CancelCheck | None = None) -> BackupResult:
-    """Faz backup online de `listener.db` e de cada arquivo mensal (`audio` e `screen`) para `dest_dir`."""
+    """F6.22. Publica somente após a restauração de teste em leitura."""
     dst = _validate_dest(store.base_dir, dest_dir)
-    dst.mkdir(parents=True, exist_ok=True)
-    files = _collect_db_files(store)
-    if not files:
-        raise RuntimeError("Nenhum arquivo do banco encontrado para backup.")
-    staged: list[tuple[str, Path]] = []
-    temps: list[Path] = []
+    dst.parent.mkdir(parents=True, exist_ok=True)
     try:
-        for idx, name in enumerate(files):
-            tmp_path = dst / f".{name}.backup.tmp"
-            _cleanup_temps([tmp_path])
-            temps.append(tmp_path)
-            _backup_one(store.base_dir / name, tmp_path, idx=idx, total_files=len(files), name=name,
-                        on_progress=on_progress, cancelled=cancelled)
-            staged.append((name, tmp_path))
         _check_cancelled(cancelled)
-        main_tmp = next(p for name, p in staged if name == MAIN_FILE)
-        meetings_count = _verify_main_copy(main_tmp)
-        for name, tmp_path in staged:
-            target = dst / name
-            tmp_path.replace(target)
-            for sidecar in (Path(f"{target}-wal"), Path(f"{target}-shm")):
-                with suppress(OSError):
-                    sidecar.unlink()
-        temps.clear()
+        with tempfile.TemporaryDirectory(dir=dst.parent, prefix=".listener-backup-") as temp:
+            stage = Path(temp) / "db"
+            stage.mkdir()
+            files = _copy(store, stage, on_progress, cancelled)
+            verified = 0
+
+            def report(name: str) -> None:
+                nonlocal verified
+                verified += 1
+                if on_progress:
+                    on_progress((len(files) + verified) * 100, len(files) * 200, name)
+
+            count = verify(stage, files, lambda: _check_cancelled(cancelled), report)
+            total = sum((stage / name).stat().st_size for name in files)
+            _check_cancelled(cancelled)
+            _publish(stage, dst, files, cancelled)
     except _BackupCancelledError:
-        _cleanup_temps(temps)
         log.info("backup do banco cancelado pelo usuário")
-        return BackupResult(dest_dir=dst, files_copied=(), total_bytes=0, meetings_count=0, cancelled=True)
-    except BaseException:
-        _cleanup_temps(temps)
-        raise
-    copied = tuple(name for name, _ in staged)
-    total_bytes = sum((dst / name).stat().st_size for name in copied)
-    log.info("backup do banco concluído: %d arquivo(s), %d byte(s), %d reunião(ões)", len(copied), total_bytes, meetings_count)
-    return BackupResult(dest_dir=dst, files_copied=copied, total_bytes=total_bytes, meetings_count=meetings_count)
+        return BackupResult(dst, (), 0, 0, cancelled=True)
+    log.info("backup verificado: %d arquivo(s), %d byte(s), %d reunião(ões)", len(files), total, count)
+    return BackupResult(dst, tuple(files), total, count)
 
 
 def move_db(store: Store, config_dir: Path, dest_dir: Path, *, on_progress: ProgressCallback | None = None,
