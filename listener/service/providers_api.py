@@ -2,7 +2,12 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
+from concurrent.futures import Future
+from dataclasses import dataclass
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from ..llm import models_table
 from ..llm.adapters_common import friendly_error
@@ -11,7 +16,7 @@ from ..llm.registry import build_provider
 from ..llm.types import ConnectionTest, ModelInfo, ProviderKind
 from ..log import get_logger
 from ..store.core import _now
-from ..store.providers import LLM_KINDS, LOCAL_ID
+from ..store.providers import LLM_KINDS, LOCAL_ID, ModelCache, model_cache
 from .runtime import ServiceRuntime
 
 log = get_logger("service.providers")
@@ -19,6 +24,19 @@ log = get_logger("service.providers")
 _GEMINI4_ORDER = {"gemini-4-hydrogen": 0, "gemini-4-neon": 1, "gemini-4-carbon": 2, "gemini-4-argon": 3}
 _GEMINI_VER_RE = re.compile(r"^gemini-(\d+)(?:\.(\d+))?")
 _SYNC_FIELDS = ("api_key", "fast_model", "strong_model", "model", "base_url")
+_OPENAI_TTL_S = 3600
+_RETRY_S = 60
+_GATE = threading.Lock()
+
+
+@dataclass(slots=True)
+class _Refresh:
+    scope: str
+    pending: Future[dict[str, Any]] | None = None
+    retry_at: float = 0
+
+
+_REFRESHES: WeakKeyDictionary[ServiceRuntime, _Refresh] = WeakKeyDictionary()
 
 
 def _model_dict(m: ModelInfo) -> dict[str, Any]:
@@ -37,6 +55,11 @@ def _normalize_cached(kind: str, raw: list[dict[str, Any]]) -> list[dict[str, An
     for item in raw:
         mid = models_table.clean_id(str(item.get("id") or ""))
         if not mid or mid in seen:
+            continue
+        if kind == ProviderKind.OPENAI:
+            if models_table.openai_text_model(mid):
+                seen.add(mid)
+                out.append(_model_dict(models_table.model_info(kind, mid)))
             continue
         caps = [str(c) for c in item["capabilities"]] if isinstance(item.get("capabilities"), list) else []
         if caps and "text" not in caps:
@@ -77,6 +100,8 @@ def _gemini_sort_key(mid: str) -> tuple[int, int, int, str]:
 
 
 def _sort_models(kind: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if kind == ProviderKind.OPENAI:
+        return sorted(items, key=lambda d: models_table.openai_order(d["id"]))
     if kind == str(ProviderKind.GEMINI):
         return sorted(items, key=lambda d: _gemini_sort_key(str(d.get("id") or "")))
     return sorted(items, key=lambda d: str(d.get("id") or "").lower())
@@ -89,7 +114,8 @@ def list_providers(rt: ServiceRuntime) -> list[dict[str, Any]]:
     for r in rows:
         pid, kind = str(r["id"]), str(r["kind"])
         defaults = models_table.DEFAULT_MODELS.get(ProviderKind(kind), ("", "")) if kind in LLM_KINDS else ("", "")
-        cached = _normalize_cached(kind, rt.store.providers.models(pid))
+        cache = model_cache(r)
+        cached = _normalize_cached(kind, cache.items)
         suggested = [_model_dict(m) for m in models_table.catalog_models(kind)] if kind in LLM_KINDS else []
         out.append({
             "id": pid,
@@ -108,6 +134,8 @@ def list_providers(rt: ServiceRuntime) -> list[dict[str, Any]]:
             "models": cached,
             "suggested_models": suggested,
             "models_source": "api" if cached else "fallback",
+            "models_fetched_at": cache.fetched_at,
+            "models_scope": cache.scope,
         })
     out.append({
         "id": LOCAL_ID,
@@ -169,9 +197,85 @@ def update_provider(rt: ServiceRuntime, provider_id: str, body: dict[str, Any]) 
     return {"providers": list_providers(rt)}
 
 
+def _fetch_models(rt: ServiceRuntime, pid: str, scope: str | None = None) -> list[dict[str, Any]]:
+    prov, meta = build_provider(rt.store, pid, retrying=False)
+
+    async def fetch() -> tuple[ModelInfo, ...]:
+        try:
+            if scope is not None and model_cache(meta).scope != scope:
+                return ()
+            return await prov.list_models()
+        finally:
+            await prov.aclose()
+
+    return [_model_dict(m) for m in run_async(fetch())]
+
+
+def _catalog_result(cache: ModelCache, error: str = "") -> dict[str, Any]:
+    models = _normalize_cached("openai", cache.items)
+    return {"ok": not error, "message": error or "Lista da OpenAI atualizada.", "models": models,
+            "count": len(models), "total_count": len(cache.items), "models_fetched_at": cache.fetched_at,
+            "models_scope": cache.scope}
+
+
+def _load_openai(rt: ServiceRuntime, previous: ModelCache) -> dict[str, Any]:
+    try:
+        items = _fetch_models(rt, "openai", previous.scope)
+        if any(models_table.openai_text_model(item["id"]) for item in items):
+            current = ModelCache(items, time.time(), previous.scope)
+            if rt.store.providers.save_openai_models(current.scope, current.items, current.fetched_at):
+                return _catalog_result(current)
+    except Exception as exc:
+        log.warning("serviço: falha ao listar modelos da OpenAI (%s)", type(exc).__name__)
+    latest = model_cache(rt.store.providers.get("openai") or {})
+    if latest.scope != previous.scope:
+        return _catalog_result(ModelCache([]), "A chave mudou. Reabra Provedores.")
+    return _catalog_result(previous, "Não foi possível atualizar a lista da OpenAI. Confira a chave e a conexão.")
+
+
+def _refresh_openai(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
+    auto = body.get("auto") is True
+    with _GATE:
+        row = rt.store.providers.get("openai") or {}
+        cache = model_cache(row)
+        if body.get("models_scope", cache.scope) != cache.scope:
+            return _catalog_result(ModelCache([]), "A chave mudou. Reabra Provedores.")
+        if not (row.get("api_key") or "").strip():
+            return _catalog_result(ModelCache([]), "Informe a chave de acesso antes de buscar os modelos.")
+        state = _REFRESHES.get(rt)
+        if state is None or state.scope != cache.scope:
+            state = _REFRESHES[rt] = _Refresh(cache.scope)
+        pending = state.pending
+        if pending is None:
+            if auto and cache.items and 0 <= time.time() - cache.fetched_at < _OPENAI_TTL_S:
+                return _catalog_result(cache)
+            if auto and time.monotonic() < state.retry_at:
+                return _catalog_result(cache, "A última atualização falhou. Use Buscar modelos para tentar de novo.")
+            owned = state.pending = Future[dict[str, Any]]()
+    if pending is not None:
+        return pending.result(timeout=40)
+    # A rede fica fora da trava e de qualquer transação de escrita.
+    try:
+        result = _load_openai(rt, cache)
+    except Exception as exc:
+        owned.set_exception(exc)
+        raise
+    else:
+        state.retry_at = 0 if result["ok"] else time.monotonic() + _RETRY_S
+        owned.set_result(result)
+        return result
+    finally:
+        with _GATE:
+            state.pending = None
+
+
 def refresh_provider_models(rt: ServiceRuntime, provider_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     if provider_id not in LLM_KINDS:
         raise KeyError(f"provedor desconhecido: {provider_id}")
+    if provider_id == ProviderKind.OPENAI:
+        if body and body.get("auto") is not True and "api_key" in body:
+            _sync_fields(rt, provider_id, {"api_key": body["api_key"]})
+        return _refresh_openai(rt, body or {})
     _sync_fields(rt, provider_id, body or {})
     row = rt.store.providers.get(provider_id)
     if row is None or not (row.get("api_key") or "").strip():
@@ -182,15 +286,7 @@ def refresh_provider_models(rt: ServiceRuntime, provider_id: str, body: dict[str
             "providers": list_providers(rt),
         }
     try:
-        prov, _meta = build_provider(rt.store, provider_id, retrying=False)
-
-        async def _fetch() -> tuple[ModelInfo, ...]:
-            try:
-                return await prov.list_models()
-            finally:
-                await prov.aclose()
-
-        infos = run_async(_fetch())
+        cached_raw = _fetch_models(rt, provider_id)
     except Exception as e:
         log.warning("serviço: falha ao listar modelos de %s (%s)", provider_id, type(e).__name__)
         return {
@@ -199,7 +295,6 @@ def refresh_provider_models(rt: ServiceRuntime, provider_id: str, body: dict[str
             "models": _normalize_cached(str(row["kind"]), rt.store.providers.models(provider_id)),
             "providers": list_providers(rt),
         }
-    cached_raw = [_model_dict(m) for m in infos]
     rt.store.providers.update_provider(provider_id, models_json=cached_raw)
     text_models = _normalize_cached(str(row["kind"]), cached_raw)
     n = len(text_models)

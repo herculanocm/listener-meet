@@ -13,7 +13,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, TypedDict, cast
+from uuid import uuid4
 
 from ..log import get_logger
 from .core import Core, _now
@@ -50,6 +53,26 @@ class ProviderRow(TypedDict, total=False):
     base_url: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class ModelCache:
+    items: list[dict[str, Any]]
+    fetched_at: float = 0
+    scope: str = ""
+
+
+def model_cache(row: Mapping[str, Any]) -> ModelCache:
+    """F6.32. A lista legada não tem data de consulta. O identificador da conta independe da chave."""
+    try:
+        raw = json.loads(row.get("models_json") or "[]")
+    except ValueError:
+        return ModelCache([])
+    meta = raw if isinstance(raw, dict) else {}
+    items = meta.get("items", raw)
+    stamp = meta.get("fetched_at")
+    return ModelCache([d for d in items if isinstance(d, dict)] if isinstance(items, list) else [],
+                      stamp if isinstance(stamp, int | float) else 0, str(meta.get("scope") or ""))
+
+
 class ProvidersRepo:
     def __init__(self, core: Core):
         self.core = core
@@ -70,6 +93,15 @@ class ProvidersRepo:
         return str(p.get("api_key") or "") if p else ""
 
     def update_provider(self, provider_id: str, **fields: Any) -> None:
+        if provider_id == "openai" and "api_key" in fields:
+            with self.core.transaction():
+                if (fields["api_key"] or "") != self.key(provider_id):
+                    fields["models_json"] = {"scope": uuid4().hex, "items": []}
+                self._update(provider_id, fields)
+            return
+        self._update(provider_id, fields)
+
+    def _update(self, provider_id: str, fields: dict[str, Any]) -> None:
         bad = set(fields) - PROVIDER_FIELDS
         if bad:
             raise ValueError(f"campos de provedor desconhecidos: {sorted(bad)}")
@@ -125,12 +157,16 @@ class ProvidersRepo:
 
     def models(self, provider_id: str) -> list[dict[str, Any]]:
         """Cache de `list_models()` em `providers.models_json`."""
-        p = self.get(provider_id)
-        try:
-            data = json.loads((p or {}).get("models_json") or "[]")
-        except ValueError:
-            return []
-        return [d for d in data if isinstance(d, dict)]
+        return model_cache(self.get(provider_id) or {}).items
+
+    def save_openai_models(self, scope: str, items: list[dict[str, Any]], fetched_at: float) -> bool:
+        """A chave pode mudar até durante a listagem, inclusive de A para B e de volta para A."""
+        with self.core.transaction():
+            row = self.get("openai")
+            if not row or not row.get("api_key") or model_cache(row).scope != scope:
+                return False
+            self.update_provider("openai", models_json={"scope": scope, "items": items, "fetched_at": fetched_at})
+            return True
 
     def refresh_seeds(self) -> None:
         """F5.14 (item 8): as sementes de preço que faltam e os padrões novos do Claude. Só no caminho de escrita (o `Store`
