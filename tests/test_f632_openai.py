@@ -89,7 +89,15 @@ def test_standard_prices_count_cache_and_apply_long_rates_to_individual_requests
     assert costs.cost_usd(Usage(300_000, 1000), edited) == 0.603
 
 
-@pytest.mark.parametrize("mid", ["gpt-7-new", "gpt-6-luna-plus", "gpt-5.99-mini", "gpt-4.10"])
+@pytest.mark.parametrize("mid", ["text-embedding-ada-002", "text-embedding-4-large"])
+def test_other_embeddings_are_never_treated_as_text(mid):
+    assert models_table.is_embedding_model("openai", mid)
+    assert models_table.model_info("openai", mid).capabilities == models_table.EMBED_ONLY
+    assert costs.price_for(list(costs.PRICE_SEEDS), "openai", mid) is None
+
+
+@pytest.mark.parametrize("mid", ["gpt-7-new", "gpt-6-luna-plus", "gpt-5.99-mini", "gpt-4.10", "gpt-4o-audio-new",
+                                 "gpt-4o-audio-preview-plus"])
 def test_future_gpt_does_not_inherit_unrelated_price_or_media_capabilities(mid):
     assert costs.price_for(list(costs.PRICE_SEEDS), "openai", mid) is None
     assert models_table.model_info("openai", mid).capabilities == models_table.TEXT_JSON

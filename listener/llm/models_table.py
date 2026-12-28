@@ -113,13 +113,14 @@ FAMILIES: tuple[Family, ...] = (
     Family(O, "gpt-4.1", "GPT-4.1", 1_047_576, 32_768, GPT_VISION, "gpt-4.1"),
     Family(O, "gpt-5-mini", "GPT-5 mini", 400_000, 128_000, GPT_VISION, "gpt-5-mini", True),
     Family(O, "gpt-5", "GPT-5", 400_000, 128_000, GPT_VISION, "gpt-5", True),
-    Family(O, "gpt-4o-audio", "GPT-4o audio", 128_000, 16_384, TEXT_JSON | {Capability.AUDIO_IN}, "gpt-4o-audio-preview"),
+    Family(O, "gpt-4o-audio-preview", "GPT-4o audio", 128_000, 16_384, TEXT_JSON | {Capability.AUDIO_IN}, "gpt-4o-audio-preview"),
     Family(O, "gpt-4o-mini", "GPT-4o mini", 128_000, 16_384, GPT_VISION, "gpt-4.1-mini"),
     Family(O, "gpt-4o", "GPT-4o", 128_000, 16_384, GPT_VISION, "gpt-4.1"),
     Family(O, "o4-mini", "o4-mini", 200_000, 100_000, GPT_VISION, "gpt-5-mini", True),
     Family(O, "o3", "o3", 200_000, 100_000, GPT_VISION, "gpt-5", True),
     Family(O, "text-embedding-3-small", "text-embedding-3-small", 8_191, 0, EMBED_ONLY, "text-embedding-3-small", embedding=True),
     Family(O, "text-embedding-3-large", "text-embedding-3-large", 8_191, 0, EMBED_ONLY, "text-embedding-3-large", embedding=True),
+    Family(O, "text-embedding-", "Embedding", 8_191, 0, EMBED_ONLY, embedding=True),
     Family(O, "gpt", "GPT", 128_000, 16_384, TEXT_JSON),
     *CLAUDE_FAMILIES,
     Family(L, "multilingual-e5", "e5-small (local)", 512, 0, EMBED_ONLY, embedding=True),    # F5.1: corte em 512 tokens, sem custo
@@ -197,7 +198,7 @@ def matches_model(provider: str, mid: str, prefix: str) -> bool:
     if not mid.startswith(prefix):
         return False
     # Um lançamento pode ter preço e capacidades diferentes, mesmo com prefixo idêntico.
-    if provider == O and prefix.startswith("gpt-") and prefix != "gpt-4o-audio":
+    if provider == O and prefix.startswith("gpt-"):
         return mid == prefix or _SNAPSHOT.sub("", mid) == prefix
     return True
 

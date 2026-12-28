@@ -100,8 +100,8 @@ def _row_for(rows: list[Price], provider: str, model_id: str) -> Price | None:
 
 def cost_usd(usage: Usage, price: Price | None) -> float | None:
     """Entrada simples, lida do cache, gravada no cache (`CACHE_WRITE_FACTOR` vezes a entrada, R3-10), áudio e saída. F5.14:
-    com `long_prompt`, a entrada inteira (`input_tokens` já soma o cache) acima do limiar multiplica o custo todo, por chamada:
-    um uso somado (o reenvio, o fallback) soma o custo de cada uma (`Usage.parts`, a revisão de 03/11)."""
+    Acima do limiar de entrada (incluindo cache), aplicar os fatores de entrada e saída a cada chamada
+    separadamente, inclusive em reenvios e fallbacks (`Usage.parts`)."""
     if price is None:
         return None
     if price.long_prompt is not None and usage.parts:
