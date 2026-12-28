@@ -1,8 +1,8 @@
 """Custo das chamadas (U-009, U-020; contrato "Custo"): tabela `llm_prices` com sementes do projeto por família de modelo
 (editáveis na sub-aba), fórmula `input * p_in + cached * p_cached + cache_write * p_in * 1,25 + output * p_out +
 audio * p_audio` (preços por milhão de tokens), estimativa prévia por caracteres ÷ 3,5 quando o provedor não conta
-tokens. Sem linha de preço o custo é nulo e a tela diz "sem preço cadastrado". Valores das sementes são [chute] de
-outubro de 2026: o dono confere contra a fatura.
+tokens. Sem linha de preço o custo é nulo e a tela diz "sem preço cadastrado". As sementes GPT da F6.32 usam a
+tabela Standard da OpenAI. As demais estimativas devem ser conferidas contra a fatura.
 F5.14: as sementes do Claude de hoje [fato: skill `claude-api` de 06/10; o dono confere na fatura]; o pedido longo do Haiku
 5.5 (acima de 100 mil tokens de entrada, 5 vezes o preço) entra pela família (`Family.long_prompt`), que o `price_for` leva
 ao `Price` (campo com padrão, não coluna do banco) e o `cost_usd` aplica ao custo inteiro."""
@@ -11,13 +11,13 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any
 
-from .models_table import family_for
+from .models_table import LongPrompt, family_for, matches_model
 from .types import Usage
 
 CHARS_PER_TOKEN = 3.5
 IMAGE_TOKENS_EST = 2_400             # F5.21 (A-13): uma imagem de 1.600 px, pelo mais caro dos três provedores [fato: docs]
 AUDIO_TOKENS_PER_SECOND = 32          # Gemini [fato]; os outros provedores informam `audio_tokens` na resposta
-CACHE_WRITE_FACTOR = 1.25             # escrita no cache da Anthropic (TTL de 5 min) custa 1,25 vez a entrada [fato]
+CACHE_WRITE_FACTOR = 1.25             # escrita no cache da Anthropic (5 min) e OpenAI (30 min)
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +28,7 @@ class Price:
     output_usd_m: float
     cached_usd_m: float = 0.0
     audio_usd_m: float = 0.0
-    long_prompt: tuple[int, float] | None = None      # F5.14: (limiar de tokens de entrada, fator) da família, fora do banco
+    long_prompt: LongPrompt | None = None
 
 
 PRICE_SEEDS: tuple[Price, ...] = (
@@ -39,6 +39,10 @@ PRICE_SEEDS: tuple[Price, ...] = (
     Price("gemini", "gemini-4-neon", 3.00, 15.00, 0.15, 3.00),
     Price("gemini", "gemini-4-carbon", 4.00, 20.00, 0.20, 4.00),
     Price("gemini", "gemini-embedding-001", 0.15, 0.0),
+    Price("openai", "gpt-6.3-astra", 8.00, 40.00, 0.40),
+    Price("openai", "gpt-6.2-sol", 2.00, 10.00, 0.10),
+    Price("openai", "gpt-6.1-terra", 1.00, 5.00, 0.05),
+    Price("openai", "gpt-6-luna", 0.10, 0.50, 0.01),
     Price("openai", "gpt-4.1-mini", 0.40, 1.60, 0.10),
     Price("openai", "gpt-4.1", 2.00, 8.00, 0.50),
     Price("openai", "gpt-5-mini", 0.25, 2.00, 0.025),
@@ -89,7 +93,7 @@ def _row_for(rows: list[Price], provider: str, model_id: str) -> Price | None:
             continue
         if p.model == model_id:
             return p
-        if model_id.startswith(p.model) and (best is None or len(p.model) > len(best.model)):
+        if matches_model(provider, model_id, p.model) and (best is None or len(p.model) > len(best.model)):
             best = p
     return best
 
@@ -107,12 +111,14 @@ def cost_usd(usage: Usage, price: Price | None) -> float | None:
 
 def _call_cost(usage: Usage, price: Price) -> float:
     plain_input = max(0, usage.input_tokens - usage.cached_tokens - usage.audio_tokens - usage.cache_write_tokens)
-    total = (plain_input * price.input_usd_m + usage.cached_tokens * price.cached_usd_m + usage.output_tokens * price.output_usd_m
-             + usage.cache_write_tokens * price.input_usd_m * CACHE_WRITE_FACTOR
-             + usage.audio_tokens * (price.audio_usd_m or price.input_usd_m)) / 1_000_000
+    input_cost = (plain_input * price.input_usd_m + usage.cached_tokens * price.cached_usd_m
+                  + usage.cache_write_tokens * price.input_usd_m * CACHE_WRITE_FACTOR
+                  + usage.audio_tokens * (price.audio_usd_m or price.input_usd_m))
+    output_cost = usage.output_tokens * price.output_usd_m
     if price.long_prompt is not None and usage.input_tokens > price.long_prompt[0]:
-        total *= price.long_prompt[1]
-    return total
+        input_cost *= price.long_prompt[1]
+        output_cost *= price.long_prompt[-1]
+    return (input_cost + output_cost) / 1_000_000
 
 
 def estimate_cost(input_tokens: int, output_tokens: int, price: Price | None, audio_tokens: int = 0) -> float | None:

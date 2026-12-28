@@ -30,8 +30,6 @@ EFFORT = {Reasoning.LOW: "low", Reasoning.HIGH: "high"}
 # o padrão da API é o médio (F3.1 R3-07)
 REASONING_HEADROOM = {Reasoning.LOW: 4096, Reasoning.HIGH: 16384}
 DEFAULT_HEADROOM = 8192
-MODEL_PREFIXES = ("gpt-", "o1", "o3", "o4", "text-embedding")
-EXCLUDED = ("realtime", "transcribe", "tts", "image", "search", "dall-e", "moderation")
 
 
 class OpenAIProvider:
@@ -110,15 +108,16 @@ class OpenAIProvider:
                               "timeout": req.timeout_s}                     # por chamada; o cliente tem só o teto (R3-03)
         if system:
             kw["instructions"] = system
-        reasoning_model = models_table.supports_reasoning(self.kind, req.model)
-        if reasoning_model:
+        family = models_table.family_for(self.kind, req.model)
+        if family and family.reasoning:
             if req.reasoning in EFFORT:
                 kw["reasoning"] = {"effort": EFFORT[req.reasoning]}
-            limit = models_table.model_info(self.kind, req.model).output_limit
             kw["max_output_tokens"] = min(req.max_output_tokens + REASONING_HEADROOM.get(req.reasoning, DEFAULT_HEADROOM),
-                                          max(limit, req.max_output_tokens))
-        else:
+                                          max(family.output_limit, req.max_output_tokens))
+        elif not family or family.prefix != "gpt":
             kw["temperature"] = req.temperature
+            if "top_p" in self.params:
+                kw["top_p"] = self.params["top_p"]
         if req.json_schema is not None:
             kw["text"] = {"format": {"type": "json_schema", "name": str(req.task), "schema": provider_schema(req.json_schema),
                                      "strict": True}}
@@ -126,9 +125,8 @@ class OpenAIProvider:
             cache_key = self._cache_key(req)
             if cache_key is not None:
                 kw["prompt_cache_key"] = cache_key
-        for key in ("top_p", "service_tier"):
-            if key in self.params:
-                kw[key] = self.params[key]
+        if "service_tier" in self.params:
+            kw["service_tier"] = self.params["service_tier"]
         return kw
 
     @staticmethod
@@ -137,7 +135,7 @@ class OpenAIProvider:
             return Usage()
         details = getattr(usage, "input_tokens_details", None)
         return Usage(int(getattr(usage, "input_tokens", 0) or 0), int(getattr(usage, "output_tokens", 0) or 0),
-                     int(getattr(details, "cached_tokens", 0) or 0) if details is not None else 0, 0)
+                     int(getattr(details, "cached_tokens", 0) or 0), cache_write_tokens=int(getattr(details, "cache_write_tokens", 0) or 0))
 
     @staticmethod
     def _finish(resp: Any) -> str:
@@ -220,16 +218,31 @@ class OpenAIProvider:
         return int(n) if n is not None else None
 
     async def list_models(self) -> tuple[ModelInfo, ...]:
-        out: list[ModelInfo] = []
+        ids: set[str] = set()
         try:
-            page = await self._client().models.list(timeout=AUX_TIMEOUT_S)
-            async for m in page:
-                mid = str(getattr(m, "id", "") or "")
-                if mid.startswith(MODEL_PREFIXES) and not any(x in mid for x in EXCLUDED):
-                    out.append(models_table.model_info(self.kind, mid))
+            async with asyncio.timeout(AUX_TIMEOUT_S):
+                async for mid in self._model_ids():
+                    if models_table.openai_text_model(mid) or mid.startswith("text-embedding-"):
+                        ids.add(mid)
         except Exception as e:
             raise translate_error(e, self.id) from e
-        return tuple(sorted(out, key=lambda i: i.id))
+        return tuple(models_table.model_info(self.kind, mid) for mid in sorted(ids, key=models_table.openai_order))
+
+    async def _model_ids(self) -> AsyncIterator[str]:
+        # O AsyncPage do SDK 3.37 não avança mesmo quando a API devolve has_more.
+        cursors: set[str] = set()
+        query: dict[str, str] = {}
+        while True:
+            page = await self._client().models.list(timeout=AUX_TIMEOUT_S, extra_query=query)
+            async for model in page:
+                yield models_table.clean_id(str(getattr(model, "id", "") or ""))
+            if not getattr(page, "has_more", False):
+                return
+            cursor = getattr(page, "last_id", None)
+            if not isinstance(cursor, str) or not cursor.strip() or cursor in cursors:
+                raise ProviderUnavailableError("A OpenAI devolveu uma lista incompleta de modelos.")
+            cursors.add(cursor)
+            query = {"after": cursor}
 
     async def test_connection(self, model: str) -> ConnectionTest:
         return await canary(self, model)

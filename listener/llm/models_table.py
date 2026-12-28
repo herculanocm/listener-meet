@@ -8,6 +8,7 @@ estruturada (`output_config.format` ou a ferramenta forçada), o do pensamento (
 tokens); `claude-*` desconhecido usa o estilo mais novo (esquema e adaptativo)."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from .types import Capability, ModelInfo, ProviderKind
@@ -25,6 +26,19 @@ JSON_FORMAT, JSON_TOOL = "format", "tool"            # F5.14: `output_config.for
 THINK_ADAPTIVE, THINK_BUDGET = "adaptive", "budget"  # `thinking: adaptive` com `output_config.effort`, ou `budget_tokens`
 THINK_LEVEL = "level"                                # Gemini 4: `thinking_config.thinking_level` (LOW/MEDIUM/HIGH/XHIGH)
 HAIKU_LONG = (100_000, 5.0)                          # o Haiku 5.5: acima de 100 mil tokens de entrada, 5 vezes o preço [fato]
+# F6.32: contexto longo Standard por chamada (entrada e cache em dobro, saída com acréscimo de 50%).
+GPT_LONG = (272_000, 2.0, 1.5)
+type LongPrompt = tuple[int, float] | tuple[int, float, float]
+GPT_MODELS = (
+    ("gpt-6.3-astra", "GPT-6.3 Astra"),
+    ("gpt-6.2-sol", "GPT-6.2 Sol"),
+    ("gpt-6.1-terra", "GPT-6.1 Terra"),
+    ("gpt-6-luna", "GPT-6 Luna"),
+)
+_SNAPSHOT = re.compile(r"-\d{4}-\d{2}-\d{2}$")
+_VERSION = re.compile(r"^gpt-(\d+)(?:\.(\d+))?")
+_SPECIALIZED = frozenset({"realtime", "transcribe", "tts", "image", "search", "moderation", "audio", "video", "codex",
+                          "cyber", "rosalind", "law", "healthcare", "research", "instruct"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +55,7 @@ class Family:
     json_style: str = ""              # F5.14, só o Claude: `JSON_FORMAT` ou `JSON_TOOL`
     thinking: str = ""                # Claude (`THINK_ADAPTIVE`/`THINK_BUDGET`) ou Gemini 4 (`THINK_LEVEL`)
     fallback: bool = False            # F5.14: aceita `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`)
-    long_prompt: tuple[int, float] | None = None      # F5.14: (limiar de tokens de entrada, fator sobre o custo inteiro)
+    long_prompt: LongPrompt | None = None             # limiar, fator de entrada e fator de saída opcional
     xhigh: bool = True                # F5.14 (R-03): aceita o esforço `xhigh` (chegou com o Opus 4.7; os 4.6 vão até `max` sem ele)
 
 
@@ -94,6 +108,7 @@ FAMILIES: tuple[Family, ...] = (
     Family(G, "gemini-4", "Gemini 4", 1_048_576, 65_536, ALL_GEMINI, "gemini-4-neon", True, thinking=THINK_LEVEL),
     Family(G, "gemini-embedding", "Gemini Embedding", 2_048, 0, EMBED_ONLY, "gemini-embedding-001", embedding=True),
     Family(G, "gemini", "Gemini", 1_048_576, 8_192, ALL_GEMINI, "gemini-2.5-flash"),
+    *(Family(O, mid, name, 1_050_000, K128, GPT_VISION, mid, True, long_prompt=GPT_LONG) for mid, name in GPT_MODELS),
     Family(O, "gpt-4.1-mini", "GPT-4.1 mini", 1_047_576, 32_768, GPT_VISION, "gpt-4.1-mini"),
     Family(O, "gpt-4.1", "GPT-4.1", 1_047_576, 32_768, GPT_VISION, "gpt-4.1"),
     Family(O, "gpt-5-mini", "GPT-5 mini", 400_000, 128_000, GPT_VISION, "gpt-5-mini", True),
@@ -105,7 +120,7 @@ FAMILIES: tuple[Family, ...] = (
     Family(O, "o3", "o3", 200_000, 100_000, GPT_VISION, "gpt-5", True),
     Family(O, "text-embedding-3-small", "text-embedding-3-small", 8_191, 0, EMBED_ONLY, "text-embedding-3-small", embedding=True),
     Family(O, "text-embedding-3-large", "text-embedding-3-large", 8_191, 0, EMBED_ONLY, "text-embedding-3-large", embedding=True),
-    Family(O, "gpt", "GPT", 128_000, 16_384, TEXT_JSON, "gpt-4.1-mini"),
+    Family(O, "gpt", "GPT", 128_000, 16_384, TEXT_JSON),
     *CLAUDE_FAMILIES,
     Family(L, "multilingual-e5", "e5-small (local)", 512, 0, EMBED_ONLY, embedding=True),    # F5.1: corte em 512 tokens, sem custo
 )
@@ -135,6 +150,7 @@ CATALOG_MODELS: dict[ProviderKind, tuple[tuple[str, str], ...]] = {
         ("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),
     ),
     ProviderKind.OPENAI: (
+        *GPT_MODELS,
         ("gpt-5-mini", "GPT-5 mini"),
         ("gpt-5", "GPT-5"),
         ("gpt-4.1-mini", "GPT-4.1 mini"),
@@ -164,11 +180,33 @@ def clean_id(model_id: str) -> str:
     return model_id.removeprefix("models/").strip()
 
 
+def openai_text_model(mid: str) -> bool:
+    """A lista da conta inclui produtos com outros endpoints. O campo manual continua livre."""
+    return mid.startswith(("gpt-", "o1", "o3", "o4")) and _SPECIALIZED.isdisjoint(mid.split("-"))
+
+
+def openai_order(mid: str) -> tuple[int, int, str, int, str]:
+    version = _VERSION.match(mid)
+    if not version:
+        return 0, 0, mid, 0, ""
+    alias = _SNAPSHOT.sub("", mid)
+    return -int(version[1]), -int(version[2] or 0), alias, int(alias != mid), mid
+
+
+def matches_model(provider: str, mid: str, prefix: str) -> bool:
+    if not mid.startswith(prefix):
+        return False
+    # Um lançamento pode ter preço e capacidades diferentes, mesmo com prefixo idêntico.
+    if provider == O and prefix.startswith("gpt-") and prefix != "gpt-4o-audio":
+        return mid == prefix or _SNAPSHOT.sub("", mid) == prefix
+    return True
+
+
 def family_for(kind: ProviderKind | str, model_id: str) -> Family | None:
     mid = clean_id(model_id)
     best: Family | None = None
     for f in FAMILIES:
-        if str(f.kind) == str(kind) and mid.startswith(f.prefix) and (best is None or len(f.prefix) > len(best.prefix)):
+        if f.kind == kind and matches_model(kind, mid, f.prefix) and (best is None or len(f.prefix) > len(best.prefix)):
             best = f
     return best
 
