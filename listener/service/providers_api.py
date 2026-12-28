@@ -169,6 +169,9 @@ def _sync_fields(rt: ServiceRuntime, provider_id: str, body: dict[str, Any]) -> 
                 fields[col] = val
     if fields:
         rt.store.providers.update_provider(provider_id, **fields)
+        if provider_id == ProviderKind.OPENAI and "api_key" in fields:
+            cache = model_cache(rt.store.providers.get(provider_id) or {})
+            rt.bus.publish("settings.changed", {"openai_scope": cache.scope})
 
 
 def update_provider(rt: ServiceRuntime, provider_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -180,13 +183,7 @@ def update_provider(rt: ServiceRuntime, provider_id: str, body: dict[str, Any]) 
             rt.store.providers.set_role("embed", LOCAL_ID)
             rt.queue_watcher.request_sweep()
         return {"providers": list_providers(rt)}
-    fields: dict[str, Any] = {}
-    for col in _SYNC_FIELDS:
-        if col in body:
-            val = str(body[col] or "").strip()
-            fields[col] = val or None
-    if fields:
-        rt.store.providers.update_provider(provider_id, **fields)
+    _sync_fields(rt, provider_id, body)
     if body.get("active_llm"):
         rt.store.providers.set_role("llm", provider_id)
     if body.get("active_embed"):
@@ -229,7 +226,7 @@ def _load_openai(rt: ServiceRuntime, previous: ModelCache) -> dict[str, Any]:
         log.warning("serviço: falha ao listar modelos da OpenAI (%s)", type(exc).__name__)
     latest = model_cache(rt.store.providers.get("openai") or {})
     if latest.scope != previous.scope:
-        return _catalog_result(ModelCache([]), "A chave mudou. Reabra Provedores.")
+        return _catalog_result(ModelCache([], scope=latest.scope), "A chave mudou. Reabra Provedores.")
     return _catalog_result(previous, "Não foi possível atualizar a lista da OpenAI. Confira a chave e a conexão.")
 
 
@@ -241,9 +238,9 @@ def _refresh_openai(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
         if body.get("models_scope", cache.scope) != cache.scope or (
             not auto and "api_key" in body and str(body["api_key"] or "").strip() != (row.get("api_key") or "")
         ):
-            return _catalog_result(ModelCache([]), "A chave mudou. Reabra Provedores.")
+            return _catalog_result(ModelCache([], scope=cache.scope), "A chave mudou. Reabra Provedores.")
         if not (row.get("api_key") or "").strip():
-            return _catalog_result(ModelCache([]), "Informe a chave de acesso antes de buscar os modelos.")
+            return _catalog_result(ModelCache([], scope=cache.scope), "Informe a chave de acesso antes de buscar os modelos.")
         state = _REFRESHES.get(rt)
         if state is None or state.scope != cache.scope:
             state = _REFRESHES[rt] = _Refresh(cache.scope)

@@ -13,13 +13,13 @@ function page(cdp, tab) {
     }
     throw new Error("Estado não atingido em " + source);
   }
-  return { js, wait };
+  return { js, wait, focus: () => cdp.send("Page.bringToFront", {}, tab.sessionId) };
 }
 
 async function open(cdp, ctx, tabs) {
   const tab = await cdp.openTab(`${ctx.url}/#/meetings?token=${encodeURIComponent(ctx.token)}`, 1100, 760);
   tabs.push(tab);
-  const { js, wait } = page(cdp, tab);
+  const { js, wait, focus } = page(cdp, tab);
   await wait('!!document.querySelector("nav")');
   await js(`(() => {
     const original = window.fetch;
@@ -30,8 +30,10 @@ async function open(cdp, ctx, tabs) {
         const body = JSON.parse(init.body);
         if ("api_key" in body) probe.leaked = true;
         if (body.auto) probe.auto++; else probe.manual++;
+        const firstId = probe.newId ?? "gpt-6.10-new";
+        probe.signal = init.signal;
         await new Promise(resolve => { probe.release = resolve; });
-        const models = ["gpt-6.10-new", "gpt-6.3-astra", "gpt-5"].map(id => ({ id, display_name: id }));
+        const models = [firstId, "gpt-6.3-astra", "gpt-5"].map(id => ({ id, display_name: id }));
         return Response.json({ ok: !probe.fail, message: probe.fail ? "Lista anterior mantida" : "Atualizada",
           models, models_fetched_at: Date.now() / 1000, models_scope: body.models_scope });
       }
@@ -42,7 +44,7 @@ async function open(cdp, ctx, tabs) {
     location.hash = "#/settings";
   })()`);
   await wait(`probe.auto === 1 && !!${fast} && !${fast}.disabled`);
-  return { js, wait };
+  return { js, wait, focus };
 }
 
 async function editDuringRefresh({ js, wait }) {
@@ -83,10 +85,26 @@ async function checkRefresh({ js, wait }) {
   if (!(await js("!probe.leaked && !probe.writes && !probe.reloads"))) throw new Error("Efeito colateral da listagem");
 }
 
-async function saveModel(ctx, model) {
+async function checkKeyChange(first, second, ctx) {
+  await first.js(`${refresh}.click()`);
+  await first.wait("probe.manual === 2");
+  await first.js('probe.old = probe.release; probe.oldSignal = probe.signal; probe.newId = "gpt-7-new"');
+  await saveModel(ctx, "gpt-4.1-mini", "teste-nova-conta");
+  await first.wait("probe.oldSignal.aborted");
+  await first.js("probe.old()");
+  await second.wait("probe.auto >= 2");
+  await first.focus();
+  await first.wait("probe.auto >= 4");
+  await first.js("probe.release()");
+  await first.wait(`${strong}?.options?.[0].value === "gpt-7-new"`);
+  if (await first.js(`!!${strong}.querySelector('option[value="gpt-6.10-new"]')`)) throw new Error("Lista antiga em outra janela");
+  await second.js("probe.release()");
+}
+
+async function saveModel(ctx, model, key = "teste-local") {
   const res = await fetch(ctx.url + "/api/providers/openai", {
     method: "PUT", headers: { Authorization: "Bearer " + ctx.token, "Content-Type": "application/json" },
-    body: JSON.stringify({ api_key: "teste-local", strong_model: "gpt-5", fast_model: model }),
+    body: JSON.stringify({ api_key: key, strong_model: "gpt-5", fast_model: model }),
   });
   if (!res.ok) throw new Error("Preparo do provedor simulado falhou");
 }
@@ -97,11 +115,13 @@ export default async function run(cdp, ctx) {
   try {
     const first = await open(cdp, ctx, tabs);
     await checkRefresh(first);
+    const counts = await first.js("({ ...probe, release: undefined, signal: undefined })");
     // O ID personalizado da segunda janela passará a ser conhecido enquanto o usuário digita.
     await saveModel(ctx, "gpt-6.10-new");
     const second = await open(cdp, ctx, tabs);
     await editDuringRefresh(second);
-    return { windows: tabs.length, draft: true, ...await first.js("({...probe, release: undefined})") };
+    await checkKeyChange(first, second, ctx);
+    return { windows: tabs.length, draft: true, key_change: true, before_key_change: counts };
   } finally {
     for (const tab of tabs) await cdp.closeTab(tab.targetId);
   }

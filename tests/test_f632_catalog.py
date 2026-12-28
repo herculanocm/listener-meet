@@ -144,3 +144,18 @@ def test_delayed_manual_refresh_cannot_restore_old_key_or_discard_new_catalog(sv
         res = _req(server, "POST", PATH, payload)[1]
         assert not res["ok"] and not res["models"]
         assert store.providers.get("openai") == saved and catalog.calls == 2
+
+
+def test_key_change_event_invalidates_other_windows_without_exposing_credentials(svc):
+    server, rt, store = svc
+    events = rt.bus.subscribe()
+    try:
+        for key in ("conta-1", "conta-2", ""):
+            status, _ = _req(server, "PUT", "/api/providers/openai", {"api_key": key})
+            assert status == 200
+            event = events.get(timeout=2)
+            assert event and event.event == "settings.changed"
+            assert event.data == {"openai_scope": model_cache(store.providers.get("openai")).scope}
+            assert not key or key not in str(event.data)
+    finally:
+        rt.bus.unsubscribe(events)

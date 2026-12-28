@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../../api/client";
+import { api, onEvent } from "../../api/client";
 import type { ProviderItem, ProviderModelsRefreshResult } from "../../api/types";
 
 const autoFetchedKeys = new Set<string>();
@@ -34,11 +34,27 @@ function useAutoRefresh(p: ProviderItem, refresh: (auto: boolean) => void, editi
   }, [id, api_key, models_source, refresh, editing]);
 }
 
-function useCatalogState(p: ProviderItem, editing: boolean) {
+function useCatalogState(p: ProviderItem, editing: boolean, reload: () => Promise<void>) {
   const [loadingModels, setLoading] = useState(false);
   const [result, setResult] = useState<ProviderModelsRefreshResult | null>(null);
   const active = useRef<AbortController | null>(null);
   const nextCheck = useRef(0);
+  const [invalidScope, setInvalidScope] = useState<string | null>(null);
+  const { id, models_scope: scope } = p;
+  const invalid = invalidScope === scope;
+  useEffect(() => {
+    if (id !== "openai") return;
+    return onEvent("settings.changed", ({ openai_scope }) => {
+      if (typeof openai_scope !== "string" || openai_scope === scope) return;
+      active.current?.abort();
+      active.current = null;
+      setLoading(false);
+      setInvalidScope(scope ?? "");
+    });
+  }, [id, scope]);
+  useEffect(() => {
+    if (invalid && !editing) void reload();
+  }, [invalid, editing, reload]);
   useEffect(() => {
     setLoading(false);
     setResult(null);
@@ -47,8 +63,8 @@ function useCatalogState(p: ProviderItem, editing: boolean) {
   }, [p.id, p.models_scope, editing]);
   const otherAccount = p.id === "openai" && result && result.models_scope !== p.models_scope;
   const latest = result && (result.models_fetched_at ?? 0) >= (p.models_fetched_at ?? 0);
-  const models = editing || otherAccount ? [] : latest ? result.models : p.models;
-  return { active, nextCheck, setLoading, setResult, models, loadingModels };
+  const models = invalid || editing || otherAccount ? [] : latest ? result.models : p.models;
+  return { active, nextCheck, setLoading, setResult, models, loadingModels, invalid };
 }
 
 export function useProviderModels(p: ProviderItem, draft: string, reload: () => Promise<void>,
@@ -56,9 +72,10 @@ export function useProviderModels(p: ProviderItem, draft: string, reload: () => 
   const { id, models_scope: scope } = p;
   const openai = id === "openai";
   const editing = openai && draft.trim() !== p.api_key.trim();
-  const { active, nextCheck, setLoading, setResult, models, loadingModels } = useCatalogState(p, editing);
+  const { active, nextCheck, setLoading, setResult, models, loadingModels, invalid } = useCatalogState(p, editing, reload);
   const refresh = useCallback(async (auto: boolean) => {
     if (active.current || editing || (auto && Date.now() < nextCheck.current)) return;
+    if (invalid) return reload();
     const request = new AbortController();
     active.current = request;
     setLoading(true);
@@ -74,6 +91,7 @@ export function useProviderModels(p: ProviderItem, draft: string, reload: () => 
         nextCheck.current = res.ok ? Math.min(freshUntil, Date.now() + HOUR_MS) : Date.now() + 60_000;
         setResult(res);
         status(res.ok && auto ? "" : res.message);
+        if (res.models_scope !== scope) await reload();
       } else if (res.ok) {
         setResult(res);
         status(res.message);
@@ -92,8 +110,8 @@ export function useProviderModels(p: ProviderItem, draft: string, reload: () => 
     } finally {
       if (active.current === request) { active.current = null; setLoading(false); }
     }
-  }, [id, draft, editing, openai, scope, error, status, reload, active, nextCheck, setLoading, setResult]);
+  }, [id, draft, editing, openai, scope, error, status, reload, active, nextCheck, setLoading, setResult, invalid]);
 
-  useAutoRefresh(p, refresh, editing);
+  useAutoRefresh(p, refresh, editing || invalid);
   return { loadingModels, models, editing, refreshModels: () => void refresh(false) };
 }
