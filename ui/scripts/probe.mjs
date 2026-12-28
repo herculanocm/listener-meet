@@ -334,7 +334,7 @@ async function runBench(lote, tmpBase, browserPath) {
 
 async function runFlows(lote, tmpBase, browserPath) {
   if (!lote) throw new Error("Informe o lote: node scripts/probe.mjs flows <lote>");
-  const benchDir = path.join(UI_DIR, "bench", lote);
+  const benchDir = path.join(UI_DIR, lote === "f632" ? "scripts" : "bench", lote);
   const files = fs.existsSync(benchDir) ? fs.readdirSync(benchDir).filter((f) => f.endsWith(".flow.mjs")).sort() : [];
   if (!files.length) return { ok: true, lote, flows: {} };
 
@@ -356,7 +356,7 @@ async function runAll(tmpBase, browserPath) {
   const benches = {};
   for (const l of ["0b", "1e", "1f", "1g", "1h", "1i", "1j", "1k"]) benches[l] = await runBench(l, tmpBase, browserPath);
   const flows = {};
-  for (const l of ["1e", "1g", "1h", "1i", "f64", "f65", "f66", "f67", "f68", "f69", "f610", "f611", "f612", "f613", "f617", "f618", "f619", "f621", "f622", "f623", "f624", "f625", "f626", "f627", "f628", "f629"]) flows[l] = await runFlows(l, tmpBase, browserPath);
+  for (const l of ["1e", "1g", "1h", "1i", "f64", "f65", "f66", "f67", "f68", "f69", "f610", "f611", "f612", "f613", "f617", "f618", "f619", "f621", "f622", "f623", "f624", "f625", "f626", "f627", "f628", "f629", "f632"]) flows[l] = await runFlows(l, tmpBase, browserPath);
   return {
     budget: await runBudget(tmpBase), contrast: await runContrast(tmpBase, browserPath),
     events: await runEvents(tmpBase, browserPath), layout_1100: await runLayout(tmpBase, browserPath, "1100x680"),

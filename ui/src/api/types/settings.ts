@@ -58,6 +58,8 @@ export interface ProviderModelsRefreshResult {
   total_count?: number;
   message: string;
   models: ProviderModelOption[];
+  models_fetched_at?: number;
+  models_scope?: string;
   providers?: ProviderItem[];
 }
 
@@ -78,6 +80,8 @@ export interface ProviderItem {
   models?: ProviderModelOption[];
   suggested_models?: ProviderModelOption[];
   models_source?: "api" | "fallback";
+  models_fetched_at?: number;
+  models_scope?: string;
 }
 
 export interface PromptItem {
