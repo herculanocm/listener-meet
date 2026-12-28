@@ -90,6 +90,9 @@ conferidas contra um banco novo na v16.
   Nenhum dos dois altera a versão da ata na F6.21. Sem migração.
 - `*.db` nunca no git nem em pasta sincronizada.
 - As chaves de API ficam em `providers.api_key`, nunca em `config_json`, em log ou em mensagem de erro (CP10).
+- F6.32. A OpenAI usa `{items, fetched_at, scope}` em `providers.models_json`. A data é o instante Unix
+  em segundos da consulta válida. O escopo é um identificador aleatório renovado ao trocar ou limpar a chave.
+  Sem data, a lista é considerada vencida. Os outros provedores mantêm o formato de lista.
 - `events.data` passa pelo `json_default` (numpy e datas; o resto é erro).
 - Cada migração roda inteira num `BEGIN IMMEDIATE`; `user_version` acompanha.
 

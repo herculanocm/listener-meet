@@ -258,3 +258,4 @@ outra indicação, a melhoria está implementada. Melhoria nova entra aqui com o
 | U-252 | Em Atividade, painel local com filtros, denominadores, dados ausentes e acesso às reuniões de origem. | Workspace | F6.28 (D-174) |
 | U-253 | Em Resumo & Ata, abrir prévia local, retirar quadros, enviar só texto ou cancelar. | Workspace | F6.29 (D-174, D-185) |
 | U-254 | Título da gravação do Teams com início local agendado e edição manual | Pré-voo | F6.30 (D-175) |
+| U-255 | GPTs mais novos primeiro nos dois campos da OpenAI, com atualização ao acessar após 1 h, sugestões separadas e digitação livre. | Chaves & Provedores | F6.32 (D-189) |

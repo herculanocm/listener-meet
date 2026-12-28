@@ -141,12 +141,17 @@ provedor ativo, e a sub-aba diz isso.
 ## Custo (`llm/costs.py`)
 Tabela `llm_prices(provider, model, input_usd_m, output_usd_m, cached_usd_m, audio_usd_m, updated_at)` com sementes do
 projeto por família, editável na sub-aba; custo = `input × p_in + cached × p_cached + cache_write × p_in × 1,25 + output
-× p_out + audio × p_audio` (a escrita no cache da Anthropic custa 1,25 vez a entrada); sem linha de preço, custo nulo e
+× p_out + audio × p_audio`. Sem linha de preço, custo nulo e
 "sem preço cadastrado" na tela. F5.14: o Haiku 5.5 com pedido acima de 100 mil tokens custa 5 vezes (regra da família,
 sem coluna); as sementes que faltam entram no banco ao abrir, sem tocar no preço editado. Estimativa prévia por tarefa a
 partir de `count_tokens` ou caracteres ÷ 3,5. Projeção [chute]: reunião de 2 h ≈ US$ 0,30 a 0,50 (rápido nas leves,
 forte na ata); 3 h ≈ US$ 0,50 a 0,80. Pedido e resposta completos comprimidos (`zlib`) em `llm_calls` quando
 `llm.store_payloads` estiver ligado (padrão sim, P-N4).
+
+F6.32. Os quatro GPTs da tabela `GPT_MODELS` usam os [preços Standard](https://developers.openai.com/api/docs/pricing)
+por chamada. Acima de 272.000 tokens de entrada, incluindo cache, a entrada e o cache custam o dobro,
+e a saída custa 1,5 vez o valor normal. A escrita de cache de 30 min custa 1,25 vez a entrada da faixa.
+Um GPT sem referência própria não herda o preço de outro só por ter o mesmo prefixo.
 
 ## Particularidades por SDK
 `stream()` devolve `LlmStream` (iterador assíncrono com `.result`); `Embeddings.vectors` é `np.ndarray` float32
@@ -164,7 +169,7 @@ Windows, o httpx2 já usa o `truststore.SSLContext`). `google-genai` 2.33: timeo
 não desliga); na geração 4 (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-*`, `THINK_LEVEL`,
 `D-165`), usa `thinking_config.thinking_level` (`LOW`/`MEDIUM`/`HIGH`/`XHIGH`, nunca `thinking_budget` nem `MINIMAL`,
 que a API recusa com 400), sem `temperature`/`top_p`/`top_k` e com folga no `max_output_tokens` (`+2048`/`+8192`/`+16384`/`+32768`,
-até o teto da família). OpenAI:
+até o teto da família). Na OpenAI, a [F6.32](features/F6.32-catalogo-openai.md) define lista, páginas e cache.
 `input_audio` só wav e mp3 (o `LLMAudioTranscriber` manda WAV em fatias de 5 min fora do Gemini); `reasoning.effort` e
 sem `temperature` nas famílias que raciocinam. `title` lê o pré-resumo quando já existe, senão o `context` da ata, senão
 as primeiras falas. Erros traduzidos pela forma (`status_code`/`code`, nome da classe, `Retry-After`, texto de "too

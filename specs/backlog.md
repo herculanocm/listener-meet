@@ -4,7 +4,14 @@ Quando ler: sempre. É o único lugar de estado: atualize ao fim de cada sessão
 Tamanho-alvo: 12 KB.
 
 ## Estado (2026-12-27)
-- Versão 0.50.0, esquema do banco v16. Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
+- Versão 0.51.0, esquema do banco v16. [F6.32](features/F6.32-catalogo-openai.md) implementada (D-189, U-255).
+  [fato] Windows 11, suíte completa com simuladores em 94,52 s, 1.698 aprovados, 9 pulados e 0 falhas.
+  O SDK com transporte simulado percorreu 2 páginas. Duas consultas simultâneas compartilharam 1 busca.
+  Na sonda da interface com 2 abas, a listagem simulada preservou o rascunho e fez 0 recargas gerais
+  e 0 gravações de modelo. Um PUT no serviço temporário invalidou a consulta da outra aba por SSE.
+  Ruff, mypy nos dois modos (464 arquivos), TypeScript, build web e sondas f632, f67 e de tamanho
+  (271,73 KB de 280 KB) passaram. Revisão independente por etapa sem bloqueios após correções.
+- Implementadas [F6.21](features/F6.21-revisoes-da-ata.md),
   [F6.22](features/F6.22-backup-verificavel.md), [F6.23](features/F6.23-memoria-de-projetos.md),
   [F6.24](features/F6.24-contradicoes.md), [F6.25](features/F6.25-radar-de-compromissos.md),
   [F6.26](features/F6.26-cobertura-da-busca.md), [F6.27](features/F6.27-revisao-da-ata.md),
@@ -101,9 +108,35 @@ Tamanho-alvo: 12 KB.
 2. D-174. Entregas F6.20 a F6.29 implementadas. Priorizar a validação no Windows conforme o
    [roadmap](roadmap.md). F7 adiada sem data por decisão do dono.
 
+### Propostas de otimização após a leitura da 0.51.0
+
+As constatações são de leitura do código. Os ganhos são hipóteses a medir antes de aprovar uma entrega.
+Comparar medianas de pelo menos 3 rodadas intercaladas no Windows, com a mesma base sintética e sem gravação.
+
+1. **Abrir o Workspace com menos leituras.** [fato] `ui/src/shell/useWorkspaceData.ts` busca a fila que
+   `listener/service/router.py::_status_payload` já entregou. Também carrega `/api/settings` só para os presets.
+   O pacote inclui chaves, prompts, catálogo e espaço em disco. [exp] Usar a fila inicial e obter presets
+   sob demanda no Pré-voo. Medir tempo até a primeira interação e bytes recebidos. Meta de 0 leituras extras
+   de fila e 0 pacotes completos de configurações na abertura sem entrar em Configurações. Preservar SSE.
+2. **Limitar a memória ao navegar entre reuniões.** [fato] `ui/src/lib/useResource.ts` guarda respostas em
+   um mapa sem teto. `useMeetingData.ts` cria 5 recursos por reunião e só expulsa o modo alternativo da
+   transcrição ao recarregar. [exp] Limitar o cache às 3 reuniões mais recentes, mantendo as abertas.
+   Percorrer 30 reuniões longas, medir memória retida, tempo de retorno e número de entradas após coleta.
+   Conferir que trocar de reunião não descarta edições nem altera o player.
+3. **Acelerar a rolagem do histórico.** [fato] `MeetingsPage.tsx` formata e monta todas as linhas filtradas.
+   [exp] Renderizar só as linhas visíveis e uma margem. Medir com 200 e 2.000 reuniões o total de linhas no DOM
+   e o tempo p95 entre filtrar e pintar. Preservar seleção em massa, teclado e retorno à posição anterior.
+   Incluir? Sim/não (padrão sim, se a medição demonstrar ganho).
+4. **Manter o processamento em série como padrão.** [fato] Na D-187, o paralelismo poupou 59 s em 1.319 s
+   e mudou parte da transcrição. Medir tempo total, memória e diferenças de palavras nas condições descritas
+   na F6.31 antes de propor outra divisão da CPU.
+
 ## Verificar no Windows (uso real; os critérios e os números estão no Aceite de cada spec)
 Até a F5.15, tudo foi dado por verificado pelo uso real (D-090). Entrega feita fora do Windows acrescenta aqui o que
 só o Windows confirma.
+- **F6.32 (0.51.0)**. No WebView2 com uma chave autorizada, conferir a disponibilidade dos modelos para
+  a conta, a volta do foco após 1 h e a última lista sem rede. Testar geração ou conferir a fatura somente
+  com autorização para envio e custo. Os testes automatizados usam transporte simulado.
 - **F6.31 (`0.50.0`, `D-186`, `D-187` — faixas paralelas no job pesado, só com `pipeline.parallel_streams > 1`)**:
   o padrão é `1` (em série). Antes de mudar o padrão, medir as faixas nas condições de produção (worker em prioridade
   abaixo do normal, app aberto) contra o job 489 (`2.035 s` em série), e o primeiro job de um worker recém-aberto com

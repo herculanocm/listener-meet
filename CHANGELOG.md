@@ -3,6 +3,14 @@
 O que cada versão entregou, da mais nova para a mais antiga. A versão mora em `listener/__init__.py`: a minor sobe a
 cada feature e a patch a cada correção (D-081). O contrato de cada feature está em `specs/features/`.
 
+## 0.51.0 (2026-12-27)
+
+- F6.32, D-189, U-255. Em **Configurações → Chaves & Provedores → OpenAI**, os GPTs mais recentes
+  da conta aparecem primeiro. Após 1 hora, entrar na seção ou voltar à janela atualiza a lista.
+  **Buscar modelos** antecipa a consulta. A escolha dos modelos rápido e forte continua manual.
+- Sem rede, a última lista válida da mesma conta continua disponível. As sugestões locais incluem
+  GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.1 Terra e GPT-6 Luna, com preços Standard por contexto.
+
 ## 0.50.0 (2026-12-27)
 - `F6.31` (`D-186`, `D-187`): faixas paralelas no job pesado como opção avançada, com o padrão em série (esquema SQLite `v16` mantido, zero dependências novas):
   - Fila, Workers & Pipeline (`listener/pipeline/{lanes,jobbase,runner,base,models,whisper,types}.py`, `listener/config/defaults.py`):
