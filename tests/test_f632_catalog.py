@@ -131,3 +131,16 @@ def test_changing_key_drops_only_openai_cache_and_rejects_late_results_even_afte
     stale = _req(server, "POST", PATH, {**AUTO, "models_scope": previous["models_scope"]})[1]
     assert not stale["ok"] and catalog.calls == 2
     assert _req(server, "POST", PATH, AUTO)[1]["ok"] and catalog.calls == 3
+
+
+def test_delayed_manual_refresh_cannot_restore_old_key_or_discard_new_catalog(svc, catalog):
+    server, _rt, store = svc
+    store.providers.update_provider("openai", api_key="anterior")
+    first = _req(server, "POST", PATH, {})[1]
+    store.providers.update_provider("openai", api_key="nova")
+    assert _req(server, "POST", PATH, AUTO)[1]["ok"]
+    saved = store.providers.get("openai")
+    for payload in ({"api_key": "anterior", "models_scope": first["models_scope"]}, {"api_key": "anterior"}):
+        res = _req(server, "POST", PATH, payload)[1]
+        assert not res["ok"] and not res["models"]
+        assert store.providers.get("openai") == saved and catalog.calls == 2

@@ -238,7 +238,9 @@ def _refresh_openai(rt: ServiceRuntime, body: dict[str, Any]) -> dict[str, Any]:
     with _GATE:
         row = rt.store.providers.get("openai") or {}
         cache = model_cache(row)
-        if body.get("models_scope", cache.scope) != cache.scope:
+        if body.get("models_scope", cache.scope) != cache.scope or (
+            not auto and "api_key" in body and str(body["api_key"] or "").strip() != (row.get("api_key") or "")
+        ):
             return _catalog_result(ModelCache([]), "A chave mudou. Reabra Provedores.")
         if not (row.get("api_key") or "").strip():
             return _catalog_result(ModelCache([]), "Informe a chave de acesso antes de buscar os modelos.")
@@ -273,8 +275,7 @@ def refresh_provider_models(rt: ServiceRuntime, provider_id: str, body: dict[str
     if provider_id not in LLM_KINDS:
         raise KeyError(f"provedor desconhecido: {provider_id}")
     if provider_id == ProviderKind.OPENAI:
-        if body and body.get("auto") is not True and "api_key" in body:
-            _sync_fields(rt, provider_id, {"api_key": body["api_key"]})
+        # O PUT salva a chave. Uma listagem atrasada de outra janela não pode restaurar credenciais.
         return _refresh_openai(rt, body or {})
     _sync_fields(rt, provider_id, body or {})
     row = rt.store.providers.get(provider_id)
